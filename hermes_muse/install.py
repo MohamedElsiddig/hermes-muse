@@ -36,7 +36,8 @@ LOCK = "muse/install.lock"
 INSTALLED = "muse/installed.json"  # fingerprint of the last finished install
 INSTALLS_FROM = ("hermes_muse/**/*.py", "prompts/**/*.md", "templates/**/*.md", "cron_entry.py", "health_entry.py", "plugin.yaml")
 PROMPTS_BACKUP = "muse/backup/cron-prompts-0.3.json"
-# cron key (0.3.x name) -> (job, default schedule for a new install, delivers to the user); prompt prompts/jobs/<job>.md
+# cron key (0.3.x name) -> (job, default schedule for a new install, delivery target); prompt prompts/jobs/<job>.md
+# third element: True = profile route (route(adapter)), False = "local", or a literal route string.
 JOBS = {
     "memory-upkeep": ("intake", "0 * * * *", False),
     "proactive-watch": ("patrol", "*/30 * * * *", True),
@@ -44,6 +45,8 @@ JOBS = {
     "feed-pulse": ("feed", "0 8 * * *", False),
     "weekly-governance-review": ("weekly", "15 21 * * 0", True),
     "deliver": ("deliver", "*/10 * * * *", True),
+    "ponder-1": ("ponder", "17 9 * * *", "bot-chat"),
+    "ponder-2": ("ponder", "42 15 * * *", "bot-chat"),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
 RETIRED = {"monthly-system-audit": "merged into the weekly digest"}
@@ -149,7 +152,8 @@ def jobs(adapter, root, store):
         quiet = job in NO_AGENT
         found = adapter.cron.ensure(key, schedule=schedule, entry=entry, skills=None if quiet else SKILLS, no_agent=quiet,
                                     prompt=None if quiet else job_prompt(root, job),
-                                    deliver=route(adapter) if delivered else "local")
+                                    deliver=route(adapter) if delivered is True else delivered or "local",
+                                    failure_deliver="local" if job == "ponder" else None)
         out[key] = found["id"] if found else None
     for key, reason in RETIRED.items():
         job = owned(adapter, key)

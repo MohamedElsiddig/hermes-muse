@@ -27,6 +27,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "patrol": {"type": "patrol", "period": 30 * 60, "lease": 30 * 60, "items": 8},
     "nightly": {"type": "nightly", "period": D, "lease": 2 * H, "items": 10, "drain": True},
     "feed": {"type": "feed", "period": D, "lease": 2 * H, "items": 3, "drain": True},
+    "ponder": {"type": "ponder", "period": 6 * H, "lease": H, "items": 4},
 }
 PROPOSE_WITHIN = 7 * D
 CHECK_GAP = 20 * H  # an interest is researched at most once a day
@@ -75,7 +76,8 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment"}
-TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review"), "feed": ("feed",)}
+TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review"), "feed": ("feed",),
+                "ponder": ("patrol",)}
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
@@ -124,7 +126,27 @@ def feed_items(k, n, now, offered):
             for e in rows], {"blocked_topics": blocked_topics(k), "notice_limit": FEED_NOTICES}
 
 
-BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_items, "feed": feed_items}
+def ponder_items(k, n, now, offered):
+    """Open goals (items and context), recent live notices and a recent-signals summary; no source checks."""
+    open_goals = goals.open_list(k)[:n]
+    items = [{"kind": "observed", "ref": g["id"], "title": g["title"] or g["id"], "upstream_id": f"goal:{g['id']}"}
+             for g in open_goals]
+    rows = sorted((e for e in k.store.query("signal", since=now - 2 * D)
+                   if (e["payload"].get("created") or 0) >= now - 2 * D),
+                  key=lambda e: e["payload"].get("created") or 0, reverse=True)[:5]
+    signals = rows
+    return items, {
+        "goals": open_goals,
+        "notices": notifier.recent(k.store, now)[:10],
+        "signals": [{"at": e["payload"].get("created"), "state": e["state"],
+                     "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
+                     "excerpt": clip(intake.item(e)["excerpt"], 300)} for e in signals],
+        "send_limit": n, "blocked_topics": blocked_topics(k),
+    }
+
+
+BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_items, "feed": feed_items,
+            "ponder": ponder_items}
 
 
 def empty(items, context):
@@ -384,12 +406,12 @@ def submit(k, packet_id, results, now):
             item = items.get(ref)
             if item is None:
                 raise KeyError(f"{ref!r} is not in this packet")
-            if r.get("about") and r["about"] not in {e["ref"] for e in (p.get("context") or {}).get("notified", ())}:
-                raise KeyError(f"about {r['about']!r} is not a context.notified ref of this packet")
+            if r.get("about") and r["about"] not in {e["ref"] for key in ("notified", "notices") for e in (p.get("context") or {}).get(key, ())}:
+                raise KeyError(f"about {r['about']!r} is not a context.notified or context.notices ref of this packet")
             if item["kind"] == "observed" and r.get("verdict") in ("send", "supersede"):
                 sends += 1
                 if sends > p["budget"]["items"]:
-                    raise ValueError(f"at most {p['budget']['items']} notices per patrol packet")
+                    raise ValueError(f"at most {p['budget']['items']} notices per packet")
             if item["kind"] == "interest" and r.get("notice"):
                 notices += 1
                 if notices > FEED_NOTICES:

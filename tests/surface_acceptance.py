@@ -54,8 +54,8 @@ def static():
     docs = [ROOT / "prompts/system.md", *(ROOT / "prompts/jobs").glob("*.md"), *(ROOT / "skills/companion").rglob("*.md")]
     stale = {str(p.relative_to(ROOT)): sorted(set(REMOVED.findall(p.read_text(encoding="utf-8")))) for p in docs if REMOVED.search(p.read_text(encoding="utf-8"))}
     tables = [str(p.relative_to(ROOT)) for p in docs if p != s.REFERENCE and re.search(r"^\|\s*`?field`?\s*\|", p.read_text(encoding="utf-8"), re.M)]
-    check("S4 five job prompts <=15 lines (the no-agent deliver job has none); no removed action, request_id or hand-written field table in prompts/skill",
-          jobs == sorted(j for j, _, _ in install.JOBS.values() if j not in install.NO_AGENT) == sorted([*packets.JOBS, "weekly"]) and not long and not stale and not tables,
+    check("S4 six job prompts <=15 lines (the no-agent deliver job has none); no removed action, request_id or hand-written field table in prompts/skill",
+          jobs == sorted(set(j for j, _, _ in install.JOBS.values() if j not in install.NO_AGENT)) == sorted([*packets.JOBS, "weekly"]) and not long and not stale and not tables,
           {"jobs": jobs, "long": long, "stale": stale, "tables": tables})
 
 

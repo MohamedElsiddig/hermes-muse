@@ -1594,6 +1594,78 @@ def part_native(base):
           {"state": sent["state"], "faults": list(k.adapter.faults)[-2:]})
 
 
+def part_ponder(base):
+    """Ponder packets come only from Muse state: open goals, live notices and recent signals, patrol result schema."""
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base)
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    empty_packet = k.build_packet("ponder", T0)
+    check("P1 ponder: no open goals means no packet (id None)", empty_packet["id"] is None, empty_packet)
+    a = goals.create(k, title="Learn Rust", criteria="Ship a CLI", session_id="chat", by="user", now=T0)["goal_id"]
+    b = goals.create(k, title="Plan trip", criteria="Pick dates", session_id="chat", by="user", now=T0)["goal_id"]
+    c = goals.create(k, title="Old goal", criteria="Done", session_id="chat", by="user", now=T0)["goal_id"]
+    goals.update(k, c, {"status": "cancelled"}, by="user", now=T0)
+    k.store.set_meta("intake_since", T0 - 4 * D)
+    host.add("chat", "user", "Ancient message", T0 - 3 * D)
+    intake.capture(k, T0)  # created 3d ago, state_since T0: must not look recent
+    host.add("chat", "user", "I started the Rust book", T0 - 100)
+    host.add("chat", "user", "Fresh follow-up", T0 - 50)
+    intake.capture(k, T0)
+    packet = seen(k.build_packet("ponder", T0))
+    entity = k.store.get(packet["id"]) if packet["id"] else None
+    ctx = packet.get("context") or {}
+    check("P2 ponder packet: open goals only as observed items, bounded state-only context, patrol schema, 1h lease",
+          bool(packet["id"]) and packet["type"] == "ponder" and set(packet["schema"]) == {"patrol"}
+          and packet["schema"]["patrol"] == packets.SCHEMAS["patrol"]
+          and packet["items"] and len(packet["items"]) <= 4
+          and {i["ref"] for i in packet["items"]} == {a, b}
+          and all(i["kind"] == "observed" and i["upstream_id"] == f"goal:{i['ref']}" for i in packet["items"])
+          and c not in {i["ref"] for i in packet["items"]}
+          and {"goals", "notices", "signals", "send_limit", "blocked_topics"} <= set(ctx)
+          and not ({"sources_due", "sources_registered", "rules", "recent_user_messages", "memory_changes"} & set(ctx))
+          and any("Rust book" in s["excerpt"] for s in ctx["signals"])
+          and len(json.dumps(packet, ensure_ascii=False)) < 16000
+          and entity["deadline"] == T0 + H,
+          {"keys": sorted(ctx), "items": len(packet["items"]), "deadline": entity and entity["deadline"]})
+    excerpts = [s["excerpt"] for s in ctx.get("signals", [])]
+    check("P6 ponder signals: old message captured recently is excluded; newest-created first",
+          len(excerpts) == 2 and "Rust book" not in excerpts[0] and "Fresh follow-up" in excerpts[0]
+          and "Rust book" in excerpts[1] and not any("Ancient" in x for x in excerpts), excerpts)
+    try:
+        k.observe(packet["id"], "mail:work", [{"title": "x"}], now=T0)
+        refused = False
+    except ValueError:
+        refused = True
+    out = k.submit(packet["id"], [
+        {"candidate_ref": a, "verdict": "send", "text": "How is the Rust CLI going?", "priority": "ordinary", "topic": "goals"},
+        {"candidate_ref": b, "verdict": "skip"},
+    ], now=T0)
+    sent = next(r for r in out if r["ref"] == a)
+    skipped = next(r for r in out if r["ref"] == b)
+    notice = k.store.get(sent["notice"]) if sent.get("notice") else None
+    check("P3 ponder submit: send drafts a strong goal-keyed notice inside awake hours; skip is silent; no sources; observe refused",
+          refused and sent.get("result") in ("drafted", "existing") and not sent.get("error")
+          and notice and notice["natural_key"] == f"src:goal:{a}" and notice["state"] in ("drafted", "scheduled")
+          and skipped == {"ref": b, "result": "skipped"}
+          and not k.store.query("source"), {"sent": sent, "skipped": skipped, "refused": refused})
+    later = k.build_packet("ponder", T0 + 6 * H)
+    again = k.submit(later["id"], [{"candidate_ref": a, "verdict": "send", "text": "Ping again", "priority": "ordinary", "topic": "goals"}],
+                     now=T0 + 6 * H)[0]
+    check("P4 ponder dedupe: same goal in a later period returns the existing notice",
+          later["id"] != packet["id"] and again.get("result") == "existing"
+          and len(k.store.query("notice", natural_key=f"src:goal:{a}")) == 1,
+          {"result": again, "notices": len(k.store.query("notice", natural_key=f"src:goal:{a}"))})
+    third = k.build_packet("ponder", T0 + 18 * H)
+    refs = [e["ref"] for e in third["context"]["notices"]]
+    ok = k.submit(third["id"], [{"candidate_ref": a, "verdict": "skip", "about": notice["id"]}], now=T0 + 18 * H)[0]
+    bad = k.submit(third["id"], [{"candidate_ref": a, "verdict": "skip", "about": "nope"}], now=T0 + 18 * H)[0]
+    check("P5 ponder about: a context.notices ref is accepted; an unknown about is refused",
+          notice["id"] in refs and ok.get("result") == "skipped" and ok.get("about") == notice["id"]
+          and "context.notified or context.notices" in bad.get("error", ""), {"ok": ok, "bad": bad, "refs": refs})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -1601,7 +1673,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("followups", part_followups),
-                           ("views", part_views)):
+                           ("ponder", part_ponder), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

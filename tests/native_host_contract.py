@@ -104,6 +104,13 @@ def main():
         assert json.loads(ran.stdout) == {"home": str(home), "job": "patrol"}, ran.stdout
         assert set(host.cron.jobs()) == {job["id"]}
         assert host.cron.wake(job["id"]) is False  # a user pause is never undone by a wake
+        ponder = host.cron.ensure("ponder-1", schedule="17 9 * * *", entry=entry, prompt="Ponder.", deliver="bot-chat",
+                                  failure_deliver="local")
+        assert ponder and ponder.get("deliver") == "bot-chat" and ponder.get("failure_deliver") == "local", ponder
+        ponder_again = host.cron.ensure("ponder-1", schedule="17 9 * * *", entry=entry, prompt="Ponder v2.",
+                                        deliver="bot-chat", failure_deliver="local")
+        assert ponder_again["id"] == ponder["id"] and ponder_again.get("deliver") == "bot-chat" \
+            and ponder_again.get("failure_deliver") == "local" and ponder_again["prompt"] == "Ponder v2.", ponder_again
         intake = host.cron.ensure("intake", schedule="every 1h", entry=entry, prompt="Intake.")
         assert host.cron.wake(intake["id"]) and host.cron.pause(intake["id"], "test")
         assert not host.cron.jobs()[intake["id"]]["enabled"] and host.cron.wake(intake["id"]) is False
@@ -321,7 +328,7 @@ def main():
             assert host.sessions.user_turns(0) == [] and host.sessions.job_of("local-run") is None
         assert host.fault_count > faults
         with profile_scope(home):
-            assert len(list_jobs(include_disabled=True)) == 4  # patrol, intake, nightly, deliver: no duplicates
+            assert len(list_jobs(include_disabled=True)) == 5  # patrol, intake, nightly, deliver, ponder-1: no duplicates
     print("PASS native_host_contract")
 
 

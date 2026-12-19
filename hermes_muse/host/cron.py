@@ -77,7 +77,8 @@ class Cron(Part):
         return next((job for job in self.owned_jobs().values() if job.get("script") == script), None)
 
     @tolerant(lambda: None)
-    def ensure(self, key, *, schedule, entry, prompt=None, deliver="local", skills=None, no_agent=False):
+    def ensure(self, key, *, schedule, entry, prompt=None, deliver="local", skills=None, no_agent=False,
+               failure_deliver=None):
         """Create or refresh owned job `muse-<key>`; a refresh keeps the user's schedule, route, pause and model.
 
         The launcher runs `entry` (absolute) with MUSE_HOME and MUSE_JOB; a missing entry means `wakeAgent: false`.
@@ -98,8 +99,9 @@ class Cron(Part):
             with self.scope():
                 if existing:
                     return update_job(existing["id"], {"prompt": prompt, "skills": skills or [], "workdir": None})
+                extra = {"failure_deliver": failure_deliver} if failure_deliver is not None else {}
                 return create_job(prompt=prompt, schedule=schedule, name=f"muse-{key}", deliver=deliver,
-                                  skills=skills, script=script, no_agent=no_agent)
+                                  skills=skills, script=script, no_agent=no_agent, **extra)
 
     @tolerant(False)
     def pause(self, job_id, reason):

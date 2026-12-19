@@ -149,7 +149,7 @@ def main():
         print("PASS user/cron shared locks serialize beyond 10s without EDEADLOCK")
 
         # Execute every generated owned launcher, with actual host APIs but no scheduler or transport.
-        for key in ("memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse", "weekly-governance-review", "health"):
+        for key in ("memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse", "weekly-governance-review", "ponder-1", "ponder-2", "health"):
             script = home / "scripts" / f"hermes-muse-{key}.py"
             run = subprocess.run([sys.executable, str(script)], env=os.environ, cwd=base, capture_output=True, text=True, encoding="utf-8", timeout=60)
             assert run.returncode == 0, (key, run.stderr)
@@ -157,7 +157,7 @@ def main():
         highs = [item["id"] for item in report["invariants"] if item["level"] == "high"]
         assert not highs, highs
         assert resolve_home(home) == home
-        print("PASS all six owned launchers, no high health items, standard NTFS spaced/non-ASCII home")
+        print("PASS all eight owned launchers, no high health items, standard NTFS spaced/non-ASCII home")
     print("RESULT PASS native_windows_contract")
 
 
