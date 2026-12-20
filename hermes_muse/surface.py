@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, goals, journal, packets, preferences as preferences_kernel, records, why
+from .kernel import assignments, goals, journal, notifier, packets, preferences as preferences_kernel, records, why
 from .kernel.common import one
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -81,7 +81,7 @@ MAIN = {  # action: (kind, summary, data schema)
     "idea_add": ("write", "Keep an idea for later; 14 days unless expires.",
                  obj(["title"], title=text(200), rationale=text(2000), goal_id=ID, expires=TIME,
                      sources={"type": "array", "items": text(1000), "maxItems": 20})),
-    "preferences": ("write", "Change proactive preferences; pause_jobs=true pauses every Muse job (after installation_prepare and the user's confirmation).",
+    "preferences": ("write", "Change proactive preferences; pause_jobs=true pauses every Muse job (after installation_prepare and the user's confirmation); reset_learning=true clears learned notice-rating history.",
                     obj([], start_hour=count(0, 23), end_hour=count(0, 24), ordinary_per_day=nullable(count(0, 50)),
                         time_sensitive_per_day=nullable(count(0, 50)),
                         urgent_per_day={**count(0, 50), "description": "urgent notices that may skip quiet hours per day; more are sent as time_sensitive"},
@@ -92,7 +92,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),
                         weather_context={**BOOL, "description": "allow weather checks for known plans (uses the user's location)"},
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
-                        pause_jobs=BOOL)),
+                        pause_jobs=BOOL,
+                        reset_learning=BOOL)),
     "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date or review finding; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; answered records their answer to a sent question.",
                  obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
@@ -384,17 +385,22 @@ class Surface:
 
     def muse_manage_preferences(self, d, call):
         pause = d.pop("pause_jobs", None)
+        reset = d.pop("reset_learning", None)
         if d.get("fade_question"):
             try:
                 d["fade_question"].format(title="t", days=7, date="2026-01-01")
             except (KeyError, IndexError, ValueError) as exc:
                 raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
         notes = d.pop("notes", None)
-        with self.lock():
-            current = preferences_kernel.snapshot(self.k.home)
-            preferences_kernel.update(self.k.home, d, expected_revision=current["revision"], body=notes)
+        if d or notes is not None or not reset:
+            with self.lock():
+                current = preferences_kernel.snapshot(self.k.home)
+                preferences_kernel.update(self.k.home, d, expected_revision=current["revision"], body=notes)
+        if reset:
+            records.reset_learning(self.k)
         paused = [job_id for job_id in self.k.adapter.cron.jobs() if self.k.adapter.cron.pause(job_id, "paused by the user")] if pause else []
-        return {"result": "saved", "changed": sorted(d), **({"paused_jobs": paused} if pause else {})}
+        return {"result": "saved", "changed": sorted(d), **({"learning_reset": True} if reset else {}),
+                **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
@@ -515,7 +521,7 @@ class Surface:
                        "finding": ("open",), "watch": ("active",), "interest": ("active",), "idea": ("active",),
                        "commitment": ("open",), "annual_date": ("active",), "signal": ("new", "parked")}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
-        return {"health": health.summary(self.k.home), "open": counts}
+        return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now())}
 
     def muse_manage_calendar_view(self, d, call):
         from . import calendar

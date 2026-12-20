@@ -314,6 +314,18 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    legacy notices and exhausted retries stay failed. Notices that 0.4.1 left
    `sending` keep being read from their one-shot job by delivery key until they settle; finished one-shot jobs
    that no notice waits for are removed by install and by each deliver run.
+   **Ratings-driven quieting.** Notice feedback values `useful`, `not_useful` and `stop` are recorded per notice
+   category in meta `notice_feedback` (a 30-day window, at most 100 entries per category). Code-owned topics
+   (`health`, `fade`, `brief`, `dates`, `commitment`) form code categories and never learn; model notices fall into
+   `assignment`, `goal`, `feed` or `patrol` by their payload ids. A rating's feedback mark, its meta entry and a
+   `stop` withdrawal share one transaction; re-rating a notice with the same value is a no-op (a changed value
+   replaces the mark and appends one entry). For model categories, one `stop` or two `not_useful` ratings in the
+   window cap requested priority at `ordinary` before `effective`/`gate`, and two `stop` or three `not_useful`
+   ratings quiet the category: new notices are withdrawn with reason `learned_quiet`, and `claim` re-schedules or
+   withdraws already scheduled notices before skipping them. `useful` never raises a ceiling. `read(kind=status)`
+   adds a `learned` summary (30-day counts, `ceiling` and `quiet` per category), and `muse_manage preferences` with
+   `reset_learning` clears the learned history without writing it to the preferences file. No model, statistics or
+   new preference is involved.
 3. **Assignments.** `muse/RULES.md` holds `executors` (command templates) and `rules` (`when` regexes, `thread`, `do`,
    `executor`, `ask`, `authority`, `tell`, `expect`, `goal`) in its first line. Code matches each observed item
    (`rules.match`) and answers `observe` with what the rule requires; the model does not weigh it. For `dispatch` the

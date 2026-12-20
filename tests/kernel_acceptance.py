@@ -5052,6 +5052,259 @@ def part_preferences(base):
     k = Kernel(home, adapter=host, clock=lambda: T0)
     return k
 
+def part_quieting(base):
+    """K6: deterministic ratings-driven quieting, learned summary, same-value feedback no-op and reset."""
+    full = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+            "urgent_per_day": 50, "blocked_topics": []}
+    topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
+                 "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC}
+
+    def new_kernel(name, **overrides):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name)
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({**full, **overrides}) + " -->\n# Preferences\n", encoding="utf-8")
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), host, clock
+
+    def seed(k, cat, value, n=1, now=T0, tag="seed"):
+        ids = []
+        for i in range(n):
+            extra = {"topic": "", "assignment_id": None, "goal_id": None, "interest_id": None}
+            if cat == "assignment":
+                extra["assignment_id"] = f"assignment:{tag}-{i}-{len(ids)}"
+            elif cat == "goal":
+                extra["goal_id"] = f"goal:{tag}-{i}-{len(ids)}"
+            elif cat == "feed":
+                extra["interest_id"] = f"interest:{tag}-{i}-{len(ids)}"
+            elif cat in topic_cat:
+                extra["topic"] = topic_cat[cat]
+            e = notifier.draft(k, text=f"Synthetic {tag} {i}", priority="ordinary", title=f"Synthetic {tag} {i}",
+                               notice_key=f"src:{tag}-{cat}-{value}-{i}-{now}", now=now, **extra)
+            current = k.store.get(e["id"])
+            if current["state"] in ("drafted", "scheduled"):
+                patch(k.store, e["id"], "withdrawn", expect=("drafted", "scheduled"), reason="seed", now=now)
+            records.feedback(k, k.store.get(e["id"]), value, now=now)
+            ids.append(e["id"])
+        return ids
+
+    # category mapping: code topics by topic, model ids (assignment before goal), else patrol
+    cat_cases = [
+        ({"topic": notifier.HEALTH_TOPIC}, "health"),
+        ({"topic": notifier.FADE_TOPIC}, "fade"),
+        ({"topic": notifier.BRIEF_TOPIC}, "brief"),
+        ({"topic": notifier.DATES_TOPIC}, "dates"),
+        ({"topic": notifier.COMMITMENT_TOPIC}, "commitment"),
+        ({"assignment_id": "assignment:a", "goal_id": "g"}, "assignment"),
+        ({"goal_id": "g", "interest_id": "interest:i"}, "goal"),
+        ({"interest_id": "interest:i"}, "feed"),
+        ({}, "patrol"),
+        ({"topic": "misc"}, "patrol"),
+    ]
+    mapped = [(notifier.category(p), want) for p, want in cat_cases]
+    check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
+          all(got == want for got, want in mapped)
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment"}
+          and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "patrol")
+          and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
+          and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
+          {"mapped": mapped})
+
+    # same-value notice rating is a no-op; a changed value replaces payload.feedback and appends one meta entry
+    k, host, clock = new_kernel("same_value")
+    e = notifier.draft(k, text="Rate me", priority="ordinary", title="Rate me", notice_key="src:same-value", now=T0)
+    claimed = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-same", T0)
+    notifier.apply(k, claimed[0], {"status": "sent", "outcome": "delivered"}, T0)
+    first = records.feedback(k, k.store.get(e["id"]), "useful", note="first", now=T0 + 1)
+    meta1 = k.store.meta("notice_feedback")
+    version1 = k.store.get(e["id"])["version"]
+    events1 = len(k.store.events(e["id"]))
+    same = records.feedback(k, k.store.get(e["id"]), "useful", note="different note", now=T0 + 2)
+    check("K6 notice feedback same value is a no-op: no patch, no event, no meta entry, note unchanged",
+          first["result"] == "recorded" and meta1 == {"patrol": [{"at": T0 + 1, "value": "useful"}]}
+          and k.store.get(e["id"])["payload"]["feedback"] == {"value": "useful", "note": "first", "at": T0 + 1}
+          and same == {"result": "recorded", "id": e["id"], "state": "sent"}
+          and k.store.get(e["id"])["version"] == version1 and len(k.store.events(e["id"])) == events1
+          and k.store.meta("notice_feedback") == meta1
+          and k.store.get(e["id"])["payload"]["feedback"]["note"] == "first",
+          {"first": first, "same": same, "meta": k.store.meta("notice_feedback")})
+    changed = records.feedback(k, k.store.get(e["id"]), "not_useful", note="changed", now=T0 + 3)
+    meta2 = k.store.meta("notice_feedback")
+    mark = k.store.get(e["id"])["payload"]["feedback"]
+    reasons = [ev["reason"] for ev in k.store.events(e["id"])]
+    check("K6 notice feedback changed value replaces payload.feedback and appends exactly one meta entry in one write",
+          changed == {"result": "recorded", "id": e["id"], "state": "sent"}
+          and mark == {"value": "not_useful", "note": "changed", "at": T0 + 3}
+          and meta2 == {"patrol": [{"at": T0 + 1, "value": "useful"}, {"at": T0 + 3, "value": "not_useful"}]}
+          and reasons[-1] == "feedback:not_useful" and len(k.store.events(e["id"])) == events1 + 1,
+          {"changed": changed, "mark": mark, "meta": meta2, "reasons": reasons})
+
+    # cap thresholds: stop>=1 and not_useful>=2 cap requested time_sensitive and urgent to ordinary
+    k, host, clock = new_kernel("cap_stop")
+    pre = notifier.draft(k, text="Before cap", priority="time_sensitive", title="Before cap", notice_key="src:pre-cap", now=T0)
+    seed(k, "patrol", "stop", 1)
+    summary_cap = notifier.learned_summary(k.store, T0)
+    ts = notifier.draft(k, text="Capped ts", priority="time_sensitive", title="Capped ts", notice_key="src:cap-ts", now=T0)
+    urgent = notifier.draft(k, text="Capped urgent", priority="urgent", title="Capped urgent", notice_key="src:cap-urgent", now=T0)
+    check("K6 cap on stop>=1: learned cap, summary ceiling ordinary, requested time_sensitive and urgent become ordinary with reason schedule",
+          notifier.learned(k.store, T0, "patrol") == "cap"
+          and summary_cap["patrol"]["ceiling"] == "ordinary" and summary_cap["patrol"]["quiet"] is False
+          and pre["payload"]["priority"] == "time_sensitive" and pre["state"] == "scheduled"
+          and ts["state"] == "scheduled" and ts["payload"]["priority"] == "ordinary"
+          and ts["payload"]["requested_priority"] == "time_sensitive" and ts["payload"]["next_eligible"] == T0
+          and [ev["reason"] for ev in k.store.events(ts["id"])][-1] == "schedule"
+          and urgent["state"] == "scheduled" and urgent["payload"]["priority"] == "ordinary"
+          and urgent["payload"]["requested_priority"] == "urgent" and urgent["payload"]["next_eligible"] == T0
+          and [ev["reason"] for ev in k.store.events(urgent["id"])][-1] == "schedule",
+          {"summary": summary_cap["patrol"], "ts": ts["payload"], "urgent": urgent["payload"]})
+
+    k, host, clock = new_kernel("cap_not_useful")
+    seed(k, "patrol", "not_useful", 1)
+    before = notifier.draft(k, text="One not useful", priority="time_sensitive", title="One not useful",
+                            notice_key="src:cap-nu-1", now=T0)
+    seed(k, "patrol", "not_useful", 1, tag="seed2")
+    after = notifier.draft(k, text="Two not useful", priority="time_sensitive", title="Two not useful",
+                           notice_key="src:cap-nu-2", now=T0)
+    check("K6 not_useful threshold: one stays time_sensitive, two cap the category to ordinary",
+          notifier.learned(k.store, T0, "patrol") == "cap"
+          and before["payload"]["priority"] == "time_sensitive" and "requested_priority" not in before["payload"]
+          and after["payload"]["priority"] == "ordinary" and after["payload"]["requested_priority"] == "time_sensitive",
+          {"before": before["payload"], "after": after["payload"]})
+
+    # quiet thresholds: not_useful>=3 and stop>=2 withdraw new notices with reason learned_quiet
+    k, host, clock = new_kernel("quiet_not_useful")
+    seed(k, "patrol", "not_useful", 2)
+    at_cap = notifier.learned(k.store, T0, "patrol")
+    seed(k, "patrol", "not_useful", 1, tag="seed2")
+    quiet_ordinary = notifier.draft(k, text="Quiet ordinary", priority="ordinary", title="Quiet ordinary",
+                                    notice_key="src:quiet-nu-o", now=T0)
+    quiet_ts = notifier.draft(k, text="Quiet ts", priority="time_sensitive", title="Quiet ts",
+                              notice_key="src:quiet-nu-ts", now=T0)
+    quiet_summary = notifier.learned_summary(k.store, T0)
+    check("K6 quiet on not_useful>=3: new notices are withdrawn with event reason learned_quiet; summary quiet",
+          at_cap == "cap" and notifier.learned(k.store, T0, "patrol") == "quiet"
+          and quiet_summary["patrol"]["ceiling"] == "ordinary" and quiet_summary["patrol"]["quiet"] is True
+          and quiet_summary["patrol"]["not_useful"] == 3
+          and quiet_ordinary["state"] == "withdrawn" and quiet_ts["state"] == "withdrawn"
+          and "learned_quiet" in [ev["reason"] for ev in k.store.events(quiet_ordinary["id"])]
+          and "learned_quiet" in [ev["reason"] for ev in k.store.events(quiet_ts["id"])],
+          {"summary": quiet_summary["patrol"], "ordinary": quiet_ordinary["state"], "ts": quiet_ts["state"]})
+
+    k, host, clock = new_kernel("quiet_stop")
+    seed(k, "patrol", "stop", 1)
+    at_cap = notifier.learned(k.store, T0, "patrol")
+    seed(k, "patrol", "stop", 1, tag="seed2")
+    quiet = notifier.draft(k, text="Quiet stop", priority="ordinary", title="Quiet stop", notice_key="src:quiet-stop", now=T0)
+    check("K6 quiet on stop>=2: new patrol notice is withdrawn with learned_quiet",
+          at_cap == "cap" and notifier.learned(k.store, T0, "patrol") == "quiet"
+          and quiet["state"] == "withdrawn"
+          and "learned_quiet" in [ev["reason"] for ev in k.store.events(quiet["id"])],
+          {"state": quiet["state"], "reasons": [ev["reason"] for ev in k.store.events(quiet["id"])]})
+
+    # 30-day window: old entries stop counting and are pruned on append
+    k, host, clock = new_kernel("window")
+    seed(k, "patrol", "stop", 3)
+    late = T0 + 31 * D
+    still_quiet = notifier.learned(k.store, T0, "patrol")
+    expired = notifier.learned(k.store, late, "patrol")
+    late_summary = notifier.learned_summary(k.store, late)
+    fresh = notifier.draft(k, text="After window", priority="time_sensitive", title="After window",
+                           notice_key="src:after-window", now=late)
+    records.feedback(k, k.store.get(fresh["id"]), "useful", now=late)
+    meta_pruned = k.store.meta("notice_feedback")
+    check("K6 30-day window: old ratings are not counted, a fresh time_sensitive draft is not capped, and append prunes old entries",
+          still_quiet == "quiet" and expired is None
+          and late_summary["patrol"]["stop"] == 0 and late_summary["patrol"]["ceiling"] is None
+          and late_summary["patrol"]["quiet"] is False
+          and fresh["state"] == "scheduled" and fresh["payload"]["priority"] == "time_sensitive"
+          and meta_pruned == {"patrol": [{"at": late, "value": "useful"}]},
+          {"expired": expired, "summary": late_summary["patrol"], "meta": meta_pruned})
+
+    # cap 100 per category
+    k, host, clock = new_kernel("cap100")
+    notifier.record_feedback(k.store, {}, "useful", T0 - 40 * D)
+    for i in range(105):
+        notifier.record_feedback(k.store, {}, "useful", T0 + i)
+    stored = k.store.meta("notice_feedback")["patrol"]
+    check("K6 meta.notice_feedback keeps at most 100 entries per category and drops entries older than 30 days",
+          len(stored) == 100 and stored[0] == {"at": T0 + 5, "value": "useful"}
+          and stored[-1] == {"at": T0 + 104, "value": "useful"},
+          {"len": len(stored), "first": stored[0], "last": stored[-1]})
+
+    # code-category exemption
+    k, host, clock = new_kernel("code_exempt")
+    for cat in notifier.CODE_CATEGORIES:
+        for _ in range(2):
+            notifier.record_feedback(k.store, {"topic": topic_cat[cat]}, "stop", T0)
+    levels = {cat: notifier.learned(k.store, T0, cat) for cat in notifier.CODE_CATEGORIES}
+    summary = notifier.learned_summary(k.store, T0)
+    code_scheduled = {}
+    for cat in notifier.CODE_CATEGORIES:
+        n = notifier.draft(k, text=f"Code {cat}", priority="time_sensitive", title=f"Code {cat}",
+                           topic=topic_cat[cat], notice_key=f"src:code-{cat}", now=T0)
+        code_scheduled[cat] = (n["state"], n["payload"]["priority"])
+    check("K6 code categories are exempt: ratings are counted in the summary but never cap or quiet; summary order is model then present code cats",
+          all(v is None for v in levels.values())
+          and list(summary) == [*notifier.MODEL_CATEGORIES, *notifier.CODE_CATEGORIES]
+          and all(summary[cat] == {"useful": 0, "not_useful": 0, "stop": 2, "ceiling": None, "quiet": False}
+                  for cat in notifier.CODE_CATEGORIES)
+          and all(v == ("scheduled", "time_sensitive") for v in code_scheduled.values()),
+          {"levels": levels, "order": list(summary), "drafts": code_scheduled})
+
+    # claim: capped existing scheduled non-ordinary notice is re-scheduled to ordinary and skipped, then claimed next run
+    k, host, clock = new_kernel("claim_cap")
+    existing = notifier.draft(k, text="Existing ts", priority="time_sensitive", title="Existing ts",
+                              notice_key="src:claim-cap", now=T0)
+    seed(k, "patrol", "stop", 1)
+    first_claim = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-cap-1", T0)
+    rescheduled = k.store.get(existing["id"])
+    reschedule_reasons = [ev["reason"] for ev in k.store.events(existing["id"])]
+    second_claim = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-cap-2", T0)
+    check("K6 claim cap: a scheduled time_sensitive notice is re-scheduled to ordinary, skipped on the first claim, then claimed at ordinary",
+          existing["payload"]["priority"] == "time_sensitive" and first_claim == []
+          and rescheduled["state"] == "scheduled" and rescheduled["payload"]["priority"] == "ordinary"
+          and rescheduled["payload"]["requested_priority"] == "time_sensitive"
+          and reschedule_reasons[-1] == "schedule"
+          and [c["id"] for c in second_claim] == [existing["id"]]
+          and k.store.get(existing["id"])["state"] == "sending",
+          {"first": [c["id"] for c in first_claim], "rescheduled": rescheduled["payload"],
+           "second": [c["id"] for c in second_claim]})
+
+    # claim: existing scheduled notice is withdrawn with learned_quiet once its category is quiet
+    k, host, clock = new_kernel("claim_quiet")
+    existing = notifier.draft(k, text="Existing ordinary", priority="ordinary", title="Existing ordinary",
+                              notice_key="src:claim-quiet", now=T0)
+    seed(k, "patrol", "stop", 2)
+    quiet_claim = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-quiet-1", T0)
+    withdrawn = k.store.get(existing["id"])
+    check("K6 claim quiet: an existing scheduled notice is withdrawn with reason learned_quiet on the first claim",
+          quiet_claim == [] and withdrawn["state"] == "withdrawn"
+          and [ev["reason"] for ev in k.store.events(existing["id"])][-1] == "learned_quiet",
+          {"claimed": [c["id"] for c in quiet_claim], "state": withdrawn["state"],
+           "reasons": [ev["reason"] for ev in k.store.events(existing["id"])]})
+
+    # reset clears meta.notice_feedback, is idempotent, and removes cap/quiet effects
+    k, host, clock = new_kernel("reset")
+    seed(k, "patrol", "stop", 1)
+    capped = notifier.draft(k, text="Capped before reset", priority="time_sensitive", title="Capped before reset",
+                            notice_key="src:reset-capped", now=T0)
+    version_before = k.store.get(capped["id"])["version"]
+    first_reset = records.reset_learning(k)
+    after_reset = k.store.meta("notice_feedback", "missing")
+    second_reset = records.reset_learning(k)
+    cleared = notifier.learned(k.store, T0, "patrol")
+    fresh = notifier.draft(k, text="Fresh after reset", priority="time_sensitive", title="Fresh after reset",
+                           notice_key="src:reset-fresh", now=T0)
+    check("K6 reset clears meta.notice_feedback, is idempotent, leaves notices untouched and removes learned cap",
+          first_reset == {"result": "reset"} and second_reset == {"result": "reset"}
+          and after_reset == {} and k.store.meta("notice_feedback", "missing") == {}
+          and cleared is None and capped["payload"]["priority"] == "ordinary"
+          and k.store.get(capped["id"])["version"] == version_before
+          and fresh["state"] == "scheduled" and fresh["payload"]["priority"] == "time_sensitive",
+          {"resets": [first_reset, second_reset], "meta": after_reset, "fresh": fresh["payload"]})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -5061,7 +5314,7 @@ def main():
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
                            ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
-                           ("brief", part_brief), ("preferences", part_preferences)):
+                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

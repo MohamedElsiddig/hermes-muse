@@ -84,7 +84,7 @@ Keep an idea for later; 14 days unless expires.
 
 ### `preferences` (write)
 
-Change proactive preferences; pause_jobs=true pauses every Muse job (after installation_prepare and the user's confirmation).
+Change proactive preferences; pause_jobs=true pauses every Muse job (after installation_prepare and the user's confirmation); reset_learning=true clears learned notice-rating history.
 
 | field | | type |
 |---|---|---|
@@ -102,6 +102,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `weather_context` |  | boolean — allow weather checks for known plans (uses the user's location) |
 | `notes` |  | string; ≤8000 chars — free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief |
 | `pause_jobs` |  | boolean |
+| `reset_learning` |  | boolean |
 
 ### `feedback` (write)
 

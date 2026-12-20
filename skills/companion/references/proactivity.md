@@ -96,3 +96,9 @@ neither re-checks nor reuses that topic.
 - "Later" sets a real date on the goal.
 
 Ask what the user meant instead of treating every reaction as a permanent opt-out.
+
+Notice ratings (`useful`, `not_useful`, `stop`) are kept for 30 days per notice category (`assignment`, `goal`,
+`feed`, `patrol`; code-owned topics such as health, fade, brief, dates and commitments are exempt). One `stop` or
+two `not_useful` cap that category's notices at ordinary priority; two `stop` or three `not_useful` quiet it so
+new notices are withdrawn; `useful` never raises a ceiling. `preferences` with `reset_learning` clears the
+learned history.

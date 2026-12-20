@@ -48,6 +48,15 @@ def feedback(k, e, value, note="", *, now, choice=None):
     if choice:
         raise ValueError("choice applies only to value=answered")
     mark = {"feedback": {"value": value, "note": note, "at": now}}
+    if e["kind"] == "notice" and value in notifier.FEEDBACK_VALUES:
+        if (e["payload"].get("feedback") or {}).get("value") == value:
+            return {"result": "recorded", "id": e["id"], "state": e["state"]}
+        with k.store.atomic():
+            if value == "stop":
+                notifier.withdraw(k, e["id"], reason="user_feedback", now=now)
+            moved = patch(k.store, e["id"], reason=f"feedback:{value}", payload=mark, now=now)
+            notifier.record_feedback(k.store, e["payload"], value, now)
+        return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if e["kind"] == "commitment" and value == "stop":
         with k.store.atomic():
             moved = patch(k.store, e["id"], "dropped", expect=("open",), reason=f"feedback:{value}", payload=mark, now=now)
@@ -63,10 +72,14 @@ def feedback(k, e, value, note="", *, now, choice=None):
         to, expect = ("resolved" if value == "useful" else "dismissed"), ("open",)
     elif e["kind"] in ("interest", "idea") and value == "stop":
         to, expect = "stopped", ("active", "expired")
-    if e["kind"] == "notice" and value == "stop":
-        notifier.withdraw(k, e["id"], reason="user_feedback", now=now)
     moved = patch(k.store, e["id"], to, expect=expect, reason=f"feedback:{value}", payload=mark, now=now)
     return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
+
+
+def reset_learning(k):
+    """Clear the learned notice-rating history (meta.notice_feedback); idempotent."""
+    notifier.reset_learning(k.store)
+    return {"result": "reset"}
 
 
 def _forget_commitment(k, e, now):

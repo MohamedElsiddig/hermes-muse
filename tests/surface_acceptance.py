@@ -79,6 +79,18 @@ def static():
                            "hour": ("invalid_argument", "start_hour")}
           and "can be changed only in chat" in chat_msg,
           {"rejected": rejected, "chat": chat_msg})
+    reset_err = prefs_error({"reset_learning": True})
+    try:
+        s.check_preferences_changes({"reset_learning": True})
+        reset_msg = ""
+    except DomainError as exc:
+        reset_msg = str(exc)
+    check("T7 preferences schema adds chat-only reset_learning; PREFERENCES_UI/preferences_fields exclude it and check_preferences_changes refuses it as chat-only",
+          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 16
+          and "reset_learning" not in fields and "reset_learning" not in s.PREFERENCES_UI
+          and reset_err == ("invalid_argument", "reset_learning") and "can be changed only in chat" in reset_msg,
+          {"reset": prefs_schema["properties"].get("reset_learning"), "ui": list(s.PREFERENCES_UI),
+           "error": reset_err, "message": reset_msg})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
     branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
@@ -679,6 +691,100 @@ def dynamic(base):
           and k3_c2_after["payload"]["quote"] == "" and k3_c2_after["payload"]["forgotten"] is True
           and len(k3_tomb) == 1 and k3_tomb[0]["payload"]["kind"] == "annual_date",
           {"forget": k3_fg, "payload": k3_c2_after["payload"], "tombstone": len(k3_tomb)})
+
+
+    # K6/T7: ratings through the surface (same-value no-op, changed value one meta entry), learned status and reset_learning
+    k6_clock = [T0]
+    k6_host = Host(lambda: k6_clock[0])
+    k6_home = make_home(base / "k6-surface", {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None,
+                                              "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k6 = Kernel(k6_home, adapter=k6_host, clock=lambda: k6_clock[0])
+    k6_host.home = k6.home
+    k6_ui = s.Surface(k6)
+
+    def k6_call(tool, action, data, caller=MAIN_CALL):
+        return k6_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    def k6_sent(key, **extra):
+        e = notifier.draft(k6, text=f"Synthetic {key}", priority="ordinary", title=f"Synthetic {key}",
+                           notice_key=f"src:{key}", now=k6_clock[0], **extra)
+        claimed = notifier.claim(k6, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{key}", k6_clock[0])
+        target = next(c for c in claimed if c["id"] == e["id"])
+        notifier.apply(k6, target, {"status": "sent", "outcome": "delivered"}, k6_clock[0])
+        return e
+
+    p1 = k6_sent("k6-rate-1")
+    p2 = k6_sent("k6-rate-2")
+    p3 = k6_sent("k6-rate-3")
+    k6_clock[0] = T0 + 10
+    fb_first = k6_call("muse_manage", "feedback", {"kind": "notice", "id": p1["id"], "value": "not_useful", "note": "first"})
+    meta_first = k6.store.meta("notice_feedback")
+    version_first = k6.store.get(p1["id"])["version"]
+    events_first = len(k6.store.events(p1["id"]))
+    k6_clock[0] = T0 + 11
+    fb_same = k6_call("muse_manage", "feedback", {"kind": "notice", "id": p1["id"], "value": "not_useful", "note": "ignored"})
+    check("T7 surface notice feedback same value is a no-op: no patch, no event, no new meta entry, note unchanged",
+          fb_first["ok"] and fb_first["result"] == {"result": "recorded", "id": p1["id"], "state": "sent"}
+          and meta_first == {"patrol": [{"at": T0 + 10, "value": "not_useful"}]}
+          and k6.store.get(p1["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "first", "at": T0 + 10}
+          and fb_same["ok"] and fb_same["result"] == {"result": "recorded", "id": p1["id"], "state": "sent"}
+          and k6.store.get(p1["id"])["version"] == version_first and len(k6.store.events(p1["id"])) == events_first
+          and k6.store.meta("notice_feedback") == meta_first
+          and k6.store.get(p1["id"])["payload"]["feedback"]["note"] == "first",
+          {"first": fb_first, "same": fb_same, "meta": k6.store.meta("notice_feedback")})
+    k6_clock[0] = T0 + 12
+    fb_changed = k6_call("muse_manage", "feedback", {"kind": "notice", "id": p1["id"], "value": "stop"})
+    k6_clock[0] = T0 + 13
+    fb_second_stop = k6_call("muse_manage", "feedback", {"kind": "notice", "id": p2["id"], "value": "stop"})
+    meta_patrol = k6.store.meta("notice_feedback")
+    check("T7 surface changed notice rating replaces payload.feedback and appends exactly one meta entry; stop>=2 quiets patrol",
+          fb_changed["ok"] and fb_changed["result"]["state"] == "sent"
+          and k6.store.get(p1["id"])["payload"]["feedback"] == {"value": "stop", "note": None, "at": T0 + 12}
+          and fb_second_stop["ok"]
+          and meta_patrol.get("patrol") == [{"at": T0 + 10, "value": "not_useful"}, {"at": T0 + 12, "value": "stop"},
+                                            {"at": T0 + 13, "value": "stop"}]
+          and notifier.learned(k6.store, k6_clock[0], "patrol") == "quiet"
+          and k6.store.get(p3["id"])["state"] == "sent",
+          {"meta": meta_patrol, "changed": fb_changed, "second": fb_second_stop})
+    k6_clock[0] = T0 + 13
+    g1 = k6_sent("k6-goal-1", goal_id="goal:surface-k6-goal")
+    k6_clock[0] = T0 + 14
+    fb_goal = k6_call("muse_manage", "feedback", {"kind": "notice", "id": g1["id"], "value": "stop"})
+    status6 = k6_call("muse_manage", "read", {"kind": "status"})
+    learned = status6["result"].get("learned", {}) if status6["ok"] else {}
+    check("T7 read(kind=status) includes learned summary with 30-day counts, ceiling and quiet per category",
+          fb_goal["ok"] and status6["ok"] and list(learned) == ["assignment", "goal", "feed", "patrol"]
+          and learned["patrol"] == {"useful": 0, "not_useful": 1, "stop": 2, "ceiling": "ordinary", "quiet": True}
+          and learned["goal"] == {"useful": 0, "not_useful": 0, "stop": 1, "ceiling": "ordinary", "quiet": False}
+          and learned["feed"] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False}
+          and "health" not in learned and "open" in status6["result"] and "health" in status6["result"],
+          {"learned": learned, "status_keys": sorted(status6.get("result", {}))})
+    prefs_path6 = k6_home / "muse" / "PROACTIVE_PREFERENCES.md"
+    raw_before_reset = prefs_path6.read_bytes()
+    k6_clock[0] = T0 + 20
+    reset1 = k6_call("muse_manage", "preferences", {"reset_learning": True})
+    raw_after_reset = prefs_path6.read_bytes()
+    meta_after_reset = k6.store.meta("notice_feedback", "missing")
+    header_after_reset = json.loads(raw_before_reset.decode("utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    reset2 = k6_call("muse_manage", "preferences", {"reset_learning": True})
+    status_after = k6_call("muse_manage", "read", {"kind": "status"})
+    learned_after = status_after["result"]["learned"]
+    check("T7 surface preferences reset_learning clears meta.notice_feedback without writing the preferences file; idempotent; learned summary resets",
+          reset1["ok"] and reset1["result"] == {"result": "saved", "changed": [], "learning_reset": True}
+          and raw_after_reset == raw_before_reset and "reset_learning" not in header_after_reset
+          and meta_after_reset == {} and reset2["ok"] and reset2["result"] == reset1["result"]
+          and prefs_path6.read_bytes() == raw_before_reset
+          and all(learned_after[name] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False}
+                  for name in ("assignment", "goal", "feed", "patrol"))
+          and notifier.learned(k6.store, k6_clock[0], "patrol") is None,
+          {"reset": reset1, "same_file": raw_after_reset == raw_before_reset, "meta": meta_after_reset,
+           "learned": learned_after})
+    combined = k6_call("muse_manage", "preferences", {"reset_learning": True, "start_hour": 7})
+    header_combined = json.loads(prefs_path6.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    check("T7 surface preferences reset_learning with another field writes only that field, never reset_learning itself",
+          combined["ok"] and combined["result"] == {"result": "saved", "changed": ["start_hour"], "learning_reset": True}
+          and header_combined.get("start_hour") == 7 and "reset_learning" not in header_combined,
+          {"combined": combined, "header": header_combined})
 
 
 def native(base):

@@ -44,6 +44,11 @@ COMMITMENT_TOPIC = "muse-commitment"
 DATES_TOPIC = "muse-dates"
 BRIEF_TOPIC = "muse-brief"
 CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+FEEDBACK_VALUES = ("useful", "not_useful", "stop")
+FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
+LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
+CODE_CATEGORIES = ("health", "fade", "brief", "dates", "commitment")
+MODEL_CATEGORIES = ("assignment", "goal", "feed", "patrol")
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
 OPTIONS_MIN, OPTIONS_MAX, OPTION_MAX = 2, 4, 120
@@ -96,6 +101,75 @@ def check_ask(options=None, recommendation=None):
 def topic_prefs(prefs, topic):
     """A code-owned topic may be exempt from a budget: the daily brief ignores ordinary_per_day (even 0)."""
     return {**prefs, "ordinary_per_day": None} if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None else prefs
+
+
+def category(p):
+    """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/patrol."""
+    code = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment"}
+    if p.get("topic") in code:
+        return code[p["topic"]]
+    if p.get("assignment_id"):
+        return "assignment"
+    if p.get("goal_id"):
+        return "goal"
+    if p.get("interest_id"):
+        return "feed"
+    return "patrol"
+
+
+def learned(store, now, name):
+    """Learned ceiling for one notice category: 'quiet', 'cap' or None; code categories never learn."""
+    if name in CODE_CATEGORIES:
+        return None
+    data = store.meta("notice_feedback", {}) or {}
+    entries = data.get(name, ()) if isinstance(data, dict) else ()
+    counts = {"not_useful": 0, "stop": 0}
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("at", 0) >= now - LEARN_WINDOW and entry.get("value") in counts:
+            counts[entry["value"]] += 1
+    if counts["not_useful"] >= 3 or counts["stop"] >= 2:
+        return "quiet"
+    if counts["stop"] >= 1 or counts["not_useful"] >= 2:
+        return "cap"
+    return None
+
+
+def learned_summary(store, now):
+    """Per-category 30-day rating counts and learned ceiling/quiet state for read(kind=status)."""
+    data = store.meta("notice_feedback", {}) or {}
+    data = data if isinstance(data, dict) else {}
+    out = {}
+    for name in (*MODEL_CATEGORIES, *(c for c in CODE_CATEGORIES if c in data)):
+        counts = {value: 0 for value in FEEDBACK_VALUES}
+        for entry in data.get(name, ()) or ():
+            if isinstance(entry, dict) and entry.get("value") in FEEDBACK_VALUES and entry.get("at", 0) >= now - LEARN_WINDOW:
+                counts[entry["value"]] += 1
+        level = learned(store, now, name)
+        out[name] = {**counts, "ceiling": "ordinary" if level in ("cap", "quiet") else None, "quiet": level == "quiet"}
+    return out
+
+
+def record_feedback(store, p, value, now):
+    """Append one rating to meta.notice_feedback[category], pruning the 30-day window and keeping the last FEEDBACK_CAP."""
+    if value not in FEEDBACK_VALUES:
+        raise ValueError(f"feedback value must be one of {', '.join(FEEDBACK_VALUES)}")
+    with store.atomic():
+        data = store.meta("notice_feedback", {}) or {}
+        data = data if isinstance(data, dict) else {}
+        clean = {}
+        for name, entries in data.items():
+            kept = [e for e in entries or () if isinstance(e, dict) and e.get("at", 0) >= now - LEARN_WINDOW]
+            if kept:
+                clean[name] = kept[-FEEDBACK_CAP:]
+        name = category(p)
+        clean[name] = [*clean.get(name, []), {"at": now, "value": value}][-FEEDBACK_CAP:]
+        store.set_meta("notice_feedback", clean)
+
+
+def reset_learning(store):
+    """Clear the learned ratings history (meta.notice_feedback)."""
+    with store.atomic():
+        store.set_meta("notice_feedback", {})
 
 
 def awake(prefs, local):
@@ -234,21 +308,25 @@ def interest_closed(k, p):
 
 
 def schedule(k, e, now, prefs=None):
-    """drafted/scheduled -> scheduled with next_eligible; withdrawn when its topic or priority is turned off
-    or its interest closed."""
+    """drafted/scheduled -> scheduled with next_eligible; withdrawn when its topic or priority is turned off,
+    its interest closed or its category is learned quiet."""
     prefs = prefs or preferences(k.home)
     p, tz = e["payload"], k.tz()
     prefs = topic_prefs(prefs, p.get("topic"))
     if interest_closed(k, p):
         return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason="interest_closed", now=now) or k.store.get(e["id"])
+    level = learned(k.store, now, category(p))
+    if level == "quiet":
+        return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason="learned_quiet", now=now) or k.store.get(e["id"])
     requested = p.get("priority", "ordinary")
-    priority = effective(k.store, requested, prefs, now, tz)
+    capped = "ordinary" if level == "cap" and requested != "ordinary" else requested
+    priority = effective(k.store, capped, prefs, now, tz)
     eligible = cooled(k.store, p, e["natural_key"], priority, gate(priority, prefs, now, tz, spent_today(k.store, priority, now, tz)))
     if p.get("topic") and p["topic"] in prefs["blocked_topics"] or eligible is None:
         why = "topic_blocked" if eligible is not None else "priority_off"
         return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason=why, now=now) or k.store.get(e["id"])
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
-    moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if over else ""),
+    moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
                   payload={"next_eligible": eligible, **over}, now=now)
     if moved and priority == "urgent" and eligible <= now:
         job = k.adapter.cron.job(DELIVER)  # urgent does not wait for the next muse-deliver run
@@ -388,6 +466,10 @@ def claim(k, job, execution_id, now):
             p = e["payload"]
             if len(claimed) == PER_MESSAGE:
                 break
+            level = learned(store, now, category(p))
+            if level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
+                schedule(k, e, now, prefs)
+                continue
             if p.get("kind") == "ask":
                 if ask_claimed:
                     continue  # one question per message; the rest stay scheduled untouched
