@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import assignments, goals, intake, notifier, packets, review, runs
+from . import assignments, goals, intake, notifier, packets, ponder, review, runs
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -82,6 +82,7 @@ class Kernel:
         step("assignments", lambda: assignments.sweep(self, now))
         step("fade", lambda: goals.fade(self, now))
         step("findings", lambda: review.sweep(self, now))
+        step("ponder_times", lambda: ponder.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))
         step("runs_closed", lambda: runs.check(self, now))
         return {**report, **({"errors": errors} if errors else {})}

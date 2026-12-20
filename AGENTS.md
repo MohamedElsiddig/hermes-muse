@@ -109,8 +109,11 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
 | `feed-pulse` | feed | `0 8 * * *` | local |
 | `weekly-governance-review` | weekly | `15 21 * * 0` | 用户路由 |
 | `deliver` | deliver | `*/10 * * * *` | 用户路由（no_agent，`install.NO_AGENT`，没有 prompt） |
+| `ponder-1` | ponder | `17 9 * * *` | bot-chat |
+| `ponder-2` | ponder | `42 15 * * *` | bot-chat |
 
 其他 owned job：
+- `ponder-1` 和 `ponder-2` 是每天两次的 ponder job（`failure_deliver` 为 `local`）；tick 步骤 `ponder_times`（`kernel/ponder.py`）每天为它们随机安排一对时间并写入 `meta.ponder_times`：两个 job 都必须存在；从 `PROACTIVE_PREFERENCES.md` 的觉醒窗口 `[start_hour, end_hour)`（可跨午夜）选两个至少相隔 180 分钟的时间，窗口不足 360 分钟则跳过；当天已应用时，host 两个调度都等于生成表达式则跳过，若 meta 已应用而 host 仍等于 `from` 则只补写缺失的 key；某个 `set_schedule` 失败时该 key 记为 `pending`，同一天的下次 tick 用同一对时间重试；新的一天只接受当前调度等于默认值、上一条记录生成的表达式或它的 `from`，任一 job 被用户改过调度则两个都不动；只经 `host/cron.py` 的 `set_schedule` 改调度，不动路由、暂停状态或 prompt；
 - `monthly-system-audit` 被暂停，已并入 weekly；
 - `muse-health` 每 30m 运行一次，是 no_agent cron；
 - 每个 watch 是一个 owned job，由 `install.ensure_watch` 创建或刷新；
@@ -203,7 +206,7 @@ Hermes 宿主
 应用层：surface.py（模型工具，register）· hooks.py（主会话）· entry.py（job 输出）· install.py（安装/升级/迁移/ensure_watch）
         · views.py（Dashboard 只读）· health/（独立只读）
    ▼
-kernel/：intake · notifier · goals · assignments · review · sources · packets · runs · records · receipts · Kernel.tick
+kernel/：intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · Kernel.tick
          ← 实体状态写入只在这里
    ▼
 kernel/store/：Store v2 + keys + machines + migrate + bridge（只依赖 stdlib）
@@ -251,7 +254,7 @@ Hermes 宿主
 - `cron`：
   - `ensure(key, …)` 创建或刷新自有 job `muse-<key>`（launcher 为 `scripts/hermes-muse-<key>.py`）；
   - `job(key)` 按 cron key 找自有 job；`pause`、`wake`、`jobs`、`owned_jobs`、`executions`；
-  - `remove(job_id)` 删除自有 job 及其 launcher（只用于已结清的 0.4.1 one-shot 投递）；`set_route(job_id, target)` 替换、`add_route(job_id, target)` 追加自有 job 的投递路由；读失败时都返回 `False`；
+  - `remove(job_id)` 删除自有 job 及其 launcher（只用于已结清的 0.4.1 one-shot 投递）；`set_route(job_id, target)` 替换、`set_schedule(job_id, schedule)` 替换自有 job 的调度、`add_route(job_id, target)` 追加自有 job 的投递路由；读失败时都返回 `False`；
   - `outcome` 在读失败时返回 `status: "host_error"`。
 - `deliver`（只读，从不发送）：`receipt(job_id, execution_id)` 返回自有 job 某次 run 的 `sending|sent|failed(reason)|unknown`，读失败时为 `unknown(host_error)`；`legacy_receipt(key)` 按 delivery_key 读 0.4.1 one-shot job 的回执；`legacy_jobs()` 列出已结束或已停用的 one-shot 投递 job。
 - `owners.status(handle)`：查原生委派的状态，读失败时为 `host_error`。

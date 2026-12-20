@@ -121,6 +121,58 @@ def part_install(home, ids):
     return adapter
 
 
+def part_ponder(home):
+    """F6 on the real Hermes host: a normal tick randomises both owned ponder schedules once a day."""
+    from cron.jobs import update_job
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, ponder
+
+    adapter = HostAdapter(home)
+    original = {key: adapter.cron.job(key) for key in ponder.PONDER_KEYS}
+    check("ponder times: installed ponder jobs start at the default schedules",
+          all(original[key] and original[key]["schedule"].get("expr") == ponder.DEFAULTS[key] for key in ponder.PONDER_KEYS),
+          {key: original[key] and original[key]["schedule"] for key in ponder.PONDER_KEYS})
+    k = Kernel(home, adapter=adapter)
+    now = time.time()
+    try:
+        report = k.tick(now)
+        meta = k.store.meta(ponder.META, {})
+        after = {key: adapter.cron.job(key) for key in ponder.PONDER_KEYS}
+        pair = {key: (meta.get(key) or {}).get("expr") for key in ponder.PONDER_KEYS}
+        offsets = []
+        for key in ponder.PONDER_KEYS:
+            minute, hour, dom, month, dow = (pair[key] or "").split()
+            offsets.append((int(hour) * 60 + int(minute) - 9 * 60) % 1440)
+        kept = all(after[key].get("deliver") == "bot-chat" and after[key].get("failure_deliver") == "local"
+                   and after[key].get("prompt") == original[key].get("prompt")
+                   and after[key].get("enabled") == original[key].get("enabled")
+                   and after[key].get("state") == original[key].get("state") for key in ponder.PONDER_KEYS)
+        check("ponder times: a normal tick reschedules both owned ponder jobs in the waking window >=3h apart; "
+              "delivery, failure route, prompts and state unchanged",
+              "errors" not in report and report.get("ponder_times") == {"applied": 2}
+              and all(after[key]["schedule"].get("expr") == pair[key] for key in ponder.PONDER_KEYS)
+              and all(0 <= o < 780 for o in offsets) and offsets[1] - offsets[0] >= ponder.MIN_GAP and kept,
+              {"pair": pair, "offsets": offsets, "report": report.get("ponder_times"), "errors": report.get("errors")})
+        before_exprs = {key: after[key]["schedule"].get("expr") for key in ponder.PONDER_KEYS}
+        before_meta = json.dumps(meta, sort_keys=True)
+        ponder.tick(k, now + 60)
+        again = {key: adapter.cron.job(key)["schedule"].get("expr") for key in ponder.PONDER_KEYS}
+        check("ponder times: a second tick the same day changes neither schedule nor meta",
+              again == before_exprs and json.dumps(k.store.meta(ponder.META), sort_keys=True) == before_meta,
+              {"exprs": again, "meta": k.store.meta(ponder.META)})
+        update_job(original["ponder-1"]["id"], {"schedule": "5 5 * * *"})
+        edited = {key: adapter.cron.job(key)["schedule"].get("expr") for key in ponder.PONDER_KEYS}
+        ponder.tick(k, now + D)
+        after_edit = {key: adapter.cron.job(key)["schedule"].get("expr") for key in ponder.PONDER_KEYS}
+        check("ponder times: a user-edited schedule stops randomisation for both jobs on the next day",
+              after_edit == edited and after_edit["ponder-1"] == "5 5 * * *"
+              and json.dumps(k.store.meta(ponder.META), sort_keys=True) == before_meta,
+              {"edited": edited, "after": after_edit})
+    finally:
+        for key in ponder.PONDER_KEYS:
+            update_job(original[key]["id"], {"schedule": ponder.DEFAULTS[key]})
+
+
 def part_entry(home, ids):
     from cron.executions import create_execution, mark_execution_running
     from cron.scheduler_prompt import _parse_wake_gate
@@ -591,6 +643,7 @@ def main():
                                             "session_id": "s1", "next_check_at": time.time() - D}) + " -->\n# g-due\n")
         ids = v1_jobs(home)
         adapter = part_install(home, ids)
+        part_ponder(home)
         part_entry(home, ids)
         part_hooks(home, ids)
         part_marker(home, ids)

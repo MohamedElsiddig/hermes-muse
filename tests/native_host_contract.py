@@ -111,6 +111,32 @@ def main():
                                         deliver="bot-chat", failure_deliver="local")
         assert ponder_again["id"] == ponder["id"] and ponder_again.get("deliver") == "bot-chat" \
             and ponder_again.get("failure_deliver") == "local" and ponder_again["prompt"] == "Ponder v2.", ponder_again
+        # cron.set_schedule: owned jobs only; schedule and next_run_at follow the new expression, the rest stays.
+        from cron.jobs import compute_next_run, create_job as create_user_job, get_job, remove_job
+        before = host.cron.jobs()[ponder["id"]]
+        assert host.cron.set_schedule(ponder["id"], "7 10 * * *") is True
+        updated = host.cron.jobs()[ponder["id"]]
+        assert updated["schedule"].get("expr") == "7 10 * * *", updated["schedule"]
+        assert updated["next_run_at"] == compute_next_run(updated["schedule"]), updated
+        assert updated.get("deliver") == "bot-chat" and updated.get("failure_deliver") == "local" \
+            and updated["prompt"] == "Ponder v2." and updated["enabled"] == before["enabled"] \
+            and updated["state"] == before["state"], updated
+        ponder2 = host.cron.ensure("ponder-2", schedule="42 15 * * *", entry=entry, prompt="Ponder.",
+                                   deliver="bot-chat", failure_deliver="local")
+        with profile_scope(home):
+            pause_job(ponder2["id"], reason="user pause")
+        assert host.cron.set_schedule(ponder2["id"], "9 11 * * *") is True
+        paused_updated = host.cron.jobs()[ponder2["id"]]
+        assert not paused_updated["enabled"] and paused_updated["state"] == "paused" \
+            and paused_updated["paused_reason"] == "user pause" and paused_updated["schedule"].get("expr") == "9 11 * * *", paused_updated
+        assert host.cron.remove(ponder2["id"])
+        with profile_scope(home):
+            user_job = create_user_job(prompt="User job", schedule="0 12 * * *", name="user-keep", deliver="local")
+        assert host.cron.set_schedule(user_job["id"], "7 10 * * *") is False
+        assert get_job(user_job["id"])["schedule"].get("expr") == "0 12 * * *"
+        assert host.cron.set_schedule("no-such-job", "7 10 * * *") is False
+        with profile_scope(home):
+            remove_job(user_job["id"])
         intake = host.cron.ensure("intake", schedule="every 1h", entry=entry, prompt="Intake.")
         assert host.cron.wake(intake["id"]) and host.cron.pause(intake["id"], "test")
         assert not host.cron.jobs()[intake["id"]]["enabled"] and host.cron.wake(intake["id"]) is False

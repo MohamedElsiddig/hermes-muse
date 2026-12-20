@@ -1,8 +1,8 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times
 
 **Upgrade notes.** No Store schema change, no new cron job, no contract or prompt change. Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
-handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged.
+handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged.
 
 - **Patrol packets are smaller.** A patrol lists at most 8 due sources (`packets.SOURCES_DUE`, was 20), at most 8 due
   notices and at most 8 due assignments (16 items total), keeping least-recently-checked rotation. Packet payloads now
@@ -31,6 +31,15 @@ handled patrol observations after upgrading (`meta.patrol_seen`). Existing `fail
   normal claim and gates. `host_config`, `transport`, `unknown` outcomes, legacy notices and exhausted retries are not
   retried; `host_error` still leaves the notice as it was. A fade question that is waiting for a retry is still
   `scheduled`, so its attempt only advances if the retries are exhausted.
+- **Ponder times are randomised once a day.** On the first tick of a new local day, the owned `ponder-1` and
+  `ponder-2` jobs are rescheduled to two cron expressions in the profile's waking window (`start_hour`–`end_hour`,
+  circular) at least 3 hours apart, via `Cron.set_schedule`; windows shorter than 6 hours keep the defaults. Both
+  jobs must exist; a failed host write stays pending and retries later the same day, and a same-day record already
+  marked applied while the host schedule is still `from` re-applies the missing key. On a new day each job's current
+  schedule must be the default, the previous generated expression, or its `from`; if either job's schedule was
+  edited by the user, neither changes. Only the schedule changes: route (`bot-chat`), failure delivery (`local`),
+  prompt and paused state stay. No Store schema change (`meta.ponder_times` only); defaults `17 9 * * *` and
+  `42 15 * * *` are unchanged.
 
 # 0.5.4 — Dashboard buttons always answer; runs and review findings are visible (2026-11-13)
 

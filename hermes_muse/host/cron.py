@@ -134,6 +134,15 @@ class Cron(Part):
         with self.scope():
             return bool(update_job(job_id, {"deliver": target}))
 
+    @tolerant(False)
+    def set_schedule(self, job_id, schedule):
+        """Replace an owned job's schedule (cron expression or interval); route, pause and prompt stay."""
+        if job_id not in self.jobs():
+            return False
+        from cron.jobs import update_job
+        with self.scope():
+            return bool(update_job(job_id, {"schedule": schedule}))
+
     def add_route(self, job_id, target):
         """Add `target` to an owned job's route; the user's targets stay."""
         job = self.jobs().get(job_id)

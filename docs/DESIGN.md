@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · goals · assignments · review · sources · packets · runs · records · receipts · Kernel.tick
+kernel/             intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -137,6 +137,17 @@ Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses 
 | feed-pulse | feed | 08:00 | local |
 | weekly-governance-review | weekly | Sunday 21:15 | user route |
 | deliver | deliver (no agent) | every 10 minutes | user route |
+| ponder-1 | ponder | 09:17 (daily randomised) | bot-chat |
+| ponder-2 | ponder | 15:42 (daily randomised) | bot-chat |
+
+The two ponder jobs start at 09:17 and 15:42 local time (`failure_deliver` is `local`) and are rescheduled once a day
+by the kernel tick step `ponder_times` (`kernel/ponder.py`): it draws a pair of cron expressions in the profile's
+waking window `[start_hour, end_hour)` (circular) at least 3 hours apart and records them in `meta.ponder_times` for
+the local day. Windows shorter than 6 hours skip rescheduling; both owned jobs must exist; a failed host write stays
+`pending` for a same-day retry, and a same-day applied record whose host schedule is still `from` re-applies the
+missing key. On a new day each job's current schedule must be the default, the previous record's generated
+expression, or its `from`; a schedule the user edited stops randomisation for both jobs. Only the schedule
+changes, through `Cron.set_schedule`; route, paused state and prompt stay.
 
 `monthly-system-audit` is paused (merged into weekly), `muse-health` is a no-agent cron every 30 minutes, and each
 Watch is its own owned job. Every launcher runs `scripts/hermes-muse-<key>.py` → `cron_entry.py` → `entry.run`,
