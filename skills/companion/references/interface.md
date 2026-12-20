@@ -171,7 +171,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / finding / feed / interest / idea / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -256,6 +256,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `priority` |  | urgent / time_sensitive / ordinary |
 | `topic` |  | string; ≤100 chars — short topic label; the exact context.blocked_topics entry when the item is about one |
 | `about` |  | string — a context.notified ref: the notified event this item is about |
+| `why` |  | string; ≤200 chars — skip only: one short reason why you skipped this item |
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |
 | `expected_end` |  | string; ≤40 chars — dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies |

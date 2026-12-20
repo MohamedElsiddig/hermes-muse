@@ -53,6 +53,8 @@ MACHINES = {
     "feed": Machine("published", {}, edges({"published": "deleted"})),
     "source": Machine("ok", {}, edges({s: "ok limited failing unavailable" for s in ("ok", "limited", "failing", "unavailable")})),
     "finding": Machine("open", {"open": (14 * D, "dismissed")}, edges({"open": "resolved dismissed"})),
+    # One judged or duplicate-omitted patrol item; its payload text is scrubbed 30 days later by journal.sweep.
+    "candidate": Machine("logged", {"logged": (30 * D, "expired")}, edges({"logged": "expired"})),
     "memory_receipt": Machine("pending_notice", {"pending_notice": (24 * H, "noticed")},
                        edges({"pending_notice": "noticed", "noticed": "pending_notice"})),
     "packet": Machine("issued", {"issued": (None, "expired")}, edges({"issued": "submitted expired"})),

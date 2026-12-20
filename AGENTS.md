@@ -53,6 +53,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 | `feed` | `published → deleted` | 来源 key 集合的摘要 | 无 | `packets.feed_result`；`records.mark_feed/delete_feed` |
 | `source` | `ok / limited / failing / unavailable` 任意互转 | `source_id`（`<kind>:<account>`，`keys.SOURCE_ID`）；迁移来的 0.3.x `source-<hex>` 只是历史：不到期、不计入 Health | 无 | 只有 `sources.record`（经 `observe`）：同一 limitation_code 连续 5 次 → `limited`；error → `failing`，连续 3 次置 `health` |
 | `finding` | `open → resolved / dismissed` | `review:<session>:<message>` | `open`：14 天 → `dismissed` | `review.record`（payload 带 `evidence`）；`review.sweep`（同指纹的旧 `open` 副本置为 `dismissed`，reason `superseded`，payload `superseded_by`）；`records.feedback` |
+| `candidate` | `logged → expired` | `cand:<packet_id>:<ref>`（`keys.candidate_key`） | `logged`：30 天 → `expired` | `packets.observe`（仅被省略的重复条目，`verdict=duplicate`）；`packets.submit`（成功处理的 patrol `observed`/`notice` 条目，可选 `skip` 原因 `why`）；`journal.sweep`（tick 步骤 `journal`：清空 `expired` 条目的文本字段，保留 `verdict`/`do`/`at`/`origin`） |
 | `memory_receipt` | `pending_notice → noticed`；`noticed → pending_notice` | `tool_call_id` | `pending_notice`：24h → `noticed` | `receipts.record/due`；只记 failed/staged，staged 一天后再提示一次 |
 | `packet` | `issued → submitted / expired` | `<job>:<周期序号>`；drain job（intake、nightly、feed）第 1 批起加 `:<批次>` | `issued`：租约（patrol 等于 job 周期；drain job 为 min(周期, 2h)，intake 即 1h）→ `expired` | `packets.build/submit/close`（run 结束时：issued → `expired`；失败 run 的 submitted 批次标记 `released`） |
 | `run` | `running → ok / degraded / failed / abandoned` | 宿主 execution ID | `running`：2h，exit —（由 `runs.check` 依据宿主终态决定） | `runs.start/check`；结果来自宿主执行状态和 packet 处置情况，**不来自模型自评** |
@@ -140,6 +141,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - **分派检查**：到期的 running 分派（deadline = min(预计结束, 上次检查 + 2h)；原生委派除外，由 `assignments.sweep` 经 `Owners.status` 收口）进入 patrol packet，`context.rules` 带所需模板。模型用 `status` 模板查，提交 schema `assignment`：`running`（超过预计结束且无进展由代码转 `stalled`）、`waiting`（带 `question`，发 kind=ask 通知；patrol 可带 `options`/`recommendation`）、`done`（必须 `conclusion`+`evidence`；规则目标由代码置 done，用户目标只记进展并告知；`tell` 只决定已完成工作要不要说）、`failed`（终态；目标保持 active，发 kind=ask 问重试还是放弃；重试是新 assignment n+1，放弃就是用户取消目标；patrol 可带 `options`/`recommendation`）、`stalled`（由代码或 patrol 汇报；patrol 可带 `options`/`recommendation`）。`assignments.report` 在任何写入前校验 `options`/`recommendation`（`notifier.check_ask`）和语义规则：只有最终状态（含 running 超期转 stalled）是 `waiting`/`failed`/`stalled` 且 `by` 不是 `user`/`native` 时允许；否则抛 `ValueError`（逐条错误），assignment 状态和 Notice 保持不变。连续 3 个 packet 未作答 → `lost`，告知用户；目标关闭后活跃分派转 `stopped`，未投递的 kind=ask 通知由代码撤回（`assignments.sweep`）；
    - 模型先 `observe`，得到 `o1, o2…` 这些 ref（`notified` 给出它已属于的事件），再 `submit` verdict、text、priority、topic，以及可选的 `about`；
    - **重复预过滤**：`observe` 对每个 observed 条目按 `[source_id, upstream_id, url, title, ts]` 计算 sha256 前 24 位，存在 meta `patrol_seen`（`{hash: at}`，记录时清掉超过 7 天的、只留最新 2000 个）。命中、`notifier.known(...)` 为空且规则标注不是 `do=dispatch`/`forward` 时，条目仍记入 packet 的 `observed`（带 `duplicate: true` 和规则标注）但不返回给模型；已知事件和规则派发/转发仍返回，供 `about`/`supersede`。hash 只在 `packets.submit` 成功处理 patrol 的 observed 条目后记录，`observe` 不记录，失败或未提交的 packet 与出错结果也不记录；
+   - **候选日志**：`observe` 中被重复预过滤省略的条目（`verdict=duplicate`、`why=seen within 7 days`），以及 `submit` 中成功处理的 patrol `observed`/`notice` 条目，各记一条 `candidate`（键 `cand:<packet_id>:<ref>`，重复提交返回首条；ponder 和出错条目均不记）。payload 只有 `notice_key`、脱敏截断的 `title`/`upstream_id`/`why`/`source_id`/`rule`/`topic`、`verdict`、`do`、`at` 和 `origin:{packet_id,item_ref}`，不存正文或摘录；`skip` 可带 `why`（≤200 字），非 skip 或非 `observed`/`notice` 条目在调用 handler 前逐条拒绝且不改变状态；到期 Notice 的 `why` 由代码回退为到期原因（`stale`/`stuck`），显式 `why` 优先。30 天后过期，tick 步骤 `journal` 清空已过期条目的文本字段（幂等、无版本空转），`why.trace(entity_id=<candidate id>)` 仍可追溯；`read(kind=candidate, query=…)` 只列 `logged` 条目（最新在前），匹配 `title`/`upstream_id`/`notice_key`/`why`；
    - 同一事件常经多个来源到达（邮件、PR 评论、新闻；每次 push 一条 CI 失败），各有自己的上游 ID，只有模型能判断它们是一件事。属于 `context.notified` 中某事件的条目答 `about=<ref>`：`skip` 时 `notifier.alias` 把该条目的 notice key 记为事件的别名；`supersede` 时更新那个事件（新一代，并记别名）；`send` 带 `about` 被拒绝。`draft()` 遇到 7 天内某 LIVE 事件的别名时返回该事件（`existing`），所以别名不会再产生通知；`observe` 与 Feed 的已通知判断都用 `notifier.known`（自身 key 或别名）。不采用代码推导的线程身份（Muse 没有连接器，分不清 provider ID、评论 URL 和新闻 ID）和 topic 归并（topic 是会漂移的自由文本）；
    - `notifier.decide()` → `draft()` 用 notice key 去重 → `schedule()` 由 `gate()` 计算 `next_eligible`。门控规则：
      - ordinary 和 time_sensitive 受静默时段和各自的每日预算约束；
@@ -207,7 +209,7 @@ Hermes 宿主
 应用层：surface.py（模型工具，register）· hooks.py（主会话）· entry.py（job 输出）· install.py（安装/升级/迁移/ensure_watch）
         · views.py（Dashboard 只读）· health/（独立只读）
    ▼
-kernel/：intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · Kernel.tick
+kernel/：intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
          ← 实体状态写入只在这里
    ▼
 kernel/store/：Store v2 + keys + machines + migrate + bridge（只依赖 stdlib）
@@ -299,7 +301,7 @@ Hermes 宿主
 | 入站入口 | 接收宿主插件 API 调用的文件 | 第 3.1 节 |
 | caller kind | 调用方分类：`user|cron|child|automation|group|other`，只有 `user` 构成授权；`automation` 是宿主注入用户会话的后台轮次 | `host.sessions.caller`、`HostAdapter.caller` |
 | Kernel / tick | 确定性内核门面 / 幂等、按依赖顺序执行所有到期处理 | `Kernel`、`Kernel.tick`、`Store.tick` |
-| Store v2 / entity / kind / event | 存储 / 一条状态记录 / 记录的类型（第 2.1 节的 14 种）/ 一次状态迁移的日志 | `kernel/store/`、`MACHINES` |
+| Store v2 / entity / kind / event | 存储 / 一条状态记录 / 记录的类型（第 2.1 节的 15 种）/ 一次状态迁移的日志 | `kernel/store/`、`MACHINES` |
 | natural_key | 由代码派生的业务身份键。默认在同一 kind 内永久唯一 | `kernel/store/keys.py` |
 | 计时状态 / 不计时状态 | 在 `Machine.ttl` 中、必须有 deadline 的状态 / 不在 ttl 中、没有 deadline、可能仍有出边的状态 | `Machine.ttl`。注意 `Machine.terminal()` 判断的是“不计时”，不能据此推断“没有出边” |
 | 终态 | 没有出边的状态，例如 `notice.sent`、`tombstone.forgotten` | `Machine.edges` |
@@ -336,6 +338,7 @@ Hermes 宿主
 | Interest / Idea / FeedItem | 短期兴趣 / 稍后再说的想法 / 一篇 Feed 文章（Store 记录 + md 正文） | kind `interest`/`idea`/`feed`、`kernel/records.py` |
 | records | 主会话的记录与删除：interest/idea、feedback、forget、Feed 记录与文件 | `kernel/records.py` |
 | review candidate / Finding | 由代码按规则挑选的复盘轮次 / 复盘中确认的 agent 失误 | `kernel/review.py`、kind `finding` |
+| candidate journal | patrol 条目的判断日志：被省略的重复项与成功处理的 `observed`/`notice` 各一条，30 天后清空文本字段；不存正文 | kind `candidate`、`kernel/journal.py` |
 | memory_receipt | 失败或待批准的原生记忆写入提示 | kind `memory_receipt`、`kernel/receipts.py` |
 | Run / outcome | 一次被唤醒的 job 执行 / 由代码计算的执行结果 | kind `run`、`kernel/runs.py` |
 | tombstone / forget | 遗忘标记 / 用户要求删除 | kind `tombstone`、`records.forget` |

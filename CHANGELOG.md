@@ -1,9 +1,19 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal
 
 **Upgrade notes.** No Store schema change, no new cron job; prompts and `interface.md` are updated (additive fields and enum). Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
 handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged. Decision fields are additive: patrol and assignment schemas accept optional `options` and `recommendation` only on question paths, `muse_manage feedback` accepts `value=answered` with optional `choice` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged, and existing notices without options work as before. Prompts (`system.md`, `patrol.md`, `communication.md`) are updated. Delivery now sends at most one question per message and holds other model questions while one is open (up to 3 days after it was sent); code questions are exempt.
+Patrol observations and due notices may be judged into a new additive Store kind `candidate` (30-day journal), and the patrol result schema accepts an optional `why` on `skip` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged.
 
+- **Candidate journal and why lookup.** Each duplicate-omitted observation and each successfully handled patrol
+  `observed` or `notice` item records one `candidate` row (`cand:<packet_id>:<ref>`, replayed submits return the
+  same row): verdict, clipped and redacted title, upstream id, notice key, optional `why` (at most 200 characters,
+  `skip` only), rule name and `do`, topic, time and origin (`packet_id`, `item_ref`); never an excerpt or body.
+  A due notice's `why` falls back to its code reason (`stale`/`stuck`), a duplicate is `seen within 7 days`, and
+  ponder items or per-item errors log nothing. Rows expire after 30 days; the new tick step `journal` scrubs
+  their text fields while keeping verdict, `do`, time and origin. `muse_manage read(kind="candidate", query=...)`
+  lists only logged rows, newest first, matching title, upstream id, notice key or `why`;
+  `why.trace(entity_id=<candidate id>)` resolves the packet item and its result/live notice.
 - **Structured decisions and recorded answers.** Patrol and assignment results may pass `options` (2–4 non-empty
   strings of at most 120 characters) and a `recommendation` (at most 300 characters) when creating a question
   (`do: ask`, or assignment `waiting`/`failed`/`stalled` reported by patrol); code validates and stores them only on

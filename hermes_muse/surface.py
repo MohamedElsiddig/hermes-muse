@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, goals, packets, records, why
+from .kernel import assignments, goals, journal, packets, records, why
 from .kernel.common import header, one, render
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -44,7 +44,7 @@ def count(low, high):
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "finding", "feed", "interest", "idea", "watch", "source", "signal")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "watch", "source", "signal")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -453,8 +453,12 @@ class Surface:
             if kind in ("goal", "assignment"):
                 out["links"] = assignments.links(self.k, e)
             return out
-        rows = [row(e) for e in reversed(store.query(kind))
-                if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
+        if kind == "candidate":
+            rows = [row(e) for e in store.query("candidate", state="logged")
+                    if not query or any(query in str(e["payload"].get(f) or "").casefold() for f in journal.SEARCH)]
+        else:
+            rows = [row(e) for e in reversed(store.query(kind))
+                    if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
         items, chars = [], 0
         for r in rows[offset:offset + limit]:
             chars += len(json.dumps(r, ensure_ascii=False, default=str))

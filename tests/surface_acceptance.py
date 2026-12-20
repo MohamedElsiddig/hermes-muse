@@ -333,6 +333,92 @@ def dynamic(base):
           {"obs": obs, "sub": sub})
 
 
+
+    # K2: candidate journal through the surface: observe/submit rows, query/paging, trace, why validation, TTL.
+    from hermes_muse.kernel.store import keys as store_keys
+    k2_base = clock[0]
+    jpatrol = json.loads(job_output(k, "proactive-watch"))
+    jobs = call("muse_job", "observe", {"packet_id": jpatrol["id"], "source_id": "mail:work", "items": [
+        {"upstream_id": "k2-surface-skip", "title": "Candidate skip alpha", "url": "https://example.invalid/k2-skip", "ts": k2_base - 5},
+        {"upstream_id": "k2-surface-send", "title": "Candidate send beta", "ts": k2_base - 4}]}, CRON_CALL)
+    jrefs = [i["ref"] for i in jobs["result"]["items"]]
+    jsub = call("muse_job", "submit", {"packet_id": jpatrol["id"], "results": [
+        {"candidate_ref": jrefs[0], "verdict": "skip", "why": "  unique-skip-reason-alpha  "},
+        {"candidate_ref": jrefs[1], "verdict": "send", "text": "Should fail", "why": "nope"}]}, CRON_CALL)
+    beta_before = call("muse_manage", "read", {"kind": "candidate", "query": "beta"})
+    too_long = call("muse_job", "submit", {"packet_id": jpatrol["id"], "results": [
+        {"candidate_ref": jrefs[0], "verdict": "skip", "why": "x" * 201}]}, CRON_CALL)
+    check("K2 surface patrol submit: skip with why logs a candidate; why on send is a per-item error with no candidate; why >200 refused by schema",
+          jobs["ok"] and jsub["ok"] and jsub["result"][0].get("result") == "skipped"
+          and "error" in jsub["result"][1] and beta_before["result"]["total"] == 0
+          and not too_long["ok"] and too_long["code"] == "invalid_argument"
+          and "why" in (too_long.get("field", "") + too_long.get("error", "")),
+          {"jsub": jsub.get("result"), "beta": beta_before, "too_long": too_long})
+
+    clock[0] += 10
+    jsub2 = call("muse_job", "submit", {"packet_id": jpatrol["id"], "results": [
+        {"candidate_ref": jrefs[1], "verdict": "send", "text": "Worth knowing"}]}, CRON_CALL)
+    jnotice = jsub2["result"][0].get("notice") if jsub2["ok"] else None
+    cid_a = k.store.query("candidate", natural_key=store_keys.candidate_key(jpatrol["id"], jrefs[0]))[0]["id"]
+    cid_b = k.store.query("candidate", natural_key=store_keys.candidate_key(jpatrol["id"], jrefs[1]))[0]["id"]
+    listed = call("muse_manage", "read", {"kind": "candidate", "query": "candidate "})
+    page1 = call("muse_manage", "read", {"kind": "candidate", "query": "candidate ", "limit": 1})
+    page2 = call("muse_manage", "read", {"kind": "candidate", "query": "candidate ", "offset": 1, "limit": 1})
+    q_title = call("muse_manage", "read", {"kind": "candidate", "query": "SKIP ALPHA"})
+    q_why = call("muse_manage", "read", {"kind": "candidate", "query": "unique-skip-reason-alpha"})
+    q_up = call("muse_manage", "read", {"kind": "candidate", "query": "k2-surface-send"})
+    q_key = call("muse_manage", "read", {"kind": "candidate", "query": "SRC:K2-SURFACE-SEND"})
+    check("K2 read(kind=candidate): only logged rows, newest first, casefold query over title/upstream/notice_key/why, paging",
+          jsub2["ok"] and jsub2["result"][0].get("result") == "drafted" and listed["ok"]
+          and [i["id"] for i in listed["result"]["items"]] == [cid_b, cid_a]
+          and listed["result"]["total"] == 2 and "next_offset" not in listed["result"]
+          and [i["id"] for i in page1["result"]["items"]] == [cid_b] and page1["result"]["next_offset"] == 1
+          and [i["id"] for i in page2["result"]["items"]] == [cid_a] and "next_offset" not in page2["result"]
+          and [i["id"] for i in q_title["result"]["items"]] == [cid_a]
+          and [i["id"] for i in q_why["result"]["items"]] == [cid_a]
+          and [i["id"] for i in q_up["result"]["items"]] == [cid_b]
+          and [i["id"] for i in q_key["result"]["items"]] == [cid_b],
+          {"ids": [cid_a, cid_b], "listed": listed.get("result"), "q": [q_title["result"].get("total"), q_why["result"].get("total"),
+                                                                     q_up["result"].get("total"), q_key["result"].get("total")]})
+    read_a = call("muse_manage", "read", {"kind": "candidate", "id": cid_a})
+    trace_b = call("muse_manage", "read", {"kind": "trace", "id": cid_b})
+    check("K2 candidate read by id and read(kind=trace, id=candidate_id) show origin, result and live notice",
+          read_a["ok"] and read_a["result"]["id"] == cid_a
+          and read_a["result"]["payload"]["verdict"] == "skip"
+          and read_a["result"]["payload"]["why"] == "unique-skip-reason-alpha"
+          and read_a["result"]["payload"]["origin"] == {"packet_id": jpatrol["id"], "item_ref": jrefs[0]}
+          and trace_b["ok"] and trace_b["result"]["origin"] == {"packet_id": jpatrol["id"], "item_ref": jrefs[1]}
+          and trace_b["result"]["result"]["notice"] == jnotice
+          and trace_b["result"]["live_notice"]["id"] == jnotice,
+          {"read_a": read_a.get("result", {}).get("payload"), "trace_b": trace_b.get("result", {}).get("origin")})
+
+    clock[0] = k2_base + 30 * D + 60
+    k.tick()
+    after_list = call("muse_manage", "read", {"kind": "candidate", "query": "candidate "})
+    read_a_after = call("muse_manage", "read", {"kind": "candidate", "id": cid_a})
+    trace_b_after = call("muse_manage", "read", {"kind": "trace", "id": cid_b})
+    check("K2 expired candidates leave the candidate list, payload text is scrubbed, and trace by candidate id still resolves",
+          after_list["ok"] and after_list["result"]["items"] == [] and after_list["result"]["total"] == 0
+          and read_a_after["ok"] and read_a_after["result"]["payload"]["title"] is None
+          and read_a_after["result"]["payload"]["why"] is None
+          and read_a_after["result"]["payload"]["origin"] == {"packet_id": jpatrol["id"], "item_ref": jrefs[0]}
+          and trace_b_after["ok"] and trace_b_after["result"]["origin"] == {"packet_id": jpatrol["id"], "item_ref": jrefs[1]}
+          and trace_b_after["result"]["result"]["notice"] == jnotice,
+          {"after_list": after_list.get("result"), "read_a": read_a_after.get("result", {}).get("payload"),
+           "trace": trace_b_after.get("result", {}).get("origin")})
+
+    from hermes_muse.kernel import journal
+    live_cand = journal.record(k, "packet:k2-mixed", "o1", {
+        "kind": "observed", "source_id": "mail:work", "title": "Candidate live mixed", "upstream_id": "k2-live-mixed"},
+        "skip", why="still live", now=clock[0])
+    mixed = call("muse_manage", "read", {"kind": "candidate"})
+    check("K2 unqueried candidate list returns only logged rows while expired rows exist",
+          mixed["ok"] and mixed["result"]["total"] == 1
+          and [i["id"] for i in mixed["result"]["items"]] == [live_cand["id"]]
+          and mixed["result"]["items"][0]["state"] == "logged",
+          {"mixed": mixed.get("result"), "live": live_cand["id"], "expired": [cid_a, cid_b]})
+
+
 def native(base):
     try:
         from tools.schema_sanitizer import sanitize_tool_schemas
