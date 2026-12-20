@@ -153,7 +153,15 @@ that keeps failing) stop the relay until the next period, and Health reports it 
 item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of six result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
-counts and state names come from code.
+counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
+deterministic JSON of `items` and `context`) and `items_count`; `view()` does not expose them, and Health's
+`packet_expiry` detail lists the sizes of expired packets (old packets without `size` are ignored). Patrol
+packets hold at most 8 due sources, 8 due notices and 8 due assignments (16 items). `observe` hashes each
+observed item's `[source_id, upstream_id, url, title, ts]`; when the hash was seen in `meta.patrol_seen`
+within 7 days, no live event is known for the item and no rule marks it `dispatch`/`forward`, it is stored on
+the packet with `duplicate: true` and omitted from the returned items. Known events stay visible for
+`about`/`supersede`. Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
+2000 kept).
 
 ## Flows
 
@@ -182,7 +190,7 @@ counts and state names come from code.
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
    for overlapping incremental reads. Health warns when the registry is empty after a submitted patrol and clears
-   after the first observe. A packet lists at most 20 due sources, least recently checked first.
+   after the first observe. A packet lists at most 8 due sources, least recently checked first.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
@@ -278,6 +286,7 @@ Health itself writes only that file. So that a problem does not end there, a med
 turned by a kernel tick step (`notifier.health_followup`, reading `health.json`) into one notice for the main session,
 once per incident and withdrawn if it clears before delivery; the weekly digest lists every open item.
 `deliver_stalled` reports notices left unclaimed for three `muse-deliver` periods (its `next_run_at − last_run_at`).
+`packet_expiry` also appends the sizes of expired packets that recorded one.
 `main_session` reports a Bot Chat with recent user turns whose row is not the user's, where a Muse tool call was refused as an
 unrecognized caller, or that yielded no signal, reading those
 turns past the authorization predicate. Probes judge capability and semantics, not version ranges; a missing capability degrades

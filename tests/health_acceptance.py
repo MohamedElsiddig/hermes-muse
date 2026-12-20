@@ -35,7 +35,7 @@ def digest(path):
 def seed_store(home, now, host):
     """Store v2 holding today's failure patterns (synthetic ids only). Fields Health reads come from the kernel
     writers; raw creates only reproduce states the kernel prevents (oneshot captured, duplicate sends, stuck rows)."""
-    from hermes_muse.kernel import Kernel, goals, notifier, review, sources
+    from hermes_muse.kernel import Kernel, goals, notifier, packets, review, sources
     from hermes_muse.kernel.store import Store
     s = Store.for_home(home, clock=lambda: now)
     k = Kernel(home, adapter=host, store=s, clock=lambda: now)
@@ -62,7 +62,9 @@ def seed_store(home, now, host):
     s.create("run", "exec-stuck", {}, now=now - 3 * H)
     s.create("run", "exec-ok", {}, state="ok", now=now - 2 * H)
     s.create("run", "exec-bad", {}, state="degraded", now=now - H)
-    s.create("packet", "intake:1", {}, state="expired", now=now - 6 * H)
+    patrol = k.build_packet("patrol", now - 6 * H)
+    packets.close(k, patrol["id"], "ok", now - 6 * H)                              # real expired packet, sized by build
+    s.create("packet", "intake:legacy", {}, state="expired", now=now - 7 * H)       # old packet without size
     s.create("packet", "intake:2", {}, state="submitted", now=now - 5 * H)
     for _ in range(3):
         sources.record(s, "calendar:home", error="timeout", now=now - H)           # 3 in a row: Health
@@ -139,6 +141,10 @@ def main():
               {"delivery": levels["delivery"]})
         check("H1b model_input counts only Muse's own tool results (another tool's large or token-like output is not a Muse read)",
               "oversized (>20k) 1, credential patterns 1" in by["model_input"]["detail"], by["model_input"]["detail"])
+        size = next(p["payload"]["size"] for p in store.query("packet", state="expired") if p["payload"].get("size") is not None)
+        check("packet_expiry detail lists known expired packet sizes and tolerates old packets without size",
+              f"expired sizes [{size}]" in by["packet_expiry"]["detail"] and by["packet_expiry"]["level"] == "medium",
+              by["packet_expiry"]["detail"])
         check("only v2 deliveries count: migrated 0.3.x duplicate sends and unknowns are not reported",
               by["notice_duplicates"]["value"] == 1 and "1 failed/unknown notices" in by["delivery"]["detail"],
               {k: [by[k]["value"], by[k]["detail"]] for k in ("notice_duplicates", "delivery")})

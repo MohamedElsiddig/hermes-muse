@@ -21,7 +21,8 @@ from .store import keys, notice_key
 EXCERPT_TOTAL = 24000
 READ_MAX, READ_TOTAL = 12000, 24000
 OBSERVE_MAX = 50
-SOURCES_DUE = 20  # per patrol packet, least recently checked first, so a longer list rotates
+SOURCES_DUE = 8  # per patrol packet, least recently checked first, so a longer list rotates
+PATROL_SEEN, SEEN_TTL, SEEN_MAX = "patrol_seen", 7 * D, 2000  # observed hashes {hash: at}; pruned on record
 JOBS = {  # cron period, packet lease, fixed items per packet (a batch when draining)
     "intake": {"type": "intake", "period": H, "lease": H, "items": 15, "drain": True},
     "patrol": {"type": "patrol", "period": 30 * 60, "lease": 30 * 60, "items": 8},
@@ -91,7 +92,8 @@ def intake_items(k, n, now, offered):
 def patrol_items(k, n, now, offered):
     recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)][-5:]
     due = assignments.due(k, now, n)
-    return notifier.due_items(k, now) + due, {
+    due_notices = notifier.due_items(k, now)[:n]
+    return due_notices + due, {
         "rules": assignments.rule_context(k, due),
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
@@ -237,6 +239,22 @@ def close(k, packet_id, outcome, now):
     patch(k.store, packet_id, "expired", expect=("issued",), reason=f"run:{outcome}", now=now)
 
 
+def seen_hash(item):
+    """Patrol duplicate prefilter: sha256 of the observed item's [source_id, upstream_id, url, title, ts], 24 chars."""
+    fields = [item.get(f) for f in ("source_id", "upstream_id", "url", "title", "ts")]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:24]
+
+
+def remember_seen(k, hashes, now):
+    """Record handled patrol observations: prune entries older than 7 days and keep the newest 2000."""
+    with k.store.atomic():
+        seen = {h: at for h, at in k.store.meta(PATROL_SEEN, {}).items() if at >= now - SEEN_TTL}
+        seen.update({h: now for h in hashes})
+        if len(seen) > SEEN_MAX:
+            seen = dict(sorted(seen.items(), key=lambda kv: (-kv[1], kv[0]))[:SEEN_MAX])
+        k.store.set_meta(PATROL_SEEN, seen)
+
+
 def build(k, job, now):
     if job not in JOBS:
         raise ValueError(f"job must be one of {', '.join(JOBS)}")
@@ -250,8 +268,11 @@ def build(k, job, now):
         return {"id": None, "type": spec["type"], "items": [], "schema": {}, "budget": budget}
     if job == "intake" and (full := upkeep.full(k, now)):  # counts an ask, so only for a packet being issued
         context = {**context, "memory_full": full}
+    size = len(json.dumps({"items": items, "context": context}, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode())  # payload size metric, items+context only
     with store.atomic():
         e = store.create("packet", key, {"job": job, "type": spec["type"], "items": items, "context": context,
+                                         "size": size, "items_count": len(items),
                                          "budget": budget, "observed": [], "reads": {}, "handled": [], "issued_at": now},
                          deadline=now + spec["lease"], now=now, dedupe=(frozenset({"issued"}), None))
         if not e["existing"]:
@@ -311,13 +332,22 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
     out = []
     with k.store.atomic():
         observed = list(k.store.get(packet["id"])["payload"]["observed"])
+        seen = k.store.meta(PATROL_SEEN, {})
         for item in clean:
             item["ref"] = f"o{len(observed) + 1}"
             key, _ = notice_key(item["upstream_id"], [item["url"]] if item["url"] else [], item["title"], item["ts"] or now)
             known = notifier.known(k.store, key, now)
+            annotation = assignments.annotate(k, item, table, observed)
+            # duplicate: seen within 7 days, no live event to name with `about`, and no rule dispatch/forward
+            at = seen.get(seen_hash(item))
+            duplicate = (at is not None and at >= now - SEEN_TTL and not known
+                         and annotation.get("do") not in ("dispatch", "forward"))
+            if duplicate:
+                item["duplicate"] = True
             observed.append(item)
-            out.append({"ref": item["ref"], "notified": known and {"ref": known["id"], "state": known["state"]},
-                        **assignments.annotate(k, item, table, observed[:-1])})
+            if not duplicate:
+                out.append({"ref": item["ref"], "notified": known and {"ref": known["id"], "state": known["state"]},
+                            **annotation})
         patch(k.store, packet["id"], reason="observe", payload={"observed": observed}, now=now)
     return {"source": {"id": source_id, "state": state["state"], "gap": state["payload"].get("gap")}, "items": out,
             **({"rules_error": broken} if broken else {})}
@@ -398,7 +428,7 @@ def submit(k, packet_id, results, now):
         raise ValueError("results must be a list of at most 100")
     p = packet["payload"]
     items = {i["ref"]: i for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
-    out, handled, sends, notices = [], [], 0, 0
+    out, handled, sends, notices, seen = [], [], 0, 0, []
     for r in results:
         r = r if isinstance(r, dict) else {}
         ref = next((r[f] for f in REF_FIELDS if r.get(f)), None) or (r.get("create") or r.get("decline") or {}).get("signal_ref")
@@ -418,6 +448,8 @@ def submit(k, packet_id, results, now):
                     raise ValueError(f"at most {FEED_NOTICES} notice per feed packet")
             out.append({"ref": ref, **HANDLERS[item["kind"]](k, item, r, now)})
             handled.append(ref)
+            if item["kind"] == "observed" and p.get("type") == "patrol":
+                seen.append(seen_hash(item))
         except (ValueError, KeyError, PermissionError) as exc:
             out.append({"ref": ref, "error": str(exc.args[0] if exc.args else exc)})
 
@@ -426,4 +458,6 @@ def submit(k, packet_id, results, now):
         return {"handled": total, "submitted_at": e["payload"].get("submitted_at", now)}
     if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):
         patch(k.store, packet["id"], reason="submit", payload=done, now=now)  # a late or repeated submit on an expired/submitted packet
+    if seen:
+        remember_seen(k, seen, now)
     return out

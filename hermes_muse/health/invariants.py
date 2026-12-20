@@ -4,7 +4,7 @@ Each check returns one or more health items `item(id, level, value, threshold, d
 ok | low | medium | high. Checks only read; they never repair, so a kernel bug stays visible.
 Payload fields read here are the kernel's contract: signal.source, notice.next_eligible/priority/strong_key,
 goal.fade_at/fade_blocked (goals.fade), finding.evidence (review.record), source.health (sources.record),
-packet.job/issued_at/context.remaining/handled (packets.build/submit), run.job (runs.start), interest.checked_at
+packet.job/issued_at/context.remaining/handled/size (packets.build/submit), run.job (runs.start), interest.checked_at
 (packets.feed_result), notice.verified_at/topic (notifier.draft), assignment.opened_at/expected_end (assignments.open).
 Tests seed these through the kernel writers, never with hand-written payloads.
 """
@@ -107,8 +107,10 @@ def packets(store, now):
     queued = store.query("signal", state="new", limit=1) + store.query("notice", state=("drafted", "scheduled"), limit=1)
     latest = max((p["state_since"] for p in store.query("packet", limit=1)), default=None)
     idle = bool(queued) and (latest is None or latest < now - 2 * H)
+    sizes = sorted(p["payload"]["size"] for p in expired if p["payload"].get("size") is not None)
     return [item("packet_expiry", "medium" if rate >= 0.1 else "ok", round(rate, 3), "<0.1",
-                    f"{len(expired)}/{len(done)} packets expired in 7 days", ids(expired),
+                    f"{len(expired)}/{len(done)} packets expired in 7 days"
+                    + (f"; expired sizes {sizes}" if sizes else ""), ids(expired),
                     "Packets are too large for the job's time budget; check the per-item timing"),
             item("packets_idle", "high" if idle else "ok", int(idle), 0,
                     "work is queued but no packet was issued for 2h" if idle else "packets flowing",

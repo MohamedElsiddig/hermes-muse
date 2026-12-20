@@ -1666,6 +1666,172 @@ def part_ponder(base):
     return k
 
 
+def part_patrol_trim(base):
+    """F1: bounded patrol packet (8 sources, <=8 due notices + <=8 due assignments), size metric, duplicate prefilter."""
+    # Bounded packet: due sources rotate, due notices and due assignments are capped at n (items <= 2n).
+    host = FakeHost(lambda: T0)
+    home = make_home(base, {"ordinary_per_day": None})
+    k = Kernel(home, adapter=host, clock=lambda: T0)
+    for i in range(10):
+        sources.record(k.store, f"mail:s{i:02d}", now=T0 - (10 - i) * H)
+    first = seen(k.build_packet("patrol", T0))
+    due = [s["source_id"] for s in first["context"]["sources_due"]]
+    check("F1 sources_due <= 8, least recently checked first",
+          packets.SOURCES_DUE == 8 and due == [f"mail:s{i:02d}" for i in range(8)], due)
+    for i in range(8):
+        sources.record(k.store, f"mail:s{i:02d}", now=T0 + 1800)
+    rotated = seen(k.build_packet("patrol", T0 + 3600))
+    rotated_ids = [s["source_id"] for s in rotated["context"]["sources_due"]]
+    check("F1 rotation: checked sources give way to later ones", len(rotated_ids) == 8
+          and rotated_ids[:2] == ["mail:s08", "mail:s09"], rotated_ids)
+
+    now = T0 + 7200
+    for i in range(10):
+        notifier.draft(k, text=f"Stale notice {i}", title=f"Stale {i}", upstream_id=f"msg-f1-{i}", now=now - 2 * D)
+    opened_at = now - 6 * H
+    goal_id = goals.create(k, title="Trim goal", criteria="Done", session_id="chat", by="user", now=opened_at)["goal_id"]
+    for i in range(10):
+        assignments.open(k, goal_id=goal_id, executor="agent", handle=f"h{i}", expected_end=now - (10 - i) * 60,
+                         by="user", now=opened_at)
+    bounded = seen(k.build_packet("patrol", now))
+    kinds = [i["kind"] for i in bounded["items"]]
+    check("F1 due notices and due assignments each capped at n; items <= 16",
+          len(notifier.due_items(k, now)) == 10 and len(assignments.due(k, now, 100)) == 10
+          and len(bounded["items"]) == 16 and kinds.count("notice") == 8 and kinds.count("assignment") == 8,
+          {"kinds": kinds, "items": len(bounded["items"])})
+    stored = k.store.get(bounded["id"])["payload"]
+    size = len(json.dumps({"items": stored["items"], "context": stored["context"]}, ensure_ascii=False,
+                          sort_keys=True, separators=(",", ":")).encode())
+    check("F1 packet payload records size and items_count; view does not expose them",
+          stored["size"] == size and stored["items_count"] == len(stored["items"]) == 16
+          and "size" not in bounded and "items_count" not in bounded,
+          {"size": stored["size"], "items_count": stored["items_count"], "view": sorted(bounded)})
+
+    # Health lists expired packet sizes; old packets without size are tolerated.
+    sizes_home = make_home(base / "sizes")
+    hk = Kernel(sizes_home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    hp = seen(hk.build_packet("patrol", T0))
+    hp_size = hk.store.get(hp["id"])["payload"]["size"]
+    hk.tick(T0 + 1801)
+    health = next(i for i in invariants.packets(hk.store, T0 + 1801) if i["id"] == "packet_expiry")
+    check("F1 health packet_expiry detail includes expired packet size",
+          f"expired sizes [{hp_size}]" in health["detail"] and health["level"] == "medium", health["detail"])
+    hk.store.create("packet", "intake:old", {"job": "intake", "type": "intake", "items": [], "context": {}},
+                    state="expired", now=T0 + 1801, dedupe=False)
+    old_health = next(i for i in invariants.packets(hk.store, T0 + 1801) if i["id"] == "packet_expiry")
+    check("F1 health tolerates an old packet without size; lists only known sizes",
+          f"expired sizes [{hp_size}]" in old_health["detail"] and old_health["level"] == "medium",
+          old_health["detail"])
+
+    # Duplicate prefilter: hashes cover all five fields; only handled patrol observations are recorded.
+    fields = {"source_id": "mail:work", "upstream_id": "u", "url": "https://example.invalid/x", "title": "t", "ts": T0}
+    variants = [fields, {**fields, "source_id": "mail:home"}, {**fields, "upstream_id": "u2"},
+                {**fields, "url": "https://example.invalid/y"}, {**fields, "title": "t2"}, {**fields, "ts": T0 + 1}]
+    check("F1 seen_hash covers source_id, upstream_id, url, title and ts",
+          len({packets.seen_hash(v) for v in variants}) == 6, {packets.seen_hash(v) for v in variants})
+
+    dup = {"upstream_id": "gmail:message:dup-1", "title": "Same event", "url": "https://example.invalid/dup", "ts": T0 - 60}
+    p1 = seen(k.build_packet("patrol", T0))
+    o1 = k.observe(p1["id"], "mail:work", [dup], now=T0)
+    r1 = k.submit(p1["id"], [{"candidate_ref": "o1", "verdict": "skip"}], now=T0)
+    s1 = k.store.get(p1["id"])["payload"]["observed"][0]
+    check("F1 handled observed skip records its hash", [i["ref"] for i in o1["items"]] == ["o1"]
+          and r1[0]["result"] == "skipped" and packets.seen_hash(s1) in k.store.meta("patrol_seen", {})
+          and "duplicate" not in s1, r1)
+    other = {"upstream_id": "gmail:message:other-1", "title": "Another event", "url": "https://example.invalid/other", "ts": T0 - 50}
+    p2 = seen(k.build_packet("patrol", T0 + 1800))
+    o2 = k.observe(p2["id"], "mail:work", [dup, other], now=T0 + 1800)
+    s2 = k.store.get(p2["id"])["payload"]["observed"]
+    check("F1 seen duplicate is stored with duplicate: true, omitted from returned items (refs stay intact)",
+          [i["ref"] for i in o2["items"]] == ["o2"] and s2[0]["duplicate"] is True and s2[0]["ref"] == "o1"
+          and s2[1]["ref"] == "o2" and "duplicate" not in s2[1], {"returned": o2["items"], "stored": s2})
+    p3 = seen(k.build_packet("patrol", T0 + 3600))
+    o3 = k.observe(p3["id"], "mail:work", [{**dup, "title": "Same event updated"}], now=T0 + 3600)
+    s3 = k.store.get(p3["id"])["payload"]["observed"][0]
+    check("F1 changed tuple is returned visible", [i["ref"] for i in o3["items"]] == ["o1"]
+          and "duplicate" not in s3, o3)
+
+    err = {"upstream_id": "gmail:message:err-1", "title": "Error item", "url": "https://example.invalid/err", "ts": T0 - 40}
+    p4 = seen(k.build_packet("patrol", T0 + 5400))
+    k.observe(p4["id"], "mail:work", [err], now=T0 + 5400)
+    e4 = k.submit(p4["id"], [{"candidate_ref": "o1", "verdict": "bogus"}], now=T0 + 5400)
+    s4 = k.store.get(p4["id"])["payload"]["observed"][0]
+    check("F1 error result records no hash", "error" in e4[0]
+          and packets.seen_hash(s4) not in k.store.meta("patrol_seen", {}), e4)
+    p5 = seen(k.build_packet("patrol", T0 + 7200))
+    o5 = k.observe(p5["id"], "mail:work", [err], now=T0 + 7200)
+    s5 = k.store.get(p5["id"])["payload"]["observed"][0]
+    check("F1 unsubmitted observation is visible and records no hash", [i["ref"] for i in o5["items"]] == ["o1"]
+          and "duplicate" not in s5 and packets.seen_hash(s5) not in k.store.meta("patrol_seen", {}), o5)
+    p6 = seen(k.build_packet("patrol", T0 + 9000))
+    o6 = k.observe(p6["id"], "mail:work", [err], now=T0 + 9000)
+    check("F1 an observation in an unsubmitted packet stays unremembered later",
+          [i["ref"] for i in o6["items"]] == ["o1"], o6)
+
+    # A known event stays visible for about/supersede even though its hash was recorded.
+    known_home = make_home(base / "known", {"ordinary_per_day": None})
+    kk = Kernel(known_home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    known_item = {"upstream_id": "gmail:message:known-1", "title": "Known event",
+                  "url": "https://example.invalid/known", "ts": T0 - 120}
+    kp1 = seen(kk.build_packet("patrol", T0))
+    kk.observe(kp1["id"], "mail:work", [known_item], now=T0)
+    kr = kk.submit(kp1["id"], [{"candidate_ref": "o1", "verdict": "send", "text": "Known event happened"}], now=T0)
+    notice_id = kr[0].get("notice")
+    kp2 = seen(kk.build_packet("patrol", T0 + 1800))
+    ko2 = kk.observe(kp2["id"], "mail:work", [known_item], now=T0 + 1800)
+    ks2 = kk.store.get(kp2["id"])["payload"]["observed"][0]
+    upd = kk.submit(kp2["id"], [{"candidate_ref": "o1", "verdict": "supersede", "text": "Known event updated",
+                                 "about": notice_id}], now=T0 + 1800)
+    check("F1 known event stays visible for about/supersede despite a seen hash",
+          notice_id and len(ko2["items"]) == 1 and ko2["items"][0]["notified"]["ref"] == notice_id
+          and "duplicate" not in ks2 and upd[0]["result"] == "superseded",
+          {"items": ko2["items"], "update": upd})
+
+    # Rule annotations do=dispatch and do=forward are never suppressed by the prefilter.
+    r_home = make_home(base / "rules", {"ordinary_per_day": None})
+    rk = Kernel(r_home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    (r_home / "muse" / "RULES.md").write_text("<!-- hermes-muse " + json.dumps(RULES) + " -->\n# Rules\n", encoding="utf-8")
+    rp1 = seen(rk.build_packet("patrol", T0))
+    ro1 = rk.observe(rp1["id"], "github:work", [ci(1, pr=11)], now=T0)
+    rk.submit(rp1["id"], [{"candidate_ref": "o1", "verdict": "skip"}], now=T0)
+    rp2 = seen(rk.build_packet("patrol", T0 + 1800))
+    ro2 = rk.observe(rp2["id"], "github:work", [ci(1, pr=11)], now=T0 + 1800)
+    rs2 = rk.store.get(rp2["id"])["payload"]["observed"][0]
+    check("F1 rule do=dispatch stays visible despite a seen hash", ro1["items"][0]["do"] == "dispatch"
+          and len(ro2["items"]) == 1 and ro2["items"][0]["do"] == "dispatch" and "duplicate" not in rs2, ro2)
+    rp3 = seen(rk.build_packet("patrol", T0 + 3600))
+    ro3 = rk.observe(rp3["id"], "github:work", [ci(1, pr=7)], now=T0 + 3600)
+    rd = rk.submit(rp3["id"], [{"candidate_ref": "o1", "verdict": "dispatch", "handle": "h7"}], now=T0 + 3600)
+    rp4 = seen(rk.build_packet("patrol", T0 + 5400))
+    ro4 = rk.observe(rp4["id"], "github:work", [ci(2, pr=7)], now=T0 + 5400)
+    rk.submit(rp4["id"], [{"candidate_ref": "o1", "verdict": "skip"}], now=T0 + 5400)
+    rp5 = seen(rk.build_packet("patrol", T0 + 7200))
+    ro5 = rk.observe(rp5["id"], "github:work", [ci(2, pr=7)], now=T0 + 7200)
+    rs5 = rk.store.get(rp5["id"])["payload"]["observed"][0]
+    check("F1 rule do=forward stays visible despite a seen hash", ro3["items"][0]["do"] == "dispatch"
+          and rd[0].get("result") == "dispatched" and ro4["items"][0]["do"] == "forward"
+          and len(ro5["items"]) == 1 and ro5["items"][0]["do"] == "forward" and "duplicate" not in rs5,
+          {"dispatch": rd, "forward": ro5})
+
+    # Recording prunes entries older than 7 days and caps the newest 2000; old entries no longer suppress.
+    lim_home = make_home(base / "limits")
+    lk = Kernel(lim_home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    lk.store.set_meta("patrol_seen", {"old": T0 - 8 * D, **{f"h{i}": T0 - i for i in range(2005)}})
+    cap = {"upstream_id": "gmail:message:cap-1", "title": "Cap item"}
+    lp = seen(lk.build_packet("patrol", T0))
+    lk.observe(lp["id"], "mail:work", [cap], now=T0)
+    lk.submit(lp["id"], [{"candidate_ref": "o1", "verdict": "skip"}], now=T0)
+    lmeta = lk.store.meta("patrol_seen", {})
+    cap_hash = packets.seen_hash(lk.store.get(lp["id"])["payload"]["observed"][0])
+    check("F1 patrol_seen prunes older than 7 days and caps the newest 2000",
+          len(lmeta) == 2000 and "old" not in lmeta and cap_hash in lmeta and "h0" in lmeta and "h2004" not in lmeta,
+          {"len": len(lmeta), "cap": cap_hash in lmeta})
+    lp2 = seen(lk.build_packet("patrol", T0 + 7 * D + 1))
+    lo2 = lk.observe(lp2["id"], "mail:work", [cap], now=T0 + 7 * D + 1)
+    check("F1 a seen hash older than 7 days does not suppress", [i["ref"] for i in lo2["items"]] == ["o1"], lo2)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -1673,7 +1839,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("followups", part_followups),
-                           ("ponder", part_ponder), ("views", part_views)):
+                           ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
