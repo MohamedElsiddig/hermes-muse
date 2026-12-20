@@ -14,6 +14,10 @@ notice for 7 days (`draft`, `known`). Updates of one event are at least COOLDOWN
 (kind `ask`) or an urgent one; an update that waits absorbs the next, since a supersede replaces what is still unsent.
 
 kind `tell` tells the user something; `ask` needs their decision (assignments, dormancy, a suggested completion).
+A question may carry structured `options` (2–4 short strings) and a `recommendation`; only code validates and stores them,
+only on `kind=ask`. `muse-deliver` claims at most one question per message, and while a model question (no goal or
+assignment) is unanswered and sending/unknown or sent within 3 days, another model question waits; code questions are
+exempt. The main session records the user's answer on a sent question with `records.feedback(..., value="answered")`.
 """
 import hashlib
 import json
@@ -39,6 +43,9 @@ HEALTH_TOPIC = "muse-health"
 CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
+OPTIONS_MIN, OPTIONS_MAX, OPTION_MAX = 2, 4, 120
+RECOMMENDATION_MAX = 300
+OPEN_ASK_AGE = 3 * D   # an unanswered model question blocks other model questions this long after it was sent
 TEXT_MAX = 2000
 DELIVER = "deliver"   # cron key of the owned no-agent job that prints claimed notices
 PER_MESSAGE = 5       # notices in one delivered message; the rest go in the next run
@@ -56,6 +63,31 @@ def check_text(text):
     if not text or len(text) > TEXT_MAX:
         raise ValueError(f"notice text must be 1–{TEXT_MAX} characters")
     return text
+
+
+def check_ask(options=None, recommendation=None):
+    """Normalize structured decision fields for a question: 2–4 non-empty options (<=120 chars) and an optional
+    recommendation (<=300 chars, stripped; empty becomes None)."""
+    if options is not None:
+        if not isinstance(options, (list, tuple)) or not OPTIONS_MIN <= len(options) <= OPTIONS_MAX:
+            raise ValueError(f"options must be a list of {OPTIONS_MIN}–{OPTIONS_MAX} strings")
+        clean = []
+        for option in options:
+            if not isinstance(option, str):
+                raise ValueError("options must be strings")
+            option = option.strip()
+            if not option or len(option) > OPTION_MAX:
+                raise ValueError(f"each option must be 1–{OPTION_MAX} characters")
+            clean.append(option)
+        options = clean
+    if recommendation is not None:
+        if not isinstance(recommendation, str):
+            raise ValueError("recommendation must be a string")
+        recommendation = recommendation.strip()
+        if len(recommendation) > RECOMMENDATION_MAX:
+            raise ValueError(f"recommendation must be at most {RECOMMENDATION_MAX} characters")
+        recommendation = recommendation or None
+    return options, recommendation
 
 
 def gate(priority, prefs, at, tz, spent=0):
@@ -152,12 +184,15 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, origin=None, now):
+          assignment_id=None, origin=None, options=None, recommendation=None, now):
     """Create (or return the live) notice for this notice key and schedule it."""
     if priority not in PRIORITIES:
         raise ValueError(f"priority must be one of {', '.join(PRIORITIES)}")
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    options, recommendation = check_ask(options, recommendation)
+    if (options is not None or recommendation is not None) and kind != "ask":
+        raise ValueError("options and recommendation apply only to a question (kind=ask)")
     if notice_key:
         key, strong = notice_key, True
     else:
@@ -171,6 +206,10 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
                "kind": kind, "assignment_id": assignment_id}
     if origin:
         payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
+    if options is not None:
+        payload["options"] = options
+    if recommendation is not None:
+        payload["recommendation"] = recommendation
     e = k.store.create("notice", key, payload, deadline=expires or now + 3 * D, now=now,
                        dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
     return e if e["existing"] else {**schedule(k, e, now), "existing": False}
@@ -233,7 +272,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         if old["state"] in UNSENT:
             patch(k.store, old_id, "superseded", reason="superseded", now=now)
-        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin"}
+        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -245,14 +284,18 @@ def supersede(k, old_id, *, text, evidence, now, origin=None):
 
 
 def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None,
-           origin=None, now):
+           origin=None, options=None, recommendation=None, now):
     """One patrol verdict on an observed item (send/skip/supersede, `about` a notified event) or a due notice
-    (send/skip/withdraw)."""
+    (send/skip/withdraw). Options and a recommendation belong only to a question being created."""
     if verdict not in VERDICTS:
         raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
+    options, recommendation = check_ask(options, recommendation)
+    fields = options is not None or recommendation is not None
     if item["kind"] == "observed":
         if verdict == "withdraw":
             raise ValueError("withdraw applies to a due notice; skip an observed item instead")
+        if fields and verdict in ("skip", "supersede"):
+            raise ValueError("options and recommendation apply only to a question (send with do=ask)")
         sources = [item["url"]] if item.get("url") else []
         key, _ = keys.notice_key(item.get("upstream_id"), sources, item["title"], item.get("ts") or now)
         if about and verdict == "send":
@@ -273,8 +316,10 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
         e = draft(k, text=text, priority=priority or "ordinary", title=item["title"], upstream_id=item.get("upstream_id"),
                   topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
                   sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
-                  origin=origin, now=now)
+                  origin=origin, options=options, recommendation=recommendation, now=now)
         return {"result": "existing" if e["existing"] else "drafted", "notice": e["id"], "state": e["state"]}
+    if fields:
+        raise ValueError("options and recommendation apply only to a new question, not a due notice")
     if verdict == "supersede":
         raise ValueError("supersede needs a new observation: observe the item and supersede its ref")
     if verdict == "send":
@@ -297,10 +342,23 @@ def due_items(k, now):
              "why": "stale" if stale(e["payload"], now) else "stuck"} for e in rows]
 
 
+def open_model_ask(store, now):
+    """A model question still waiting for the user: kind ask, no goal or assignment, unanswered, and sending/unknown
+    or sent within OPEN_ASK_AGE. Code questions (goal or assignment) are never returned."""
+    for e in store.query("notice", state=("sending", "unknown", "sent")):
+        p = e["payload"]
+        if (p.get("kind") == "ask" and not p.get("goal_id") and not p.get("assignment_id") and not p.get("answer")
+                and (e["state"] in ("sending", "unknown")
+                     or (p.get("sent_at") or e["state_since"]) >= now - OPEN_ASK_AGE)):
+            return e
+    return None
+
+
 def claim(k, job, execution_id, now):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
     now, most urgent first and within a priority the longest waiting first, at most PER_MESSAGE. Budgets are checked and notices claimed in one write
-    transaction, so two runs cannot both spend a budget or claim a notice."""
+    transaction, so two runs cannot both spend a budget or claim a notice. At most one question (kind=ask) goes in a
+    message, and another model question waits while an earlier one is unanswered and open."""
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -308,12 +366,19 @@ def claim(k, job, execution_id, now):
     rank = {p: i for i, p in enumerate(PRIORITIES)}
     claimed = []
     with store.atomic():
+        open_ask = open_model_ask(store, now)
+        ask_claimed = False
         queue = sorted(store.query("notice", state="scheduled"),
                        key=lambda e: (rank.get(e["payload"].get("priority"), 2), e["state_since"], e["id"]))
         for e in queue:
             p = e["payload"]
             if len(claimed) == PER_MESSAGE:
                 break
+            if p.get("kind") == "ask":
+                if ask_claimed:
+                    continue  # one question per message; the rest stay scheduled untouched
+                if not p.get("goal_id") and not p.get("assignment_id") and open_ask is not None:
+                    continue  # a model question waits for the open one; code questions are exempt
             if interest_closed(k, p):
                 schedule(k, e, now, prefs)
                 continue
@@ -325,9 +390,13 @@ def claim(k, job, execution_id, now):
                     or effective(store, priority, prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
-            claimed.append(patch(store, e["id"], "sending", reason="claim", now=now, payload={
+            moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
-                "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now}))
+                "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now})
+            if moved:
+                claimed.append(moved)
+                if p.get("kind") == "ask":
+                    ask_claimed = True
     return claimed
 
 

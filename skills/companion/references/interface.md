@@ -104,14 +104,15 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice.
+The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice; answered records their answer to a sent question.
 
 | field | | type |
 |---|---|---|
 | `kind` | required | notice / interest / idea / finding |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
-| `value` | required | useful / not_useful / stop |
+| `value` | required | useful / not_useful / stop / answered |
 | `note` |  | string; ≤500 chars |
+| `choice` |  | string; ≤200 chars — answered: the option the user chose; one of the notice's options when it listed them |
 
 ### `forget` (write)
 
@@ -258,6 +259,8 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |
 | `expected_end` |  | string; ≤40 chars — dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies |
+| `options` |  | array — question (do=ask): 2–4 short choices to offer the user |
+| `recommendation` |  | string; ≤300 chars — question (do=ask): your recommended choice and why |
 
 ### goals
 
@@ -297,6 +300,8 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `evidence` |  | string; ≤1000 chars — done: a link, commit, file path or checkable observation |
 | `question` |  | string; ≤2000 chars — waiting or failed: the decision for the user, your recommendation, why, and the options |
 | `expected_end` |  | string; ≤40 chars — ISO 8601, only when the executor gave a new estimate |
+| `options` |  | array — waiting/failed/stalled question: 2–4 short choices to offer the user |
+| `recommendation` |  | string; ≤300 chars — waiting/failed/stalled question: your recommended choice and why |
 
 ## Content kinds
 

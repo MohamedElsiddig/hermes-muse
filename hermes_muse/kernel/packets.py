@@ -57,7 +57,11 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                   about={"type": "string", "description": "a context.notified ref: the notified event this item is about"},
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
-                  expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"}),
+                  expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"},
+                  options={"type": "array", "items": {"type": "string", "maxLength": notifier.OPTION_MAX}, "minItems": notifier.OPTIONS_MIN, "maxItems": notifier.OPTIONS_MAX,
+                           "description": "question (do=ask): 2–4 short choices to offer the user"},
+                  recommendation={"type": "string", "maxLength": notifier.RECOMMENDATION_MAX,
+                                  "description": "question (do=ask): your recommended choice and why"}),
     "goals": obj([], goal_id=REF, assessment=enum(*goals.ASSESSMENTS), progress_note=S,
                  evidence={"type": "string", "maxLength": 1000, "description": "done_suggested: a link, commit, file path or checkable observation"},
                  text={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "done_suggested: your question to the user"},
@@ -74,7 +78,11 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                       conclusion={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "what it found or did, in your own words to the user; required for done and failed, and for running past its expected end"},
                       evidence={"type": "string", "maxLength": 1000, "description": "done: a link, commit, file path or checkable observation"},
                       question={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "waiting or failed: the decision for the user, your recommendation, why, and the options"},
-                      expected_end={"type": "string", "maxLength": 40, "description": "ISO 8601, only when the executor gave a new estimate"}),
+                      expected_end={"type": "string", "maxLength": 40, "description": "ISO 8601, only when the executor gave a new estimate"},
+                      options={"type": "array", "items": {"type": "string", "maxLength": notifier.OPTION_MAX}, "minItems": notifier.OPTIONS_MIN, "maxItems": notifier.OPTIONS_MAX,
+                               "description": "waiting/failed/stalled question: 2–4 short choices to offer the user"},
+                      recommendation={"type": "string", "maxLength": notifier.RECOMMENDATION_MAX,
+                                      "description": "waiting/failed/stalled question: your recommended choice and why"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment"}
@@ -408,6 +416,9 @@ def observed_result(k, item, r, now):
     """A rule routes the item: code holds the patrol to it, and a thread with a live assignment goes to its executor
     instead of the user. Everything else is the Notifier's."""
     verdict, rule = r.get("verdict"), item.get("rule") or {}
+    options, recommendation = notifier.check_ask(r.get("options"), r.get("recommendation"))
+    if verdict in ASSIGNED and (options is not None or recommendation is not None):
+        raise ValueError("options and recommendation apply only to a question (do=ask)")
     if verdict == "dispatch":
         return assignments.dispatch(k, item, r, now)
     if verdict == "forwarded":
@@ -418,16 +429,19 @@ def observed_result(k, item, r, now):
         if rule.get("do") == "forward":
             raise ValueError("an executor has this thread; pass it on and answer `forwarded`, or skip")
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
-                           kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item), now=now)
+                           kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item),
+                           options=options, recommendation=recommendation, now=now)
 
 
 HANDLERS = {
     "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now)["state"]},
     "observed": observed_result,
-    "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"), now=now),
+    "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
+                                                   options=r.get("options"), recommendation=r.get("recommendation"), now=now),
     "goal": lambda k, i, r, now: goals.assess(k, i["ref"], r.get("assessment"), r.get("progress_note"), r.get("evidence"), r.get("text"), now),
     "assignment": lambda k, i, r, now: assignments.report(k, i["ref"], r.get("state"), conclusion=r.get("conclusion"), evidence=r.get("evidence"),
-                                                          question=r.get("question"), expected_end=r.get("expected_end"), now=now),
+                                                          question=r.get("question"), expected_end=r.get("expected_end"),
+                                                          options=r.get("options"), recommendation=r.get("recommendation"), now=now),
     "signal": lambda k, i, r, now: {"result": "declined"} if r.get("decline") and not r.get("create") else goals.create(k, title=(r.get("create") or {}).get("title"),
                                                 criteria=(r.get("create") or {}).get("criteria"), signal_ref=i["ref"], now=now),
     "review": lambda k, i, r, now: review.record(k, i["ref"], r.get("verdict"), r.get("reason"), now, i.get("rules", ())),

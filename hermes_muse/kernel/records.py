@@ -26,9 +26,27 @@ def remember(k, kind, title, *, rationale="", expires=None, extra=None, now):
     return {"result": "renewed" if e["version"] > 1 else "recorded", "id": e["id"], "expires": e["deadline"]}
 
 
-def feedback(k, e, value, note="", *, now):
-    """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea and withdraws an unsent notice."""
-    mark = {"feedback": {"value": value, "note": note or "", "at": now}}
+def feedback(k, e, value, note="", *, now, choice=None):
+    """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea and withdraws an unsent notice.
+    `answered` records the user's answer to a sent question notice (choice and/or note) without changing its state."""
+    if value == "answered":
+        note = str(note or "").strip()
+        choice = str(choice or "").strip()
+        p = e["payload"]
+        if e["kind"] != "notice" or p.get("kind") != "ask" or e["state"] != "sent":
+            raise ValueError("value=answered applies only to a sent question notice (kind=ask, state=sent)")
+        if not (choice or note):
+            raise ValueError("value=answered needs choice or note")
+        if len(choice) > 200:
+            raise ValueError("choice must be at most 200 characters")
+        options = [str(o) for o in p.get("options") or () if str(o)]
+        if options and choice and choice not in options:
+            raise ValueError(f"choice must be one of the notice's options: {', '.join(options)}")
+        moved = patch(k.store, e["id"], reason="feedback:answered", payload={"answer": {"choice": choice, "note": note, "at": now}}, now=now)
+        return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
+    if choice:
+        raise ValueError("choice applies only to value=answered")
+    mark = {"feedback": {"value": value, "note": note, "at": now}}
     to, expect = None, None
     if e["kind"] == "finding":
         to, expect = ("resolved" if value == "useful" else "dismissed"), ("open",)

@@ -1483,7 +1483,8 @@ def part_followups(base):
     clock[0] += 3 * D + H  # three days pass, but nothing was delivered yet
     k.tick()
     unsent = goals.read(home, slug)[0]["status"]
-    deliver_all(k, host)
+    for _ in range(2):  # one question per message: two fade asks go in two deliver runs
+        deliver_all(k, host)
     sent = [n for n in k.store.query("notice", state="sent") if n["payload"].get("topic") == notifier.FADE_TOPIC and n["payload"]["goal_id"] == slug]
     sent_at = sent[0]["payload"]["dispatched_at"]  # the first question expired undelivered; its re-ask went out
     clock[0] = sent_at + 3 * D - 60
@@ -2688,6 +2689,312 @@ def part_why(base):
     return k
 
 
+def part_f4(base):
+    """F4: structured decision fields, recorded answers and the one-open model ask gate."""
+    def raises(fn):
+        try:
+            fn()
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    ok_cases = [(([" A ", "B"], " pick A "), (["A", "B"], "pick A")),
+                ((["a", "b", "c", "d"], ""), (["a", "b", "c", "d"], None)),
+                ((None, None), (None, None)), ((["a", "b"], None), (["a", "b"], None))]
+    ok_all = all(notifier.check_ask(o, r) == want for (o, r), want in ok_cases)
+    bad_cases = [(["one"], None), ([], None), (["a", "b", "c", "d", "e"], None), ("a,b", None),
+                 (["a", 1], None), (["a", "  "], None), (["a", "x" * 121], None),
+                 (None, 5), (None, "x" * 301)]
+    bad_all = all(raises(lambda o=o, r=r: notifier.check_ask(o, r)) is not None for o, r in bad_cases)
+    check("F4 check_ask boundaries: 2–4 non-empty options <=120 chars, recommendation <=300 stripped/empty None; bad shapes refused",
+          ok_all and bad_all, {"ok": ok_all, "bad": bad_all})
+
+    # Fields only on a question, stored normalized by draft; refused on tells and patrol non-ask paths.
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "fields", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    (home / "muse" / "RULES.md").write_text("<!-- hermes-muse " + json.dumps(RULES) + " -->\n# Rules\n", encoding="utf-8")
+    tell_fields = [raises(lambda: notifier.draft(k, text="x", kind="tell", options=["a", "b"], now=T0)),
+                   raises(lambda: notifier.draft(k, text="x", kind="tell", recommendation="r", now=T0))]
+    ask = notifier.draft(k, text="Choose?", priority="urgent", upstream_id="f4-draft-ask", title="Choose?", kind="ask",
+                         options=[" A ", "B"], recommendation=" A is simpler ", now=T0)
+    plain_ask = notifier.draft(k, text="Plain?", priority="urgent", upstream_id="f4-draft-plain", title="Plain?", kind="ask", now=T0)
+    check("F4 draft stores normalized options/recommendation only on kind=ask; tell with either is refused",
+          all(tell_fields) and ask["payload"].get("options") == ["A", "B"]
+          and ask["payload"].get("recommendation") == "A is simpler"
+          and "options" not in plain_ask["payload"] and "recommendation" not in plain_ask["payload"],
+          {"tell": tell_fields, "ask": ask["payload"], "plain": plain_ask["payload"]})
+
+    packet = seen(k.build_packet("patrol", T0))
+    obs = k.observe(packet["id"], "github:work", [
+        {"upstream_id": "f4-merge-1", "title": "Merge request 42", "url": "https://example.invalid/merge/42", "ts": T0 - 10},
+        {"upstream_id": "f4-plain-1", "title": "Plain news", "ts": T0 - 9},
+        {"upstream_id": "f4-ci-1", "title": "CI failed: F4 #1", "url": "https://example.invalid/acme/app/pull/7/checks/1", "ts": T0 - 8},
+        {"upstream_id": "f4-merge-2", "title": "Merge request 43", "url": "https://example.invalid/merge/43", "ts": T0 - 7}])
+    refs = [i["ref"] for i in obs["items"]]
+    check("F4 observe annotations: rule do=ask on merge, no rule on plain, dispatch on ci",
+          obs["items"][0]["do"] == "ask" and "rule" not in obs["items"][1] and obs["items"][2]["do"] == "dispatch", obs["items"])
+    out = k.submit(packet["id"], [
+        {"candidate_ref": refs[0], "verdict": "send", "text": "Merge it?", "options": [" Merge ", "Hold"], "recommendation": "Merge"},
+        {"candidate_ref": refs[1], "verdict": "send", "text": "News", "options": ["a", "b"]},
+        {"candidate_ref": refs[1], "verdict": "send", "text": "News", "recommendation": "r"},
+        {"candidate_ref": refs[0], "verdict": "skip", "options": ["a", "b"]},
+        {"candidate_ref": refs[2], "verdict": "dispatch", "handle": "h-f4", "options": ["a", "b"]},
+        {"candidate_ref": refs[3], "verdict": "send", "text": "Bad", "options": ["only"]},
+        {"candidate_ref": refs[3], "verdict": "send", "text": "Bad", "recommendation": "x" * 301}], T0)
+    merge_notice = k.store.get(out[0].get("notice")) if out[0].get("notice") else {}
+    check("F4 observed do=ask send stores normalized options/recommendation; tell, skip, dispatch and bad shapes are per-item errors",
+          out[0].get("result") == "drafted" and merge_notice.get("payload", {}).get("kind") == "ask"
+          and merge_notice["payload"].get("options") == ["Merge", "Hold"]
+          and merge_notice["payload"].get("recommendation") == "Merge"
+          and all("error" in out[i] for i in (1, 2, 3, 4, 5, 6))
+          and all("options" in out[i].get("error", "") or "recommendation" in out[i].get("error", "") for i in (1, 2, 3, 4, 5, 6))
+          and not [n for n in k.store.query("notice") if n["natural_key"] == "src:f4-plain-1"]
+          and not [a for a in k.store.query("assignment")], out)
+
+    # supersede and due notices refuse fields; forwarded refuses them too.
+    packet = seen(k.build_packet("patrol", T0 + 1))
+    obs2 = k.observe(packet["id"], "github:work", [
+        {"upstream_id": "f4-merge-1", "title": "Merge request 42 again", "url": "https://example.invalid/merge/42b", "ts": T0}], now=T0 + 1)
+    sup = k.submit(packet["id"], [{"candidate_ref": obs2["items"][0]["ref"], "verdict": "supersede",
+                                   "text": "New", "options": ["a", "b"]}], T0 + 1)[0]
+    due = notifier.draft(k, text="Due question", priority="urgent", upstream_id="f4-due", title="Due", kind="ask",
+                         options=["a", "b"], now=T0 + 1)
+    patch(k.store, due["id"], reason="test", payload={"verified_at": T0 - 2 * D}, now=T0 + 1)
+    packet = seen(k.build_packet("patrol", T0 + 1))
+    due_send = k.submit(packet["id"], [{"ref": due["id"], "verdict": "send", "options": ["a", "b"]}], T0 + 1)[0]
+    due_withdraw = k.submit(packet["id"], [{"ref": due["id"], "verdict": "withdraw", "recommendation": "r"}], T0 + 1)[0]
+    forwarded = raises(lambda: packets.observed_result(k, {"kind": "observed", "ref": "o1", "title": "x"},
+                                                       {"verdict": "forwarded", "options": ["a", "b"]}, T0 + 1))
+    check("F4 supersede, forwarded and due notice send/withdraw refuse options/recommendation without changing state",
+          "error" in sup and "error" in due_send and "error" in due_withdraw and forwarded
+          and k.store.get(due["id"])["state"] == "scheduled"
+          and k.store.get(due["id"])["payload"].get("options") == ["a", "b"]
+          and "recommendation" not in k.store.get(due["id"])["payload"]
+          and merge_notice["payload"].get("generation") == 0,
+          {"sup": sup, "due_send": due_send, "due_withdraw": due_withdraw, "forwarded": forwarded})
+
+    # assignments.report validates fields before any write; allowed only on patrol waiting/failed/stalled.
+    home = make_home(base / "assign", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    (home / "muse" / "RULES.md").write_text("<!-- hermes-muse " + json.dumps(RULES) + " -->\n# Rules\n", encoding="utf-8")
+    def new_assignment(name, expected_end=None):
+        g = goals.create(k, title=f"F4 goal {name}", criteria="Done", by="user", session_id="chat", now=T0)["goal_id"]
+        return assignments.record(k, g, executor="agent", handle=f"h-{name}", expected_end=expected_end, now=T0)["id"]
+
+    aid = new_assignment("waiting")
+    wait = assignments.report(k, aid, "waiting", question="Retry?", options=[" Retry ", "Give up"],
+                              recommendation=" Retry once ", now=T0)
+    wn = notices_of(k, aid)[-1]
+    aid2 = new_assignment("failed")
+    fail = assignments.report(k, aid2, "failed", conclusion="Runner gone", question="Retry or give up?",
+                              options=["Retry", "Give up"], recommendation="Give up", now=T0)
+    fn = [n for n in notices_of(k, aid2) if ":failed:" in n["natural_key"]][0]
+    aid3 = new_assignment("stalled", expected_end=datetime.fromtimestamp(T0 - 60, UTC).isoformat())
+    stall = assignments.report(k, aid3, "running", options=["Continue", "Stop"], recommendation="Continue", now=T0)
+    sn = notices_of(k, aid3)[-1]
+    aid4 = new_assignment("blank-rec")
+    assignments.report(k, aid4, "waiting", question="Which?", options=["A", "B"], recommendation="  ", now=T0)
+    bn = notices_of(k, aid4)[-1]
+    check("F4 assignment waiting/failed/stalled stores normalized options/recommendation on the ask notice; empty recommendation is omitted",
+          wait["state"] == "waiting" and wn["payload"].get("kind") == "ask"
+          and wn["payload"].get("options") == ["Retry", "Give up"] and wn["payload"].get("recommendation") == "Retry once"
+          and fail["state"] == "failed" and fn["payload"].get("kind") == "ask"
+          and fn["payload"].get("options") == ["Retry", "Give up"] and fn["payload"].get("recommendation") == "Give up"
+          and stall["state"] == "stalled" and sn["payload"].get("kind") == "ask"
+          and sn["payload"].get("options") == ["Continue", "Stop"] and sn["payload"].get("recommendation") == "Continue"
+          and bn["payload"].get("options") == ["A", "B"] and "recommendation" not in bn["payload"],
+          {"wait": wn["payload"], "failed": fn["payload"], "stalled": sn["payload"], "blank": bn["payload"]})
+
+    refused = []
+    for name, fn_call in (
+        ("running", lambda a: assignments.report(k, a, "running", options=["a", "b"], now=T0)),
+        ("running_rec", lambda a: assignments.report(k, a, "running", recommendation="r", now=T0)),
+        ("done", lambda a: assignments.report(k, a, "done", conclusion="Done", evidence="https://example.invalid/1",
+                                               options=["a", "b"], now=T0)),
+        ("by_user", lambda a: assignments.report(k, a, "waiting", question="Q", options=["a", "b"], by="user", now=T0)),
+        ("by_native", lambda a: assignments.report(k, a, "failed", conclusion="No", recommendation="r", by="native", now=T0)),
+        ("one_option", lambda a: assignments.report(k, a, "waiting", question="Q", options=["only"], now=T0)),
+        ("empty_options", lambda a: assignments.report(k, a, "waiting", question="Q", options=[], now=T0)),
+        ("long_rec", lambda a: assignments.report(k, a, "waiting", question="Q", recommendation="x" * 301, now=T0))):
+        aid_bad = new_assignment(f"bad-{name}")
+        before = k.store.get(aid_bad)
+        notices_before = len(notices_of(k, aid_bad))
+        err = raises(lambda aid_bad=aid_bad, fn_call=fn_call: fn_call(aid_bad))
+        after = k.store.get(aid_bad)
+        refused.append(bool(err) and after["state"] == before["state"] == "running"
+                       and after["version"] == before["version"] and len(notices_of(k, aid_bad)) == notices_before)
+    check("F4 assignment report refuses options/recommendation on running/done/user/native and bad shapes, with no state or notice change",
+          all(refused), refused)
+
+    # Open model ask gate and claim rules.
+    prefs = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+             "urgent_per_day": 50, "blocked_topics": []}
+    def claim_home(name):
+        h = make_home(base / name, prefs)
+        return h, Kernel(h, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    home, k = claim_home("claim-one")
+    ask1 = notifier.draft(k, text="Ask one", priority="urgent", upstream_id="f4-c1-a1", title="Ask 1", kind="ask",
+                          options=["Yes", "No"], now=T0)
+    ask2 = notifier.draft(k, text="Ask two", priority="urgent", upstream_id="f4-c1-a2", title="Ask 2", kind="ask",
+                          options=["Yes", "No"], now=T0 + 1)
+    for i in range(4):
+        notifier.draft(k, text=f"Tell {i}", priority="urgent", upstream_id=f"f4-c1-t{i}", title=f"Tell {i}", now=T0 + 2 + i)
+    before2 = k.store.get(ask2["id"])
+    claimed = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-1", T0 + 10)
+    after2 = k.store.get(ask2["id"])
+    check("F4 claim: one ask per message, tells fill to PER_MESSAGE, the second ask stays scheduled untouched",
+          [e["id"] for e in claimed if e["payload"].get("kind") == "ask"] == [ask1["id"]]
+          and len(claimed) == notifier.PER_MESSAGE
+          and after2["state"] == "scheduled" and after2["payload"] == before2["payload"]
+          and after2["version"] == before2["version"] and after2["state_since"] == before2["state_since"]
+          and after2["deadline"] == before2["deadline"], {"claimed": [e["id"] for e in claimed]})
+
+    home, k = claim_home("claim-blocked")
+    first = notifier.draft(k, text="First ask", priority="urgent", upstream_id="f4-c2-a1", title="Ask 1", kind="ask", now=T0)
+    second = notifier.draft(k, text="Second ask", priority="urgent", upstream_id="f4-c2-a2", title="Ask 2", kind="ask",
+                            topic="later-blocked", now=T0 + 1)
+    (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+        "<!-- hermes-muse " + json.dumps({**prefs, "blocked_topics": ["later-blocked"]}) + " -->\n# Preferences\n", encoding="utf-8")
+    before = k.store.get(second["id"])
+    claimed = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-2", T0 + 10)
+    after = k.store.get(second["id"])
+    check("F4 claim skip leaves a second ask scheduled even when its topic is now blocked (not withdrawn, untouched)",
+          [e["id"] for e in claimed] == [first["id"]] and after["state"] == "scheduled"
+          and after["version"] == before["version"] and after["payload"] == before["payload"]
+          and after["state_since"] == before["state_since"], {"state": after["state"]})
+
+    home, k = claim_home("claim-open")
+    ask_a = notifier.draft(k, text="Open model ask", priority="urgent", upstream_id="f4-c3-a", title="Ask A", kind="ask",
+                           options=["Yes", "No"], now=T0)
+    claimed_a = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-3", T0)
+    open_a = notifier.open_model_ask(k.store, T0)
+    ask_b = notifier.draft(k, text="Waiting model ask", priority="urgent", upstream_id="f4-c3-b", title="Ask B", kind="ask", now=T0 + 1)
+    code_ask = notifier.draft(k, text="Code ask", priority="urgent", upstream_id="f4-c3-code", title="Code ask", kind="ask",
+                              goal_id="g-f4", now=T0 + 2)
+    tell = notifier.draft(k, text="Tell", priority="urgent", upstream_id="f4-c3-t", title="Tell", now=T0 + 3)
+    before_b = k.store.get(ask_b["id"])
+    claimed = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-4", T0 + 4)
+    after_b = k.store.get(ask_b["id"])
+    check("F4 open model ask: held while sending, code ask and tells still claim; second model ask stays scheduled untouched",
+          claimed_a and open_a and open_a["id"] == ask_a["id"]
+          and [e["id"] for e in claimed] == [code_ask["id"], tell["id"]]
+          and after_b["state"] == "scheduled" and after_b["version"] == before_b["version"]
+          and after_b["payload"] == before_b["payload"], {"claimed": [e["id"] for e in claimed]})
+    sent_a = notifier.apply(k, k.store.get(ask_a["id"]), {"status": "sent", "outcome": "delivered"}, T0 + 5)
+    still_open = notifier.open_model_ask(k.store, T0 + 5)
+    held_again = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-5", T0 + 6)
+    records.feedback(k, k.store.get(ask_a["id"]), "answered", "Yes please", choice="Yes", now=T0 + 7)
+    released = notifier.open_model_ask(k.store, T0 + 7)
+    claimed_b = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-f4-6", T0 + 8)
+    check("F4 open model ask: sent under 3 days still blocks; answer releases the next model ask",
+          sent_a["state"] == "sent" and still_open and still_open["id"] == ask_a["id"]
+          and not held_again and released is None
+          and [e["id"] for e in claimed_b] == [ask_b["id"]]
+          and k.store.get(ask_a["id"])["payload"]["answer"] == {"choice": "Yes", "note": "Yes please", "at": T0 + 7},
+          {"sent": sent_a["state"], "claimed_b": [e["id"] for e in claimed_b]})
+
+    home, k = claim_home("open-unknown")
+    unk = notifier.draft(k, text="Unknown ask", priority="urgent", upstream_id="f4-c4-u", title="Ask U", kind="ask", now=T0)
+    patch(k.store, unk["id"], "sending", expect=("scheduled",), reason="test", now=T0)
+    patch(k.store, unk["id"], "unknown", expect=("sending",), reason="test", now=T0)
+    found_unknown = notifier.open_model_ask(k.store, T0 + 100 * D)
+    patch(k.store, unk["id"], reason="test", payload={"answer": {"choice": "x", "note": "", "at": T0}}, now=T0 + 100 * D)
+    answered_unknown = notifier.open_model_ask(k.store, T0 + 100 * D)
+    check("F4 open model ask: sending/unknown stay open at any age; an answer makes it no longer open",
+          found_unknown and found_unknown["id"] == unk["id"] and answered_unknown is None,
+          {"found": found_unknown and found_unknown["id"], "answered": answered_unknown})
+
+    home, k = claim_home("open-legacy")
+    legacy = notifier.draft(k, text="Legacy sent ask", priority="urgent", upstream_id="f4-c5-l", title="Ask L", kind="ask", now=T0)
+    ts = T0 + 10
+    patch(k.store, legacy["id"], "sending", expect=("scheduled",), reason="test", now=ts)
+    patch(k.store, legacy["id"], "sent", expect=("sending",), reason="test", now=ts)
+    stored = k.store.get(legacy["id"])
+    at_edge = notifier.open_model_ask(k.store, ts + 3 * D)
+    past = notifier.open_model_ask(k.store, ts + 3 * D + 1)
+    check("F4 open model ask: sent without sent_at falls back to state_since and expires after 3 days",
+          "sent_at" not in stored["payload"] and at_edge and at_edge["id"] == legacy["id"] and past is None,
+          {"state_since": stored["state_since"], "at_edge": at_edge and at_edge["id"], "past": past})
+
+    # Answers: owner records answered on a sent question; all other paths and states refused.
+    home = make_home(base / "answers", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    def sent_ask(key, options=("Alpha", "Beta"), recommendation="Alpha", kind="ask", now=T0):
+        ask_fields = {"options": list(options) if options is not None else None,
+                      "recommendation": recommendation} if kind == "ask" else {}
+        n = notifier.draft(k, text="Pick one?", priority="urgent", upstream_id=key, title="Question", kind=kind,
+                           now=now, **ask_fields)
+        patch(k.store, n["id"], "sending", expect=("scheduled",), reason="test", now=now)
+        return patch(k.store, n["id"], "sent", expect=("sending",), reason="test", now=now)
+
+    ask = sent_ask("f4-ans-1")
+    res = records.feedback(k, k.store.get(ask["id"]), "answered", "  Go with Alpha  ", choice=" Alpha ", now=T0 + 5)
+    after = k.store.get(ask["id"])
+    reasons = [e["reason"] for e in k.store.events(ask["id"])]
+    check("F4 feedback answered: sent ask stores stripped answer payload, reason feedback:answered, state unchanged, no generic mark",
+          res == {"result": "recorded", "id": ask["id"], "state": "sent"} and after["state"] == "sent"
+          and after["payload"]["answer"] == {"choice": "Alpha", "note": "Go with Alpha", "at": T0 + 5}
+          and "feedback" not in after["payload"] and reasons[-1] == "feedback:answered", after["payload"])
+
+    note_only = sent_ask("f4-ans-note")
+    records.feedback(k, k.store.get(note_only["id"]), "answered", "Just a note", now=T0 + 6)
+    choice_only = sent_ask("f4-ans-choice")
+    records.feedback(k, k.store.get(choice_only["id"]), "answered", choice="Beta", now=T0 + 6)
+    free_ask = sent_ask("f4-ans-free", options=None, recommendation=None)
+    records.feedback(k, k.store.get(free_ask["id"]), "answered", choice="anything", now=T0 + 6)
+    check("F4 feedback answered accepts note-only, choice-only and free choice when the notice has no options",
+          k.store.get(note_only["id"])["payload"]["answer"] == {"choice": "", "note": "Just a note", "at": T0 + 6}
+          and k.store.get(choice_only["id"])["payload"]["answer"] == {"choice": "Beta", "note": "", "at": T0 + 6}
+          and k.store.get(free_ask["id"])["payload"]["answer"] == {"choice": "anything", "note": "", "at": T0 + 6}, {})
+
+    ask = sent_ask("f4-ans-bad")
+    before = k.store.get(ask["id"])
+    bad = [raises(lambda: records.feedback(k, before, "answered", choice="Gamma", now=T0 + 7)),
+           raises(lambda: records.feedback(k, before, "answered", choice="x" * 201, now=T0 + 7)),
+           raises(lambda: records.feedback(k, before, "answered", "   ", choice="  ", now=T0 + 7)),
+           raises(lambda: records.feedback(k, before, "useful", choice="Alpha", now=T0 + 7))]
+    after = k.store.get(ask["id"])
+    check("F4 feedback answered refuses a choice outside options, choice over 200 chars, empty answer, and choice with another value",
+          all(bad) and "Alpha" in bad[0] and "Beta" in bad[0] and after["payload"] == before["payload"]
+          and after["state"] == "sent" and "choice applies only" in bad[3], bad)
+
+    tell = sent_ask("f4-ans-tell", kind="tell")
+    interest = records.remember(k, "interest", "F4 topic", now=T0)
+    finding = k.store.create("finding", "review:f4:1", {"title": "F4 finding", "verdict": "agent_gap"}, now=T0)
+    non_ask = [raises(lambda: records.feedback(k, k.store.get(tell["id"]), "answered", choice="Alpha", now=T0 + 8)),
+               raises(lambda: records.feedback(k, k.store.get(interest["id"]), "answered", "note", now=T0 + 8)),
+               raises(lambda: records.feedback(k, k.store.get(finding["id"]), "answered", "note", now=T0 + 8))]
+    check("F4 feedback answered refuses a tell notice, an interest and a finding",
+          all(non_ask), non_ask)
+
+    states = {}
+    n = notifier.draft(k, text="State ask", priority="urgent", upstream_id="f4-ans-state", title="State ask", kind="ask",
+                       options=["A", "B"], now=T0)
+    states["scheduled"] = raises(lambda: records.feedback(k, k.store.get(n["id"]), "answered", choice="A", now=T0 + 9))
+    patch(k.store, n["id"], "drafted", expect=("scheduled",), reason="test", now=T0)
+    states["drafted"] = raises(lambda: records.feedback(k, k.store.get(n["id"]), "answered", choice="A", now=T0 + 9))
+    patch(k.store, n["id"], "scheduled", expect=("drafted",), reason="test", now=T0)
+    patch(k.store, n["id"], "sending", expect=("scheduled",), reason="test", now=T0)
+    states["sending"] = raises(lambda: records.feedback(k, k.store.get(n["id"]), "answered", choice="A", now=T0 + 9))
+    patch(k.store, n["id"], "unknown", expect=("sending",), reason="test", now=T0)
+    states["unknown"] = raises(lambda: records.feedback(k, k.store.get(n["id"]), "answered", choice="A", now=T0 + 9))
+    patch(k.store, n["id"], "failed", expect=("unknown",), reason="test", now=T0)
+    states["failed"] = raises(lambda: records.feedback(k, k.store.get(n["id"]), "answered", choice="A", now=T0 + 9))
+    check("F4 feedback answered requires state sent: drafted, scheduled, sending, unknown and failed are refused",
+          all(states.values()) and k.store.get(n["id"])["state"] == "failed" and "answer" not in k.store.get(n["id"])["payload"],
+          states)
+
+    old = sent_ask("f4-ans-supersede")
+    records.feedback(k, k.store.get(old["id"]), "answered", "Alpha it is", choice="Alpha", now=T0 + 10)
+    new = notifier.supersede(k, old["id"], text="New question?", evidence=["o1"], now=T0 + 11)
+    check("F4 supersede drops an inherited answer but keeps options and recommendation",
+          "answer" not in new["payload"] and new["payload"].get("options") == ["Alpha", "Beta"]
+          and new["payload"].get("recommendation") == "Alpha", new["payload"])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -2695,7 +3002,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
-                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("views", part_views)):
+                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

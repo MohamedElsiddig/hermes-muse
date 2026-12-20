@@ -593,6 +593,61 @@ def part_rollback(home, ids, adapter):
           and all(p["prompt"].startswith("[hermes-muse:abc123:") for p in json.loads((home / PROMPTS_BACKUP).read_text()).values()))
 
 
+def part_f4(base):
+    """F4 on the real HostAdapter: one ask per deliver message, the next waits, and only the owner answers it."""
+    from hermes_state import SessionDB
+    from hermes_muse import surface as s
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, notifier
+
+    home = base / "f4-profile"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron")])
+    adapter = HostAdapter(home)
+    k = Kernel(home, adapter=adapter)
+    now = time.time()
+    ask1 = notifier.draft(k, text="F4 first question", priority="urgent", upstream_id="wp6-f4-1", title="Question 1",
+                          kind="ask", options=["Yes", "No"], recommendation="Yes", now=now)
+    ask2 = notifier.draft(k, text="F4 second question", priority="urgent", upstream_id="wp6-f4-2", title="Question 2",
+                          kind="ask", options=["A", "B"], recommendation="A", now=now + 1)
+    before2 = k.store.get(ask2["id"])
+    job = {"id": "f4-deliver", "deliver": "bot-chat"}
+    claimed = notifier.claim(k, job, "wp6-f4-exec", now + 2)
+    text = notifier.message(claimed)
+    after2 = k.store.get(ask2["id"])
+    notifier.apply(k, claimed[0], {"status": "sent", "outcome": "delivered"}, now + 3)
+    ui = s.Surface(k)
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:  # isolated from the shell that runs the test: the stored session row decides
+        owner = {"kind": adapter.caller(session_id="owner"), "session_id": "owner"}
+        cron = {"kind": adapter.caller(session_id="cron-s"), "session_id": "cron-s"}
+    finally:
+        os.environ.update(saved)
+    payload = {"kind": "notice", "id": ask1["id"], "value": "answered", "choice": "Yes", "note": "ok"}
+    ans = ui.handle("muse_manage", {"action": "feedback", "data": payload}, owner)
+    denied = ui.handle("muse_manage", {"action": "feedback", "data": payload}, cron)
+    stored = k.store.get(ask1["id"])
+    open_after_answer = notifier.open_model_ask(k.store, now + 4)
+    released = notifier.claim(k, job, "wp6-f4-exec-2", now + 4)
+    check("F4 real host: one ask per deliver message (second stays scheduled untouched), owner answered via surface, "
+          "cron refused, answer releases the next ask",
+          owner["kind"] == "user" and cron["kind"] == "cron"
+          and [e["id"] for e in claimed] == [ask1["id"]] and "F4 first question" in text and "F4 second question" not in text
+          and after2["state"] == "scheduled" and after2["version"] == before2["version"]
+          and after2["payload"] == before2["payload"] and after2["state_since"] == before2["state_since"]
+          and ans["ok"] and ans["result"] == {"result": "recorded", "id": ask1["id"], "state": "sent"}
+          and stored["payload"]["answer"]["choice"] == "Yes" and stored["payload"]["answer"]["note"] == "ok"
+          and denied["code"] == "permission_denied" and open_after_answer is None
+          and [e["id"] for e in released] == [ask2["id"]],
+          {"claimed": [e["id"] for e in claimed], "owner": owner["kind"], "cron": cron["kind"],
+           "ans": ans, "denied": denied, "released": [e["id"] for e in released]})
+
+
 def part_checks(base):
     repo = base / "fake-repo"
     for relative, body in (("hermes_muse/host/ok.py", "from cron.jobs import list_jobs\n"),
@@ -645,6 +700,7 @@ def main():
         adapter = part_install(home, ids)
         part_ponder(home)
         part_entry(home, ids)
+        part_f4(base)
         part_hooks(home, ids)
         part_marker(home, ids)
         part_views(home)

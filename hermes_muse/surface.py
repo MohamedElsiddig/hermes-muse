@@ -92,9 +92,10 @@ MAIN = {  # action: (kind, summary, data schema)
                         weather_context={**BOOL, "description": "allow weather checks for known plans (uses the user's location)"},
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice.",
+    "feedback": ("write", "The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice; answered records their answer to a sent question.",
                  obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "finding"), id=ID,
-                     value=enum("useful", "not_useful", "stop"), note=text(500))),
+                     value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
+                     choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
                obj(["kind", "id"], kind=enum(*FORGETTABLE), id=ID, expected_revision=text(80))),
     "watch_create": ("write", "Watch something for an open goal on a schedule; the run reports only when the stop condition is met or something changed.",
@@ -371,7 +372,7 @@ class Surface:
         return {"result": "saved", "changed": sorted(d), **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
-        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now())
+        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]

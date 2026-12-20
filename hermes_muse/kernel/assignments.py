@@ -162,11 +162,12 @@ def forward(k, item, now):
     return {"result": "forwarded", "assignment": e["id"], "forwards": moved["payload"]["forwards"]}
 
 
-def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), now):
+def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), options=None, recommendation=None, now):
     """A notice about this state change of the assignment; same gates, budgets and delivery as any other."""
     title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or e["payload"]["goal_id"]
     return notifier.draft(k, text=text, priority=priority, title=title, topic=TOPIC, goal_id=e["payload"]["goal_id"],
-                          sources=sources, evidence=[e["id"]], kind=kind, assignment_id=e["id"], now=now,
+                          sources=sources, evidence=[e["id"]], kind=kind, assignment_id=e["id"],
+                          options=options, recommendation=recommendation, now=now,
                           notice_key=keys.assignment_notice_key(e["natural_key"], event, e["version"]))
 
 
@@ -186,10 +187,12 @@ def close_goal(k, e, conclusion, evidence, now):
     return False
 
 
-def report(k, assignment_id, state, *, conclusion=None, evidence=None, question=None, expected_end=None, by="patrol", now):
+def report(k, assignment_id, state, *, conclusion=None, evidence=None, question=None, expected_end=None,
+           options=None, recommendation=None, by="patrol", now):
     """What an executor's status showed (patrol), or the user's say (main session, by=user: they already know, so no
     notice; by=native likewise: Hermes returns a delegation's result to the main session). Past its expected end with nothing new, `running` is `stalled`. A question or failure always reaches the
-    user; the rule's `tell` decides only about finished work."""
+    user; the rule's `tell` decides only about finished work. Options and a recommendation belong only to a question
+    (waiting, failed or stalled reported by patrol) and are validated before anything is written."""
     if state not in (*REPORTS, *(("stopped",) if by == "user" else ())):
         raise ValueError(f"state must be one of {', '.join(REPORTS)}")
     e = k.store.get(assignment_id)
@@ -203,12 +206,19 @@ def report(k, assignment_id, state, *, conclusion=None, evidence=None, question=
         raise ValueError("state=failed needs conclusion: what went wrong")
     if state == "waiting" and not question and by != "user":
         raise ValueError("state=waiting needs question: the decision, your recommendation, why, and the options")
+    options, recommendation = notifier.check_ask(options, recommendation)
+    given = options is not None or recommendation is not None
     if e["state"] in ENDED:
+        if given:
+            raise ValueError("options and recommendation apply only to a question for a live assignment")
         return {"result": "closed", "assignment": e["id"], "state": e["state"]}
     p = e["payload"]
     end = end_time(k, expected_end, p["expected_end"], now)
     if state == "running" and not conclusion and now >= end and by != "user":
         state = "stalled"
+    asks = state in ("waiting", "failed", "stalled") and by not in ("user", "native")
+    if given and not asks:
+        raise ValueError(f"options and recommendation apply only to a question (waiting, failed or stalled reported by patrol), not state={state!r}")
     if state == e["state"] and state != "running":
         return {"result": "unchanged", "assignment": e["id"], "state": state}
     if state != e["state"] and (e["state"], state) not in machine("assignment").edges:
@@ -230,9 +240,11 @@ def report(k, assignment_id, state, *, conclusion=None, evidence=None, question=
         goals.update(k, p["goal_id"], {"progress_note": note}, by="executor", now=now)
     if by not in ("user", "native"):
         notice = {
-            "waiting": lambda: tell(k, moved, "ask", question, kind="ask", now=now),
-            "failed": lambda: tell(k, moved, "failed", question or conclusion, kind="ask", priority="time_sensitive", now=now),
-            "stalled": lambda: tell(k, moved, "stalled", conclusion or told_text(k, moved, STALLED), kind="ask", priority="time_sensitive", now=now),
+            "waiting": lambda: tell(k, moved, "ask", question, kind="ask", options=options, recommendation=recommendation, now=now),
+            "failed": lambda: tell(k, moved, "failed", question or conclusion, kind="ask", priority="time_sensitive",
+                                   options=options, recommendation=recommendation, now=now),
+            "stalled": lambda: tell(k, moved, "stalled", conclusion or told_text(k, moved, STALLED), kind="ask",
+                                    priority="time_sensitive", options=options, recommendation=recommendation, now=now),
             "done": lambda: (p.get("tell") == "always" or (p.get("tell") != "never" and not closed)) and tell(
                 k, moved, "done", conclusion, sources=[evidence], now=now),
         }.get(state, lambda: None)()

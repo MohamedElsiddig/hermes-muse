@@ -188,7 +188,11 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    verdict, text, priority and topic. The notifier derives the notice key (`src:<upstream id>` or a weak title+day
    key), dedupes against 7 days of history and gates it. One real event often reaches Muse through several sources
    (the mail, the PR comment and a news item about one reply; one CI failure per push), each with its own upstream
-   id, and only the model can tell they are one event. So the packet lists the notified events of the last 7 days
+   id, and only the model can tell they are one event. Questions (`kind=ask`) may carry structured `options` (2–4
+   short strings, each at most 120 characters) and a `recommendation` (at most 300 characters); code validates them
+   (`notifier.check_ask`) and stores them only on an ask notice (patrol `do: ask`; assignment waiting, failed or
+   stalled reported by patrol). Tells, skips, supersedes, due notices, dispatch/forwarded and user/native assignment
+   reports refuse them with a per-item error and no state change. So the packet lists the notified events of the last 7 days
    (`context.notified`: ref, title and a clipped text; a ref is only for `about`, and `read` on one is refused with
    that hint), and the model answers an item about one of them with `about` that ref: `skip`, or
    `supersede` for a real development (`send` with `about` is refused). Code then records the item's key as an alias
@@ -205,7 +209,13 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
-   last line could parse as Hermes' `{"wakeAgent": false}` gate) that Hermes delivers to the job's route. A `deliver` preference becomes that
+   last line could parse as Hermes' `{"wakeAgent": false}` gate) that Hermes delivers to the job's route. A message
+   carries at most one question (`kind=ask`); other asks stay scheduled untouched. While a model question (no goal
+   or assignment) is unanswered and `sending`/`unknown`, or `sent` within 3 days (`OPEN_ASK_AGE`), another model
+   question waits; code questions (goal or assignment) are exempt. The main session records the user's answer to a
+   sent question with `feedback` value `answered` (choice and/or note; choice validated against the notice's
+   options when it has them), stored as payload `answer` with reason `feedback:answered` and no state change;
+   `supersede` drops an inherited answer. A `deliver` preference becomes that
    route at the next run (that run stays silent). An
    urgent notice that may go now wakes `muse-deliver` at once instead of waiting up to 10 minutes. Reconciliation
    reads that execution's delivery receipt; an outcome that is unknown is never resent. A v2 notice whose delivery
@@ -228,7 +238,8 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    thread key must be globally unique. Only the patrol dispatches: intake only records progress on a goal it recognises.
    Muse runs no command, so the kernel has no shell and no host call was added. A rule's `thread` regex is the one place
    thread identity is computed, because its author knows what the URL means; without a rule it stays `about` (flow 2).
-   Due assignments reach the patrol, which reads their status: running, waiting with a question (a `kind=ask` notice),
+   Due assignments reach the patrol, which reads their status: running, waiting with a question (a `kind=ask` notice;
+   patrol may pass `options` and `recommendation`),
    done with conclusion and evidence (a rule's goal closes by code, a user's goal is told), failed (final; the goal stays
    open and the user is asked to retry, a new assignment n + 1, or give up), past its expected end with nothing new is
    stalled, three unanswered packets is lost. Hermes' own delegation closes by code through `Owners.status`. The main

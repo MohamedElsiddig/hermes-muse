@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from kernel_acceptance import D, T0, FakeHost, make_home  # noqa: E402
 from hermes_muse import entry, install, surface as s  # noqa: E402
-from hermes_muse.kernel import Kernel, packets, records  # noqa: E402
+from hermes_muse.kernel import Kernel, notifier, packets, records  # noqa: E402
 
 FAILED = []
 MAIN_CALL = {"kind": "user", "session_id": "chat"}
@@ -281,6 +281,56 @@ def dynamic(base):
           and "evidence" in no_proof["error"] and proof["result"]["status"] == "done" and cron_read["ok"] and cron_write["code"] == "permission_denied"
           and cron_assign["code"] == "permission_denied" and child["code"] == "permission_denied" and week["assignments"]["by_executor"]["agent"]["stopped"] == 1,
           {"broken": broken, "recorded": recorded, "no_proof": no_proof, "week": week["assignments"]})
+
+
+    # F4: structured decision fields, owner answers and per-item refusal of non-ask fields.
+    ask = notifier.draft(k, text="Ship it?", priority="urgent", upstream_id="surface-f4-ask", title="Ship it?", kind="ask",
+                         options=["Yes", "No"], recommendation="Yes", now=clock[0])
+    claimed = notifier.claim(k, {"id": "j-deliver", "deliver": "bot-chat"}, "exec-surface-f4", clock[0])
+    notifier.apply(k, claimed[0], {"status": "sent", "outcome": "delivered"}, clock[0] + 1)
+    ans = call("muse_manage", "feedback", {"kind": "notice", "id": ask["id"], "value": "answered",
+                                            "choice": " Yes ", "note": "  Go ahead  "})
+    answered = k.store.get(ask["id"])
+    bad_choice = call("muse_manage", "feedback", {"kind": "notice", "id": ask["id"], "value": "answered", "choice": "Maybe"})
+    unsent = notifier.draft(k, text="Not sent yet?", priority="urgent", upstream_id="surface-f4-unsent", title="Not sent?",
+                            kind="ask", options=["Yes", "No"], now=clock[0])
+    bad_state = call("muse_manage", "feedback", {"kind": "notice", "id": unsent["id"], "value": "answered", "choice": "Yes"})
+    bad_choice_only = call("muse_manage", "feedback", {"kind": "interest", "id": interest["result"]["id"], "value": "stop", "choice": "Yes"})
+    denied = [call("muse_manage", "feedback", {"kind": "notice", "id": ask["id"], "value": "answered", "choice": "Yes"}, caller)
+              for caller in (CRON_CALL, {**MAIN_CALL, "kind": "child"}, {**MAIN_CALL, "kind": "automation"},
+                             {**MAIN_CALL, "kind": "group"}, {**MAIN_CALL, "kind": "other"})]
+    check("F4 surface feedback answered: owner records choice/note on a sent ask (state unchanged); bad choice, unsent state, "
+          "choice on another value and non-user callers are refused",
+          ans["ok"] and ans["result"] == {"result": "recorded", "id": ask["id"], "state": "sent"}
+          and answered["payload"]["answer"] == {"choice": "Yes", "note": "Go ahead", "at": clock[0]}
+          and bad_choice["code"] == "invalid_argument" and "Yes" in bad_choice["error"] and "No" in bad_choice["error"]
+          and k.store.get(ask["id"])["payload"]["answer"]["choice"] == "Yes"
+          and bad_state["code"] == "invalid_argument" and bad_choice_only["code"] == "invalid_argument"
+          and all(r["code"] == "permission_denied" for r in denied),
+          {"ans": ans, "bad_choice": bad_choice, "bad_state": bad_state, "denied": [r.get("code") for r in denied]})
+
+    rules_read = call("muse_manage", "read", {"kind": "rules"})
+    table = {"executors": {"agent": {"run": "agent start {brief}", "status": "agent inspect {handle}", "send": "agent send {handle} {message}"}},
+             "rules": [{"name": "merge", "when": {"title": "Merge request"}, "do": "ask"}]}
+    written = call("muse_manage", "content_write", {"kind": "rules", "id": "current", "expected_revision": rules_read["result"]["revision"],
+                                                    "body": "<!-- hermes-muse " + json.dumps(table) + " -->\n# Rules\n"})
+    patrol = json.loads(job_output(k, "proactive-watch"))
+    obs = call("muse_job", "observe", {"packet_id": patrol["id"], "source_id": "github:work", "items": [
+        {"upstream_id": "surface-f4-merge", "title": "Merge request 7", "url": "https://example.invalid/merge/7", "ts": clock[0]},
+        {"upstream_id": "surface-f4-plain", "title": "Plain news", "ts": clock[0]}]}, CRON_CALL)
+    refs = [i["ref"] for i in obs["result"]["items"]]
+    sub = call("muse_job", "submit", {"packet_id": patrol["id"], "results": [
+        {"candidate_ref": refs[0], "verdict": "send", "text": "Merge it?", "options": [" Merge ", "Hold"], "recommendation": "Merge"},
+        {"candidate_ref": refs[1], "verdict": "send", "text": "News", "options": ["a", "b"]}]}, CRON_CALL)
+    ask_notice = k.store.get(sub["result"][0].get("notice")) if sub["result"][0].get("notice") else {}
+    check("F4 surface submit: options/recommendation stored on a do=ask notice; options on a non-ask observed item is a per-item error",
+          written["ok"] and obs["result"]["items"][0]["do"] == "ask" and "rule" not in obs["result"]["items"][1]
+          and sub["result"][0].get("result") == "drafted" and ask_notice.get("payload", {}).get("kind") == "ask"
+          and ask_notice["payload"].get("options") == ["Merge", "Hold"]
+          and ask_notice["payload"].get("recommendation") == "Merge"
+          and "error" in sub["result"][1] and "options" in sub["result"][1]["error"]
+          and not [n for n in k.store.query("notice") if n["natural_key"] == "src:surface-f4-plain"],
+          {"obs": obs, "sub": sub})
 
 
 def native(base):

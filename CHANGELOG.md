@@ -1,9 +1,19 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers
 
-**Upgrade notes.** No Store schema change, no new cron job, no contract or prompt change. Packets created before this
+**Upgrade notes.** No Store schema change, no new cron job; prompts and `interface.md` are updated (additive fields and enum). Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
-handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged.
+handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged. Decision fields are additive: patrol and assignment schemas accept optional `options` and `recommendation` only on question paths, `muse_manage feedback` accepts `value=answered` with optional `choice` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged, and existing notices without options work as before. Prompts (`system.md`, `patrol.md`, `communication.md`) are updated. Delivery now sends at most one question per message and holds other model questions while one is open (up to 3 days after it was sent); code questions are exempt.
 
+- **Structured decisions and recorded answers.** Patrol and assignment results may pass `options` (2–4 non-empty
+  strings of at most 120 characters) and a `recommendation` (at most 300 characters) when creating a question
+  (`do: ask`, or assignment `waiting`/`failed`/`stalled` reported by patrol); code validates and stores them only on
+  `kind=ask` notices, and refuses them on tells, skips, supersedes, due notices, dispatch/forwarded and user/native
+  assignment reports without changing state. `muse-deliver` claims at most one question per message, and while a
+  model question (no goal or assignment) is unanswered and `sending`/`unknown` or sent within 3 days, another model
+  question stays scheduled untouched; code questions keep their ladders. The owner records an answer to a sent
+  question with `muse_manage feedback` value `answered` and optional `choice` (at most 200 characters, one of the
+  notice's options when it listed them) and/or `note`; it writes payload `answer` (`choice`, `note`, `at`) with
+  reason `feedback:answered` and leaves the notice state unchanged. A supersede drops an inherited answer.
 - **Patrol packets are smaller.** A patrol lists at most 8 due sources (`packets.SOURCES_DUE`, was 20), at most 8 due
   notices and at most 8 due assignments (16 items total), keeping least-recently-checked rotation. Packet payloads now
   record `size` (UTF-8 byte length of the deterministic JSON of `items` and `context`) and `items_count`; `view()`
