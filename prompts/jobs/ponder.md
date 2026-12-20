@@ -4,4 +4,4 @@ For each item decide in one `muse_job` submit whether the user should hear from 
 - `send` a short self-contained nudge in the user's language only when it is genuinely timely; put the item's `ref` in `candidate_ref`, set `priority` honestly and a short `topic` (the exact `blocked_topics` entry when about one). Use `muse_manage read` (kind=goal) only when the title is not enough.
 - `skip` otherwise. Never use `supersede`, `about`, `dispatch` or `forwarded`; never exceed `send_limit`.
 Do not message the user yourself, write nothing, and do not read any source. Muse handles dedupe, quiet hours and delivery.
-Answer exactly [SILENT].
+After submitting the packet, answer exactly [SILENT].

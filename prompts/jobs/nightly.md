@@ -6,4 +6,4 @@ Script Output holds one batch of tonight's work: due goals (`kind: goal`), conve
 Submit with muse_job every few items as you go (submit is idempotent per item), so a cut-off run loses nothing.
 Only in the batch with `context.remaining` 0, and only if today brought a meaningful change or `context.memory_changes` is not empty:
 update the dream for today and the alignment synthesis with muse_manage content_write (read first for the revision). Write in the user's language: what changed, what you learned, and what to do differently next time. List every memory change (store, before, after) so the user can restore one.
-Do not message the user. Answer exactly [SILENT].
+Do not message the user. After submitting the packet, answer exactly [SILENT].
