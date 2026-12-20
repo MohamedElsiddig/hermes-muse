@@ -8,7 +8,7 @@ no goal, interest or idea title.
 import re
 from difflib import SequenceMatcher
 
-from .common import D, clip, one
+from .common import D, clip, one, patch
 
 PAGE = 2000  # host rows per read; the window is read page by page
 WINDOW = 3 * D
@@ -108,3 +108,24 @@ def record(k, ref, verdict, reason, now, rules=()):
             tag = {"tag": "friction"} if verdict == "friction" else {}
             e = k.store.create("finding", ref, {**payload, **tag}, state="dismissed" if verdict == "fine" else "open", now=now)
     return {"result": "recorded", "entity": e["id"], "state": e["state"]}
+
+
+def fingerprint(e):
+    """Findings of one issue share verdict, tag and the first rule that picked the turn."""
+    payload, evidence = e["payload"], e["payload"].get("evidence") or ()
+    return (payload.get("verdict"), payload.get("tag") or "",
+            next((r for r in evidence if isinstance(r, str) and r.startswith("rule:")), ""))
+
+
+def sweep(k, now):
+    """Dismiss open findings that duplicate a newer open finding, linking the newer one in superseded_by."""
+    kept, dismissed = {}, 0
+    open_rows = [e for e in k.store.query("finding", state="open") if e["deadline"] is None or e["deadline"] > now]
+    for e in sorted(open_rows, key=lambda e: (e["state_since"], e["id"]), reverse=True):
+        key = fingerprint(e)
+        if key not in kept:
+            kept[key] = e["id"]
+        elif patch(k.store, e["id"], "dismissed", expect=("open",), reason="superseded",
+                   payload={"superseded_by": kept[key]}, now=now):
+            dismissed += 1
+    return {"dismissed": dismissed}

@@ -1,8 +1,8 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, packet size in Health
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health
 
 **Upgrade notes.** No Store schema change, no new cron job, no contract or prompt change. Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
-handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed.
+handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick.
 
 - **Patrol packets are smaller.** A patrol lists at most 8 due sources (`packets.SOURCES_DUE`, was 20), at most 8 due
   notices and at most 8 due assignments (16 items total), keeping least-recently-checked rotation. Packet payloads now
@@ -13,6 +13,9 @@ handled patrol observations after upgrading (`meta.patrol_seen`). Existing `fail
   rule marks it `dispatch`/`forward`, it is stored (with `duplicate: true` and rule annotation) but omitted from the
   returned items. Known events stay visible for `about`/`supersede`. Hashes are recorded only by `submit` for
   successfully handled patrol observations (pruned past 7 days, newest 2000 kept).
+- **Duplicate findings collapse to the newest.** Open review findings with the same verdict, tag and first pick rule
+  keep only the newest; older ones are dismissed with reason `superseded` and payload `superseded_by` naming the kept
+  finding. No machine or schema change; the 14-day TTL is unchanged, and dismissed findings stay readable with the link.
 - **A failed delivery run is retried at most twice.** When a `muse-deliver` run itself fails (`run_failed`), a v2 notice
   (with `delivery_key` and `execution_id`) whose retry count is under 2 and whose lease has not expired goes
   `failed → scheduled` in the same transaction that records the failure: `retries` increases, `next_eligible` is 10 or

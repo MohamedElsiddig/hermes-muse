@@ -1037,6 +1037,50 @@ def part_views(base):
     return k
 
 
+def part_findings(base):
+    """Open findings of one fingerprint collapse to the newest; older copies are dismissed with a link."""
+    from hermes_muse.views import Views
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base)
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    a = review.record(k, "review:s2:0", "agent_gap", "first claim", clock[0], rules=("claim_without_write",))["entity"]
+    clock[0] += 10
+    b = review.record(k, "review:s2:1", "agent_gap", "second claim", clock[0], rules=("claim_without_write",))["entity"]
+    clock[0] += 10
+    c = review.record(k, "review:s2:2", "agent_gap", "third claim", clock[0], rules=("claim_without_write", "user_correction"))["entity"]
+    fr = review.record(k, "review:s2:3", "friction", "a friction", clock[0], rules=("claim_without_write",))["entity"]
+    other = review.record(k, "review:s2:4", "agent_gap", "another rule", clock[0], rules=("tool_failure_unretried",))["entity"]
+    fine = review.record(k, "review:s2:5", "fine", "nothing wrong", clock[0], rules=("claim_without_write",))["entity"]
+    live_deadline = k.store.get(c)["deadline"]
+    k.tick()
+    old_a, old_b, keep, fine_row = (k.store.get(x) for x in (a, b, c, fine))
+    reasons = [ev["reason"] for ev in k.store.events(a)]
+    check("F5 duplicate findings collapse to the newest: older open copies dismissed as superseded with a link, deadlines kept",
+          keep["state"] == "open" and keep["deadline"] == live_deadline == T0 + 20 + 14 * D
+          and old_a["state"] == "dismissed" and old_a["payload"]["superseded_by"] == c and old_a["deadline"] is None
+          and old_b["state"] == "dismissed" and old_b["payload"]["superseded_by"] == c
+          and reasons == ["create", "superseded"] and fine_row["state"] == "dismissed"
+          and k.store.get(fr)["state"] == "open" and k.store.get(other)["state"] == "open"
+          and k.store.get(fr)["deadline"] == live_deadline and k.store.get(other)["deadline"] == live_deadline,
+          {"a": old_a["state"], "b": old_b["state"], "c": keep["state"], "reasons": reasons})
+    shown = [f["title"] for f in Views(home).findings()["items"]]
+    check("F5 views show only the surviving finding",
+          sorted(shown) == sorted(["third claim", "a friction", "another rule"]), shown)
+    before = {e["id"]: (e["state"], e["version"], e["deadline"]) for e in k.store.query("finding")}
+    again = k.tick()
+    direct = review.sweep(k, clock[0])
+    after = {e["id"]: (e["state"], e["version"], e["deadline"]) for e in k.store.query("finding")}
+    check("F5 repeated sweep is idempotent",
+          before == after and again["findings"] == {"dismissed": 0} and direct == {"dismissed": 0},
+          {"tick": again["findings"], "direct": direct})
+    expired = review.sweep(k, clock[0] + 14 * D)
+    check("F5 sweep respects deadlines: rows past their deadline are left for the TTL exit",
+          expired == {"dismissed": 0} and all(k.store.get(x)["state"] == "open" for x in (c, fr, other)),
+          {"expired": expired})
+    return k
+
+
 def review_finding(k, ref):
     return k.store.query("finding", natural_key=ref)[0]
 
@@ -2005,7 +2049,7 @@ def main():
         kernels = []
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
-                           ("assignments", part_assignments), ("review", part_review), ("followups", part_followups),
+                           ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)

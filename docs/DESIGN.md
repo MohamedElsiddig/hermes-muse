@@ -68,7 +68,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | interest / idea | active → expired / stopped | 14 days or expiry |
 | feed | published → deleted | — |
 | source | ok / limited / failing / unavailable | — |
-| finding | open → resolved / dismissed | 14 days → dismissed |
+| finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -227,7 +227,9 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    question to the user per stretch of activity; it never closes a goal. The
    next check moves to 1 day − 6h so the goal is due again the next night. Code picks review candidates from the last
    72h by rules, oldest first, all of them the same night (no per-night cap). The model's `agent_gap`
-   becomes a Finding with evidence, `friction` a Finding tagged as a suggestion, and `latent_need` an Idea. Goal proposals (disposed in the last 7 days) are
+   becomes a Finding with evidence, `friction` a Finding tagged as a suggestion, and `latent_need` an Idea. Open findings
+   with the same verdict, tag and first pick rule collapse to the newest; older ones are dismissed as `superseded` and
+   carry `superseded_by`. Goal proposals (disposed in the last 7 days) are
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.

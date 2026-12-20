@@ -14,4 +14,4 @@ The model judges each pick:
 
 `reason` is one sentence that names the evidence: the claim, the failed tool, or the user's words.
 
-Findings appear in nightly and briefing summaries and are never pushed to the user right away. In the main conversation, `read(kind=finding)` lists the open ones. When the user reacts, `feedback(kind=finding, value=useful)` resolves it. A finding that suggests a fix becomes a goal only after the user accepts it.
+Findings appear in nightly and briefing summaries and are never pushed to the user right away. Open findings with the same verdict, tag and first pick rule collapse to the newest; older duplicates are dismissed as `superseded` and link to it with `superseded_by`. In the main conversation, `read(kind=finding)` lists the open ones. When the user reacts, `feedback(kind=finding, value=useful)` resolves it. A finding that suggests a fix becomes a goal only after the user accepts it.
