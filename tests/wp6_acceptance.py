@@ -442,6 +442,38 @@ def part_views(home):
           and all(r.get("job") and r.get("state") for r in runs["items"]) and all(f["kind"] == "finding" for f in findings["items"])
           and {"runs", "findings"} <= set(features) and not any(r.methods - {"GET", "HEAD"} for r in api.router.routes),
           {"runs": runs["total"], "findings": findings["total"]})
+    from hermes_muse.kernel.store import Store
+    store = Store.for_home(home, readonly=True)
+    packet = next((p for p in store.query("packet")
+                   if (p["payload"].get("items") or p["payload"].get("observed"))), None)
+    item = ((packet["payload"].get("items") or packet["payload"].get("observed")) or [None])[0] if packet else None
+    entity = next((rows[0] for kind in ("goal", "notice", "signal", "interest", "finding", "feed", "idea",
+                                        "assignment", "watch", "source")
+                   if (rows := store.query(kind, limit=1))), None)
+    why_entity = api.why(object_id=entity["id"], selected_profile=None) if entity else {}
+    why_packet = api.why_query(packet_id=packet["id"], ref=item["ref"], selected_profile=None) if packet and item else {}
+
+    def status_of(fn):
+        try:
+            fn()
+        except Exception as exc:
+            return getattr(exc, "status_code", None)
+        return None
+
+    missing = [status_of(lambda: api.why(object_id="missing-why", selected_profile=None))]
+    if packet and item:
+        missing.append(status_of(lambda: api.why_query(packet_id="packet:missing", ref=item["ref"], selected_profile=None)))
+        missing.append(status_of(lambda: api.why_query(packet_id=packet["id"], ref="missing-ref", selected_profile=None)))
+    paths = {route.path for route in api.router.routes}
+    check("dashboard: read-only trace /why/{id} and /why?packet_id=&ref= return 200, missing 404; why feature and GET-only routes",
+          bool(entity and packet and item)
+          and why_entity.get("shell", {}).get("id") == entity["id"]
+          and why_packet.get("packet", {}).get("id") == packet["id"]
+          and len(missing) == 3 and all(s == 404 for s in missing)
+          and "why" in features and {"/why", "/why/{object_id}"} <= paths
+          and not any(r.methods - {"GET", "HEAD"} for r in api.router.routes),
+          {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
+           "missing": missing})
     js = subprocess.run(["node", "--check", str(ROOT / "dashboard" / "dist" / "index.js")], capture_output=True, text=True)
     check("dashboard: page script parses and requests /health", js.returncode == 0
           and "request('/health', scope)" in (ROOT / "dashboard" / "dist" / "index.js").read_text(encoding="utf-8"), js.stderr[:200])

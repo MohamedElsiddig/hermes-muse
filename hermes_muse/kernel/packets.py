@@ -33,6 +33,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
 PROPOSE_WITHIN = 7 * D
 CHECK_GAP = 20 * H  # an interest is researched at most once a day
 FEED_NOTICES, FEED_PRIORITIES = 1, ("ordinary", "time_sensitive")
+RESULT_TEXT = 300  # max chars of any string kept in a packet result outcome
 
 
 def obj(required, **properties):
@@ -354,6 +355,20 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
 
 
 # -- submit ------------------------------------------------------------------------------------------
+def origin_of(item):
+    return {"packet_id": item["packet_id"], "item_ref": item["ref"]} if item.get("packet_id") else None
+
+
+def clip_outcome(value, limit=RESULT_TEXT):
+    if isinstance(value, str):
+        return value[:limit]
+    if isinstance(value, dict):
+        return {key: clip_outcome(v, limit) for key, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clip_outcome(v, limit) for v in value]
+    return value
+
+
 def feed_result(k, item, r, now):
     """Every answered interest counts as checked; an article becomes a FeedItem, and its one optional notice
     goes through the Notifier with the article as evidence."""
@@ -384,7 +399,7 @@ def feed_result(k, item, r, now):
         n = known and {**known, "existing": True} or notifier.draft(
             k, text=notice.get("text"), priority=notice.get("priority") or "ordinary", title=title,
             upstream_id=notice["source_ref"], sources=refs, topic=str(notice.get("topic") or "").strip()[:100],
-            evidence=[e["id"]], interest_id=item["ref"], now=now)
+            evidence=[e["id"]], interest_id=item["ref"], origin=origin_of(item), now=now)
         out["notice"] = {"result": "existing" if n["existing"] else "drafted", "id": n["id"], "state": n["state"]}
     return out
 
@@ -403,7 +418,7 @@ def observed_result(k, item, r, now):
         if rule.get("do") == "forward":
             raise ValueError("an executor has this thread; pass it on and answer `forwarded`, or skip")
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
-                           kind="ask" if rule.get("do") == "ask" else "tell", now=now)
+                           kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item), now=now)
 
 
 HANDLERS = {
@@ -427,8 +442,9 @@ def submit(k, packet_id, results, now):
     if not isinstance(results, list) or len(results) > 100:
         raise ValueError("results must be a list of at most 100")
     p = packet["payload"]
-    items = {i["ref"]: i for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
-    out, handled, sends, notices, seen = [], [], 0, 0, []
+    items = {i["ref"]: {**i, "packet_id": packet["id"]}
+             for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
+    out, handled, sends, notices, seen, outcomes = [], [], 0, 0, [], {}
     for r in results:
         r = r if isinstance(r, dict) else {}
         ref = next((r[f] for f in REF_FIELDS if r.get(f)), None) or (r.get("create") or r.get("decline") or {}).get("signal_ref")
@@ -446,16 +462,25 @@ def submit(k, packet_id, results, now):
                 notices += 1
                 if notices > FEED_NOTICES:
                     raise ValueError(f"at most {FEED_NOTICES} notice per feed packet")
-            out.append({"ref": ref, **HANDLERS[item["kind"]](k, item, r, now)})
+            outcome = HANDLERS[item["kind"]](k, item, r, now)
+            out.append({"ref": ref, **outcome})
+            if isinstance(ref, str) and ref:
+                outcomes[ref] = clip_outcome({key: value for key, value in outcome.items() if key != "ref"})
             handled.append(ref)
             if item["kind"] == "observed" and p.get("type") == "patrol":
                 seen.append(seen_hash(item))
         except (ValueError, KeyError, PermissionError) as exc:
-            out.append({"ref": ref, "error": str(exc.args[0] if exc.args else exc)})
+            error = str(exc.args[0] if exc.args else exc)
+            out.append({"ref": ref, "error": error})
+            if isinstance(ref, str) and ref and ref in items:
+                outcomes[ref] = clip_outcome({"error": error})
 
     def done(e):
         total = sorted(set(e["payload"]["handled"]) | set(handled))
-        return {"handled": total, "submitted_at": e["payload"].get("submitted_at", now)}
+        payload = {"handled": total, "submitted_at": e["payload"].get("submitted_at", now)}
+        if outcomes:
+            payload["results"] = {**(e["payload"].get("results") or {}), **outcomes}
+        return payload
     if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):
         patch(k.store, packet["id"], reason="submit", payload=done, now=now)  # a late or repeated submit on an expired/submitted packet
     if seen:

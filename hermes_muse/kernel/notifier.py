@@ -152,7 +152,7 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, now):
+          assignment_id=None, origin=None, now):
     """Create (or return the live) notice for this notice key and schedule it."""
     if priority not in PRIORITIES:
         raise ValueError(f"priority must be one of {', '.join(PRIORITIES)}")
@@ -169,6 +169,8 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
                "sources": [str(s)[:500] for s in sources or ()][:20], "source_id": source_id, "topic": topic or "",
                "goal_id": goal_id, "interest_id": interest_id, "evidence": list(evidence)[:20], "strong_key": strong, "generation": 0, "verified_at": now,
                "kind": kind, "assignment_id": assignment_id}
+    if origin:
+        payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
     e = k.store.create("notice", key, payload, deadline=expires or now + 3 * D, now=now,
                        dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
     return e if e["existing"] else {**schedule(k, e, now), "existing": False}
@@ -211,7 +213,7 @@ def withdraw(k, notice_id, *, reason, now, by_code=False):
     return patch(k.store, notice_id, "withdrawn", expect=UNSENT, reason=reason, now=now)
 
 
-def supersede(k, old_id, *, text, evidence, now):
+def supersede(k, old_id, *, text, evidence, now, origin=None):
     """A new notice for the same source key with new evidence; the old one is superseded if still unsent."""
     if not evidence:
         raise ValueError("supersede needs new evidence (an observed item)")
@@ -231,16 +233,19 @@ def supersede(k, old_id, *, text, evidence, now):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         if old["state"] in UNSENT:
             patch(k.store, old_id, "superseded", reason="superseded", now=now)
-        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message"}
+        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
+        if origin:
+            payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
         new = k.store.create("notice", old["natural_key"], payload, deadline=now + 3 * D, now=now, dedupe=False,
                              reason="supersede")
     return schedule(k, new, now)
 
 
-def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None, now):
+def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None,
+           origin=None, now):
     """One patrol verdict on an observed item (send/skip/supersede, `about` a notified event) or a due notice
     (send/skip/withdraw)."""
     if verdict not in VERDICTS:
@@ -260,14 +265,15 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
             live = k.store.get(about) if about else known(k.store, key, now)
             if not live or live["state"] not in LIVE:
                 raise ValueError("nothing was notified for this item; use send, or `about` a context.notified ref")
-            e = supersede(k, live["id"], text=text, evidence=[item["ref"]], now=now)
+            e = supersede(k, live["id"], text=text, evidence=[item["ref"]], now=now, origin=origin)
             alias(k, e["id"], key, now)
             return {"result": "superseded", "notice": e["id"], "state": e["state"]}
         if topic in CODE_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         e = draft(k, text=text, priority=priority or "ordinary", title=item["title"], upstream_id=item.get("upstream_id"),
                   topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
-                  sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]], now=now)
+                  sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
+                  origin=origin, now=now)
         return {"result": "existing" if e["existing"] else "drafted", "notice": e["id"], "state": e["state"]}
     if verdict == "supersede":
         raise ValueError("supersede needs a new observation: observe the item and supersede its ref")

@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, goals, packets, records
+from .kernel import assignments, goals, packets, records, why
 from .kernel.common import header, one, render
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -107,9 +107,10 @@ MAIN = {  # action: (kind, summary, data schema)
     "content_write": ("write", "Write a note, person/group page, dream, alignment, TOOLS.md, AGENTS.md, RULES.md, DECISIONS.md or goal file; read it first for its revision ('absent' when new).",
                       obj(["kind", "id", "body", "expected_revision"], kind=enum(*WRITABLE), id=text(200),
                           body=text(60000), expected_revision=text(80))),
-    "read": ("read", "Read Muse state: one entity or file by id, or a list (query filters, newest first). Text pages at 12k characters: pass next_offset as offset. kind=status gives health and counts.",
-             obj(["kind"], kind=enum("status", *ENTITY_KINDS, *CONTENT), id=text(200), query=text(200),
-                 limit=count(1, 100), offset=count(0, 10 ** 7))),
+    "read": ("read", "Read Muse state: one entity or file by id, or a list (query filters, newest first). kind=trace follows a notice or packet item back to its packet, rule annotation, result and live notice (by id, or packet_id with ref). Text pages at 12k characters: pass next_offset as offset. kind=status gives health and counts.",
+             obj(["kind"], kind=enum("status", "trace", *ENTITY_KINDS, *CONTENT), id=text(200), query=text(200),
+                 limit=count(1, 100), offset=count(0, 10 ** 7),
+                 packet_id=text(200, "trace: the packet holding the item"), ref=text(200, "trace: an item ref from that packet"))),
     "calendar_view": ("read", "Without window: the window for mode. With that window unchanged plus sources: the merged schedule.",
                       obj([], mode=enum("rolling", "month"), window={"type": "object", "description": "returned by calendar_view"},
                           sources={"type": "array", "items": {"type": "object"}, "description": "see the calendar reference"},
@@ -426,6 +427,17 @@ class Surface:
         kind, limit, query = d["kind"], d.get("limit", 25), (d.get("query") or "").casefold()
         if kind == "status":
             return self.status()
+        if kind == "trace":
+            packet_id, ref = d.get("packet_id"), d.get("ref")
+            if packet_id or ref:
+                if d.get("id"):
+                    raise bad("data.id", "cannot be combined with packet_id/ref for kind=trace")
+                if not (packet_id and ref):
+                    raise bad("data.ref" if packet_id else "data.packet_id", "is required with the other selector for kind=trace")
+                return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref)
+            if not d.get("id"):
+                raise bad("data.id", "is required for kind=trace (or pass packet_id and ref)")
+            return why.trace(self.k.store, self.now(), entity_id=d["id"])
         if kind in CONTENT:
             return self.read_content(kind, d)
         store, offset = self.k.store, d.get("offset", 0)

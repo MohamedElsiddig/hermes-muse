@@ -1,8 +1,8 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace
 
 **Upgrade notes.** No Store schema change, no new cron job, no contract or prompt change. Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
-handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick.
+handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged.
 
 - **Patrol packets are smaller.** A patrol lists at most 8 due sources (`packets.SOURCES_DUE`, was 20), at most 8 due
   notices and at most 8 due assignments (16 items total), keeping least-recently-checked rotation. Packet payloads now
@@ -13,6 +13,14 @@ handled patrol observations after upgrading (`meta.patrol_seen`). Existing `fail
   rule marks it `dispatch`/`forward`, it is stored (with `duplicate: true` and rule annotation) but omitted from the
   returned items. Known events stay visible for `about`/`supersede`. Hashes are recorded only by `submit` for
   successfully handled patrol observations (pruned past 7 days, newest 2000 kept).
+- **Read-only `why` trace of a notice or packet item.** `muse_manage` `read(kind="trace", id=...)` follows a notice or
+  other entity to its origin packet (`{packet_id, item_ref}`, stored when a notice is drafted or superseded), the item's
+  rule annotation (`rule`, `do`, `thread`, `goal`, `assignment`), the clipped outcome code stores under the packet's
+  `results[ref]` (handler outcome minus `ref`; error messages kept, strings clipped to 300), the gate fields, the last 20
+  events (`events_truncated`), notice keys and supersede links (`superseded_by`, live successor). Passing `packet_id`
+  and `ref` traces one packet item. Output is bounded to 12,000 characters by deterministic clipping, never reads
+  preferences, and works on a read-only Store. The Dashboard exposes read-only `GET /why/{object_id}` and
+  `GET /why?packet_id=&ref=` (capability `why`). No prompt, cron job, action count or schema shape changed.
 - **Duplicate findings collapse to the newest.** Open review findings with the same verdict, tag and first pick rule
   keep only the newest; older ones are dismissed with reason `superseded` and payload `superseded_by` naming the kept
   finding. No machine or schema change; the 14-day TTL is unchanged, and dismissed findings stay readable with the link.

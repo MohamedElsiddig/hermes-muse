@@ -39,6 +39,10 @@ def static():
     check("S1 counts: muse_manage 16 (13 write + 3 read), muse_job read/observe/submit",
           len(s.MAIN) == 16 and kinds.count("write") == 13 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"main": len(s.MAIN), "writes": kinds.count("write"), "reads": kinds.count("read"), "job": list(s.JOB_ACTIONS)})
+    read_schema = s.MAIN["read"][2]["properties"]
+    check("F3 read schema adds kind=trace with optional packet_id and ref",
+          "trace" in read_schema["kind"]["enum"] and {"packet_id", "ref"} <= set(read_schema),
+          {"kind_has_trace": "trace" in read_schema["kind"]["enum"], "fields": sorted(read_schema)})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
     branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
@@ -185,6 +189,34 @@ def dynamic(base):
           and fsub["ok"] and "article" not in fsub["result"][0] and not feed_file.exists() and deleted["ok"]
           and path.startswith(records.FEED_DIR) and empty_nightly == "" and weekly["job"] == "weekly" and "signal" in weekly["last_7_days"],
           {"submit": sub, "verdict": verdict, "feed": fsub, "weekly": weekly["last_7_days"]})
+
+    # F3 read(kind=trace): trace a notice or packet item, with field-level errors
+    notice_id = verdict["result"][0].get("notice")
+    trace_ref = obs["result"]["items"][0]["ref"]
+    t_entity = call("muse_manage", "read", {"kind": "trace", "id": notice_id})
+    t_packet = call("muse_manage", "read", {"kind": "trace", "packet_id": patrol["id"], "ref": trace_ref})
+    trace_not_found = [call("muse_manage", "read", {"kind": "trace", "id": "notice:missing"}),
+                       call("muse_manage", "read", {"kind": "trace", "packet_id": "packet:missing", "ref": trace_ref}),
+                       call("muse_manage", "read", {"kind": "trace", "packet_id": patrol["id"], "ref": "o99"})]
+    trace_invalid = [call("muse_manage", "read", {"kind": "trace"}),
+                     call("muse_manage", "read", {"kind": "trace", "packet_id": patrol["id"]}),
+                     call("muse_manage", "read", {"kind": "trace", "ref": trace_ref}),
+                     call("muse_manage", "read", {"kind": "trace", "id": notice_id, "packet_id": patrol["id"], "ref": trace_ref})]
+    check("F3 read(kind=trace): by entity id or packet_id+ref shows origin, result and live notice; "
+          "bad ids are not_found, missing selectors invalid_argument",
+          t_entity["ok"] and t_packet["ok"]
+          and t_entity["result"]["origin"] == {"packet_id": patrol["id"], "item_ref": trace_ref}
+          and t_entity["result"]["result"]["notice"] == notice_id
+          and t_entity["result"]["live_notice"]["id"] == notice_id
+          and t_packet["result"]["packet"]["id"] == patrol["id"]
+          and t_packet["result"]["result"] == t_entity["result"]["result"]
+          and t_packet["result"]["live_notice"]["id"] == notice_id
+          and all(r["code"] == "not_found" for r in trace_not_found)
+          and all(r["code"] == "invalid_argument" for r in trace_invalid),
+          {"entity_origin": t_entity.get("result", {}).get("origin"),
+           "packet_live": t_packet.get("result", {}).get("live_notice"),
+           "not_found": [r.get("code") for r in trace_not_found],
+           "invalid": [r.get("code") for r in trace_invalid]})
 
     # S9 authorization by caller: cron/delegated/group/main boundaries
     denied = {

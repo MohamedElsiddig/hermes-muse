@@ -166,15 +166,17 @@ Write a note, person/group page, dream, alignment, TOOLS.md, AGENTS.md, RULES.md
 
 ### `read` (read)
 
-Read Muse state: one entity or file by id, or a list (query filters, newest first). Text pages at 12k characters: pass next_offset as offset. kind=status gives health and counts.
+Read Muse state: one entity or file by id, or a list (query filters, newest first). kind=trace follows a notice or packet item back to its packet, rule annotation, result and live notice (by id, or packet_id with ref). Text pages at 12k characters: pass next_offset as offset. kind=status gives health and counts.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / goal / assignment / notice / finding / feed / interest / idea / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / finding / feed / interest / idea / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
 | `offset` |  | integer; 0–10000000 |
+| `packet_id` |  | string; ≤200 chars — trace: the packet holding the item |
+| `ref` |  | string; ≤200 chars — trace: an item ref from that packet |
 
 ### `calendar_view` (read)
 

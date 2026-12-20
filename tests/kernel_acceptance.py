@@ -2043,6 +2043,279 @@ def part_retry(base):
     return k
 
 
+def part_why(base):
+    """F3: read-only trace of a notice or packet item: origin, annotation, stored result and live notice."""
+    from hermes_muse.kernel import why
+    from hermes_muse.kernel.store import Store
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    prefs = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50,
+             "blocked_topics": ["synthetic-secret-topic"], "notes": "synthetic-pref-marker"}
+    home = make_home(base / "main", prefs)
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    (home / "muse" / "RULES.md").write_text("<!-- hermes-muse " + json.dumps(RULES) + " -->\n# Rules\n", encoding="utf-8")
+
+    packet = k.build_packet("patrol", T0)
+    obs = k.observe(packet["id"], "mail:work", [
+        {"upstream_id": "gmail:message:why-1", "title": "Invoice due today",
+         "url": "https://example.invalid/why-1", "ts": T0 - 10}], now=T0)
+    ref = obs["items"][0]["ref"]
+    sub = k.submit(packet["id"], [{"candidate_ref": ref, "verdict": "send", "text": "Invoice due today",
+                                  "priority": "time_sensitive"}], now=T0)
+    notice_id = sub[0].get("notice")
+    notice = k.store.get(notice_id)
+    stored_packet = k.store.get(packet["id"])
+    results = stored_packet["payload"].get("results") or {}
+    view = packets.view(stored_packet, packets.JOBS["patrol"])
+    check("F3 patrol submit stores notice origin and packet results; view hides results and stored observed is unchanged",
+          notice["payload"].get("origin") == {"packet_id": packet["id"], "item_ref": ref}
+          and results.get(ref) == {"result": "drafted", "notice": notice_id, "state": notice["state"]}
+          and "ref" not in results[ref] and "results" not in view and "results" not in json.dumps(view)
+          and "packet_id" not in k.store.get(packet["id"])["payload"]["observed"][0],
+          {"origin": notice["payload"].get("origin"), "results": results, "view_keys": sorted(view)})
+
+    trace = why.trace(k.store, T0, entity_id=notice_id)
+    shell_keys = {"id", "kind", "natural_key", "state", "state_since", "deadline", "attempts", "version", "updated"}
+    gate = {f: trace.get(f) for f in why.GATE_FIELDS}
+    check("F3 entity trace: shell, events, origin, gate fields, origin packet, item annotation, result and live notice",
+          set(trace["shell"]) == shell_keys and trace["shell"]["id"] == notice_id and trace["shell"]["kind"] == "notice"
+          and trace["shell"]["state"] == notice["state"] and trace["events"] == k.store.events(notice_id)
+          and trace["events_truncated"] is False
+          and trace["origin"] == {"packet_id": packet["id"], "item_ref": ref}
+          and all(f in trace for f in why.GATE_FIELDS)
+          and gate["priority"] == "time_sensitive" and gate["requested_priority"] is None and gate["kind"] == "tell"
+          and gate["topic"] == "" and gate["next_eligible"] == T0 and gate["verified_at"] == T0
+          and all(gate[f] is None for f in ("dispatched_at", "sent_at", "delivery_key", "job_id", "execution_id",
+                                           "receipt", "retries"))
+          and trace["supersedes"] is None and trace["superseded_by"] is None and trace["keys"] == []
+          and trace["packet"] == {"id": packet["id"], "job": "patrol", "state": "submitted", "issued_at": T0}
+          and trace["item"] == {"rule": None, "do": None, "thread": None, "goal": None, "assignment": None}
+          and trace["result"] == results[ref]
+          and trace["live_notice"] == {"id": notice_id, "natural_key": notice["natural_key"], "state": notice["state"],
+                                       "kind": "tell", "topic": "", "title": "Invoice due today",
+                                       "text": "Invoice due today"},
+          {"shell": trace["shell"], "gate": gate, "packet": trace["packet"], "item": trace["item"],
+           "result": trace["result"], "live": trace["live_notice"]})
+
+    pkt_trace = why.trace(k.store, T0, packet_id=packet["id"], ref=ref)
+    check("F3 packet trace by packet_id and ref: packet, annotation, result and live notice agree with entity trace",
+          set(pkt_trace) == {"packet", "annotation", "result", "live_notice"}
+          and pkt_trace["packet"] == trace["packet"] and pkt_trace["annotation"] == trace["item"]
+          and pkt_trace["result"] == trace["result"] and pkt_trace["live_notice"] == trace["live_notice"], pkt_trace)
+
+    skip_packet = k.build_packet("patrol", T0 + 60)
+    skip_obs = k.observe(skip_packet["id"], "mail:work", [
+        {"upstream_id": "gmail:message:why-2", "title": "Fresh skip",
+         "url": "https://example.invalid/why-2", "ts": T0 + 50}], now=T0 + 60)
+    skip_ref = skip_obs["items"][0]["ref"]
+    skip_sub = k.submit(skip_packet["id"], [{"candidate_ref": skip_ref, "verdict": "skip"}], now=T0 + 60)
+    skip_trace = why.trace(k.store, T0 + 60, packet_id=skip_packet["id"], ref=skip_ref)
+    check("F3 fresh skip trace: result skipped and live_notice None",
+          skip_sub[0].get("result") == "skipped" and skip_trace["result"] == {"result": "skipped"}
+          and skip_trace["live_notice"] is None and skip_trace["annotation"]["rule"] is None, skip_trace)
+
+    about_packet = k.build_packet("patrol", T0 + 120)
+    about_obs = k.observe(about_packet["id"], "mail:work", [
+        {"upstream_id": "gmail:message:why-3", "title": "Another angle",
+         "url": "https://example.invalid/why-3", "ts": T0 + 110}], now=T0 + 120)
+    about_ref = about_obs["items"][0]["ref"]
+    about_sub = k.submit(about_packet["id"], [{"candidate_ref": about_ref, "verdict": "skip", "about": notice_id}],
+                         now=T0 + 120)
+    about_trace = why.trace(k.store, T0 + 120, packet_id=about_packet["id"], ref=about_ref)
+    check("F3 skip about a notified event: result about and live notice is that event",
+          about_sub[0].get("result") == "skipped" and about_trace["result"] == {"result": "skipped", "about": notice_id}
+          and about_trace["live_notice"]["id"] == notice_id, about_trace)
+
+    sup_packet = k.build_packet("patrol", T0 + 180)
+    sup_obs = k.observe(sup_packet["id"], "mail:work", [
+        {"upstream_id": "gmail:message:why-4", "title": "Real development",
+         "url": "https://example.invalid/why-4", "ts": T0 + 170}], now=T0 + 180)
+    sup_ref = sup_obs["items"][0]["ref"]
+    sup_sub = k.submit(sup_packet["id"], [{"candidate_ref": sup_ref, "verdict": "supersede", "about": notice_id,
+                                           "text": "Invoice paid"}], now=T0 + 180)
+    new_id = sup_sub[0].get("notice")
+    new_notice = k.store.get(new_id)
+    old_trace = why.trace(k.store, T0 + 180, entity_id=notice_id)
+    new_trace = why.trace(k.store, T0 + 180, entity_id=new_id)
+    sup_trace = why.trace(k.store, T0 + 180, packet_id=sup_packet["id"], ref=sup_ref)
+    check("F3 supersede stores new origin; old trace links to live successor and new trace keeps the chain",
+          new_id != notice_id and new_notice["payload"].get("origin") == {"packet_id": sup_packet["id"], "item_ref": sup_ref}
+          and k.store.get(notice_id)["payload"].get("origin") == {"packet_id": packet["id"], "item_ref": ref}
+          and old_trace["shell"]["state"] == "superseded" and old_trace["superseded_by"] == new_id
+          and old_trace["live_notice"]["id"] == new_id
+          and new_trace["origin"] == {"packet_id": sup_packet["id"], "item_ref": sup_ref}
+          and new_trace["supersedes"] == notice_id and new_trace["superseded_by"] is None
+          and new_trace["live_notice"]["id"] == new_id
+          and sup_trace["result"].get("notice") == new_id and sup_trace["live_notice"]["id"] == new_id,
+          {"old": {"state": old_trace["shell"]["state"], "by": old_trace["superseded_by"],
+                   "live": old_trace["live_notice"]},
+           "new": {"origin": new_trace["origin"], "supersedes": new_trace["supersedes"]}, "sub": sup_sub})
+
+    rule_packet = k.build_packet("patrol", T0 + 240)
+    rule_obs = k.observe(rule_packet["id"], "github:work", [ci(1, pr=11)], now=T0 + 240)
+    rule_ref = rule_obs["items"][0]["ref"]
+    rule_sub = k.submit(rule_packet["id"], [{"candidate_ref": rule_ref, "verdict": "skip"}], now=T0 + 240)
+    rule_trace = why.trace(k.store, T0 + 240, packet_id=rule_packet["id"], ref=rule_ref)
+    check("F3 rule annotation in trace: rule name, do, thread, goal and assignment",
+          rule_sub[0].get("result") == "skipped"
+          and rule_trace["annotation"] == {"rule": "ci-fix", "do": "dispatch", "thread": "acme/app/pull/11",
+                                           "goal": None, "assignment": None}, rule_trace)
+
+    legacy_notice = k.store.create("notice", "src:gmail:message:why-legacy", {"text": "Legacy notice", "title": "Legacy"},
+                                   state="drafted", deadline=T0 + 3 * D, now=T0 + 300, id="notice:why-legacy", dedupe=False)
+    legacy_packet = k.store.create("packet", "patrol:legacy", {
+        "job": "patrol", "type": "patrol", "items": [], "observed": [
+            {"kind": "observed", "ref": "o1", "title": "Legacy item", "upstream_id": "legacy-upstream",
+             "url": "https://example.invalid/legacy", "ts": T0 + 290}],
+        "context": {}, "budget": {"items": 8}, "reads": {}, "handled": [], "issued_at": T0 + 300},
+        deadline=T0 + 1800, now=T0 + 300, id="packet:why-legacy", dedupe=False)
+    legacy_entity = why.trace(k.store, T0 + 300, entity_id=legacy_notice["id"])
+    legacy_pkt = why.trace(k.store, T0 + 300, packet_id=legacy_packet["id"], ref="o1")
+    check("F3 legacy partial notices and packets without origin/results/keys trace with null fields",
+          legacy_entity["origin"] is None and legacy_entity["packet"] is None and legacy_entity["item"] is None
+          and legacy_entity["result"] is None and legacy_entity["keys"] == [] and legacy_entity["supersedes"] is None
+          and legacy_entity["superseded_by"] is None
+          and all(legacy_entity[f] is None for f in ("priority", "kind", "topic", "next_eligible", "verified_at", "delivery_key"))
+          and legacy_entity["live_notice"]["id"] == legacy_notice["id"]
+          and legacy_pkt["packet"] == {"id": legacy_packet["id"], "job": "patrol", "state": "issued", "issued_at": T0 + 300}
+          and legacy_pkt["annotation"] == {"rule": None, "do": None, "thread": None, "goal": None, "assignment": None}
+          and legacy_pkt["result"] is None and legacy_pkt["live_notice"] is None,
+          {"entity": {f: legacy_entity[f] for f in ("origin", "packet", "item", "result", "keys", "live_notice")},
+           "pkt": legacy_pkt})
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type:
+            return True
+        except Exception:
+            return False
+        return False
+
+    now = T0 + 360
+    check("F3 trace selectors: unknown or incomplete raise KeyError, conflicting raise ValueError",
+          raises(KeyError, lambda: why.trace(k.store, now, entity_id="notice:missing"))
+          and raises(KeyError, lambda: why.trace(k.store, now, packet_id="packet:missing", ref="o1"))
+          and raises(KeyError, lambda: why.trace(k.store, now, packet_id=packet["id"], ref="o99"))
+          and raises(KeyError, lambda: why.trace(k.store, now, packet_id=notice_id, ref="o1"))
+          and raises(KeyError, lambda: why.trace(k.store, now))
+          and raises(KeyError, lambda: why.trace(k.store, now, packet_id=packet["id"]))
+          and raises(KeyError, lambda: why.trace(k.store, now, ref="o1"))
+          and raises(ValueError, lambda: why.trace(k.store, now, entity_id=notice_id, packet_id=packet["id"], ref=ref))
+          and raises(ValueError, lambda: why.trace(k.store, now, entity_id=notice_id, packet_id=packet["id"]))
+          and raises(ValueError, lambda: why.trace(k.store, now, entity_id=notice_id, ref=ref)),
+          {"bad_packet": "packet:missing", "bad_ref": "o99"})
+
+    ev = k.store.create("notice", "src:gmail:message:why-events", {"text": "Events", "title": "Events"},
+                        state="drafted", deadline=T0 + 3 * D, now=T0 + 400, id="notice:why-events", dedupe=False)
+    for i in range(25):
+        patch(k.store, ev["id"], "scheduled" if i % 2 == 0 else "drafted", reason="synthetic", now=T0 + 401 + i)
+    all_events = k.store.events(ev["id"])
+    ev_trace = why.trace(k.store, T0 + 430, entity_id=ev["id"])
+    check("F3 trace keeps the last 20 events and marks events_truncated",
+          len(all_events) == 26 and len(ev_trace["events"]) == 20 and ev_trace["events_truncated"] is True
+          and ev_trace["events"] == all_events[-20:], {"total": len(all_events), "kept": len(ev_trace["events"])})
+
+    huge_payload = {
+        "text": "T" * 20000, "title": "H" * 5000, "priority": "ordinary", "topic": "t" * 1000, "kind": "tell",
+        "receipt": {"detail": "r" * 20000, "nested": {"k": ["s" * 2000 for _ in range(50)]}},
+        "keys": [f"key-{i}-" + "k" * 500 for i in range(200)],
+    }
+    huge = k.store.create("notice", "src:gmail:message:why-huge", huge_payload, state="sent",
+                          now=T0 + 500, id="notice:why-huge", dedupe=False)
+    huge_trace = why.trace(k.store, T0 + 500, entity_id=huge["id"])
+    huge_text = json.dumps(huge_trace, ensure_ascii=False, sort_keys=True, default=str)
+
+    def strings(value):
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [s for v in value.values() for s in strings(v)]
+        if isinstance(value, list):
+            return [s for v in value for s in strings(v)]
+        return []
+
+    longest = max((len(s) for s in strings(huge_trace)), default=0)
+    check("F3 trace output is bounded to 12k with clipped values, preserves top-level keys and exposes no preferences",
+          len(huge_text) <= 12000 and longest <= 300
+          and {"shell", "events", "origin", "packet", "item", "result", "live_notice", "keys", "receipt"} <= set(huge_trace)
+          and all(marker not in huge_text for marker in ("synthetic-secret-topic", "synthetic-pref-marker",
+                                                         "blocked_topics", "ordinary_per_day", "start_hour", '"notes"')),
+          {"len": len(huge_text), "longest_string": longest, "keys": sorted(huge_trace)})
+    ro = Store.for_home(home, readonly=True)
+    read_only = why.trace(ro, T0 + 500, entity_id=notice_id)
+    written = why.trace(k.store, T0 + 500, entity_id=notice_id)
+    check("F3 trace works on a readonly Store and returns the same output", read_only == written,
+          {"equal": read_only == written})
+
+    feed_now = T0 + 600
+    interest = records.remember(k, "interest", "Trace feed interest", rationale="because", now=feed_now)
+    feed_packet = k.build_packet("feed", feed_now)
+    feed_item = feed_packet["items"][0]
+    feed_sub = k.submit(feed_packet["id"], [{
+        "interest_ref": feed_item["ref"],
+        "article": {"title": "Why feed article", "body": "What happened and why it matters.",
+                    "source_refs": ["https://example.org/why-feed"]},
+        "notice": {"text": "Feed trace notice", "source_ref": "https://example.org/why-feed"}}], now=feed_now)
+    feed_notice_id = feed_sub[0]["notice"]["id"]
+    feed_notice = k.store.get(feed_notice_id)
+    feed_results = k.store.get(feed_packet["id"])["payload"].get("results") or {}
+    feed_trace = why.trace(k.store, feed_now, packet_id=feed_packet["id"], ref=feed_item["ref"])
+    feed_entity = why.trace(k.store, feed_now, entity_id=feed_notice_id)
+    check("F3 feed submit stores notice origin for the interest and packet result; both traces find the live notice",
+          feed_notice["payload"].get("origin") == {"packet_id": feed_packet["id"], "item_ref": interest["id"]}
+          and feed_item["ref"] == interest["id"]
+          and feed_results.get(interest["id"], {}).get("result") == "recorded"
+          and feed_results[interest["id"]]["notice"]["id"] == feed_notice_id
+          and feed_trace["result"] == feed_results[interest["id"]]
+          and feed_trace["live_notice"]["id"] == feed_notice_id
+          and feed_entity["origin"] == {"packet_id": feed_packet["id"], "item_ref": interest["id"]}
+          and feed_entity["result"] == feed_results[interest["id"]]
+          and feed_entity["live_notice"]["id"] == feed_notice_id,
+          {"origin": feed_notice["payload"].get("origin"), "result": feed_results.get(interest["id"]), "sub": feed_sub})
+
+    err_packet = k.build_packet("patrol", T0 + 720)
+    err_obs = k.observe(err_packet["id"], "mail:work", [
+        {"upstream_id": "gmail:message:why-err", "title": "Error item",
+         "url": "https://example.invalid/why-err", "ts": T0 + 710}], now=T0 + 720)
+    err_ref = err_obs["items"][0]["ref"]
+    first = k.submit(err_packet["id"], [{"candidate_ref": err_ref, "verdict": "skip"}], now=T0 + 720)
+    first_results = k.store.get(err_packet["id"])["payload"]["results"]
+    bad_about = "z" * 500
+    err = k.submit(err_packet["id"], [{"candidate_ref": err_ref, "about": bad_about}], now=T0 + 720)
+    replaced = k.store.get(err_packet["id"])["payload"]["results"]
+    check("F3 error outcome is kept clipped to 300 and replaces the previous outcome for the same ref",
+          first_results[err_ref] == {"result": "skipped"}
+          and "error" in replaced[err_ref] and "result" not in replaced[err_ref]
+          and len(replaced[err_ref]["error"]) == packets.RESULT_TEXT
+          and len(err[0]["error"]) > packets.RESULT_TEXT
+          and replaced[err_ref]["error"] == err[0]["error"][:packets.RESULT_TEXT],
+          {"first": first_results.get(err_ref), "out": err[0], "stored": replaced.get(err_ref)})
+
+    before_unknown = k.store.get(err_packet["id"])["payload"].get("results")
+    unknown_ref = "invented-" + "x" * 200
+    unknown = k.submit(err_packet["id"], [{"candidate_ref": unknown_ref}], now=T0 + 720)
+    after_unknown = k.store.get(err_packet["id"])["payload"].get("results")
+    check("F3 unknown ref submit returns an error but stores no outcome in payload results",
+          len(unknown) == 1 and "error" in unknown[0] and unknown[0].get("ref") == unknown_ref
+          and after_unknown == before_unknown and unknown_ref not in after_unknown,
+          {"out": unknown, "results_keys": sorted(after_unknown or {})})
+
+    plain = notifier.draft(k, text="No origin notice", title="Plain", upstream_id="gmail:message:why-plain", now=T0 + 800)
+    check("F3 notice drafted without origin omits the origin field", "origin" not in k.store.get(plain["id"])["payload"],
+          sorted(k.store.get(plain["id"])["payload"]))
+
+    origin_old = notifier.draft(k, text="Origin old", title="Origin", upstream_id="gmail:message:why-origin-old",
+                                origin={"packet_id": "packet:synthetic", "item_ref": "o1"}, now=T0 + 820)
+    direct_new = notifier.supersede(k, origin_old["id"], text="Direct new", evidence=["o1"], now=T0 + 820)
+    check("F3 direct supersede without origin does not inherit the old notice's origin",
+          "origin" not in k.store.get(direct_new["id"])["payload"]
+          and k.store.get(direct_new["id"])["payload"].get("supersedes") == origin_old["id"],
+          k.store.get(direct_new["id"])["payload"])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -2050,7 +2323,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
-                           ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("views", part_views)):
+                           ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

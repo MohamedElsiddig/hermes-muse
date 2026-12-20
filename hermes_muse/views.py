@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
-from .kernel import goals
+from .kernel import goals, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -136,6 +136,17 @@ class Views:
         return page(items, cursor, limit)
 
     # -- one object ----------------------------------------------------------------------------------
+    def why(self, object_id=None, *, packet_id=None, ref=None, now=None):
+        """Read-only trace of a notice, packet item or entity: shell, events, origin, packet, item, result, live notice."""
+        store = self.store()
+        if store is None:
+            raise NotFound("Muse data not available")
+        try:
+            return kernel_why.trace(store, time.time() if now is None else now, entity_id=object_id,
+                                    packet_id=packet_id, ref=ref)
+        except KeyError as exc:
+            raise NotFound(str(exc.args[0] if exc.args else exc)) from None
+
     def article(self, kind, object_id, offset=0, length=12000, pinned=None):
         if kind == "feed":
             e = next((e for e in self.entities("feed", "published") if e["id"] == object_id), None)

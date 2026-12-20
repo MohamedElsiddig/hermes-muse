@@ -41,7 +41,7 @@ def read(fn, *args, **kwargs):
 @router.get("/capabilities")
 def capabilities(selected_profile: str | None = None):
     return {"read_only": True, "profile": selected_profile or home().name,
-            "features": ["feed", "ideas", "goals", "runs", "findings", "health", "pagination"]}
+            "features": ["feed", "ideas", "goals", "runs", "findings", "why", "health", "pagination"]}
 
 
 @router.get("/feed")
@@ -81,6 +81,16 @@ def runs(cursor: str | None = None, limit: int = Query(25, ge=1, le=100), select
 @router.get("/findings")
 def findings(cursor: str | None = None, limit: int = Query(25, ge=1, le=100), selected_profile: str | None = None):
     return read(_views.Views(home(selected_profile)).findings, cursor=cursor, limit=limit)
+
+
+@router.get("/why")
+def why_query(packet_id: str, ref: str, selected_profile: str | None = None):
+    return read(_views.Views(home(selected_profile)).why, packet_id=packet_id, ref=ref)
+
+
+@router.get("/why/{object_id}")
+def why(object_id: str, selected_profile: str | None = None):
+    return read(_views.Views(home(selected_profile)).why, object_id)
 
 
 @router.get("/health")
