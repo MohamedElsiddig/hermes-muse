@@ -6,4 +6,4 @@ Start from the companion data source procedures (references/sources.md): Hermes 
 
 Record confirmed tool-call conventions alongside the recipe. On hosts restricting local tool_call to one entry, use separate invocations for local/MCP tools; independent invocations may share a turn. Do not infer batching support from an array-shaped argument. Save a successful correction immediately so the next run starts with the working method.
 
-Read and maintain this Muse-owned note through muse_manage read/content_write(kind=tools_note,id=current), with a current revision and evidence for changes. A recipe documents usage; it does not grant permissions or register tools.
+Maintain this Muse-owned note from the user's own conversation through muse_manage read/content_write(kind=tools_note,id=current), with a current revision and evidence for changes. A job run (patrol, intake, feed, nightly, weekly) only reads it and records source state with muse_job observe: it does not write this note, because a job run may only write notes, dreams and alignment. A recipe documents usage; it does not grant permissions or register tools.

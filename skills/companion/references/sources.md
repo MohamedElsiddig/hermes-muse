@@ -30,7 +30,7 @@ Muse turns 5 identical limitation codes in a row into a known limitation, and 3 
 
 ## Recording a source in TOOLS.md
 
-After a passing self-check, record through `content_write(kind=tools_note,id=current)`: the source name, route (Skill, CLI or MCP server), account label without secrets, resources in scope, tested read commands with window and pagination, patrol `source_id` (`<kind>:<account>`), last verification date and known limits. Never store passwords, tokens or private connection URLs.
+After a passing self-check, record through `content_write(kind=tools_note,id=current)`: the source name, route (Skill, CLI or MCP server), account label without secrets, resources in scope, tested read commands with window and pagination, patrol `source_id` (`<kind>:<account>`), last verification date and known limits. Never store passwords, tokens or private connection URLs. Do this from the user's own conversation only: a job run cannot write tools_note (it may only write notes, dreams and alignment) and records source state with muse_job observe instead.
 
 ## Personal sources (layer 3)
 
