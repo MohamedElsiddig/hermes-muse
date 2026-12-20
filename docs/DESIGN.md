@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · Kernel.tick
+kernel/             intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -69,6 +69,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | feed | published → deleted | — |
 | source | ok / limited / failing / unavailable | — |
 | finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
+| candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -174,6 +175,18 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
 `about`/`supersede`. Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
 2000 kept).
 
+Patrol also keeps a candidate journal (kind `candidate`, key `cand:<packet_id>:<ref>`, 30-day TTL): `observe`
+logs each duplicate-omitted item as `verdict=duplicate` (`why="seen within 7 days"`), and `submit` logs each
+successfully handled patrol `observed` or `notice` item with its verdict, clipped and redacted title, upstream
+id, notice key, source id, rule name and `do`, topic, time and origin (`packet_id`, `item_ref`); never an
+excerpt or body. A `skip` may carry an optional `why` of at most 200 characters; any other verdict or item kind
+is refused per item before its handler runs and logs nothing, and ponder items log nothing. A due notice falls
+back to its code reason (`stale`/`stuck`) when no `why` is given. Expired rows keep verdict, `do`, time and
+origin while the tick step `journal` scrubs their text fields (idempotent, no version churn).
+`read(kind="candidate", query=...)` lists only `logged` rows, newest first, matching title, upstream id,
+notice key or `why`; `why.trace(entity_id=<candidate id>)` resolves the origin packet item, its stored result
+and live notice.
+
 ## Flows
 
 1. **Intake.** Private user turns from `USER_SOURCES` are read through the host, redacted and cut to head/tail
@@ -185,7 +198,7 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    to the day's note and the next nightly packet. A fact that still does not fit stays unanswered and retries.
 2. **Patrol → Notice → delivery.** Patrol wakes every period because only the model can read external sources;
    the packet lists sources past their minimum interval and due notices. The model observes sources, then submits a
-   verdict, text, priority and topic. The notifier derives the notice key (`src:<upstream id>` or a weak title+day
+   verdict, text, priority and topic (and, on `skip`, a short `why` recorded in the candidate journal). The notifier derives the notice key (`src:<upstream id>` or a weak title+day
    key), dedupes against 7 days of history and gates it. One real event often reaches Muse through several sources
    (the mail, the PR comment and a news item about one reply; one CI failure per push), each with its own upstream
    id, and only the model can tell they are one event. Questions (`kind=ask`) may carry structured `options` (2–4
@@ -342,6 +355,7 @@ head/tail excerpts. There is one gate (`host.sessions.clean`) on both ways Muse 
 Script Output, and every Muse read (files, entities, lists) pages at 12k with `next_offset`. A labelled credential is
 redacted only when its value looks like one (6+ characters with a digit), so prose and code are not mangled. Only private user surfaces are read; groups and unlisted sources are neither read nor
 authorizing. Forget clears the payload, writes a tombstone so later evidence cannot rebuild it, and says what remains.
+The candidate journal stores only clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
 Retention is listed in [CATALOG-COMPATIBILITY.md](CATALOG-COMPATIBILITY.md).
 
 ## Verification

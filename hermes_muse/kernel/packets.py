@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, goals, intake, notifier, records, review, sources, upkeep
+from . import assignments, goals, intake, journal, notifier, records, review, sources, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -55,6 +55,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                   topic={"type": "string", "maxLength": 100,
                          "description": "short topic label; the exact context.blocked_topics entry when the item is about one"},
                   about={"type": "string", "description": "a context.notified ref: the notified event this item is about"},
+                  why={"type": "string", "maxLength": journal.WHY_MAX, "description": "skip only: one short reason why you skipped this item"},
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
                   expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"},
@@ -353,6 +354,7 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                          and annotation.get("do") not in ("dispatch", "forward"))
             if duplicate:
                 item["duplicate"] = True
+                journal.record(k, packet["id"], item["ref"], item, "duplicate", now=now)
             observed.append(item)
             if not duplicate:
                 out.append({"ref": item["ref"], "notified": known and {"ref": known["id"], "state": known["state"]},
@@ -458,7 +460,7 @@ def submit(k, packet_id, results, now):
     p = packet["payload"]
     items = {i["ref"]: {**i, "packet_id": packet["id"]}
              for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
-    out, handled, sends, notices, seen, outcomes = [], [], 0, 0, [], {}
+    out, handled, sends, notices, seen, outcomes, logs = [], [], 0, 0, [], {}, []
     for r in results:
         r = r if isinstance(r, dict) else {}
         ref = next((r[f] for f in REF_FIELDS if r.get(f)), None) or (r.get("create") or r.get("decline") or {}).get("signal_ref")
@@ -468,6 +470,14 @@ def submit(k, packet_id, results, now):
                 raise KeyError(f"{ref!r} is not in this packet")
             if r.get("about") and r["about"] not in {e["ref"] for key in ("notified", "notices") for e in (p.get("context") or {}).get(key, ())}:
                 raise KeyError(f"about {r['about']!r} is not a context.notified or context.notices ref of this packet")
+            why = r.get("why")
+            if why is not None:
+                if not isinstance(why, str) or len(why) > journal.WHY_MAX:
+                    raise ValueError(f"why must be a string of at most {journal.WHY_MAX} characters")
+                if r.get("verdict") != "skip":
+                    raise ValueError("why applies only to verdict skip")
+                if item["kind"] not in ("observed", "notice"):
+                    raise ValueError("why applies only to observed or notice items")
             if item["kind"] == "observed" and r.get("verdict") in ("send", "supersede"):
                 sends += 1
                 if sends > p["budget"]["items"]:
@@ -483,6 +493,10 @@ def submit(k, packet_id, results, now):
             handled.append(ref)
             if item["kind"] == "observed" and p.get("type") == "patrol":
                 seen.append(seen_hash(item))
+            if p.get("type") == "patrol" and item["kind"] in ("observed", "notice"):
+                log_topic = (str(r.get("topic")).strip() if item["kind"] == "observed" and r.get("verdict") in ("send", "supersede")
+                             and r.get("topic") is not None else None)
+                logs.append((ref, item, r.get("verdict"), r.get("why"), log_topic))
         except (ValueError, KeyError, PermissionError) as exc:
             error = str(exc.args[0] if exc.args else exc)
             out.append({"ref": ref, "error": error})
@@ -495,8 +509,11 @@ def submit(k, packet_id, results, now):
         if outcomes:
             payload["results"] = {**(e["payload"].get("results") or {}), **outcomes}
         return payload
-    if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):
-        patch(k.store, packet["id"], reason="submit", payload=done, now=now)  # a late or repeated submit on an expired/submitted packet
+    with k.store.atomic():
+        if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):
+            patch(k.store, packet["id"], reason="submit", payload=done, now=now)  # a late or repeated submit on an expired/submitted packet
+        for ref, item, verdict, why, topic in logs:
+            journal.record(k, packet["id"], ref, item, verdict, why=why, topic=topic, now=now)
     if seen:
         remember_seen(k, seen, now)
     return out

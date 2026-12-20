@@ -68,3 +68,8 @@ def assignment_notice_key(key, event, version):
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]
+
+
+def candidate_key(packet_id, ref):
+    """Candidate journal row key: one row per packet item, so a repeated submit is the same row."""
+    return f"cand:{packet_id}:{ref}"

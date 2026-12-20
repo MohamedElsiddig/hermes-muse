@@ -2995,6 +2995,233 @@ def part_f4(base):
     return k
 
 
+
+def part_journal(base):
+    """K2: candidate journal rows from observe/submit, per-item why rules, redaction, TTL scrub and why trace."""
+    from hermes_muse.kernel import journal, why
+    from hermes_muse.kernel.store import Store, keys as store_keys
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base, {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    (home / "muse" / "RULES.md").write_text("<!-- hermes-muse " + json.dumps(RULES) + " -->\n# Rules\n", encoding="utf-8")
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type:
+            return True
+        except Exception:
+            return False
+        return False
+
+    def rows(packet_id, ref):
+        return k.store.query("candidate", natural_key=store_keys.candidate_key(packet_id, ref))
+
+    packet1 = seen(k.build_packet("patrol", T0))
+    obs1 = k.observe(packet1["id"], "mail:work", [
+        {"upstream_id": "gmail:message:k2-1", "title": "Invoice due today", "url": "https://example.invalid/k2-1", "ts": T0 - 10},
+        {"upstream_id": "gmail:message:k2-2", "title": "CI failed", "url": "https://example.invalid/acme/app/pull/7/checks/2", "ts": T0 - 9},
+        {"upstream_id": "gmail:message:k2-3", "title": "Merge request 19", "url": "https://example.invalid/merge/19", "ts": T0 - 8}], now=T0)
+    refs1 = [i["ref"] for i in obs1["items"]]
+    check("K2 observe of fresh items logs no candidate row", bool(obs1["items"]) and not k.store.query("candidate"),
+          len(k.store.query("candidate")))
+    sub1 = k.submit(packet1["id"], [
+        {"candidate_ref": refs1[0], "verdict": "skip", "why": "  noise  "},
+        {"candidate_ref": refs1[1], "verdict": "dispatch", "handle": "h-k2"},
+        {"candidate_ref": refs1[2], "verdict": "send", "text": "Merge it?", "topic": "  Releases  "}], now=T0)
+    c1, c2, c3 = (rows(packet1["id"], ref)[0] for ref in refs1)
+    check("K2 submit logs one candidate per handled item with key, origin, derived fields and no raw text",
+          sub1[0].get("result") == "skipped" and sub1[1].get("result") == "dispatched"
+          and sub1[2].get("result") == "drafted"
+          and all(set(c["payload"]) == set(journal.FIELDS) for c in (c1, c2, c3))
+          and c1["payload"] == {"notice_key": "src:k2-1", "title": "Invoice due today", "source_id": "mail:work",
+                                "upstream_id": "gmail:message:k2-1", "verdict": "skip", "why": "noise", "do": None,
+                                "rule": None, "topic": None, "at": T0,
+                                "origin": {"packet_id": packet1["id"], "item_ref": refs1[0]}}
+          and c2["payload"]["verdict"] == "dispatch" and c2["payload"]["why"] is None
+          and c2["payload"]["rule"] == "ci-fix" and c2["payload"]["do"] == "dispatch"
+          and c2["payload"]["notice_key"] == "src:k2-2"
+          and c3["payload"]["verdict"] == "send" and c3["payload"]["rule"] == "merge"
+          and c3["payload"]["do"] == "ask" and c3["payload"]["topic"] == "Releases"
+          and c3["payload"]["notice_key"] == "src:k2-3" and c1["deadline"] == T0 + 30 * D
+          and c1["natural_key"] == f"cand:{packet1['id']}:{refs1[0]}",
+          {"c1": c1["payload"], "c2": c2["payload"], "c3": c3["payload"], "sub": sub1})
+
+    before = {e["id"]: (e["state"], e["version"], json.dumps(e["payload"], sort_keys=True))
+              for e in k.store.query("candidate")}
+    replay = k.submit(packet1["id"], [{"candidate_ref": refs1[0], "verdict": "skip", "why": "changed reason"}], now=T0)
+    after = {e["id"]: (e["state"], e["version"], json.dumps(e["payload"], sort_keys=True))
+             for e in k.store.query("candidate")}
+    check("K2 replay submit returns the first candidate row (idempotent, first why kept)",
+          replay[0].get("result") == "skipped" and before == after and len(after) == 3
+          and k.store.get(c1["id"])["payload"]["why"] == "noise",
+          {"replay": replay, "same": before == after})
+
+    notice3 = k.store.get(sub1[2]["notice"])
+    trace1 = why.trace(k.store, T0, entity_id=c1["id"])
+    trace3 = why.trace(k.store, T0, entity_id=c3["id"])
+    ro = Store.for_home(home, readonly=True)
+    trace_ro = why.trace(ro, T0, entity_id=c3["id"])
+    check("K2 why.trace by candidate id resolves origin, result and live notice; read-only Store agrees",
+          trace1["origin"] == {"packet_id": packet1["id"], "item_ref": refs1[0]}
+          and trace1["result"] == {"result": "skipped"} and trace1["live_notice"] is None
+          and trace3["origin"] == {"packet_id": packet1["id"], "item_ref": refs1[2]}
+          and trace3["result"] == {"result": "drafted", "notice": notice3["id"], "state": notice3["state"]}
+          and trace3["live_notice"]["id"] == notice3["id"] and trace_ro == trace3,
+          {"c1": trace1.get("origin"), "c3": trace3.get("live_notice"), "ro": trace_ro == trace3})
+
+    n4 = notifier.draft(k, text="Second due", priority="ordinary", title="Second due",
+                        upstream_id="gmail:message:k2-due", now=T0)
+    clock[0] = T0 + 60
+    packet2 = seen(k.build_packet("patrol", clock[0]))
+    obs2 = k.observe(packet2["id"], "mail:work", [
+        {"upstream_id": "gmail:message:k2-1", "title": "Invoice due today", "url": "https://example.invalid/k2-1", "ts": T0 - 10},
+        {"upstream_id": "gmail:message:k2-4", "title": "Fresh item", "ts": T0 + 50}], now=clock[0])
+    fresh_ref = obs2["items"][0]["ref"] if obs2["items"] else None
+    dup_rows = rows(packet2["id"], "o1")
+    check("K2 duplicate-omitted observation logs duplicate candidate with fixed why; fresh item logs none",
+          len(obs2["items"]) == 1 and fresh_ref == "o2" and len(dup_rows) == 1
+          and dup_rows[0]["payload"]["verdict"] == "duplicate"
+          and dup_rows[0]["payload"]["why"] == "seen within 7 days"
+          and dup_rows[0]["payload"]["notice_key"] == "src:k2-1"
+          and dup_rows[0]["payload"]["title"] == "Invoice due today"
+          and dup_rows[0]["payload"]["at"] == clock[0] and not rows(packet2["id"], fresh_ref),
+          {"dup": dup_rows[0]["payload"], "obs": obs2})
+
+    notices_before = [e["id"] for e in k.store.query("notice")]
+    errs = k.submit(packet2["id"], [
+        {"candidate_ref": fresh_ref, "verdict": "send", "text": "Bad", "why": "not skip"},
+        {"candidate_ref": fresh_ref, "verdict": "skip", "why": 7},
+        {"candidate_ref": fresh_ref, "verdict": "skip", "why": "z" * 201}], now=clock[0])
+    check("K2 why on non-skip/non-str/overlong is a per-item error; no handler, notice or candidate",
+          len(errs) == 3 and all(r.get("ref") == fresh_ref and "why" in r.get("error", "") for r in errs)
+          and not rows(packet2["id"], fresh_ref)
+          and [e["id"] for e in k.store.query("notice")] == notices_before,
+          {"errs": errs, "candidates": len(rows(packet2["id"], fresh_ref))})
+    ok2 = k.submit(packet2["id"], [{"candidate_ref": fresh_ref, "verdict": "skip", "why": "  low priority  "}],
+                   now=clock[0])
+    fresh_rows = rows(packet2["id"], fresh_ref)
+    check("K2 sibling skip with why logs its candidate with stripped why",
+          ok2[0].get("result") == "skipped" and len(fresh_rows) == 1
+          and fresh_rows[0]["payload"]["verdict"] == "skip" and fresh_rows[0]["payload"]["why"] == "low priority"
+          and fresh_rows[0]["payload"]["origin"] == {"packet_id": packet2["id"], "item_ref": fresh_ref},
+          {"out": ok2, "row": fresh_rows[0]["payload"]})
+
+    clock[0] = T0 + 120
+    big_why = "password: a12345 " + "w" * 181
+    big = journal.record(k, "packet:k2-big", "o1", {
+        "kind": "observed", "source_id": "mail:" + "s" * 150,
+        "title": "password: hunter22-synthetic " + "T" * 500,
+        "upstream_id": "U" * 700, "url": "https://example.invalid/big", "ts": clock[0],
+        "rule": {"name": "R" * 300, "do": "D" * 300}}, "skip", why=big_why, topic="Z" * 300, now=clock[0])
+    bp = big["payload"]
+    check("K2 journal payload is redacted and hard-clipped per field; no body/excerpt keys stored",
+          set(bp) == set(journal.FIELDS) and "hunter22" not in bp["title"] and "[REDACTED]" in bp["title"]
+          and len(bp["title"]) <= 200 and len(bp["upstream_id"]) == 500 and len(bp["notice_key"]) == 500
+          and len(bp["source_id"]) <= 100 and len(bp["why"]) <= 200 and "[REDACTED]" in bp["why"]
+          and "a12345" not in bp["why"] and bp["rule"] == "R" * 100 and bp["do"] == "D" * 100
+          and bp["topic"] == "Z" * 100 and bp["origin"] == {"packet_id": "packet:k2-big", "item_ref": "o1"}
+          and bp["at"] == clock[0] and big["deadline"] == clock[0] + 30 * D,
+          {f: (len(bp[f]) if isinstance(bp[f], str) else bp[f]) for f in journal.FIELDS})
+    bad_cases = {
+        "verdict": raises(ValueError, lambda: journal.record(k, "packet:k2-bad1", "o1", {"kind": "observed"}, "bogus", now=clock[0])),
+        "why_non_skip": raises(ValueError, lambda: journal.record(k, "packet:k2-bad2", "o1", {"kind": "observed"}, "send", why="x", now=clock[0])),
+        "why_long": raises(ValueError, lambda: journal.record(k, "packet:k2-bad3", "o1", {"kind": "observed"}, "skip", why="x" * 201, now=clock[0])),
+        "why_type": raises(ValueError, lambda: journal.record(k, "packet:k2-bad4", "o1", {"kind": "observed"}, "skip", why=7, now=clock[0])),
+        "item_kind": raises(ValueError, lambda: journal.record(k, "packet:k2-bad5", "o1", {"kind": "goal"}, "skip", now=clock[0])),
+        "missing_notice": raises(ValueError, lambda: journal.record(k, "packet:k2-bad6", "nope", {"kind": "notice"}, "skip", now=clock[0])),
+    }
+    check("K2 journal.record validates verdict, why and item kind defensively without creating rows",
+          all(bad_cases.values()) and not any(rows(f"packet:k2-bad{i}", "o1") for i in range(1, 7)), bad_cases)
+
+    clock[0] = T0 + 13 * H
+    n5 = notifier.draft(k, text="Night notice", priority="ordinary", title="Night notice",
+                        upstream_id="gmail:message:k2-stuck", now=clock[0])
+    clock[0] = T0 + 29 * H + 30 * 60
+    packet3 = seen(k.build_packet("patrol", clock[0]))
+    refs3 = {i["ref"]: i for i in packet3["items"]}
+    aid = sub1[1]["assignment"]
+    check("K2 patrol offers stale and stuck due notices and the due assignment with code reasons",
+          all(r in refs3 for r in (notice3["id"], n4["id"], n5["id"], aid))
+          and refs3[notice3["id"]].get("why") == "stale"
+          and refs3[n4["id"]].get("why") == "stale"
+          and refs3[n5["id"]].get("why") == "stuck",
+          [(i["kind"], i["ref"], i.get("why")) for i in packet3["items"]])
+    sub3 = k.submit(packet3["id"], [
+        {"candidate_ref": notice3["id"], "verdict": "send"},
+        {"candidate_ref": n4["id"], "verdict": "skip", "why": "  handled already  "},
+        {"candidate_ref": n5["id"], "verdict": "withdraw"},
+        {"assignment_ref": aid, "state": "running", "verdict": "skip", "why": "not allowed here"}], now=clock[0])
+    n3c, n4c, n5c = (rows(packet3["id"], x) for x in (notice3["id"], n4["id"], n5["id"]))
+    check("K2 due notice candidates: code stale/stuck why fallback, explicit skip why wins, withdraw; assignment why refused",
+          len(n3c) == len(n4c) == len(n5c) == 1 and not rows(packet3["id"], aid)
+          and sub3[0].get("result") == "reverified" and sub3[1].get("result") == "withdrawn"
+          and sub3[2].get("result") == "withdrawn" and sub3[3].get("ref") == aid
+          and "observed or notice" in sub3[3].get("error", "")
+          and k.store.get(aid)["state"] == "running"
+          and (n3c[0]["payload"]["verdict"], n3c[0]["payload"]["why"]) == ("send", "stale")
+          and n3c[0]["payload"]["notice_key"] == notice3["natural_key"]
+          and n3c[0]["payload"]["title"] == "Merge request 19"
+          and n3c[0]["payload"]["topic"] == "Releases" and n3c[0]["payload"]["do"] is None
+          and n3c[0]["payload"]["origin"] == {"packet_id": packet3["id"], "item_ref": notice3["id"]}
+          and (n4c[0]["payload"]["verdict"], n4c[0]["payload"]["why"]) == ("skip", "handled already")
+          and n4c[0]["payload"]["notice_key"] == n4["natural_key"]
+          and (n5c[0]["payload"]["verdict"], n5c[0]["payload"]["why"]) == ("withdraw", "stuck")
+          and n5c[0]["payload"]["notice_key"] == n5["natural_key"] and n5c[0]["payload"]["topic"] is None,
+          {"sub": sub3, "n3": n3c[0]["payload"], "n4": n4c[0]["payload"], "n5": n5c[0]["payload"]})
+
+    ponder_packet = seen(k.build_packet("ponder", clock[0]))
+    pitem = next((i for i in ponder_packet["items"] if i["kind"] == "observed"), None)
+    before_p = len(k.store.query("candidate"))
+    psub = k.submit(ponder_packet["id"], [{"candidate_ref": pitem["ref"], "verdict": "skip", "why": "pon"}],
+                    now=clock[0]) if pitem else [{}]
+    check("K2 ponder packets share the patrol schema but log no candidate rows",
+          bool(pitem) and psub[0].get("result") == "skipped"
+          and len(k.store.query("candidate")) == before_p and not rows(ponder_packet["id"], pitem["ref"]),
+          {"items": len(ponder_packet["items"]), "out": psub})
+
+    clock[0] = T0 + 32 * D
+    old_rows = {e["id"]: e for e in k.store.query("candidate")}
+    kept = {eid: {f: e["payload"].get(f) for f in ("verdict", "do", "at", "origin")} for eid, e in old_rows.items()}
+    report = k.tick()
+    exp_rows = {e["id"]: e for e in k.store.query("candidate") if e["id"] in old_rows}
+    check("K2 candidates expire after 30 days and journal sweep scrubs text while keeping verdict/do/at/origin",
+          len(exp_rows) == len(old_rows) and all(e["state"] == "expired" for e in exp_rows.values())
+          and all(all(e["payload"].get(f) is None for f in journal.SCRUB) for e in exp_rows.values())
+          and all({f: exp_rows[eid]["payload"].get(f) for f in ("verdict", "do", "at", "origin")} == kept[eid]
+                  for eid in old_rows)
+          and report.get("journal") == len(old_rows) and k.store.meta("journal_swept_at") == clock[0]
+          and k.store.get(c1["id"])["payload"]["verdict"] == "skip"
+          and k.store.get(big["id"])["payload"]["do"] == "D" * 100
+          and [ev["reason"] for ev in k.store.events(c1["id"])] == ["ttl", "journal:scrub"],
+          {"rows": len(old_rows), "journal": report.get("journal"),
+           "c1": k.store.get(c1["id"])["payload"]})
+    versions = {e["id"]: e["version"] for e in exp_rows.values()}
+    again = k.tick()
+    direct = journal.sweep(k, clock[0])
+    check("K2 second tick and sweep are idempotent: no version churn",
+          {e["id"]: e["version"] for e in k.store.query("candidate") if e["id"] in old_rows} == versions
+          and again.get("journal") == 0 and direct == 0 and k.store.meta("journal_swept_at") == clock[0],
+          {"second": again.get("journal"), "direct": direct})
+    live = journal.record(k, "packet:k2-live", "o1", {
+        "kind": "observed", "source_id": "mail:work", "title": "Still here", "upstream_id": "live-1"},
+        "skip", why="live", now=clock[0])
+    tick3 = k.tick()
+    live_after = k.store.get(live["id"])
+    ro2 = Store.for_home(home, readonly=True)
+    after_trace = why.trace(ro2, clock[0], entity_id=c3["id"])
+    check("K2 sweep leaves logged rows untouched; trace by candidate id still resolves origin/result on a read-only Store",
+          live_after["state"] == "logged" and live_after["payload"]["why"] == "live"
+          and live_after["payload"]["title"] == "Still here" and tick3.get("journal") == 0
+          and after_trace["origin"] == {"packet_id": packet1["id"], "item_ref": refs1[2]}
+          and after_trace["result"] == {"result": "drafted", "notice": notice3["id"], "state": "scheduled"}
+          and after_trace["live_notice"] is None and after_trace["packet"]["id"] == packet1["id"],
+          {"live": live_after["payload"], "trace": after_trace.get("origin"), "result": after_trace.get("result")})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -3002,7 +3229,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
-                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views)):
+                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
