@@ -20,7 +20,7 @@ It is built on what Hermes already has: sessions, cron, delivery, delegation and
 
 ## Plugin pages
 
-Muse's Dashboard and Desktop page lets you choose a profile and browse its Feed, Ideas and Goals, the background runs of the last 7 days and the open review findings inside Hermes, with the last Health check on top. It is read-only and follows the host theme. A button such as "Cancel goal in chat" prepares the message for you to send to Muse: on the Desktop it goes into the message box of the chat you last used in that profile when that chat accepts it; otherwise the page shows it to copy. The change itself is made in chat.
+Muse's Dashboard and Desktop page lets you choose a profile and browse its Feed, Ideas and Goals, the background runs of the last 7 days and the open review findings inside Hermes, with the last Health check on top. A Manage tab reads the profile's settings and offers a Daily brief switch saved to `muse/PROACTIVE_PREFERENCES.md`; the rest of the page is read-only content views, and it all follows the host theme. A button such as "Cancel goal in chat" prepares the message for you to send to Muse: on the Desktop it goes into the message box of the chat you last used in that profile when that chat accepts it; otherwise the page shows it to copy. Changes other than the Daily brief switch are made in chat.
 
 ![Muse overview with Feed article list](docs/images/muse-dashboard-overview.png)
 *Choose a profile, browse or search its Feed articles, and switch to Ideas or Goals. All screenshots use demo data.*
@@ -78,7 +78,7 @@ Muse has no connectors. The patrol reads mail, calendars, reminders and the web 
 
 ## Preferences
 
-Ask in chat, or edit `muse/PROACTIVE_PREFERENCES.md`. Fields: `start_hour`/`end_hour` (quiet hours outside them, default 9–22), `ordinary_per_day` (default unlimited), `time_sensitive_per_day` (default 3), `urgent_per_day` (urgent notices that may skip quiet hours, default 2; more are gated as time-sensitive), `blocked_topics`, `deliver` (route of the `muse-deliver` job that sends notices, default this profile's Bot Chat; a change applies from its next run, `null` keeps the job's route), `goal_dormant_days` and `goal_fade_days` (default 3 each; `null` turns them off), `fade_question` and `weather_context` (off by default; it uses a location you gave). Invalid preferences stop delivery with an error instead of guessing.
+Ask in chat, edit `muse/PROACTIVE_PREFERENCES.md`, or use the Manage tab for the UI-editable fields. Fields: `start_hour`/`end_hour` (quiet hours outside them, default 9–22), `ordinary_per_day` (default unlimited), `time_sensitive_per_day` (default 3), `urgent_per_day` (urgent notices that may skip quiet hours, default 2; more are gated as time-sensitive), `brief` (default false; when true, one deterministic Daily brief a day in the waking window built from Muse's own state, exempt from the ordinary daily budget but still respecting quiet hours and `blocked_topics`), `blocked_topics`, `deliver` (route of the `muse-deliver` job that sends notices, default this profile's Bot Chat; a change applies from its next run, `null` keeps the job's route), `goal_dormant_days` and `goal_fade_days` (default 3 each; `null` turns them off), `fade_question` and `weather_context` (off by default; it uses a location you gave). Invalid preferences stop delivery with an error instead of guessing.
 
 ## Hermes configuration
 

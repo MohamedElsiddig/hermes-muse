@@ -4694,6 +4694,364 @@ def part_k5(base):
     return k
 
 
+def part_brief(base):
+    """K4: opt-in daily brief drafted from the Store only, its gates, codetopic properties and delivery/retry."""
+    from hermes_muse.kernel import brief, commitments, dates
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES
+    from hermes_muse.kernel.store import keys as store_keys
+
+    T = datetime(2026, 12, 20, 10, 0, tzinfo=UTC).timestamp()
+    day = "2026-12-20"
+
+    def write_prefs(home_dir, **changes):
+        prefs = {"brief": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None,
+                 "time_sensitive_per_day": None, "urgent_per_day": 50, "blocked_topics": [], **changes}
+        (home_dir / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps(prefs) + " -->\n# Preferences\n", encoding="utf-8")
+
+    def new_kernel(name, **changes):
+        clock = [T]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name)
+        write_prefs(home, **changes)
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+        return k, host, home, clock
+
+    def due_goal(k, title, now):
+        slug = goals.create(k, title=title, criteria="Synthetic criteria", by="user", session_id="chat", now=now)["goal_id"]
+        goals.update(k, slug, {"deadline": now - 60}, by="user", now=now)
+        return slug
+
+    check("K4 notice key helper: one key per local day",
+          store_keys.brief_notice_key(day) == f"brief:{day}" and "muse-brief" in notifier.CODE_TOPICS,
+          {"key": store_keys.brief_notice_key(day), "code_topics": list(notifier.CODE_TOPICS)})
+
+    # default off: no brief with data, even inside the waking window
+    clock = [T]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "default_off", {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    due_goal(k, "Ship report", T)
+    check("K4 default brief is off and drafts no notice with data present",
+          DEFAULT_PREFERENCES["brief"] is False and brief.due(k, T) == 0
+          and not k.store.query("notice", natural_key=store_keys.brief_notice_key(day)),
+          {"default": DEFAULT_PREFERENCES["brief"]})
+
+    # Goals due uses the Goal deadline field (payload), not entity deadline (next_check)
+    k, host, home, clock = new_kernel("deadline_rule")
+
+    def field_goal(title, deadline, next_check):
+        slug = goals.create(k, title=title, criteria="Synthetic criteria", by="user", session_id="chat", now=T)["goal_id"]
+        changes = {"next_check_at": next_check}
+        if deadline is not None:
+            changes["deadline"] = deadline
+        goals.update(k, slug, changes, by="user", now=T)
+        return slug
+
+    field_goal("Due A", T - 3600, T + 10 * D)
+    field_goal("Overdue B", T - 2 * D, T + 5 * D)
+    field_goal("Future deadline C", T + 7 * D, T - 60)
+    field_goal("No deadline D", None, T - 60)
+    field_due = brief.due(k, T)
+    field_rows = k.store.query("notice", natural_key=store_keys.brief_notice_key(day))
+    field_text = field_rows[0]["payload"]["text"] if field_rows else ""
+    check("K4 Goals due filters on the Goal deadline payload field (deadline <= now), not next_check; overdue appears despite a future next_check",
+          field_due == 1 and field_text == "Daily brief — 2026-12-20\nGoals due: Overdue B; Due A"
+          and "Future deadline C" not in field_text and "No deadline D" not in field_text,
+          {"drafted": field_due, "text": field_text})
+
+    # invalid brief type: tick records errors["brief"]; repairing the file drafts once
+    k, host, home, clock = new_kernel("invalid_brief", brief="yes")
+    due_goal(k, "Ship report", T)
+    rep_bad = k.tick(T)
+    write_prefs(home)
+    rep_fixed = k.tick(T)
+    rep_again = k.tick(T)
+    bad_notices = k.store.query("notice", natural_key=store_keys.brief_notice_key(day))
+    check("K4 invalid brief metadata: errors[brief], then repair drafts exactly one notice once",
+          "brief" in (rep_bad.get("errors") or {}) and "invalid" in rep_bad["errors"]["brief"]
+          and rep_fixed.get("brief") == 1 and rep_again.get("brief") == 0
+          and len(bad_notices) == 1 and bad_notices[0]["state"] == "scheduled",
+          {"bad_errors": list((rep_bad.get("errors") or {})), "fixed": rep_fixed.get("brief"),
+           "again": rep_again.get("brief"), "notices": len(bad_notices)})
+
+    # full data set with ordinary_per_day=0: sentences, redaction, deterministic text and budget exemption
+    k, host, home, clock = new_kernel("full", ordinary_per_day=50, time_sensitive_per_day=50, urgent_per_day=50)
+
+    def sent_ask(name, title, when, answered=False):
+        n = notifier.draft(k, text=f"{title}?", priority="ordinary", title=title, kind="ask",
+                           upstream_id=f"brief-ask-{name}", goal_id="g-ask", now=when)
+        claimed = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-brief-{name}", when)
+        target = next((c for c in claimed if c["id"] == n["id"]), None)
+        if target is None:
+            raise AssertionError(f"ask {name} was not claimed")
+        notifier.apply(k, target, {"status": "sent", "outcome": "delivered"}, when)
+        if answered:
+            records.feedback(k, k.store.get(n["id"]), "answered", note="Yes", now=when)
+        return k.store.get(n["id"])
+
+    sent_ask("old", "Old ask", T - 8 * D)
+    sent_ask("answered", "Answered ask", T - 4 * D, answered=True)
+    sent_ask("a", "Recent A", T - 3 * D)
+    sent_ask("b", "Recent B", T - 2 * D)
+    sent_ask("c", "Recent C", T - D)
+    sent_ask("d", "Recent D", T - 12 * H)
+
+    due_slug = goals.create(k, title="Ship report password: hunter2xyz", criteria="Synthetic criteria", by="user",
+                            session_id="chat", now=T)["goal_id"]
+    goals.update(k, due_slug, {"deadline": T - 60}, by="user", now=T)
+    wait_slug = goals.create(k, title="Wait on legal", criteria="Synthetic criteria", by="user", session_id="chat", now=T)["goal_id"]
+    goals.update(k, wait_slug, {"waiting_user": True, "next_check_at": T + 3600}, by="user", now=T)
+
+    today_midnight = datetime(2026, 12, 20, 0, 0, tzinfo=UTC).timestamp()
+    commitments.add(k, "sig:brief-overdue", what="Send overdue report", due_at=today_midnight - 3600, now=T)
+    commitments.add(k, "sig:brief-today", what="Renew badge token: abcdef123456", due_at=T + 1800, now=T)
+    commitments.add(k, "sig:brief-tomorrow", what="Tomorrow task", due_at=datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp(), now=T)
+    dates.add(k, "sig:brief-lead", label="Synthetic birthday", month=1, day=3, kind="birthday", now=T)
+    dates.add(k, "sig:brief-nolead", label="Synthetic holiday", month=12, day=25, kind="birthday", now=T)
+
+    work_slug = goals.create(k, title="Work goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T)["goal_id"]
+    wait_goal_slug = goals.create(k, title="Wait goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T)["goal_id"]
+    running = assignments.open(k, goal_id=work_slug, executor="agent", handle="h-run", expected_end=T + 3600, by="user", now=T)
+    waiting = assignments.open(k, goal_id=wait_goal_slug, executor="agent", handle="h-wait", expected_end=T + 3600, by="user", now=T)
+    assignments.report(k, waiting["id"], "waiting", by="user", now=T)
+
+    write_prefs(home, ordinary_per_day=0)
+    drafted = brief.due(k, T)
+    rows = k.store.query("notice", natural_key=store_keys.brief_notice_key(day))
+    b = rows[0] if rows else {}
+    p = b.get("payload", {})
+    expected_text = "\n".join([
+        "Daily brief — 2026-12-20",
+        "Goals due: Ship report password: [REDACTED]",
+        "Waiting on you: Wait on legal",
+        'Open questions: "Recent A" (sent 2026-12-17); "Recent B" (sent 2026-12-18); "Recent C" (sent 2026-12-19)',
+        "Commitments due: Send overdue report (overdue); Renew badge token: [REDACTED]",
+        "Dates: Synthetic birthday: birthday in 14 days",
+        'Assignments: agent for "Work goal" (running); agent for "Wait goal" (waiting)',
+    ])
+    check("K4 brief with data drafts one scheduled ordinary tell notice with all sections, redacted deterministic text and ordinary_per_day=0 exemption",
+          drafted == 1 and len(rows) == 1 and b.get("state") == "scheduled"
+          and b.get("natural_key") == store_keys.brief_notice_key(day)
+          and p.get("topic") == "muse-brief" and p.get("kind") == "tell" and p.get("priority") == "ordinary"
+          and p.get("title") == "Daily brief" and not p.get("evidence")
+          and p.get("next_eligible") == T and p.get("text") == expected_text and len(p.get("text", "")) <= notifier.TEXT_MAX
+          and "hunter2xyz" not in p.get("text", "") and "abcdef123456" not in p.get("text", "")
+          and "[REDACTED]" in p.get("text", ""),
+          {"drafted": drafted, "state": b.get("state"), "next_eligible": p.get("next_eligible"),
+           "text": p.get("text"), "expected": expected_text})
+    check("K4 one brief per local day: a second tick the same day returns 0 and adds no notice",
+          k.tick(T).get("brief") == 0 and brief.due(k, T) == 0
+          and len(k.store.query("notice", natural_key=store_keys.brief_notice_key(day))) == 1,
+          {"notices": len(k.store.query("notice", natural_key=store_keys.brief_notice_key(day)))})
+
+    recent_items = notifier.recent(k.store, T)
+    old_payload = {**p, "verified_at": 0}
+    try:
+        notifier.supersede(k, b["id"], text="Updated brief", evidence=["o1"], now=T)
+        superseded = True
+    except PermissionError:
+        superseded = False
+    check("K4 muse-brief is a code topic: not stale, excluded from notified events, cannot be superseded",
+          not notifier.stale(old_payload, T) and not any(r.get("topic") == "muse-brief" for r in recent_items)
+          and not superseded,
+          {"stale": notifier.stale(old_payload, T), "recent_topics": sorted({r.get("topic") for r in recent_items}),
+           "superseded": superseded})
+
+    ordinary = notifier.draft(k, text="Ordinary note", priority="ordinary", upstream_id="brief-ordinary",
+                              title="Ordinary", topic="misc", now=T)
+    delivered_text = run_deliver(k, host)
+    execution = f"exec-{len(host.delivered)}"
+    sending = k.store.get(b["id"])
+    check("K4 deliver claims the brief under ordinary_per_day=0 while an ordinary notice is withdrawn priority_off",
+          ordinary["state"] == "withdrawn" and "priority_off" in [ev["reason"] for ev in k.store.events(ordinary["id"])]
+          and delivered_text == expected_text and execution in host.delivered
+          and sending["state"] == "sending" and sending["payload"].get("execution_id") == execution
+          and sending["payload"].get("delivery_key"),
+          {"ordinary": ordinary["state"], "brief": sending["state"], "execution": execution,
+           "delivered": host.delivered.get(execution)})
+    delivery_key = sending["payload"].get("delivery_key")
+    clock[0] = T + 5
+    host.receipts[execution] = {"status": "failed", "reason": "run_failed"}
+    k.tick(T + 5)
+    retry = k.store.get(b["id"])
+    check("K4 run_failed receipt reschedules the brief once with backoff and the same delivery_key",
+          retry["state"] == "scheduled" and retry["payload"].get("retries") == 1
+          and retry["payload"].get("delivery_key") == delivery_key
+          and retry["payload"].get("next_eligible") == T + 5 + notifier.RETRY_BACKOFF[0]
+          and retry["deadline"] == T + 5 + notifier.RETRY_TTL,
+          {"state": retry["state"], "retries": retry["payload"].get("retries"),
+           "next_eligible": retry["payload"].get("next_eligible"), "deadline": retry["deadline"],
+           "same_key": retry["payload"].get("delivery_key") == delivery_key})
+
+    # outside the waking window: 0, then inside the next day's window drafts
+    k, host, home, clock = new_kernel("waking", start_hour=9, end_hour=22, ordinary_per_day=None, time_sensitive_per_day=None,
+                                      urgent_per_day=50)
+    due_goal(k, "Waking goal", T)
+    late = datetime(2026, 12, 20, 23, 0, tzinfo=UTC).timestamp()
+    opening = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
+    quiet = brief.due(k, late)
+    woke = brief.due(k, opening)
+    wrow = k.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-21"))
+    check("K4 outside the waking window drafts nothing; inside the next day's window drafts its own local-day brief",
+          quiet == 0 and not k.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-20"))
+          and woke == 1 and len(wrow) == 1 and wrow[0]["state"] == "scheduled"
+          and "Daily brief — 2026-12-21" in wrow[0]["payload"]["text"],
+          {"quiet": quiet, "woke": woke, "key": wrow[0]["natural_key"] if wrow else None})
+
+    # cross-midnight window [22, 6)
+    k_night, _, _, _ = new_kernel("night", start_hour=22, end_hour=6, ordinary_per_day=0)
+    due_goal(k_night, "Night goal", T)
+    k_early, _, _, _ = new_kernel("early", start_hour=22, end_hour=6, ordinary_per_day=0)
+    due_goal(k_early, "Early goal", T)
+    k_noon, _, _, _ = new_kernel("noon", start_hour=22, end_hour=6, ordinary_per_day=0)
+    due_goal(k_noon, "Noon goal", T)
+    at_night = brief.due(k_night, datetime(2026, 12, 20, 23, 0, tzinfo=UTC).timestamp())
+    at_early = brief.due(k_early, datetime(2026, 12, 21, 3, 0, tzinfo=UTC).timestamp())
+    at_noon = brief.due(k_noon, datetime(2026, 12, 20, 12, 0, tzinfo=UTC).timestamp())
+    check("K4 cross-midnight waking window [22, 6): 23:00 and 03:00 draft with the ordinary budget at 0, noon does not",
+          at_night == 1 and at_early == 1 and at_noon == 0
+          and k_night.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-20"))
+          and k_early.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-21"))
+          and not k_noon.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-20")),
+          {"night": at_night, "early": at_early, "noon": at_noon})
+
+    # empty store returns 0 before preferences (even invalid metadata); blocked topic withdraws and blocks re-draft
+    k_empty, _, home_empty, _ = new_kernel("empty", start_hour=25)
+    empty = brief.due(k_empty, T)
+    k_block, _, home_block, _ = new_kernel("blocked", blocked_topics=["muse-brief"])
+    due_goal(k_block, "Blocked goal", T)
+    blocked_first = brief.due(k_block, T)
+    brows = k_block.store.query("notice", natural_key=store_keys.brief_notice_key(day))
+    blocked_second = brief.due(k_block, T)
+    check("K4 empty store returns 0 even with invalid prefs; blocked muse-brief withdraws the draft and later calls are 0",
+          empty == 0 and blocked_first == 1 and len(brows) == 1 and brows[0]["state"] == "withdrawn"
+          and "topic_blocked" in [ev["reason"] for ev in k_block.store.events(brows[0]["id"])]
+          and blocked_second == 0,
+          {"empty": empty, "blocked": brows[0]["state"] if brows else None, "again": blocked_second})
+    return k
+
+
+def part_preferences(base):
+    """K7 preferences kernel: snapshot and CAS update of PROACTIVE_PREFERENCES.md."""
+    from hermes_muse.content_io import DomainError
+    from hermes_muse.kernel import preferences as prefs_kernel
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES, preferences
+
+    home = base / "home"
+    (home / "muse").mkdir(parents=True)
+    path = home / "muse" / "PROACTIVE_PREFERENCES.md"
+
+    snap = prefs_kernel.snapshot(home)
+    check("K7 snapshot of a missing preferences file is absent, parseable, valid and carries full defaults",
+          snap["revision"] == "absent" and snap["values"] == DEFAULT_PREFERENCES and snap["defaults"] == DEFAULT_PREFERENCES
+          and snap["parseable"] is True and snap["valid"] is True and "error" not in snap,
+          {k: snap[k] for k in ("revision", "parseable", "valid")} | {"defaults": len(snap["defaults"])})
+
+    after = prefs_kernel.update(home, {"brief": True}, expected_revision="absent")
+    header_after = json.loads(path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    check("K7 update on absent file writes only the supplied header keys, no defaults injected, and returns a fresh snapshot",
+          header_after == {"brief": True} and after["revision"] != "absent" and after["values"]["brief"] is True
+          and after["defaults"]["brief"] is False and after["valid"] is True and after["parseable"] is True,
+          {"header": header_after, "revision": after["revision"][:8], "brief": after["values"]["brief"]})
+
+    path.write_text('<!-- hermes-muse {"start_hour": 8, "feed_brief": "keep me"} -->\n# Preferences\nbody stays\n', encoding="utf-8")
+    before_edit = prefs_kernel.snapshot(home)
+    first = prefs_kernel.update(home, {"brief": True}, expected_revision=before_edit["revision"])
+    stored = json.loads(path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    body = path.read_text(encoding="utf-8").partition("\n")[2]
+    second = prefs_kernel.update(home, {"start_hour": 7}, expected_revision=first["revision"])
+    stored2 = json.loads(path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    body2 = path.read_text(encoding="utf-8").partition("\n")[2]
+    check("K7 update preserves unknown header keys and body, validates merged header, and accepts the returned revision onward",
+          stored == {"start_hour": 8, "feed_brief": "keep me", "brief": True}
+          and body == "# Preferences\nbody stays\n"
+          and second["values"]["start_hour"] == 7 and second["values"]["feed_brief"] == "keep me"
+          and second["values"]["brief"] is True
+          and stored2 == {"start_hour": 7, "feed_brief": "keep me", "brief": True}
+          and body2 == "# Preferences\nbody stays\n",
+          {"first": stored, "second": stored2, "body": body2})
+
+    raw_before = path.read_bytes()
+    current = prefs_kernel.snapshot(home)
+    try:
+        prefs_kernel.update(home, {"brief": False}, expected_revision=before_edit["revision"])
+        conflict = None
+    except DomainError as exc:
+        conflict = exc
+    try:
+        prefs_kernel.update(home, {"start_hour": 99}, expected_revision=current["revision"])
+        invalid_update = None
+    except ValueError as exc:
+        invalid_update = exc
+    check("K7 stale revision is revision_conflict with current_revision and leaves the file; invalid merged metadata raises and leaves the file",
+          conflict is not None and conflict.code == "revision_conflict"
+          and conflict.details.get("current_revision") == current["revision"]
+          and invalid_update is not None and "invalid" in str(invalid_update)
+          and path.read_bytes() == raw_before,
+          {"conflict": None if conflict is None else conflict.code,
+           "current_matches": conflict is not None and conflict.details.get("current_revision") == current["revision"],
+           "invalid": str(invalid_update)})
+
+    # invalid metadata present in the file: snapshot reports raw merged values; update refuses before writing
+    path.write_text('<!-- hermes-muse {"start_hour": 99, "brief": "yes"} -->\n# Preferences\nbody\n', encoding="utf-8")
+    invalid_snap = prefs_kernel.snapshot(home)
+    raw_invalid = path.read_bytes()
+    try:
+        prefs_kernel.update(home, {"brief": True}, expected_revision=invalid_snap["revision"])
+        refused_invalid = False
+    except ValueError:
+        refused_invalid = True
+    check("K7 snapshot of invalid metadata reports parseable True, valid False, error and raw values; update refuses without writing",
+          invalid_snap["parseable"] is True and invalid_snap["valid"] is False and "error" in invalid_snap
+          and invalid_snap["values"]["start_hour"] == 99 and invalid_snap["values"]["brief"] == "yes"
+          and refused_invalid and path.read_bytes() == raw_invalid,
+          {k: invalid_snap[k] for k in ("parseable", "valid", "error")} | {"values": [invalid_snap["values"]["start_hour"], invalid_snap["values"]["brief"]]})
+
+    # unreadable header (and invalid UTF-8): snapshot is not parseable, values {}; update never overwrites it
+    path.write_text("not a managed header\nbody\n", encoding="utf-8")
+    unreadable = prefs_kernel.snapshot(home)
+    raw_unreadable = path.read_bytes()
+    try:
+        prefs_kernel.update(home, {"brief": True}, expected_revision=unreadable["revision"])
+        refused_unreadable = False
+    except ValueError:
+        refused_unreadable = True
+    path.write_bytes(b"\xff\xfe\x00bad")
+    binary_snap = prefs_kernel.snapshot(home)
+    try:
+        prefs_kernel.update(home, {"brief": True}, expected_revision=binary_snap["revision"])
+        refused_binary = False
+    except ValueError:
+        refused_binary = True
+    check("K7 unreadable or non-UTF-8 header: snapshot parseable False/valid False/values {}; update refuses and never overwrites",
+          unreadable["parseable"] is False and unreadable["valid"] is False and unreadable["values"] == {}
+          and "error" in unreadable and refused_unreadable and raw_unreadable == b"not a managed header\nbody\n"
+          and binary_snap["parseable"] is False and binary_snap["values"] == {} and refused_binary,
+          {"unreadable": {k: unreadable[k] for k in ("parseable", "valid", "error")},
+           "binary_parseable": binary_snap["parseable"]})
+
+    # common.preferences stays the delivery gate: brief must be a real bool and blocked_topics a list of strings
+    path.write_text('<!-- hermes-muse {"brief": true, "blocked_topics": ["x"]} -->\n# Preferences\n', encoding="utf-8")
+    gate_ok = preferences(home)["brief"] is True
+    path.write_text('<!-- hermes-muse {"brief": "yes"} -->\n# Preferences\n', encoding="utf-8")
+    try:
+        preferences(home)
+        brief_bad = False
+    except ValueError:
+        brief_bad = True
+    path.write_text('<!-- hermes-muse {"blocked_topics": [1]} -->\n# Preferences\n', encoding="utf-8")
+    try:
+        preferences(home)
+        topics_bad = False
+    except ValueError:
+        topics_bad = True
+    check("K7 delivery gate preferences(): brief must be a real bool and blocked_topics items strings",
+          gate_ok and brief_bad and topics_bad, {"ok": gate_ok, "brief_yes_refused": brief_bad, "topic_int_refused": topics_bad})
+    host = FakeHost(lambda: T0)
+    k = Kernel(home, adapter=host, clock=lambda: T0)
+    return k
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -4702,7 +5060,8 @@ def main():
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
-                           ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5)):
+                           ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
+                           ("brief", part_brief), ("preferences", part_preferences)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

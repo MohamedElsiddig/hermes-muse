@@ -11,3 +11,7 @@ A briefing the user asked for (daily or on demand) is built from reads:
 
 Lead with what needs the user's decision today, then what changed, then what is coming. A partial calendar or failing
 source is stated as a gap, never as "all clear". A briefing reports; it does not create goals, notices or watches.
+
+When `brief` is enabled in preferences, Muse also sends an automatic daily brief in the waking window. Code builds it
+from the Store only (due and waiting goals, open questions, commitments and annual dates due, active assignments);
+no model, calendar or source read is involved, and it is exempt from the ordinary daily budget.

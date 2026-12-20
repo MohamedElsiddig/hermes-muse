@@ -10,7 +10,7 @@ const {makeMusePage, museDraftText, museComposerDraft} =
   new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft};')();
 
 // Just enough React to render MusePage, run its effects and click its buttons.
-function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}) {
+function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}, profileAdmin = null) {
   const states = [], refs = [], effects = [];
   let index = 0, refIndex = 0, effectIndex = 0, dirty = true, tree = null;
   const React = {
@@ -30,7 +30,7 @@ function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection:
       }
     },
   };
-  const Page = makeMusePage(React, () => scope, request, draft);
+  const Page = makeMusePage(React, () => scope, request, draft, profileAdmin);
   async function settle() {
     for (let round = 0; round < 50 && dirty; round++) {
       dirty = false; index = refIndex = effectIndex = 0;
@@ -55,6 +55,16 @@ const click = (tree, label) => {
   return b.props.onClick({preventDefault() {}});
 };
 const panel = tree => nodes(tree).find(n => n.props.className === 'muse-compose');
+const switchInput = tree => nodes(tree).find(n => n.tag === 'input' && n.props.role === 'switch');
+const alerts = tree => nodes(tree).filter(n => n.props.role === 'alert');
+const manageCard = tree => nodes(tree).find(n => n.props.className === 'muse-card muse-manage');
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+const settingsData = (values = {brief: false}, extra = {}, prefsExtra = {}) => ({
+  profile: 'p',
+  capabilities: extra.capabilities || {writes: ['brief']},
+  preferences: {revision: 'r1', values: {brief: false, ...values}, defaults: {brief: false}, fields: ['brief'],
+    parseable: true, valid: true, ...prefsExtra},
+});
 
 const IDEA = {id: 'idea-1', title: 'Try a standing desk', rationale: 'Long sitting', created: 1};
 const FINDING = {id: 'finding-1', kind: 'finding', title: 'Claimed it was sent without sending', tag: null,
@@ -386,6 +396,409 @@ test('Why trace: a scope change clears it and a stale response cannot render aft
   page.unmount();
 });
 
+
+test('Manage tab loads settings with a loading status, fetches no list, and renders the Daily brief card', async () => {
+  const calls = [];
+  let release;
+  const base = api();
+  const request = async (path, scope, options) => {
+    calls.push({path, scope, options});
+    if (path === '/settings') return new Promise(resolve => { release = resolve; });
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  assert.deepEqual(buttons(tree).filter(b => b.props.className === 'muse-tab').map(b => b.props['aria-label']),
+    ['Feed', 'Ideas', 'Goals', 'Runs', 'Findings', 'Manage']);
+  calls.length = 0;
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const settingsCalls = calls.filter(c => c.path === '/settings');
+  assert.equal(settingsCalls.length, 1);
+  assert.equal(settingsCalls[0].options, undefined);
+  assert.ok(!calls.some(c => c.path.startsWith('/manage')), 'Manage tab never requests a list');
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Loading settings…'));
+  assert.equal(switchInput(tree), undefined);
+  assert.equal(manageCard(tree), undefined);
+  release(settingsData());
+  await flush();
+  tree = await page.settle();
+  assert.ok(manageCard(tree));
+  assert.ok(switchInput(tree));
+  page.unmount();
+});
+
+test('Daily brief switch is labelled, described, and reflects only a strict true value', async () => {
+  for (const [value, checked] of [[false, false], [true, true], ['yes', false]]) {
+    const request = async path => path === '/settings' ? settingsData({brief: value}) : api()(path);
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    const input = switchInput(tree);
+    assert.ok(input);
+    assert.equal(input.props.type, 'checkbox');
+    assert.equal(input.props.checked, checked);
+    assert.equal(input.props.disabled, false);
+    const label = nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(input));
+    assert.ok(label, 'switch is inside a label');
+    assert.match(text(label), /Daily brief/);
+    assert.match(text(label), checked ? /On/ : /Off/);
+    const desc = nodes(tree).find(n => n.props.id === input.props['aria-describedby']);
+    assert.ok(desc);
+    assert.match(text(desc), /daily brief/i);
+    page.unmount();
+  }
+});
+
+test('Toggling Daily brief PUTs with the shared revision, disables while pending, and advances the revision', async () => {
+  const calls = [];
+  let releasePut;
+  let revision = 'r1', brief = false;
+  const request = async (path, scope, options) => {
+    calls.push({path, scope, options});
+    if (path === '/settings') return settingsData({brief}, {}, {revision});
+    if (path === '/preferences') {
+      return new Promise(resolve => {
+        releasePut = () => {
+          revision = 'r2';
+          brief = options.body.brief;
+          resolve({preferences: {revision, values: {brief}, defaults: {brief: false}, fields: ['brief'],
+            parseable: true, valid: true}});
+        };
+      });
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const first = switchInput(tree);
+  assert.equal(first.props.checked, false);
+  first.props.onChange({target: {checked: true}});
+  first.props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  let puts = calls.filter(c => c.path === '/preferences');
+  assert.equal(puts.length, 1, 'double fire while pending issues one PUT');
+  assert.deepEqual(puts[0].options, {method: 'PUT', body: {expected_revision: 'r1', brief: true}});
+  assert.equal(switchInput(tree).props.disabled, true);
+  assert.equal(manageCard(tree).props['aria-busy'], true);
+  releasePut();
+  await flush();
+  tree = await page.settle();
+  assert.equal(switchInput(tree).props.checked, true);
+  assert.equal(switchInput(tree).props.disabled, false);
+  assert.equal(manageCard(tree).props['aria-busy'], undefined);
+  switchInput(tree).props.onChange({target: {checked: false}});
+  tree = await page.settle();
+  puts = calls.filter(c => c.path === '/preferences');
+  assert.equal(puts.length, 2);
+  assert.deepEqual(puts[1].options.body, {expected_revision: 'r2', brief: false});
+  releasePut();
+  await flush();
+  tree = await page.settle();
+  assert.equal(switchInput(tree).props.checked, false);
+  page.unmount();
+});
+
+test('Manage shows an alert and Retry when settings fail to load', async () => {
+  let fail = true, gets = 0;
+  const base = api();
+  const request = async path => {
+    if (path === '/settings') {
+      gets++;
+      if (fail) throw Object.assign(new Error('Backend down'), {status: 500});
+      return settingsData();
+    }
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const shown = alerts(tree).map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /Could not load settings\./);
+  assert.match(shown[0], /Backend down/);
+  assert.equal(switchInput(tree), undefined);
+  assert.equal(manageCard(tree), undefined);
+  fail = false;
+  await click(tree, 'Retry');
+  tree = await page.settle();
+  assert.equal(gets, 2);
+  assert.ok(switchInput(tree));
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Manage refuses invalid or unparseable preferences without guessed controls and only hints chat when parseable', async () => {
+  for (const [prefs, chatHint] of [
+    [{parseable: false, valid: false, error: 'Bad header JSON'}, false],
+    [{parseable: true, valid: false, error: 'ordinary_per_day must be a number'}, true]]) {
+    const request = async path => path === '/settings' ? settingsData({brief: true}, {}, prefs) : api()(path);
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    const shown = alerts(tree).map(text);
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /Muse preferences are invalid or unreadable/);
+    assert.match(shown[0], chatHint
+      ? /Fix PROACTIVE_PREFERENCES\.md in this profile or change preferences in chat\./
+      : /Fix PROACTIVE_PREFERENCES\.md in this profile\./);
+    assert.equal(/change preferences in chat/.test(shown[0]), chatHint, 'chat hint only for parseable preferences');
+    assert.equal(switchInput(tree), undefined);
+    assert.equal(manageCard(tree), undefined);
+    assert.ok(!text(tree).includes('Daily brief'));
+    page.unmount();
+  }
+});
+
+test('A 409 conflict shows Changed elsewhere with Reload, and Reload fetches fresh values', async () => {
+  let brief = false, revision = 'r1', gets = 0;
+  const base = api();
+  const request = async (path, scope, options) => {
+    if (path === '/settings') { gets++; return settingsData({brief}, {}, {revision}); }
+    if (path === '/preferences') {
+      assert.equal(options.method, 'PUT');
+      const err = new Error('Conflict');
+      err.status = 409;
+      err.detail = {code: 'revision_conflict', message: 'stale revision', current_revision: 'r2'};
+      throw err;
+    }
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  const shown = alerts(tree).map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /Changed elsewhere/);
+  assert.equal(switchInput(tree).props.disabled, true, 'switch stays disabled until reload');
+  assert.equal(switchInput(tree).props.checked, false, 'last known value is shown, not a guess');
+  brief = true; revision = 'r2';
+  await click(tree, 'Reload');
+  tree = await page.settle();
+  assert.equal(gets, 2);
+  assert.equal(switchInput(tree).props.checked, true);
+  assert.equal(switchInput(tree).props.disabled, false);
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('A 409 invalid_metadata save error shows the server message and Reload re-fetches settings', async () => {
+  let gets = 0, unreadable = false;
+  const base = api();
+  const request = async (path, scope, options) => {
+    if (path === '/settings') {
+      gets++;
+      return unreadable
+        ? settingsData({brief: false}, {}, {parseable: false, valid: false, error: 'Unreadable preferences header'})
+        : settingsData({brief: false});
+    }
+    if (path === '/preferences') {
+      assert.equal(options.method, 'PUT');
+      const err = new Error('Invalid metadata');
+      err.status = 409;
+      err.detail = {code: 'invalid_metadata', message: 'Preferences metadata is invalid'};
+      throw err;
+    }
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  const shown = alerts(tree).map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /Could not save settings\./);
+  assert.match(shown[0], /Preferences metadata is invalid/);
+  assert.ok(!shown[0].includes('Changed elsewhere'));
+  const alertButtons = () => buttons(alerts(tree)[0]).map(text);
+  assert.ok(alertButtons().includes('Reload'));
+  assert.ok(!alertButtons().includes('Retry'));
+  unreadable = true;
+  await click(tree, 'Reload');
+  tree = await page.settle();
+  assert.equal(gets, 2);
+  const after = alerts(tree).map(text);
+  assert.equal(after.length, 1);
+  assert.match(after[0], /Muse preferences are invalid or unreadable/);
+  assert.match(after[0], /Fix PROACTIVE_PREFERENCES\.md in this profile\./);
+  assert.ok(!after[0].includes('change preferences in chat'));
+  assert.equal(switchInput(tree), undefined);
+  page.unmount();
+});
+
+test('Dashboard SDK ApiError body shapes classify invalid_metadata vs revision_conflict 409s', async () => {
+  const sdkError = body => Object.assign(new Error('x'), {status: 409, body});
+  const serverMessage = 'PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired';
+  for (const body of [
+    {detail: {code: 'invalid_metadata', message: serverMessage}},
+    JSON.stringify({detail: {code: 'invalid_metadata', message: serverMessage}}),
+  ]) {
+    let gets = 0, unreadable = false;
+    const base = api();
+    const request = async (path, scope, options) => {
+      if (path === '/settings') {
+        gets++;
+        return unreadable
+          ? settingsData({brief: false}, {}, {parseable: false, valid: false, error: 'Unreadable preferences header'})
+          : settingsData({brief: false});
+      }
+      if (path === '/preferences') {
+        assert.equal(options.method, 'PUT');
+        throw sdkError(body);
+      }
+      return base(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    switchInput(tree).props.onChange({target: {checked: true}});
+    tree = await page.settle();
+    const shown = alerts(tree).map(text);
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /PROACTIVE_PREFERENCES\.md metadata is invalid; notices wait until it is repaired/);
+    assert.ok(!shown[0].includes('Changed elsewhere'));
+    assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Reload'));
+    assert.ok(!buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'));
+    unreadable = true;
+    await click(tree, 'Reload');
+    tree = await page.settle();
+    assert.equal(gets, 2);
+    assert.match(alerts(tree).map(text)[0], /Muse preferences are invalid or unreadable/);
+    assert.equal(switchInput(tree), undefined);
+    page.unmount();
+  }
+
+  for (const body of [
+    {detail: {code: 'revision_conflict', message: 'stale revision', current_revision: 'r2'}},
+    JSON.stringify({detail: {code: 'revision_conflict', message: 'stale revision', current_revision: 'r2'}}),
+  ]) {
+    const base = api();
+    const request = async (path, scope, options) => {
+      if (path === '/settings') return settingsData({brief: false});
+      if (path === '/preferences') {
+        assert.equal(options.method, 'PUT');
+        throw sdkError(body);
+      }
+      return base(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    switchInput(tree).props.onChange({target: {checked: true}});
+    tree = await page.settle();
+    const shown = alerts(tree).map(text);
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], /Changed elsewhere/);
+    assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Reload'));
+    assert.equal(switchInput(tree).props.disabled, true);
+    page.unmount();
+  }
+});
+
+test('Other save errors show Retry and resubmit the intended change with the same revision', async () => {
+  let attempts = 0;
+  const base = api();
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsData();
+    if (path === '/preferences') {
+      attempts++;
+      if (attempts === 1) {
+        const err = new Error('HTTP 500');
+        err.detail = {message: 'Disk full'};
+        throw err;
+      }
+      assert.deepEqual(options.body, {expected_revision: 'r1', brief: true});
+      return {preferences: {revision: 'r9', values: {brief: true}, defaults: {brief: false}, fields: ['brief'],
+        parseable: true, valid: true}};
+    }
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  const shown = alerts(tree).map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /Could not save settings\./);
+  assert.match(shown[0], /Disk full/);
+  assert.equal(switchInput(tree).props.disabled, false, 'switch re-enabled after a normal failure');
+  await click(tree, 'Retry');
+  tree = await page.settle();
+  assert.equal(attempts, 2);
+  assert.equal(switchInput(tree).props.checked, true);
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Changing profile or leaving Manage clears settings and ignores stale responses', async () => {
+  const calls = [];
+  let releaseP;
+  const base = api();
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  const request = async (path, s) => {
+    calls.push({path, profile: s.profile});
+    if (path === '/settings') {
+      if (s.profile === 'p' && !releaseP) return new Promise(resolve => { releaseP = resolve; });
+      return settingsData({brief: s.profile === 'q'});
+    }
+    return base(path);
+  };
+  const page = mount(request, null, scope);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Loading settings…'));
+  scope.key = 'host:q'; scope.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.equal(switchInput(tree).props.checked, true, 'new profile loads its own settings');
+  releaseP(settingsData({brief: false}, {}, {revision: 'old'}));
+  await flush();
+  tree = await page.settle();
+  assert.equal(switchInput(tree).props.checked, true, 'late response from the old profile is ignored');
+
+  await click(tree, 'Findings');
+  tree = await page.settle();
+  assert.equal(switchInput(tree), undefined);
+  assert.equal(manageCard(tree), undefined);
+  const before = calls.filter(c => c.path === '/settings').length;
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/settings').length, before + 1, 're-entering Manage reloads settings');
+  assert.ok(switchInput(tree));
+  page.unmount();
+});
+
+test('Manage hides the Daily brief card when the server does not allow writing it', async () => {
+  for (const capabilities of [{writes: ['start_hour']}, {}]) {
+    const request = async path => path === '/settings'
+      ? settingsData({brief: true}, {capabilities}) : api()(path);
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    assert.equal(switchInput(tree), undefined);
+    assert.equal(manageCard(tree), undefined);
+    assert.equal(alerts(tree).length, 0);
+    assert.ok(!text(tree).includes('Daily brief'));
+    page.unmount();
+  }
+});
+
 test('both hosts are built from this page: Dashboard passes no draft, Desktop drafts only through museComposerDraft', () => {
   const dist = read('../dashboard/dist/index.js'), desktop = read('../desktop/plugin.js');
   assert.ok(dist.includes(source) && desktop.includes(source), 'run python ui/build.py');
@@ -393,4 +806,19 @@ test('both hosts are built from this page: Dashboard passes no draft, Desktop dr
   assert.match(desktop, /typeof host\.composer\?\.insertText==='function'[^]*museComposerDraft\(host,text,scope\)/);
   assert.deepEqual(source.match(/\bdraft\(/g), ['draft('], 'buttons go through compose(), never the host draft directly');
   assert.ok(source.includes('await draft(text, scope)'));
+
+  const dashRead = dist.split('\n').find(line => line.includes("SDK.fetchJSON('/api/plugins/hermes-muse'+path") && line.includes("'profile=default&selected_profile='"));
+  assert.ok(dashRead, 'dashboard read wrapper keeps profile=default&selected_profile');
+  const dashWrite = dist.split('\n').find(line => line.includes("profile='+encodeURIComponent(scope.profile)") && line.includes('options.method'));
+  assert.ok(dashWrite, 'dashboard write wrapper targets the selected profile');
+  assert.ok(!dashWrite.includes('selected_profile'), 'dashboard writes never append selected_profile');
+  assert.ok(dashWrite.includes('{method:options.method'));
+  assert.ok(dashWrite.includes("headers:{'Content-Type':'application/json'}"));
+  assert.ok(dashWrite.includes('body:JSON.stringify(options.body)'));
+
+  assert.match(desktop, /async function request\(path,scope,options\) \{\n   if \(!scope\.current\(\)\) throw new Error\('Connection changed; refresh Muse'\);/);
+  assert.ok(desktop.split('\n').some(line => line.includes("return ctx.rest(path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile), options);")),
+    'desktop writes forward options to ctx.rest');
+  assert.ok(desktop.includes("return ctx.rest(path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile));"),
+    'desktop reads are unchanged');
 });

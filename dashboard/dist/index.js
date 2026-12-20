@@ -9,7 +9,11 @@ function useScope() {
   const profile = new URLSearchParams(location.search).get('profile');
   return {key:value, profile, label:location.host + ' · ' + (profile || 'Serving profile'), current:()=>key()===value};
 }
-function request(path,scope) { return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile)); }
+function request(path,scope,options) {
+ if (options && options.method && options.method !== 'GET')
+  return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile),{method:options.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(options.body)});
+ return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile));
+}
 const profileAdmin={list:()=>SDK.fetchJSON('/api/plugins/hermes-muse/profiles?profile=default')};
 const MUSE_CSS = `
 .muse-root{--muse-fg:var(--color-foreground,var(--dt-foreground,currentColor));--muse-card:color-mix(in srgb,var(--muse-fg) 4%,transparent);--muse-soft:color-mix(in srgb,var(--muse-fg) 86%,transparent);--muse-muted:color-mix(in srgb,var(--muse-fg) 70%,transparent);--muse-border:var(--color-border,var(--dt-border,color-mix(in srgb,currentColor 18%,transparent)));--muse-accent:var(--color-primary,var(--dt-primary,currentColor));--muse-accent-fg:var(--color-primary-foreground,var(--dt-primary-foreground,Canvas));--muse-tint:color-mix(in srgb,var(--muse-accent) 16%,transparent);--muse-ring:var(--color-ring,var(--dt-ring,currentColor));--muse-danger:var(--color-destructive,var(--dt-destructive,currentColor));--muse-warn:var(--color-warning,var(--dt-warning,currentColor));--muse-ok:var(--color-success,var(--dt-success,currentColor));--muse-hover:color-mix(in srgb,var(--muse-fg) 7%,transparent);--muse-radius:var(--radius-lg,var(--theme-radius,8px));--muse-ctl:36px;box-sizing:border-box;width:100%;max-width:880px;margin:0 auto;padding:clamp(16px,4vw,24px);font:inherit;line-height:1.55;color:var(--muse-fg);overflow-wrap:anywhere;word-break:break-word}
@@ -127,6 +131,12 @@ const MUSE_CSS = `
 .muse-why .muse-section{margin-top:12px}
 .muse-why pre{margin:0 0 8px;padding:8px 12px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:transparent;overflow-x:auto;max-width:100%}
 .muse-why ol{margin:0 0 8px;padding-left:20px}
+.muse-manage{margin:16px 0}
+.muse-switch{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0 4px}
+.muse-switch label{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:600}
+.muse-switch input{width:18px;height:18px;margin:0;accent-color:var(--muse-accent);cursor:pointer}
+.muse-switch input:disabled{cursor:default;opacity:.5}
+.muse-switch-state{font-weight:400;color:var(--muse-muted);font-size:.85rem}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -137,6 +147,60 @@ function museTime(value, withTime) {
 }
 
 function museSafeUrl(url) { return /^(https?:|mailto:)/i.test(url) ? url : null; }
+function museStatus(error) {
+  if (!error || typeof error !== 'object') return null;
+  if (typeof error.status === 'number') return error.status;
+  if (typeof error.statusCode === 'number') return error.statusCode;
+  return null;
+}
+function museErrorBody(error) {
+  if (!error || typeof error !== 'object') return null;
+  const body = error.body;
+  if (body && typeof body === 'object') return body;
+  if (typeof body === 'string') {
+    const text = body.trim();
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try { const parsed = JSON.parse(text); return parsed && typeof parsed === 'object' ? parsed : null; } catch (e) {}
+    }
+  }
+  return null;
+}
+function museErrorText(error) {
+  const detail = error && typeof error === 'object' ? error.detail : null;
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string' && detail.message) return detail.message;
+  if (typeof detail === 'string' && detail) return detail;
+  const body = museErrorBody(error);
+  if (body) {
+    const wrapped = body.detail;
+    if (wrapped && typeof wrapped === 'object' && typeof wrapped.message === 'string' && wrapped.message) return wrapped.message;
+    if (typeof wrapped === 'string' && wrapped) return wrapped;
+    if (typeof body.message === 'string' && body.message) return body.message;
+    if (typeof body.error === 'string' && body.error) return body.error;
+  }
+  return String((error && error.message) || error || 'Request failed.');
+}
+function museErrorCode(error) {
+  if (!error || typeof error !== 'object') return '';
+  if (error.detail && typeof error.detail === 'object' && typeof error.detail.code === 'string') return error.detail.code;
+  if (typeof error.code === 'string') return error.code;
+  const body = museErrorBody(error);
+  if (!body) return '';
+  if (body.detail && typeof body.detail === 'object' && typeof body.detail.code === 'string') return body.detail.code;
+  if (typeof body.code === 'string') return body.code;
+  if (typeof body.detail === 'string') {
+    try {
+      const parsed = JSON.parse(body.detail);
+      if (parsed && typeof parsed === 'object' && typeof parsed.code === 'string') return parsed.code;
+    } catch (e) {}
+  }
+  return '';
+}
+function museInvalidMetadata(error) {
+  return museStatus(error) === 409 && museErrorCode(error) === 'invalid_metadata';
+}
+function museConflict(error) {
+  return museStatus(error) === 409 && !museInvalidMetadata(error);
+}
 
 // Inline Markdown to React nodes. Raw HTML is never interpreted: React escapes every string.
 function museInline(h, text, key) {
@@ -307,9 +371,15 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [why, setWhy] = React.useState(null);
     const generation = React.useRef(0);
     const whyToken = React.useRef(0);
+    const [settings, setSettings] = React.useState(null);
+    const settingsToken = React.useRef(0);
+    const savingSettings = React.useRef(false);
     const identity = scope.key + ':' + tab + ':' + query + ':' + topic;
     const active = React.useRef(identity);
     active.current = identity;
+    const manageIdentity = tab === 'manage' ? scope.key + ':manage' : '';
+    const manageActive = React.useRef(manageIdentity);
+    manageActive.current = manageIdentity;
     const ready = !profileAdmin || (selectedRow && selectedRow.enabled);
     React.useEffect(()=>{const timer=setTimeout(()=>setQuery(draftQuery.trim()),250);return ()=>clearTimeout(timer);},[draftQuery]);
     async function fetchList(path, extra, cursor) {
@@ -318,7 +388,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       return request(path + '?' + params, scope);
     }
     async function load(cursor) {
-      if (!ready) {setBusy(false);return;}
+      if (!ready || tab === 'manage') {setBusy(false); if (tab === 'manage') setError(''); return;}
       const token = ++generation.current, captured = identity;
       setBusy(true); setError('');
       try {
@@ -362,6 +432,43 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         setWhy({id, identity: captured, status: notFound ? 'empty' : 'error', error: String((e && e.message) || e)});
       }
     }
+    async function loadSettings() {
+      if (tab !== 'manage' || !ready) return;
+      const token = ++settingsToken.current, captured = manageIdentity;
+      savingSettings.current = false;
+      setSettings({identity: captured, status: 'loading', data: null, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+      try {
+        const value = await request('/settings', scope);
+        if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setSettings({identity: captured, status: 'ready', data: value, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+      } catch (e) {
+        if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setSettings({identity: captured, status: 'error', data: null, error: museErrorText(e), saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+      }
+    }
+    async function saveSettings(desired) {
+      if (savingSettings.current) return;
+      const current = settings;
+      const prefs = current && current.status === 'ready' && current.identity === manageIdentity && current.data && current.data.preferences;
+      if (!prefs || typeof prefs.revision !== 'string' || !desired || typeof desired !== 'object') return;
+      const token = settingsToken.current, captured = manageIdentity;
+      const body = {expected_revision: prefs.revision, ...desired};
+      savingSettings.current = true;
+      setSettings(s => s && s.identity === captured ? {...s, saving: true, saveError: '', saveReload: false, stale: false, desired} : s);
+      try {
+        const value = await request('/preferences', scope, {method: 'PUT', body});
+        if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const next = value && typeof value === 'object' ? value.preferences : null;
+        if (!next || typeof next !== 'object') throw new Error('The server did not return the saved preferences.');
+        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next}, saving: false, saveError: '', saveReload: false, stale: false, desired: null} : s);
+      } catch (e) {
+        if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        if (museConflict(e)) setSettings(s => s && s.identity === captured ? {...s, saving: false, stale: true, saveError: '', saveReload: false, desired} : s);
+        else setSettings(s => s && s.identity === captured ? {...s, saving: false, saveError: museErrorText(e), saveReload: museInvalidMetadata(e), desired} : s);
+      } finally {
+        if (settingsToken.current === token && manageActive.current === captured) savingSettings.current = false;
+      }
+    }
     React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; whyToken.current++; }; }, [identity, ready]);
     React.useEffect(() => {
       if (!ready) return;
@@ -378,6 +485,16 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       request('/health', scope).then(v=>live&&scope.current()&&setHealth(v)).catch(()=>{});
       return ()=>{live=false;};
     }, [scope.key, ready]);
+    React.useEffect(() => {
+      if (tab !== 'manage' || !ready) {
+        settingsToken.current++;
+        savingSettings.current = false;
+        setSettings(null);
+        return;
+      }
+      loadSettings();
+      return () => { settingsToken.current++; savingSettings.current = false; };
+    }, [tab, scope.key, ready]);
     async function open(item, continuation) {
       clearWhy();
       const captured = identity, token = ++generation.current;
@@ -527,8 +644,43 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       return row(g, i, badge(label, tone), text, meta, ()=>open(g), {one:true, dim:!isOpen, faint:!g.blocked && !g.latest_progress});
     };
 
+    const managePanel = () => {
+      if (!settings || settings.identity !== manageIdentity) return null;
+      if (settings.status === 'loading') return h('p', {role:'status', className:'muse-sub'}, 'Loading settings…');
+      if (settings.status === 'error') return empty('Could not load settings.', settings.error || 'The settings request failed.', button('Retry', () => loadSettings()), true);
+      const data = settings.data || {}, prefs = data.preferences;
+      if (!prefs || !prefs.parseable || !prefs.valid) return empty('Muse preferences are invalid or unreadable',
+        (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + (prefs && prefs.error ? ' ' + prefs.error : ''),
+        button('Retry', () => loadSettings()), true);
+      const writes = data.capabilities && Array.isArray(data.capabilities.writes) ? data.capabilities.writes : [];
+      if (!writes.includes('brief')) return null;
+      const brief = !!(prefs.values && prefs.values.brief === true);
+      const disabled = Boolean(settings.saving || settings.stale);
+      const descId = 'muse-brief-desc';
+      const alerts = [];
+      if (settings.stale) alerts.push(h('div', {key:'stale', className:'muse-empty muse-alert', role:'alert'},
+        h('strong', null, 'Changed elsewhere — Reload'),
+        'These preferences changed in another tab or chat. Reload to see the current values.',
+        button('Reload', () => loadSettings())));
+      else if (settings.saveError) alerts.push(h('div', {key:'save', className:'muse-empty muse-alert', role:'alert'},
+        h('strong', null, 'Could not save settings.'),
+        settings.saveError,
+        settings.saveReload ? button('Reload', () => loadSettings()) : button('Retry', () => { if (settings.desired) saveSettings(settings.desired); })));
+      return h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settings.saving ? true : undefined},
+        h('h3', {className:'muse-card-head'}, 'Daily brief'),
+        h('div', {className:'muse-switch'},
+          h('label', null,
+            h('input', {id:'muse-brief', type:'checkbox', role:'switch', checked: brief, disabled,
+              'aria-describedby': descId, onChange: e => saveSettings({brief: Boolean(e.target.checked)})}),
+            h('span', null, 'Daily brief'),
+            h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
+        h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'),
+        ...alerts);
+    };
     let content;
-    if (currentArticle) {
+    if (tab === 'manage') {
+      content = managePanel();
+    } else if (currentArticle) {
       const md = currentArticle.metadata || {};
       const goal = currentArticle.kind === 'goal';
       const traceId = goal ? 'goal:' + currentArticle.id : currentArticle.id;
@@ -643,7 +795,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             h('span', {className:'muse-sub'}, 'checked ' + new Date(report.generated_at).toLocaleString() + (items.length ? ' · ' + plural(items.length, 'health item') : ''))),
           items.length > 0 && h('ul', null, ...items.map(f=>h('li', {key:f.id}, h('strong', null, f.level + ' ' + f.id), ': ' + f.detail + (f.fix ? ' — Fix: ' + f.fix : ''))))));
     };
-    const label = {feed:'Feed', ideas:'Ideas', goals:'Goals', runs:'Runs', findings:'Findings'};
+    const label = {feed:'Feed', ideas:'Ideas', goals:'Goals', runs:'Runs', findings:'Findings', manage:'Manage'};
     const state = selectedRow && (selectedRow.enabled ? 'Enabled' : selectedRow.installed ? 'Disabled' : 'Not installed');
     return h('main', {className:'muse-root'},
       h('style', null, MUSE_CSS),

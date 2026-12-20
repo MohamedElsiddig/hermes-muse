@@ -42,7 +42,8 @@ FADE_TOPIC = "goal-fade"
 HEALTH_TOPIC = "muse-health"
 COMMITMENT_TOPIC = "muse-commitment"
 DATES_TOPIC = "muse-dates"
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+BRIEF_TOPIC = "muse-brief"
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
 OPTIONS_MIN, OPTIONS_MAX, OPTION_MAX = 2, 4, 120
@@ -92,6 +93,17 @@ def check_ask(options=None, recommendation=None):
     return options, recommendation
 
 
+def topic_prefs(prefs, topic):
+    """A code-owned topic may be exempt from a budget: the daily brief ignores ordinary_per_day (even 0)."""
+    return {**prefs, "ordinary_per_day": None} if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None else prefs
+
+
+def awake(prefs, local):
+    """Whether a profile-local datetime `local` falls in the waking window [start_hour, end_hour), circular."""
+    start, end = prefs["start_hour"], prefs["end_hour"]
+    return start <= local.hour < end if start < end else local.hour >= start or local.hour < end
+
+
 def gate(priority, prefs, at, tz, spent=0):
     """Earliest send time for `priority` from `at` (see `effective` for urgent): urgent at once; others wait for waking hours and the
     daily allowance (tomorrow when spent). None when the allowance is 0 (this priority is off)."""
@@ -103,9 +115,8 @@ def gate(priority, prefs, at, tz, spent=0):
         if limit == 0:
             return None
         local = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    start, end = prefs["start_hour"], prefs["end_hour"]
-    awake = start <= local.hour < end if start < end else local.hour >= start or local.hour < end
-    if not awake:
+    start = prefs["start_hour"]
+    if not awake(prefs, local):
         opening = local.replace(hour=start, minute=0, second=0, microsecond=0)
         local = opening if opening > local else opening + timedelta(days=1)
     return at if local is opened else local.timestamp()  # a datetime holds microseconds: converting `at` back can shift it
@@ -227,6 +238,7 @@ def schedule(k, e, now, prefs=None):
     or its interest closed."""
     prefs = prefs or preferences(k.home)
     p, tz = e["payload"], k.tz()
+    prefs = topic_prefs(prefs, p.get("topic"))
     if interest_closed(k, p):
         return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason="interest_closed", now=now) or k.store.get(e["id"])
     requested = p.get("priority", "ordinary")
@@ -387,9 +399,10 @@ def claim(k, job, execution_id, now):
             if (p.get("next_eligible") or 0) > now or stale(p, now):
                 continue
             priority = p.get("priority", "ordinary")
-            eligible = gate(priority, prefs, now, tz, spent_today(store, priority, now, tz))
-            if (eligible is None or eligible > now or p.get("topic") in prefs["blocked_topics"]
-                    or effective(store, priority, prefs, now, tz) != priority):
+            item_prefs = topic_prefs(prefs, p.get("topic"))
+            eligible = gate(priority, item_prefs, now, tz, spent_today(store, priority, now, tz))
+            if (eligible is None or eligible > now or p.get("topic") in item_prefs["blocked_topics"]
+                    or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={

@@ -31,8 +31,8 @@ Hermes host
 inbound entries     __init__.py → runtime.register · cron_entry.py → entry.run · health_entry.py → health.run
                     · dashboard/plugin_api.py
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
-                    · install.py · views.py (Dashboard, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
+                    · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
+kernel/             intake · notifier · brief · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -86,6 +86,16 @@ to enter from several processes; a failing step is recorded and the others conti
 Goals keep `muse/workspace/goals/<slug>/GOAL.md` as their source of truth; the Store holds a mirror. Content files
 (memory, dreams, people/group pages, Feed articles, TOOLS.md, AGENTS.md, preferences, RULES.md, DECISIONS.md) are
 written only through `content_io.Files` with a revision CAS under `muse/mutations.lock`.
+
+Preferences (`muse/PROACTIVE_PREFERENCES.md`) have one gate and one update path. `common.preferences` merges the
+header over defaults and validates it; invalid or unparseable metadata blocks delivery with an error instead of
+guessing. `kernel/preferences.py` `snapshot` reports the file revision, merged values, defaults and whether the
+file is parseable and valid (invalid values are shown as they are, never replaced by defaults; a missing file is
+the defaults with revision `absent`). `update` takes `muse/mutations.lock`, checks `expected_revision`, preserves
+unknown header keys and the prose body, validates the merged header with `common.check_preferences` and replaces
+the file with the revision CAS (a stale revision raises `revision_conflict` with the current one). The main
+session's `preferences` action and the Dashboard's `PUT /preferences` both use it; the Dashboard only exposes the
+UI-editable fields in `surface.PREFERENCES_UI`.
 
 ## Authorization
 
@@ -232,6 +242,21 @@ through the normal gate. The main session reads them (`read(kind="annual_date")`
 removes one with `feedback(value=stop)` (active → removed, unsent notices withdrawn); `forget` scrubs
 `label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
 annual dates derived from it.
+
+Opt-in daily brief. `preferences.brief` defaults to false (the template sets `false`; existing profile files
+without the key stay off). When true, the tick step `brief` (`kernel/brief.py`, after `dates`) drafts at most one
+notice per local day: notice key `brief:<YYYY-MM-DD>`, topic `muse-brief` (a code topic in `notifier.CODE_TOPICS`
+and Health's `deliver_stalled` tuple), kind `tell`, priority `ordinary`, title "Daily brief". It runs only inside
+the waking window `[start_hour, end_hour)` (circular) while no notice with that key exists in any state, and
+builds its deterministic, redacted English text (at most 2000 characters) from Store rows only: active goals whose
+`deadline` field is due, waiting goals, sent unanswered questions from the last 7 days (at most 3), open
+commitments due before tomorrow's local midnight (marked overdue when before today), active annual dates whose
+lead day is today, and running or waiting assignments. When nothing fits it stays silent even with invalid preferences:
+preferences are read first, so a valid `brief: false` returns 0 without Store scans and invalid metadata raises only
+when there is something to draft; no model, host or calendar read, no new cron job. It is exempt from
+`ordinary_per_day` (even 0) through `notifier.topic_prefs`, used by both `schedule` and `claim`; the waking window,
+quiet-hours gate and `blocked_topics` still apply, and a delivered brief still counts toward ordinary spend for
+other notices. `muse-deliver` claims, delivers, reconciles and retries it like any other ordinary notice.
 
 ## Flows
 
@@ -399,6 +424,29 @@ judges the marker, reads that as stale, and the next load or launcher installs a
 running gateway does not load plugins per job and silent jobs would never bring one. Cutover and
 rollback steps are in [CUTOVER.md](CUTOVER.md); the rollback bridge writes v2's sent notices and settled signals back
 into the 0.3.x database so the old version neither resends nor reprocesses them.
+
+## Dashboard and settings
+
+The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/feed`,
+`/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`) and one write route,
+`PUT /preferences`. Reads pick a profile with `selected_profile` and keep the views read-only (`Store(...)`,
+`readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences}` where preferences holds
+only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
+`time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
+schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage
+tab loads settings and offers a Daily brief switch that saves through `PUT /preferences` with the shared revision.
+
+`PUT /preferences` authenticates every request with the host request token (`require_token`, else 401), resolves
+the profile only from the request-scoped `?profile=` (`home_for(None)`) and rejects `selected_profile` (400), caps
+the streamed request body at 32 KiB (413, Content-Length or chunked), and accepts a JSON object
+`{expected_revision, <one or more changed UI fields>}`. Missing, unknown, chat-only or invalid fields are 400
+naming the field; a stale revision is 409 `revision_conflict` with `current_revision`; invalid or unparseable
+metadata is 409 `invalid_metadata`; a migration marker answers 503 and an unavailable profile 404; every write
+response and error carries `Cache-Control: no-store`. The router calls kernel and surface helpers only
+(`kernel.preferences`, `surface.preferences_fields`, `surface.check_preferences_changes`), never reads or writes
+the Store or files directly and never initializes `state-v2.db`. `/capabilities` reports write capabilities and
+the `settings` feature instead of a read-only flag. Rollback to older code ignores the additive `brief` header key
+and preserves unknown keys and body.
 
 ## Privacy
 

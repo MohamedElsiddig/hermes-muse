@@ -17,8 +17,8 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, goals, journal, packets, records, why
-from .kernel.common import header, one, render
+from .kernel import assignments, goals, journal, packets, preferences as preferences_kernel, records, why
+from .kernel.common import one
 from .kernel.packets import enum, obj
 from .locks import file_lock
 from . import rules
@@ -86,6 +86,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         time_sensitive_per_day=nullable(count(0, 50)),
                         urgent_per_day={**count(0, 50), "description": "urgent notices that may skip quiet hours per day; more are sent as time_sensitive"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
+                        brief=BOOL,
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),
@@ -127,6 +128,10 @@ AUTOMATION = {
     "assignment_record": lambda d: True,
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
+# Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
+PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day", "blocked_topics")
+
+
 JOB_ACTIONS = {
     "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",
              obj(["packet_id", "ref"], packet_id=ID, ref=text(200), offset=count(0, 10 ** 7))),
@@ -212,6 +217,33 @@ def check(schema, value, path):
 
 def bad(path, problem):
     return DomainError("invalid_argument", f"{path} {problem}", field=path)
+
+
+def preferences_fields():
+    """UI-editable preference field schemas, taken verbatim from MAIN so there is no second field table."""
+    return {name: MAIN["preferences"][2]["properties"][name] for name in PREFERENCES_UI}
+
+
+def check_preferences_changes(changes):
+    """Validate a structured preferences write against the table; chat-only and unknown fields are refused."""
+    if not isinstance(changes, dict) or not changes:
+        raise DomainError("invalid_argument", "preferences changes must be a non-empty object", field="body")
+    fields = preferences_fields()
+    allowed = MAIN["preferences"][2]["properties"]
+    valid = {}
+    for key, value in changes.items():
+        if key in fields:
+            try:
+                check(fields[key], value, key)
+            except DomainError as exc:
+                details = {k: v for k, v in exc.details.items() if k != "field"}
+                raise DomainError(exc.code, str(exc), field=key, **details) from None
+        elif key in allowed:
+            raise DomainError("invalid_argument", f"{key} can be changed only in chat", field=key)
+        else:
+            raise DomainError("invalid_argument", f"{key} is not a field here; fields: {', '.join(PREFERENCES_UI)}", field=key)
+        valid[key] = value
+    return valid
 
 
 def content_path(kind, key):
@@ -357,17 +389,10 @@ class Surface:
                 d["fade_question"].format(title="t", days=7, date="2026-01-01")
             except (KeyError, IndexError, ValueError) as exc:
                 raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
-        rel = content_path("preferences", "current")
+        notes = d.pop("notes", None)
         with self.lock():
-            try:
-                raw = self.files.read(rel)
-            except FileNotFoundError:
-                raw = None
-            old = (raw or b"").decode("utf-8")
-            record = header(old)
-            body = old.partition("\n")[2] if record is not None else old
-            body = d.pop("notes", body)
-            self.files.replace(rel, render({**(record or {}), **d}, body), revision(raw) if raw is not None else "absent")
+            current = preferences_kernel.snapshot(self.k.home)
+            preferences_kernel.update(self.k.home, d, expected_revision=current["revision"], body=notes)
         paused = [job_id for job_id in self.k.adapter.cron.jobs() if self.k.adapter.cron.pause(job_id, "paused by the user")] if pause else []
         return {"result": "saved", "changed": sorted(d), **({"paused_jobs": paused} if pause else {})}
 

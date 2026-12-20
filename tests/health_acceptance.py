@@ -186,7 +186,8 @@ def main():
               {"detail": by["deliver_stalled"]["detail"], "levels": stalled})
 
         # K1: a stale code-topic commitment reminder is due even when its evidence is older than a day
-        from hermes_muse.kernel import Kernel, commitments, dates
+        from hermes_muse.kernel import Kernel, commitments, dates, notifier
+        from hermes_muse.kernel.store import keys as stale_keys
         stale_home = base / "k1-stale"
         (stale_home / "muse").mkdir(parents=True)
         (stale_home / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
@@ -216,6 +217,18 @@ def main():
               and any(e.startswith("notice:") for e in stale_dates["evidence"]),
               {"drafts": drafts, "level": stale_dates["level"], "value": stale_dates["value"],
                "detail": stale_dates["detail"], "evidence": stale_dates["evidence"]})
+
+        # K4: a stale muse-brief daily brief is also a code topic due even with old verified_at
+        brief_day = datetime.fromtimestamp(when, sk.tz()).date().isoformat()
+        stale_brief_notice = notifier.draft(sk, text="Daily brief — synthetic", priority="ordinary", title="Daily brief",
+                                            topic=notifier.BRIEF_TOPIC, kind="tell",
+                                            notice_key=stale_keys.brief_notice_key(brief_day), now=when)
+        stale_brief = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-brief daily brief counts as due despite old verified_at",
+              stale_brief_notice["state"] == "scheduled" and stale_brief["level"] == "high"
+              and stale_brief["value"] == 3 and any(e.startswith("notice:") for e in stale_brief["evidence"]),
+              {"state": stale_brief_notice["state"], "level": stale_brief["level"], "value": stale_brief["value"],
+               "detail": stale_brief["detail"], "evidence": stale_brief["evidence"]})
         deadline_items = invariants.deadlines(sstore, now)
         annual_live = sstore.get(annual["id"])
         check("annual_date is untimed (deadline None) and deadlines invariant ignores it with zero missing deadlines",

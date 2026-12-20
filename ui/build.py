@@ -19,7 +19,11 @@ function useScope() {
   const profile = new URLSearchParams(location.search).get('profile');
   return {key:value, profile, label:location.host + ' · ' + (profile || 'Serving profile'), current:()=>key()===value};
 }
-function request(path,scope) { return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile)); }
+function request(path,scope,options) {
+ if (options && options.method && options.method !== 'GET')
+  return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile),{method:options.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(options.body)});
+ return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile));
+}
 const profileAdmin={list:()=>SDK.fetchJSON('/api/plugins/hermes-muse/profiles?profile=default')};
 """
     + page
@@ -43,8 +47,10 @@ export default {
    return {key:connection+':'+profile,profile,connection,label:(connection || 'Local')+' · '+profile,
     current:()=>host.state.profile.get()===profile && host.state.connectionId.get()===connection};
   }
-  async function request(path,scope) {
+  async function request(path,scope,options) {
    if (!scope.current()) throw new Error('Connection changed; refresh Muse');
+   if (options && options.method && options.method !== 'GET')
+    return ctx.rest(path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile), options);
    return ctx.rest(path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile));
   }
   // Chat drafts only where this Desktop can address a session's composer; makeMusePage shows the text to copy otherwise.

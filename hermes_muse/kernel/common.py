@@ -8,7 +8,7 @@ from .store import machine
 H, D = 3600, 86400
 PREFIX = "<!-- hermes-muse "
 DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
-                       "blocked_topics": [], "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
+                       "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
                        "fade_question": None}
 
 
@@ -28,21 +28,27 @@ def render(record, body):
     return (PREFIX + json.dumps(record, ensure_ascii=False, allow_nan=False) + " -->\n" + body).encode()
 
 
+def check_preferences(prefs):
+    """Validate effective preferences; raises ValueError on invalid metadata instead of guessing."""
+    valid = (all(type(prefs[k]) is int and 0 <= prefs[k] <= high
+                 for k, high in (("start_hour", 23), ("end_hour", 24), ("urgent_per_day", 50)))
+             and all(prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day"))
+             and isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
+             and type(prefs.get("brief", False)) is bool)
+    if not valid:
+        raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
+    return prefs
+
+
 def preferences(home):
     """PROACTIVE_PREFERENCES.md header over defaults; invalid metadata blocks delivery rather than guessing."""
     try:
         stored = header((Path(home) / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8"))
     except FileNotFoundError:
         stored = {}
-    prefs = {**DEFAULT_PREFERENCES, **(stored or {})}
-    valid = (stored is not None
-             and all(type(prefs[k]) is int and 0 <= prefs[k] <= high
-                     for k, high in (("start_hour", 23), ("end_hour", 24), ("urgent_per_day", 50)))
-             and all(prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day"))
-             and isinstance(prefs["blocked_topics"], list))
-    if not valid:
+    if stored is None:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
-    return prefs
+    return check_preferences({**DEFAULT_PREFERENCES, **stored})
 
 
 def patch(store, entity_id, to_state=None, *, reason, payload=None, deadline=None, expect=None, now=None):

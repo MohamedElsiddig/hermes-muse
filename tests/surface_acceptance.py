@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from kernel_acceptance import D, T0, FakeHost, make_home  # noqa: E402
 from hermes_muse import entry, install, surface as s  # noqa: E402
+from hermes_muse.content_io import DomainError  # noqa: E402
 from hermes_muse.kernel import Kernel, notifier, packets, records  # noqa: E402
 
 FAILED = []
@@ -43,6 +44,41 @@ def static():
     check("F3 read schema adds kind=trace with optional packet_id and ref",
           "trace" in read_schema["kind"]["enum"] and {"packet_id", "ref"} <= set(read_schema),
           {"kind_has_trace": "trace" in read_schema["kind"]["enum"], "fields": sorted(read_schema)})
+    prefs_schema = s.MAIN["preferences"][2]
+    fields = s.preferences_fields()
+    check("K7 preferences schema adds brief; PREFERENCES_UI names match the table and preferences_fields() returns its schemas verbatim",
+          "brief" in prefs_schema["properties"] and prefs_schema["properties"]["brief"] == {"type": "boolean"}
+          and all(name in prefs_schema["properties"] for name in s.PREFERENCES_UI)
+          and list(fields) == list(s.PREFERENCES_UI)
+          and all(fields[name] == prefs_schema["properties"][name] for name in s.PREFERENCES_UI)
+          and not ({"notes", "deliver", "pause_jobs", "fade_question"} & set(fields)),
+          {"ui": list(s.PREFERENCES_UI), "brief": prefs_schema["properties"].get("brief")})
+
+    def prefs_error(changes):
+        try:
+            s.check_preferences_changes(changes)
+        except DomainError as exc:
+            return (exc.code, exc.details.get("field"))
+        return None
+
+    accepted = [s.check_preferences_changes({"brief": True}),
+                s.check_preferences_changes({"start_hour": 8, "blocked_topics": ["x"]})]
+    rejected = {name: prefs_error(changes) for name, changes in {
+        "empty": {}, "notes": {"notes": "x"}, "deliver": {"deliver": "x"}, "pause": {"pause_jobs": True},
+        "unknown": {"nope": 1}, "brief_str": {"brief": "yes"}, "hour": {"start_hour": 25}}.items()}
+    try:
+        s.check_preferences_changes({"notes": "x"})
+        chat_msg = ""
+    except DomainError as exc:
+        chat_msg = str(exc)
+    check("K7 check_preferences_changes validates structured fields, refuses empty, chat-only, unknown and wrong-typed values with field codes",
+          accepted == [{"brief": True}, {"start_hour": 8, "blocked_topics": ["x"]}]
+          and rejected == {"empty": ("invalid_argument", "body"), "notes": ("invalid_argument", "notes"),
+                           "deliver": ("invalid_argument", "deliver"), "pause": ("invalid_argument", "pause_jobs"),
+                           "unknown": ("invalid_argument", "nope"), "brief_str": ("invalid_argument", "brief"),
+                           "hour": ("invalid_argument", "start_hour")}
+          and "can be changed only in chat" in chat_msg,
+          {"rejected": rejected, "chat": chat_msg})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
     branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
@@ -139,6 +175,29 @@ def dynamic(base):
           and conflict["code"] == "revision_conflict" and listed["result"]["total"] == 2 and "open" in status["result"]
           and "Mail and calendar only." in pref_read["result"]["body"] and '"ordinary_per_day": 2' in pref_read["result"]["body"],
           {"goal": g, "update": up, "conflict": conflict.get("code"), "status": status["result"]["open"]["goal"]})
+
+    prefs_path = home / "muse" / "PROACTIVE_PREFERENCES.md"
+    existing = json.loads(prefs_path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    header_record = {**existing, "feed_brief": "keep this unknown key"}
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps(header_record) + " -->\n# Preferences\nKeep this body.\n", encoding="utf-8")
+    saved_brief = call("muse_manage", "preferences", {"brief": True})
+    raw_after = prefs_path.read_text(encoding="utf-8")
+    header_after = json.loads(raw_after.splitlines()[0][len("<!-- hermes-muse "):-4])
+    body_after = raw_after.partition("\n")[2]
+    invalid_brief = call("muse_manage", "preferences", {"brief": "yes"})
+    unchanged_invalid = prefs_path.read_text(encoding="utf-8")
+    notes_only = call("muse_manage", "preferences", {"notes": "Replaced body only.\n"})
+    after_notes = prefs_path.read_text(encoding="utf-8")
+    header_notes = json.loads(after_notes.splitlines()[0][len("<!-- hermes-muse "):-4])
+    check("K7 surface preferences: brief saved through kernel update preserving unknown header key and body; invalid brief refused by schema; notes-only replaces body and stays out of changed (prior shape)",
+          saved_brief["ok"] and saved_brief["result"] == {"result": "saved", "changed": ["brief"]}
+          and header_after == {**header_record, "brief": True} and body_after == "# Preferences\nKeep this body.\n"
+          and not invalid_brief["ok"] and invalid_brief["code"] == "invalid_argument"
+          and invalid_brief.get("field") == "data.brief" and unchanged_invalid == raw_after
+          and notes_only["ok"] and notes_only["result"] == {"result": "saved", "changed": []}
+          and header_notes == {**header_record, "brief": True}
+          and after_notes.partition("\n")[2] == "Replaced body only.\n",
+          {"saved": saved_brief, "header": header_after, "invalid": invalid_brief, "notes": notes_only})
 
     # S7 dormancy question in the user's language (WP4 hook), watch create/stop, feedback, forget
     clock[0] = T0 + 9 * D

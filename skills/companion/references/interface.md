@@ -94,6 +94,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `time_sensitive_per_day` |  | integer/null; 0–50 |
 | `urgent_per_day` |  | integer; 0–50 — urgent notices that may skip quiet hours per day; more are sent as time_sensitive |
 | `blocked_topics` |  | array |
+| `brief` |  | boolean |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
 | `goal_fade_days` |  | integer/null; 1–365 |

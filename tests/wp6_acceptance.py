@@ -471,6 +471,12 @@ def part_views(home):
     api = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(api)
     api.home = lambda selected_profile=None: home
+    allowed_writes = {("/preferences", "PUT")}
+
+    def route_methods_ok():
+        return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes
+                   for r in api.router.routes for m in r.methods)
+
     feed = api.feed(topic=None, query="body text", cursor=None, limit=25, selected_profile=None)
     item = feed["items"][0] if feed["items"] else {}
     article = api.article(object_id=item.get("id", ""), offset=0, length=12000, revision=None, selected_profile=None) if item else {}
@@ -488,12 +494,14 @@ def part_views(home):
           {"feed": feed["total"], "open": open_goals["total"], "closed": closed["total"]})
     runs = api.runs(cursor=None, limit=25, selected_profile=None)
     findings = api.findings(cursor=None, limit=25, selected_profile=None)
-    features = api.capabilities(selected_profile="p")["features"]
-    check("dashboard: Runs and Findings are read-only lists of the profile (#21)",
+    caps = api.capabilities(selected_profile="p")
+    features = caps["features"]
+    check("dashboard: Runs and Findings are read-only lists of the profile (#21); capabilities no longer report read_only",
           {"items", "total", "next_cursor", "days"} <= set(runs) and {"items", "total", "next_cursor"} <= set(findings)
           and all(r.get("job") and r.get("state") for r in runs["items"]) and all(f["kind"] == "finding" for f in findings["items"])
-          and {"runs", "findings"} <= set(features) and not any(r.methods - {"GET", "HEAD"} for r in api.router.routes),
-          {"runs": runs["total"], "findings": findings["total"]})
+          and {"runs", "findings"} <= set(features) and "read_only" not in caps
+          and caps.get("writes") == ["preferences"] and route_methods_ok(),
+          {"runs": runs["total"], "findings": findings["total"], "caps": caps})
     from hermes_muse.kernel.store import Store
     store = Store.for_home(home, readonly=True)
     packet = next((p for p in store.query("packet")
@@ -517,15 +525,20 @@ def part_views(home):
         missing.append(status_of(lambda: api.why_query(packet_id="packet:missing", ref=item["ref"], selected_profile=None)))
         missing.append(status_of(lambda: api.why_query(packet_id=packet["id"], ref="missing-ref", selected_profile=None)))
     paths = {route.path for route in api.router.routes}
-    check("dashboard: read-only trace /why/{id} and /why?packet_id=&ref= return 200, missing 404; why feature and GET-only routes",
+    check("dashboard: read-only trace /why/{id} and /why?packet_id=&ref= return 200, missing 404; why feature and route allowlist",
           bool(entity and packet and item)
           and why_entity.get("shell", {}).get("id") == entity["id"]
           and why_packet.get("packet", {}).get("id") == packet["id"]
           and len(missing) == 3 and all(s == 404 for s in missing)
-          and "why" in features and {"/why", "/why/{object_id}"} <= paths
-          and not any(r.methods - {"GET", "HEAD"} for r in api.router.routes),
+          and "why" in features and {"/why", "/why/{object_id}"} <= paths and route_methods_ok(),
           {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
            "missing": missing})
+    check("dashboard: route allowlist is GET/HEAD plus PUT /preferences; /settings and /preferences exist and /preferences has no GET",
+          route_methods_ok() and {"/settings", "/preferences", "/health", "/profiles"} <= paths
+          and "settings" in features and caps.get("writes") == ["preferences"] and "read_only" not in caps
+          and not any(r.path == "/preferences" and (r.methods & {"GET", "HEAD"}) for r in api.router.routes),
+          {"writes": sorted((r.path, sorted(r.methods)) for r in api.router.routes if r.methods - {"GET", "HEAD"}),
+           "caps": caps, "paths": sorted(paths)})
     js = subprocess.run(["node", "--check", str(ROOT / "dashboard" / "dist" / "index.js")], capture_output=True, text=True)
     check("dashboard: page script parses and requests /health", js.returncode == 0
           and "request('/health', scope)" in (ROOT / "dashboard" / "dist" / "index.js").read_text(encoding="utf-8"), js.stderr[:200])

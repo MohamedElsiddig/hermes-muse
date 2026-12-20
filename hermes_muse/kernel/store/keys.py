@@ -65,6 +65,11 @@ def assignment_notice_key(key, event, version):
     return f"{key}:{event}:{version}"
 
 
+def brief_notice_key(local_day):
+    """Daily brief notice key: one per local day (YYYY-MM-DD), whatever its state."""
+    return f"brief:{local_day}"
+
+
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]
