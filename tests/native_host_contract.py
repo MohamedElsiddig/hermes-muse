@@ -308,6 +308,30 @@ def main():
         clean.mkdir()
         (clean / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
         assert [r["status"] for r in HostAdapter(clean).probe(captured_sources=["cli"])] == ["ok"] * 7
+        # Desktop local sessions store source='local' with created_source='desktop' (the mapped surface).
+        from hermes_state import SessionDB
+        SessionDB(db_path=clean / "state.db").close()
+        with closing(sqlite3.connect(clean / "state.db")) as db, db:
+            now = time.time()
+            db.execute("INSERT INTO sessions (id, source, created_source, chat_type, started_at) VALUES (?,?,?,?,?)",
+                       ("desk-local", "local", "desktop", "dm", now))
+            db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                       ("desk-local", "user", "TEST ONLY desktop hello", now, "desk-0"))
+        adapter = HostAdapter(clean)
+        assert adapter.sessions.user_source_of("desk-local") == "desktop"
+        assert adapter.caller(session_id="desk-local", platform="desktop") == "user"
+        desk_turns = adapter.sessions.user_turns(0)
+        assert [(t["session_id"], t["source"]) for t in desk_turns] == [("desk-local", "desktop")], desk_turns
+        assert adapter.sessions.read(desk_turns[0]["ref"])["available"]
+        assert dict(adapter.sessions.sources(-1)) == {"desktop": 1}
+        assert [r["status"] for r in adapter.probe(captured_sources=["cli"])] == ["ok"] * 7
+        with closing(sqlite3.connect(clean / "state.db")) as db, db:
+            db.execute("INSERT INTO sessions (id, source, chat_type, started_at) VALUES (?,?,?,?)",
+                       ("bare-local", "local", "dm", time.time()))
+        assert adapter.sessions.user_source_of("bare-local") == "other"
+        assert dict(adapter.sessions.sources(-1)) == {"desktop": 1, "local": 1}
+        purity = next(r for r in adapter.probe(captured_sources=["cli"]) if r["name"] == "signal_purity")
+        assert purity["status"] == "degraded" and "['local']" in purity["detail"], purity
         (home / "muse" / "bound method Path.home").mkdir(parents=True)
         results = {r["name"]: r for r in host.probe(captured_sources=["cli", "oneshot"])}
         for r in results.values():
