@@ -418,6 +418,93 @@ def dynamic(base):
           and mixed["result"]["items"][0]["state"] == "logged",
           {"mixed": mixed.get("result"), "live": live_cand["id"], "expired": [cid_a, cid_b]})
 
+    # K1: commitments through the surface (intake schema, read/status, feedback stop, forget)
+    c1_clock = [T0]
+    k1_host = Host(lambda: c1_clock[0])
+    k1_home = make_home(base / "k1-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k1 = Kernel(k1_home, adapter=k1_host, clock=lambda: c1_clock[0])
+    k1_host.home = k1.home
+    k1_ui = s.Surface(k1)
+
+    def k1_call(tool, action, data, caller=MAIN_CALL):
+        return k1_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    k1_host.add("chat", "user", "Remind me to send the synthetic deck by 2026-10-30. Include the final slide.", T0 - 10)
+    k1_out = job_output(k1, "memory-upkeep")
+    k1_packet = json.loads(k1_out)
+    k1_item = k1_packet["items"][0]
+    check("K1 surface intake schema accepts commitment and open_commitments context starts empty",
+          k1_packet["context"]["open_commitments"] == [] and "commitment" in k1_packet["schema"]["intake"]["properties"],
+          k1_packet["context"])
+    too_long = k1_call("muse_job", "submit", {"packet_id": k1_packet["id"], "results": [
+        {"ref": k1_item["ref"], "disposition": "saved", "commitment": {"action": "add", "what": "x" * 301}}]}, CRON_CALL)
+    check("K1 schema refuses oversized nested commitment.what before the handler",
+          not too_long["ok"] and too_long["code"] == "invalid_argument"
+          and "commitment.what" in (too_long.get("field", "") + too_long.get("error", ""))
+          and k1.store.query("signal", natural_key=k1_item["ref"])[0]["state"] == "new",
+          {"error": too_long.get("error"), "field": too_long.get("field")})
+    k1_due = T0 + 23 * 3600  # 2026-10-30 09:00 UTC
+    k1_sub = k1_call("muse_job", "submit", {"packet_id": k1_packet["id"], "results": [
+        {"ref": k1_item["ref"], "disposition": "saved", "commitment": {
+            "action": "add", "kind": "reminder", "what": "Send the synthetic deck",
+            "quote": "include the FINAL slide", "due": "2026-10-30"}}]}, CRON_CALL)
+    from hermes_muse.kernel.store import keys as k1_keys
+    k1_row = k1.store.query("commitment", natural_key=k1_keys.commitment_key(k1_item["ref"], "Send the synthetic deck"))
+    k1_c = k1_row[0] if k1_row else None
+    check("K1 surface muse_job submit creates a commitment with kind reminder, date due and normalized quote",
+          k1_sub["ok"] and k1_sub["result"][0].get("state") == "disposed" and k1_c and k1_c["payload"]["due_at"] == k1_due
+          and k1_c["payload"]["quote"] == "include the FINAL slide" and k1_c["deadline"] == k1_due + 7 * D,
+          {"out": k1_sub, "payload": k1_c and k1_c["payload"]})
+    cid = k1_c["id"] if k1_c else ""
+    k1_list = k1_call("muse_manage", "read", {"kind": "commitment"})
+    k1_query = k1_call("muse_manage", "read", {"kind": "commitment", "query": "SYNTHETIC DECK"})
+    k1_byid = k1_call("muse_manage", "read", {"kind": "commitment", "id": cid})
+    k1_status = k1_call("muse_manage", "read", {"kind": "status"})
+    check("K1 read(kind=commitment) row label is what, query matches casefold, by-id returns payload and status counts open",
+          k1_list["ok"] and k1_list["result"]["total"] == 1
+          and k1_list["result"]["items"][0]["title"] == "Send the synthetic deck"
+          and k1_list["result"]["items"][0]["id"] == cid and k1_query["ok"] and k1_query["result"]["total"] == 1
+          and k1_byid["ok"] and k1_byid["result"]["payload"]["kind"] == "reminder"
+          and k1_byid["result"]["payload"]["what"] == "Send the synthetic deck"
+          and k1_status["ok"] and k1_status["result"]["open"]["commitment"] == {"open": 1},
+          {"list": k1_list.get("result"), "status": k1_status.get("result", {}).get("open")})
+    c1_clock[0] = k1_due
+    k1.tick()
+    reminder = k1.store.query("notice", natural_key=k1_keys.commitment_notice_key(cid, k1_due))[0]
+    k1_fb = k1_call("muse_manage", "feedback", {"kind": "commitment", "id": cid, "value": "stop"})
+    k1_dropped = k1.store.get(cid)
+    reminder_after = k1.store.get(reminder["id"])
+    check("K1 tick reminder is withdrawn by surface feedback stop; commitment becomes dropped",
+          reminder["state"] == "scheduled" and k1_dropped["state"] == "dropped"
+          and k1_fb["ok"] and k1_fb["result"]["state"] == "dropped" and reminder_after["state"] == "withdrawn",
+          {"fb": k1_fb, "reminder": reminder_after["state"], "state": k1_dropped["state"]})
+    k1_host.add("chat", "user", "I promised to archive the synthetic notes. Archive the synthetic notes tomorrow.", c1_clock[0] - 1)
+    k1.tick()
+    k1_packet2 = json.loads(job_output(k1, "memory-upkeep"))
+    k1_item2 = k1_packet2["items"][0]
+    k1_sub2 = k1_call("muse_job", "submit", {"packet_id": k1_packet2["id"], "results": [
+        {"ref": k1_item2["ref"], "disposition": "saved", "commitment": {
+            "action": "add", "what": "Archive the synthetic notes", "quote": "Archive the synthetic notes tomorrow."}}]}, CRON_CALL)
+    k1_c2 = k1.store.query("commitment", natural_key=k1_keys.commitment_key(k1_item2["ref"], "Archive the synthetic notes"))[0]
+    k1_page1 = k1_call("muse_manage", "read", {"kind": "commitment", "limit": 1})
+    k1_page2 = k1_call("muse_manage", "read", {"kind": "commitment", "offset": 1, "limit": 1})
+    check("K1 read(kind=commitment) pages with next_offset across open and dropped rows",
+          k1_sub2["ok"] and k1_page1["ok"] and k1_page2["ok"]
+          and len(k1_page1["result"]["items"]) == 1 and k1_page1["result"]["next_offset"] == 1
+          and len(k1_page2["result"]["items"]) == 1 and len(k1_page2["result"]["items"]) == 1
+          and {k1_page1["result"]["items"][0]["id"], k1_page2["result"]["items"][0]["id"]} == {cid, k1_c2["id"]}
+          and k1_page1["result"]["total"] == k1_page2["result"]["total"] == 2 and "next_offset" not in k1_page2["result"],
+          {"p1": k1_page1.get("result"), "p2": k1_page2.get("result")})
+    k1_fg = k1_call("muse_manage", "forget", {"kind": "commitment", "id": k1_c2["id"]})
+    k1_c2_after = k1.store.get(k1_c2["id"])
+    k1_tomb = k1.store.query("tombstone", natural_key=k1_c2["natural_key"])
+    check("K1 surface forget commitment scrubs what/quote, writes tombstone and drops it",
+          k1_fg["ok"] and k1_fg["result"]["result"] == "forgotten"
+          and k1_c2_after["state"] == "dropped" and k1_c2_after["payload"]["what"] == ""
+          and k1_c2_after["payload"]["quote"] == "" and k1_c2_after["payload"]["forgotten"] is True
+          and len(k1_tomb) == 1 and k1_tomb[0]["payload"]["kind"] == "commitment",
+          {"forget": k1_fg, "payload": k1_c2_after["payload"], "tombstone": len(k1_tomb)})
+
 
 def native(base):
     try:

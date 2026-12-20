@@ -3,6 +3,9 @@
 - **Goal**: a clear request or promise the user accepted (the words "create a goal" are not needed). Write
   `criteria` as what done looks like in the user's terms. Before creating one, check `read(kind=goal, query=…)`.
   The same title in the same conversation returns the existing goal.
+- **Commitment / reminder**: an explicit promise or "remind me" from a saved private message, captured by intake
+  (reminders respect quiet hours and daily budgets and may arrive after the exact due time; end one with feedback
+  `stop`, or scrub it with `forget`).
 - **Interest**: something the user cares about for now (Feed and patrol use it). It lasts 14 days, or until
   `expires`. Only a new mention from the user renews it; an article Muse wrote does not.
 - **Idea**: a suggestion for later. It authorizes nothing until the user accepts it.

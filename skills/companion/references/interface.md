@@ -104,11 +104,11 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice; answered records their answer to a sent question.
+The user's reaction to a notice, interest, idea, commitment or review finding; stop ends an interest/idea or drops a commitment and withdraws an unsent notice; answered records their answer to a sent question.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | notice / interest / idea / finding |
+| `kind` | required | notice / interest / idea / commitment / finding |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `value` | required | useful / not_useful / stop / answered |
 | `note` |  | string; ≤500 chars |
@@ -120,7 +120,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / feed / note / dream / goal_file |
+| `kind` | required | signal / interest / idea / commitment / feed / note / dream / goal_file |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -171,7 +171,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -245,6 +245,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `disposition` | required | saved / ignored / context |
 | `facts` |  | array |
 | `goal_hint` |  | string — the id of the context.open_goals entry this message is about, or 'new' to propose a goal |
+| `commitment` |  | object |
 
 ### patrol
 

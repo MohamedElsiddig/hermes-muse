@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, goals, intake, journal, notifier, records, review, sources, upkeep
+from . import assignments, commitments, goals, intake, journal, notifier, records, review, sources, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -49,7 +49,13 @@ ASSIGNED = ("dispatch", "forwarded")  # patrol verdicts on an observed item that
 SCHEMAS = {  # design 2.6: one result shape per item kind group
     "intake": obj(["ref", "disposition"], ref=REF, disposition=enum(*intake.DISPOSITIONS),
                   facts={"type": "array", "items": S, "maxItems": 20},
-                  goal_hint={"type": "string", "description": "the id of the context.open_goals entry this message is about, or 'new' to propose a goal"}),
+                  goal_hint={"type": "string", "description": "the id of the context.open_goals entry this message is about, or 'new' to propose a goal"},
+                  commitment=obj([], action=enum(*intake.ACTIONS),
+                                 ref={"type": "string", "maxLength": 200, "description": "an id from context.open_commitments"},
+                                 kind=enum(*commitments.KINDS),
+                                 what={"type": "string", "maxLength": commitments.WHAT_MAX, "description": "the commitment or reminder in your words"},
+                                 quote={"type": "string", "maxLength": commitments.QUOTE_MAX, "description": "the user's own words from the excerpt"},
+                                 due={"type": "string", "maxLength": 40, "description": "ISO 8601 due time or date (a date means 09:00 profile time)"})),
     "patrol": obj(["candidate_ref", "verdict"], candidate_ref=REF, verdict=enum(*notifier.VERDICTS, *ASSIGNED),
                   text={"type": "string", "maxLength": notifier.TEXT_MAX}, priority=enum(*notifier.PRIORITIES),
                   topic={"type": "string", "maxLength": 100,
@@ -96,7 +102,7 @@ def intake_items(k, n, now, offered):
     """New signals not offered this period, oldest first."""
     rows = sorted((e for e in k.store.query("signal", state="new") if e["natural_key"] not in offered),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
-    return [intake.item(e) for e in rows], {"open_goals": goals.open_list(k)}
+    return [intake.item(e) for e in rows], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k)}
 
 
 def patrol_items(k, n, now, offered):
@@ -436,7 +442,9 @@ def observed_result(k, item, r, now):
 
 
 HANDLERS = {
-    "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now)["state"]},
+    "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"),
+                                                          r.get("goal_hint"), now, commitment=r.get("commitment"),
+                                                          allowed=i.get("allowed_commitments"))["state"]},
     "observed": observed_result,
     "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
                                                    options=r.get("options"), recommendation=r.get("recommendation"), now=now),
@@ -458,7 +466,9 @@ def submit(k, packet_id, results, now):
     if not isinstance(results, list) or len(results) > 100:
         raise ValueError("results must be a list of at most 100")
     p = packet["payload"]
-    items = {i["ref"]: {**i, "packet_id": packet["id"]}
+    commitment_ids = [c["id"] for c in (p.get("context") or {}).get("open_commitments", ())]
+    items = {i["ref"]: {**i, "packet_id": packet["id"],
+                        **({"allowed_commitments": commitment_ids} if i["kind"] == "intake" else {})}
              for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
     out, handled, sends, notices, seen, outcomes, logs = [], [], 0, 0, [], {}, []
     for r in results:

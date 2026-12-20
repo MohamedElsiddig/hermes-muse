@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import notifier
+from . import commitments, notifier
 from .common import D, patch
 from .store import title_key
 
@@ -27,8 +27,9 @@ def remember(k, kind, title, *, rationale="", expires=None, extra=None, now):
 
 
 def feedback(k, e, value, note="", *, now, choice=None):
-    """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea and withdraws an unsent notice.
-    `answered` records the user's answer to a sent question notice (choice and/or note) without changing its state."""
+    """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea or drops a commitment
+    and withdraws an unsent notice. `answered` records the user's answer to a sent question notice (choice and/or
+    note) without changing its state."""
     if value == "answered":
         note = str(note or "").strip()
         choice = str(choice or "").strip()
@@ -47,6 +48,11 @@ def feedback(k, e, value, note="", *, now, choice=None):
     if choice:
         raise ValueError("choice applies only to value=answered")
     mark = {"feedback": {"value": value, "note": note, "at": now}}
+    if e["kind"] == "commitment" and value == "stop":
+        with k.store.atomic():
+            moved = patch(k.store, e["id"], "dropped", expect=("open",), reason=f"feedback:{value}", payload=mark, now=now)
+            commitments.withdraw_notices(k, e["id"], "user_feedback", now)
+        return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     to, expect = None, None
     if e["kind"] == "finding":
         to, expect = ("resolved" if value == "useful" else "dismissed"), ("open",)
@@ -58,19 +64,38 @@ def feedback(k, e, value, note="", *, now, choice=None):
     return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
 
 
+def _forget_commitment(k, e, now):
+    """Scrub one commitment (open -> dropped, terminal states patched in place), leave its tombstone and withdraw
+    any unsent reminder naming it. Caller holds the Store transaction."""
+    store = k.store
+    store.create("tombstone", e["natural_key"], {"kind": "commitment", "at": now}, now=now)
+    scrub = {"what": "", "quote": "", "forgotten": True}
+    patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
+        patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    commitments.withdraw_notices(k, e["id"], "forget", now)
+
+
 def forget(k, e, *, now):
-    """Scrub a signal, interest or idea and leave a tombstone so old evidence cannot recreate it; a Feed item is deleted."""
+    """Scrub a signal, interest, idea or commitment and leave a tombstone so old evidence cannot recreate it;
+    forgetting a signal also scrubs and drops the commitments derived from it; a Feed item is deleted."""
     if e["kind"] == "feed":
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
     kind, store = e["kind"], k.store
     with store.atomic():
+        if kind == "commitment":
+            _forget_commitment(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
         store.create("tombstone", e["natural_key"], {"kind": kind, "at": now}, now=now)
         scrub = {"excerpt": "", "facts": [], "pointer": {}} if kind == "signal" else {"title": "", "rationale": "", "sources": []}
         to = {"signal": "disposed", "interest": "stopped", "idea": "stopped"}[kind]
         patch(store, e["id"], to, expect=("new", "parked") if kind == "signal" else ("active", "expired"),
               reason="forget", payload={**scrub, "forgotten": True}, now=now) or \
             patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
+        if kind == "signal":
+            for derived in store.query("commitment"):
+                if derived["payload"].get("signal_ref") == e["natural_key"]:
+                    _forget_commitment(k, derived, now)
     return {"result": "forgotten", "id": e["id"]}
 
 

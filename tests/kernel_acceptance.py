@@ -3222,6 +3222,733 @@ def part_journal(base):
     return k
 
 
+def part_commitment(base):
+    """K1: explicit commitments/reminders from saved intake messages, validation, updates, due notices and forget."""
+    from hermes_muse.kernel import commitments
+    from hermes_muse.kernel.store import keys as store_keys
+
+    def utc(y, m, d, h=0, mi=0):
+        return datetime(y, m, d, h, mi, tzinfo=UTC).timestamp()
+
+    def prefs_file(home_dir, **changes):
+        prefs = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None, "time_sensitive_per_day": None,
+                 "urgent_per_day": 50, "blocked_topics": [], **changes}
+        (home_dir / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps(prefs) + " -->\n# Preferences\n", encoding="utf-8")
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type:
+            return True
+        except Exception:
+            return False
+        return False
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base, {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+
+    m1 = host.add("chat", "user", "I promise to send the synthetic report. Review the draft carefully before noon. password: hunter2xyz", T0 - 100)
+    m2 = host.add("chat", "user", "Remind me to renew the synthetic badge before the end of the month.", T0 - 95)
+    m3 = host.add("chat", "user", "Remind me to call the synthetic office at 18:00. We agreed to call before the deadline.", T0 - 90)
+    m4 = host.add("chat", "user", "I need to mail the synthetic parcel by Monday. They asked to mail the SYNTHETIC parcel early.", T0 - 85)
+    m5 = host.add("chat", "user", "I plan to tidy the synthetic shelf this weekend.", T0 - 80)
+    mval = host.add("chat", "user", "Send the synthetic summary next week. Keep alpha beta in mind.", T0 - 75)
+    mroll = host.add("chat", "user", "Rollback mention only.", T0 - 70)
+    mup = host.add("chat", "user", "I will update the synthetic draft and send it soon. First draft ready.", T0 - 65)
+    mupd = host.add("chat", "user", "Move the synthetic draft task forward.", T0 - 60)
+    mdone = host.add("chat", "user", "The synthetic report is already sent.", T0 - 55)
+    mdrop = host.add("chat", "user", "Drop the synthetic shelf task.", T0 - 50)
+    captured = k.tick()
+    p0 = seen(k.build_packet("intake"))
+    check("K1 intake starts with no open commitments and packet schema accepts a commitment",
+          captured.get("signals_captured") == 11 and p0["context"]["open_commitments"] == []
+          and "commitment" in p0["schema"]["intake"]["properties"],
+          {"captured": captured.get("signals_captured"), "open": p0["context"]["open_commitments"]})
+    cschema = p0["schema"]["intake"]["properties"]["commitment"]
+    check("K1 commitment schema declares exact fields, enums and length limits",
+          set(cschema["properties"]) == {"action", "ref", "kind", "what", "quote", "due"}
+          and cschema["required"] == [] and cschema["additionalProperties"] is False
+          and cschema["properties"]["action"]["enum"] == ["add", "update", "done", "drop"]
+          and cschema["properties"]["kind"]["enum"] == ["commitment", "reminder"]
+          and cschema["properties"]["what"]["maxLength"] == 300
+          and cschema["properties"]["quote"]["maxLength"] == 500
+          and cschema["properties"]["due"]["maxLength"] == 40
+          and cschema["properties"]["ref"]["maxLength"] == 200, cschema)
+
+    def submit(packet, ref, result, now=None):
+        return k.submit(packet["id"], [{"ref": ref, **result}], now=clock[0] if now is None else now)[0]
+
+    def row_for(ref, what):
+        rows = k.store.query("commitment", natural_key=store_keys.commitment_key(ref, what))
+        return rows[0] if rows else None
+
+    due1 = utc(2026, 10, 30, 9)
+    out1 = submit(p0, m1, {"disposition": "saved", "facts": ["sends report"], "commitment": {
+        "action": "add", "kind": "commitment", "what": " Send the synthetic report ",
+        "quote": "  review   the DRAFT carefully before   noon ", "due": "2026-10-30"}})
+    c1 = row_for(m1, "Send the synthetic report")
+    check("K1 add creates one dated commitment with exact payload, deadline and normalized quote match; signal disposed",
+          out1.get("state") == "disposed" and c1 is not None and c1["state"] == "open"
+          and set(c1["payload"]) == {"what", "quote", "kind", "due_at", "signal_ref", "created", "reminded_at"}
+          and c1["payload"] == {"what": "Send the synthetic report",
+                                "quote": "review   the DRAFT carefully before   noon", "kind": "commitment",
+                                "due_at": due1, "signal_ref": m1, "created": T0, "reminded_at": None}
+          and c1["natural_key"] == store_keys.commitment_key(m1, "Send the synthetic report")
+          and c1["natural_key"] == store_keys.commitment_key(m1, "  SEND the synthetic   report ")
+          and c1["deadline"] == due1 + 7 * D
+          and k.store.query("signal", natural_key=m1)[0]["state"] == "disposed"
+          and "hunter2xyz" not in json.dumps(c1["payload"]),
+          {"out": out1, "payload": c1["payload"], "deadline": c1["deadline"]})
+
+    due2 = utc(2026, 10, 31, 9)
+    out2 = submit(p0, m2, {"disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Renew the synthetic badge", "due": "2026-10-31"}})
+    c2 = row_for(m2, "Renew the synthetic badge")
+    check("K1 date-only due is 09:00 profile local time; reminder without quote stores quote None",
+          out2.get("state") == "disposed" and c2 and c2["payload"]["due_at"] == due2
+          and c2["payload"]["kind"] == "reminder" and c2["payload"]["quote"] is None
+          and c2["deadline"] == due2 + 7 * D,
+          {"payload": c2 and c2["payload"], "due2": due2, "deadline": c2 and c2["deadline"]})
+
+    due3 = utc(2026, 10, 30, 18)
+    out3 = submit(p0, m3, {"disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Call the synthetic office",
+        "quote": "call BEFORE the deadline", "due": "2026-10-30T18:00:00"}})
+    c3 = row_for(m3, "Call the synthetic office")
+    check("K1 naive ISO due uses profile time; stripped quote stored redacted",
+          out3.get("state") == "disposed" and c3 and c3["payload"]["due_at"] == due3
+          and c3["payload"]["quote"] == "call BEFORE the deadline" and c3["deadline"] == due3 + 7 * D,
+          {"due": c3 and c3["payload"]["due_at"], "quote": c3 and c3["payload"]["quote"]})
+
+    due4 = utc(2026, 11, 1, 16)
+    out4 = submit(p0, m4, {"disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Mail the synthetic parcel",
+        "quote": "mail the SYNTHETIC parcel", "due": "2026-11-01T18:00:00+02:00"}})
+    c4 = row_for(m4, "Mail the synthetic parcel")
+    check("K1 aware ISO due preserves its offset (converted to epoch)",
+          out4.get("state") == "disposed" and c4 and c4["payload"]["due_at"] == due4
+          and c4["deadline"] == due4 + 7 * D,
+          {"due": c4 and c4["payload"]["due_at"], "expected": due4})
+
+    out5 = submit(p0, m5, {"disposition": "saved", "commitment": {
+        "action": "add", "what": "Tidy the synthetic shelf"}})
+    c5 = row_for(m5, "Tidy the synthetic shelf")
+    check("K1 undated add defaults kind commitment, due None and created+14d deadline",
+          out5.get("state") == "disposed" and c5 and c5["payload"]["kind"] == "commitment"
+          and c5["payload"]["due_at"] is None and c5["payload"]["quote"] is None
+          and c5["deadline"] == T0 + 14 * D,
+          {"payload": c5 and c5["payload"], "deadline": c5 and c5["deadline"]})
+
+    out_mup = submit(p0, mup, {"disposition": "saved", "commitment": {
+        "action": "add", "what": "Draft first", "quote": "first draft ready", "due": "2026-11-02"}})
+    cu = row_for(mup, "Draft first")
+    clock[0] = T0 + H  # next intake period offers the still-new messages with the open commitments in context
+    p1 = seen(k.build_packet("intake"))
+    listed = p1["context"]["open_commitments"]
+    check("K1 intake context lists open commitments (id, what, profile-local ISO due or None) up to 20",
+          [x["id"] for x in listed] == [c1["id"], c3["id"], c2["id"], c4["id"], cu["id"], c5["id"]]
+          and all(set(x) == {"id", "what", "due_at"} for x in listed)
+          and listed[0]["what"] == "Send the synthetic report"
+          and listed[0]["due_at"] == "2026-10-30T09:00:00+00:00"
+          and listed[-1]["due_at"] is None and len(listed) <= commitments.OPEN_LISTED,
+          listed)
+
+    def bad(ref_val, commitment, disposition="saved"):
+        out = k.submit(p1["id"], [{"ref": ref_val, "disposition": disposition, "commitment": commitment}], now=clock[0])[0]
+        return out, k.store.query("signal", natural_key=ref_val)[0]["state"]
+
+    bad_cases = {
+        "not_saved": bad(mval, {"action": "add", "what": "x"}, "context"),
+        "missing_action": bad(mval, {}),
+        "bad_action": bad(mval, {"action": "bogus"}),
+        "reminder_no_due": bad(mval, {"action": "add", "kind": "reminder", "what": "Do thing"}),
+        "what_long": bad(mval, {"action": "add", "what": "w" * 301}),
+        "what_blank": bad(mval, {"action": "add", "what": "   "}),
+        "what_missing": bad(mval, {"action": "add"}),
+        "quote_long": bad(mval, {"action": "add", "what": "Send the synthetic summary", "quote": "q" * 501}),
+        "quote_type": bad(mval, {"action": "add", "what": "Send the synthetic summary", "quote": 7}),
+        "quote_missing_text": bad(mval, {"action": "add", "what": "Send the synthetic summary", "quote": "gamma delta"}),
+        "due_invalid": bad(mval, {"action": "add", "what": "Send the synthetic summary", "due": "not-a-date"}),
+        "due_past": bad(mval, {"action": "add", "what": "Send the synthetic summary", "due": "2026-10-27"}),
+        "due_future": bad(mval, {"action": "add", "what": "Send the synthetic summary", "due": "2027-10-30"}),
+        "due_basic": bad(mval, {"action": "add", "what": "Send the synthetic summary", "due": "20261029"}),
+        "add_with_ref": bad(mval, {"action": "add", "ref": c1["id"], "what": "Send the synthetic summary"}),
+        "unknown_field": bad(mval, {"action": "add", "what": "Send the synthetic summary", "colour": "red"}),
+        "update_foreign": bad(mval, {"action": "update", "ref": "commitment:foreign", "what": "x"}),
+        "update_no_fields": bad(mval, {"action": "update", "ref": c5["id"]}),
+        "update_quote_missing": bad(mval, {"action": "update", "ref": c5["id"], "quote": "not in that synthetic message"}),
+        "update_reminder_no_due": bad(mval, {"action": "update", "ref": c5["id"], "kind": "reminder"}),
+        "done_extra": bad(mval, {"action": "done", "ref": c5["id"], "what": "x"}),
+        "drop_extra": bad(mval, {"action": "drop", "ref": c5["id"], "kind": "commitment"}),
+        "done_missing_ref": bad(mval, {"action": "done"}),
+    }
+    expected_bits = {
+        "not_saved": "disposition=saved", "missing_action": "commitment.action", "bad_action": "commitment.action",
+        "reminder_no_due": "commitment.due", "what_long": "300", "what_blank": "commitment.what",
+        "what_missing": "commitment.what", "quote_long": "500", "quote_type": "commitment.quote",
+        "quote_missing_text": "commitment.quote must be text", "due_invalid": "commitment.due",
+        "due_past": "commitment.due must be between", "due_future": "commitment.due must be between",
+        "due_basic": "commitment.due",
+        "add_with_ref": "commitment.ref", "unknown_field": "commitment.colour",
+        "update_foreign": "not in context.open_commitments", "update_no_fields": "needs one of",
+        "update_quote_missing": "commitment.quote must be text",
+        "update_reminder_no_due": "commitment.due is required for a reminder",
+        "done_extra": "accepts only action and ref", "drop_extra": "accepts only action and ref",
+        "done_missing_ref": "commitment.ref",
+    }
+    check("K1 commitment validation errors are per item, field-named, and leave the signal new with no commitment",
+          all(out.get("error") and expected_bits[name] in out["error"] and state == "new"
+              for name, (out, state) in bad_cases.items())
+          and not any(x["payload"].get("signal_ref") == mval for x in k.store.query("commitment")),
+          {name: out.get("error") for name, (out, _) in bad_cases.items()})
+
+    tomb_key = store_keys.commitment_key(mroll, "Atomic rollback")
+    k.store.create("tombstone", tomb_key, {"kind": "commitment", "at": T0}, now=T0)
+    roll = submit(p1, mroll, {"disposition": "saved", "commitment": {"action": "add", "what": "Atomic rollback"}})
+    check("K1 add refused by a forgotten natural key rolls back the signal disposal (signal stays new)",
+          "forgotten" in (roll.get("error") or "") and k.store.query("signal", natural_key=mroll)[0]["state"] == "new"
+          and not k.store.query("commitment", natural_key=tomb_key),
+          {"out": roll, "signal": k.store.query("signal", natural_key=mroll)[0]["state"]})
+
+    val_result = {"disposition": "saved", "commitment": {"action": "add", "what": "Send the synthetic summary"}}
+    val_first = submit(p1, mval, val_result)
+    cval = row_for(mval, "Send the synthetic summary")
+    val_sig = k.store.query("signal", natural_key=mval)[0]
+    val_again = submit(p1, mval, val_result)
+    val_sig2 = k.store.query("signal", natural_key=mval)[0]
+    val_second = submit(p1, mval, {"disposition": "saved", "commitment": {"action": "add", "what": "A second commitment"}})
+    check("K1 add replay on a disposed signal returns the existing commitment; a second different add on one signal errors",
+          val_first.get("state") == "disposed" and cval and val_again.get("state") == "disposed"
+          and val_sig2["version"] == val_sig["version"] and val_sig2["state"] == "disposed"
+          and len(k.store.query("commitment", natural_key=store_keys.commitment_key(mval, "A second commitment"))) == 0
+          and "already has a commitment" in (val_second.get("error") or "")
+          and len([x for x in k.store.query("commitment") if x["payload"].get("signal_ref") == mval]) == 1,
+          {"replay": val_again, "second": val_second, "signal_version": [val_sig["version"], val_sig2["version"]]})
+
+    open1 = {x["id"] for x in listed}
+    due_upd = utc(2026, 11, 3, 10)
+    update_result = {"disposition": "saved", "commitment": {
+        "action": "update", "ref": cu["id"], "kind": "reminder", "what": "  Revise   the synthetic draft ",
+        "quote": "  UPDATE the synthetic draft ", "due": "2026-11-03T10:00:00Z"}}
+    upd = submit(p1, mupd, update_result)
+    cu_after = k.store.get(cu["id"])
+    cu_sig = k.store.query("signal", natural_key=mupd)[0]
+    upd_again = submit(p1, mupd, update_result)
+    check("K1 update changes kind/what/quote/due, recomputes deadline and keeps the natural key; replay is a no-op",
+          out_mup.get("state") == "disposed" and cu["id"] in open1 and upd.get("state") == "disposed"
+          and cu_after["natural_key"] == cu["natural_key"] and cu_after["payload"]["kind"] == "reminder"
+          and cu_after["payload"]["what"] == "Revise   the synthetic draft"
+          and cu_after["payload"]["quote"] == "UPDATE the synthetic draft"
+          and cu_after["payload"]["due_at"] == due_upd and cu_after["deadline"] == due_upd + 7 * D
+          and cu_after["payload"]["reminded_at"] is None and upd_again.get("state") == "disposed"
+          and k.store.get(cu["id"])["version"] == cu_after["version"]
+          and k.store.query("signal", natural_key=mupd)[0]["version"] == cu_sig["version"],
+          {"update": upd, "payload": cu_after["payload"], "deadline": cu_after["deadline"],
+           "versions": [cu_after["version"], k.store.get(cu["id"])["version"]]})
+
+    done_res = {"disposition": "saved", "commitment": {"action": "done", "ref": c1["id"]}}
+    done = submit(p1, mdone, done_res)
+    c1_done = k.store.get(c1["id"])
+    done_again = submit(p1, mdone, done_res)
+    drop_done = submit(p1, mdrop, {"disposition": "saved", "commitment": {"action": "drop", "ref": c1["id"]}})
+    check("K1 done closes open->done idempotently; a different terminal action or update on a non-open commitment is refused",
+          done.get("state") == "disposed" and c1_done["state"] == "done"
+          and done_again.get("state") == "disposed" and k.store.get(c1["id"])["version"] == c1_done["version"]
+          and "commitment is done, not open" in (drop_done.get("error") or "")
+          and k.store.query("signal", natural_key=mdrop)[0]["state"] == "new",
+          {"done": done, "again": done_again, "drop": drop_done})
+    upd_done = submit(p1, mroll, {"disposition": "saved", "commitment": {"action": "update", "ref": c1["id"], "what": "x"}})
+    check("K1 update on a closed commitment is refused and leaves the signal new",
+          "commitment is done, not open" in (upd_done.get("error") or "")
+          and k.store.query("signal", natural_key=mroll)[0]["state"] == "new", upd_done)
+
+    drop_res = {"disposition": "saved", "commitment": {"action": "drop", "ref": c5["id"]}}
+    drop = submit(p1, mdrop, drop_res)
+    c5_drop = k.store.get(c5["id"])
+    drop_again = submit(p1, mdrop, drop_res)
+    check("K1 drop closes open->dropped idempotently and replay does not bump the version",
+          drop.get("state") == "disposed" and c5_drop["state"] == "dropped"
+          and drop_again.get("state") == "disposed" and k.store.get(c5["id"])["version"] == c5_drop["version"],
+          {"drop": drop, "state": c5_drop["state"]})
+
+    # -- due tick, preferences, blocked topic, update clears reminded_at, TTL and concurrency ----------------
+    clock_d = [T0]
+    host_d = FakeHost(lambda: clock_d[0])
+    home_d = make_home(base / "due", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kd = Kernel(home_d, adapter=host_d, clock=lambda: clock_d[0])
+    d1 = utc(2026, 10, 30, 18)
+    d2 = utc(2026, 10, 31, 9)
+    d4 = utc(2026, 11, 2, 9)
+    dnew = utc(2026, 11, 4, 9)
+    dm1 = host_d.add("chat", "user", "Remind me to send the synthetic tax form. Include the reference code 42.", T0 - 50)
+    dm2 = host_d.add("chat", "user", "I promised to water the synthetic plants.", T0 - 45)
+    dm3 = host_d.add("chat", "user", "Remind me to book the synthetic room on 2026-10-31.", T0 - 40)
+    dm4 = host_d.add("chat", "user", "Remind me to check the synthetic lease on 2026-11-02.", T0 - 35)
+    kd.tick()
+    pd = seen(kd.build_packet("intake"))
+    for ref_d, result in (
+            (dm1, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder",
+                "what": "Send the synthetic tax form", "quote": "include the REFERENCE code 42", "due": "2026-10-30T18:00:00"}}),
+            (dm2, {"disposition": "saved", "commitment": {"action": "add", "what": "Water the synthetic plants"}}),
+            (dm3, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder",
+                "what": "Book the synthetic room", "due": "2026-10-31"}}),
+            (dm4, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder",
+                "what": "Check the synthetic lease", "due": "2026-11-02"}})):
+        kd.submit(pd["id"], [{"ref": ref_d, **result}], now=clock_d[0])
+    cd1 = kd.store.query("commitment", natural_key=store_keys.commitment_key(dm1, "Send the synthetic tax form"))[0]
+    cd2 = kd.store.query("commitment", natural_key=store_keys.commitment_key(dm2, "Water the synthetic plants"))[0]
+    cd3 = kd.store.query("commitment", natural_key=store_keys.commitment_key(dm3, "Book the synthetic room"))[0]
+    cd4 = kd.store.query("commitment", natural_key=store_keys.commitment_key(dm4, "Check the synthetic lease"))[0]
+
+    def notices_for(eid):
+        evidence = f"commitment:{eid}"
+        return [n for n in kd.store.query("notice") if evidence in (n["payload"].get("evidence") or ())]
+
+    clock_d[0] = d1 - 60
+    before = kd.tick()
+    check("K1 before due_at nothing is reminded",
+          before.get("commitments") == 0 and not notices_for(cd1["id"]) and kd.store.get(cd1["id"])["payload"]["reminded_at"] is None,
+          {"report": before.get("commitments"), "notices": len(notices_for(cd1["id"]))})
+
+    clock_d[0] = d1
+    rep = kd.tick()
+    n1 = next((n for n in kd.store.query("notice", natural_key=store_keys.commitment_notice_key(cd1["id"], d1))), None)
+    cd1b = kd.store.get(cd1["id"])
+    check("K1 at due_at the tick drafts one ordinary tell with code text, key, topic and evidence; reminded_at set",
+          rep.get("commitments") == 1 and n1 is not None and n1["state"] == "scheduled"
+          and n1["payload"]["topic"] == notifier.COMMITMENT_TOPIC and n1["payload"]["kind"] == "tell"
+          and n1["payload"]["priority"] == "ordinary" and n1["payload"]["evidence"] == [f"commitment:{cd1['id']}"]
+          and n1["payload"]["text"] == 'Reminder: Send the synthetic tax form\nYou wrote: "include the REFERENCE code 42"'
+          and n1["natural_key"] == f"commitment:{cd1['id']}:{float(d1)}"
+          and cd1b["payload"]["reminded_at"] == d1 and cd2["payload"]["reminded_at"] is None
+          and not notices_for(cd2["id"]) and notifier.COMMITMENT_TOPIC in notifier.CODE_TOPICS,
+          {"notice": n1 and n1["payload"], "reminded": cd1b["payload"]["reminded_at"]})
+    again = kd.tick()
+    again_direct = commitments.due(kd, d1)
+    check("K1 repeated tick/due drafts no duplicate and leaves the reminded commitment unchanged",
+          again.get("commitments") == 0 and again_direct == 0 and len(notices_for(cd1["id"])) == 1
+          and kd.store.get(cd1["id"])["version"] == cd1b["version"],
+          {"next": again.get("commitments"), "direct": again_direct, "notices": len(notices_for(cd1["id"]))})
+
+    (home_d / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {\"start_hour\": \"nine\"} -->\n# Broken\n", encoding="utf-8")
+    clock_d[0] = d2
+    broken = kd.tick()
+    cd3_b = kd.store.get(cd3["id"])
+    check("K1 invalid preferences fail the commitments step without marking or drafting",
+          "commitments" in (broken.get("errors") or {}) and cd3_b["state"] == "open"
+          and cd3_b["payload"]["reminded_at"] is None and not notices_for(cd3["id"]),
+          {"errors": broken.get("errors"), "reminded": cd3_b["payload"]["reminded_at"], "notices": len(notices_for(cd3["id"]))})
+    prefs_file(home_d)
+    repaired = kd.tick()
+    cd3_c = kd.store.get(cd3["id"])
+    check("K1 after repairing preferences the next tick drafts the due reminder once",
+          repaired.get("commitments") == 1 and cd3_c["payload"]["reminded_at"] == d2 and len(notices_for(cd3["id"])) == 1,
+          {"report": repaired.get("commitments"), "reminded": cd3_c["payload"]["reminded_at"]})
+
+    prefs_file(home_d, blocked_topics=["muse-commitment"])
+    clock_d[0] = d4
+    blocked = kd.tick()
+    cd4_b = kd.store.get(cd4["id"])
+    blocked_notice = next((n for n in kd.store.query("notice", natural_key=store_keys.commitment_notice_key(cd4["id"], d4))), None)
+    check("K1 blocked muse-commitment withdraws the reminder draft but still sets reminded_at",
+          blocked.get("commitments") == 1 and cd4_b["payload"]["reminded_at"] == d4
+          and blocked_notice is not None and blocked_notice["state"] == "withdrawn"
+          and "topic_blocked" in [ev["reason"] for ev in kd.store.events(blocked_notice["id"])],
+          {"report": blocked.get("commitments"), "reminded": cd4_b["payload"]["reminded_at"],
+           "notice": blocked_notice and blocked_notice["state"]})
+    prefs_file(home_d)
+
+    clock_d[0] = utc(2026, 11, 1, 9)
+    dm5 = host_d.add("chat", "user", "Move the synthetic tax form reminder to 2026-11-04.", clock_d[0] - 10)
+    kd.tick()
+    p_upd = seen(kd.build_packet("intake"))
+    upd_d1 = kd.submit(p_upd["id"], [{"ref": dm5, "disposition": "saved", "commitment": {
+        "action": "update", "ref": cd1["id"], "due": "2026-11-04"}}], now=clock_d[0])[0]
+    cd1_after = kd.store.get(cd1["id"])
+    check("K1 update due_at clears reminded_at, recomputes the deadline and withdraws the old unsent reminder",
+          upd_d1.get("state") == "disposed" and cd1_after["payload"]["due_at"] == dnew
+          and cd1_after["payload"]["reminded_at"] is None and cd1_after["deadline"] == dnew + 7 * D
+          and kd.store.get(n1["id"])["state"] == "withdrawn"
+          and "commitment:updated" in [ev["reason"] for ev in kd.store.events(n1["id"])],
+          {"out": upd_d1, "payload": cd1_after["payload"], "deadline": cd1_after["deadline"],
+           "old_notice": kd.store.get(n1["id"])["state"], "events": kd.store.events(n1["id"])})
+    clock_d[0] = dnew
+    new_tick = kd.tick()
+    n1_new = next((n for n in kd.store.query("notice", natural_key=store_keys.commitment_notice_key(cd1["id"], dnew))), None)
+    check("K1 after due_at changed the tick reminds again under a new notice key; undated commitment never notifies",
+          new_tick.get("commitments") == 1 and n1_new is not None and n1_new["state"] == "scheduled"
+          and kd.store.get(cd1["id"])["payload"]["reminded_at"] == dnew and len(notices_for(cd1["id"])) == 2
+          and kd.store.get(cd2["id"])["payload"]["reminded_at"] is None and not notices_for(cd2["id"]),
+          {"n1": n1_new and n1_new["natural_key"], "cd2": kd.store.get(cd2["id"])["payload"]})
+
+    clock_d[0] = d2 + 7 * D
+    ttl_tick = kd.tick()
+    cd3_exp = kd.store.get(cd3["id"])
+    check("K1 commitment deadline expires open->expired in Store.tick with reason ttl",
+          cd3_exp["state"] == "expired" and cd3_exp["deadline"] is None
+          and kd.store.events(cd3["id"])[-1]["reason"] == "ttl" and ttl_tick.get("errors") is None,
+          {"state": cd3_exp["state"], "events": kd.store.events(cd3["id"])})
+    extra = commitments.add(kd, "extra:ttl", kind="commitment", what="Temporary expiring commitment",
+                            due_at=T0 + D, now=T0)
+    first_expire = commitments.expire(kd, clock_d[0])
+    second_expire = commitments.expire(kd, clock_d[0])
+    check("K1 commitments.expire expires due rows idempotently",
+          first_expire == 1 and second_expire == 0 and kd.store.get(extra["id"])["state"] == "expired",
+          {"first": first_expire, "second": second_expire})
+
+    clock_d[0] = T0 + 15 * D
+    kd.tick()
+    check("K1 undated and other open commitments expire at their deadlines",
+          all(kd.store.get(cid)["state"] == "expired" for cid in (cd1["id"], cd2["id"], cd4["id"])),
+          {cid: kd.store.get(cid)["state"] for cid in (cd1["id"], cd2["id"], cd4["id"])})
+
+    clock_d[0] = T0 + 16 * D
+    close_me = commitments.add(kd, "close:signal", kind="reminder", what="Close the synthetic reminder",
+                                due_at=clock_d[0] - 60, now=T0)
+    kd.tick()
+    close_notices = notices_for(close_me["id"])
+    close_notice = close_notices[0] if close_notices else None
+    closed = commitments.close(kd, close_me["id"], "done", clock_d[0])
+    check("K1 closing a commitment withdraws its unsent reminder with reason commitment:done",
+          close_notice is not None and close_notice["state"] == "scheduled" and closed["state"] == "done"
+          and kd.store.get(close_notice["id"])["state"] == "withdrawn"
+          and "commitment:done" in [ev["reason"] for ev in kd.store.events(close_notice["id"])],
+          {"closed": closed["state"],
+           "notice": kd.store.get(close_notice["id"])["state"] if close_notice else None})
+
+    # Concurrent ticks on one home draft exactly one reminder.
+    clock_c = [d1]
+    home_c = make_home(base / "concurrent", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kc = Kernel(home_c, adapter=FakeHost(lambda: clock_c[0]), clock=lambda: clock_c[0])
+    cc = commitments.add(kc, "conc:signal", kind="reminder", what="Concurrent synthetic reminder", due_at=d1, now=T0)
+    barrier, outcomes = threading.Barrier(2), []
+    def run_tick():
+        other = Kernel(home_c, adapter=FakeHost(lambda: clock_c[0]), clock=lambda: clock_c[0])
+        try:
+            barrier.wait(5)
+            outcomes.append(other.tick())
+        except Exception as exc:
+            outcomes.append({"exception": f"{type(exc).__name__}: {exc}"})
+    threads = [threading.Thread(target=run_tick) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10)
+    conc_notices = [n for n in kc.store.query("notice") if f"commitment:{cc['id']}" in (n["payload"].get("evidence") or ())]
+    conc = kc.store.get(cc["id"])
+    check("K1 concurrent ticks draft exactly one reminder and set reminded_at once",
+          len(outcomes) == 2 and all(isinstance(x, dict) and "exception" not in x and "errors" not in x for x in outcomes)
+          and len(conc_notices) == 1 and conc["payload"]["reminded_at"] == d1
+          and sum(x.get("commitments", 0) for x in outcomes) == 1,
+          {"outcomes": [x.get("commitments", x.get("exception")) for x in outcomes],
+           "notices": len(conc_notices), "reminded": conc["payload"]["reminded_at"]})
+
+    # -- feedback stop, forget and derived cleanup -----------------------------------------------------------
+    clock_f = [T0]
+    host_f = FakeHost(lambda: clock_f[0])
+    home_f = make_home(base / "forget", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kf = Kernel(home_f, adapter=host_f, clock=lambda: clock_f[0])
+    fm1 = host_f.add("chat", "user", "Remind me to call the synthetic dentist on 2026-10-30 at 09:00. Call the SYNTHETIC dentist early.", T0 - 40)
+    fm2 = host_f.add("chat", "user", "I promised to file the synthetic claim by 2026-10-30. File it CAREFULLY.", T0 - 35)
+    fm3 = host_f.add("chat", "user", "I promised to return the synthetic library book by 2026-10-30. Do not forget the BOOKMARK.", T0 - 30)
+    kf.tick()
+    pf = seen(kf.build_packet("intake"))
+    for ref_f, result in (
+            (fm1, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder", "what": "Call the synthetic dentist",
+                "quote": "call the SYNTHETIC dentist", "due": "2026-10-30T09:00:00"}}),
+            (fm2, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder", "what": "File the synthetic claim",
+                "quote": "file it CAREFULLY", "due": "2026-10-30T12:00:00"}}),
+            (fm3, {"disposition": "saved", "commitment": {"action": "add", "kind": "reminder", "what": "Return the synthetic library book",
+                "quote": "do not forget the BOOKMARK", "due": "2026-10-30T15:00:00"}})):
+        kf.submit(pf["id"], [{"ref": ref_f, **result}], now=clock_f[0])
+    cf1, cf2, cf3 = (kf.store.query("commitment", natural_key=store_keys.commitment_key(ref_f, what))[0]
+                     for ref_f, what in ((fm1, "Call the synthetic dentist"), (fm2, "File the synthetic claim"),
+                                         (fm3, "Return the synthetic library book")))
+    clock_f[0] = utc(2026, 10, 30, 16)
+    kf.tick()
+    def fnotices(eid):
+        return [n for n in kf.store.query("notice") if f"commitment:{eid}" in (n["payload"].get("evidence") or ())]
+    check("K1 setup drafts three unsent reminders",
+          all(len(fnotices(c["id"])) == 1 and fnotices(c["id"])[0]["state"] == "scheduled" for c in (cf1, cf2, cf3)),
+          {c["id"]: [n["state"] for n in fnotices(c["id"])] for c in (cf1, cf2, cf3)})
+
+    stopped = records.feedback(kf, cf1, "stop", now=clock_f[0])
+    cf1_s = kf.store.get(cf1["id"])
+    check("K1 feedback stop drops an open commitment and withdraws its unsent reminder",
+          stopped["state"] == "dropped" and cf1_s["state"] == "dropped" and cf1_s["payload"]["feedback"]["value"] == "stop"
+          and fnotices(cf1["id"])[0]["state"] == "withdrawn"
+          and "user_feedback" in [ev["reason"] for ev in kf.store.events(fnotices(cf1["id"])[0]["id"])],
+          {"result": stopped, "notice": fnotices(cf1["id"])[0]["state"]})
+    cf2_s0 = kf.store.get(cf2["id"])
+    forgotten2 = records.forget(kf, cf2_s0, now=clock_f[0])
+    cf2_s = kf.store.get(cf2["id"])
+    tomb2 = kf.store.query("tombstone", natural_key=cf2["natural_key"])
+    check("K1 forget commitment scrubs what/quote, writes tombstone, drops the row and withdraws its unsent reminder",
+          forgotten2 == {"result": "forgotten", "id": cf2["id"]} and cf2_s["state"] == "dropped"
+          and cf2_s["payload"]["what"] == "" and cf2_s["payload"]["quote"] == ""
+          and cf2_s["payload"]["forgotten"] is True and len(tomb2) == 1
+          and tomb2[0]["payload"] == {"kind": "commitment", "at": clock_f[0]}
+          and fnotices(cf2["id"])[0]["state"] == "withdrawn"
+          and "forget" in [ev["reason"] for ev in kf.store.events(fnotices(cf2["id"])[0]["id"])],
+          {"result": forgotten2, "payload": cf2_s["payload"], "tombstone": tomb2[0]["payload"] if tomb2 else None})
+    refiled = raises(ValueError, lambda: commitments.add(kf, fm2, kind="reminder", what="File the synthetic claim",
+                                                         due_at=utc(2026, 10, 30, 12), now=clock_f[0]))
+    check("K1 forgotten commitment natural key refuses old evidence", refiled, {})
+
+    sig3 = kf.store.query("signal", natural_key=fm3)[0]
+    forgotten3 = records.forget(kf, sig3, now=clock_f[0])
+    cf3_s = kf.store.get(cf3["id"])
+    sig3_s = kf.store.get(sig3["id"])
+    tomb3 = kf.store.query("tombstone", natural_key=cf3["natural_key"])
+    check("K1 forgetting a source signal scrubs/drops its derived commitment, tombstones its key and withdraws its reminder",
+          forgotten3 == {"result": "forgotten", "id": sig3["id"]} and sig3_s["state"] == "disposed"
+          and sig3_s["payload"]["excerpt"] == "" and sig3_s["payload"]["forgotten"] is True
+          and cf3_s["state"] == "dropped" and cf3_s["payload"]["what"] == "" and cf3_s["payload"]["quote"] == ""
+          and cf3_s["payload"]["forgotten"] is True and len(tomb3) == 1
+          and tomb3[0]["payload"] == {"kind": "commitment", "at": clock_f[0]}
+          and fnotices(cf3["id"])[0]["state"] == "withdrawn",
+          {"signal": sig3_s["payload"], "commitment": cf3_s["payload"], "tombstone": tomb3[0]["payload"] if tomb3 else None})
+    readd = raises(ValueError, lambda: commitments.add(kf, fm3, kind="reminder", what="Return the synthetic library book",
+                                                       due_at=utc(2026, 10, 30, 15), now=clock_f[0]))
+    forg_dropped = records.forget(kf, cf1_s, now=clock_f[0] + 1)
+    cf1_forget = kf.store.get(cf1["id"])
+    check("K1 old evidence cannot re-add a forgotten source commitment; forgetting a terminal commitment keeps its state and scrubs it",
+          readd and forg_dropped["result"] == "forgotten" and cf1_forget["state"] == "dropped"
+          and cf1_forget["payload"]["what"] == "" and cf1_forget["payload"]["quote"] == ""
+          and cf1_forget["payload"]["forgotten"] is True,
+          {"readd": readd, "payload": cf1_forget["payload"]})
+
+    # -- K1 extra coverage: profile timezone, range boundaries, open-list cap, redaction, existing draft -------
+    from datetime import timedelta
+    IST = timezone(timedelta(hours=5, minutes=30))
+    class TzHost(FakeHost):
+        def now(self):
+            return datetime.fromtimestamp(self.clock(), IST)
+
+    clock_tz = [T0]
+    host_tz = TzHost(lambda: clock_tz[0])
+    home_tz = make_home(base / "tz", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    ktz = Kernel(home_tz, adapter=host_tz, clock=lambda: clock_tz[0])
+    tz1 = host_tz.add("chat", "user", "Remind me to renew the synthetic pass next week.", T0 - 20)
+    tz2 = host_tz.add("chat", "user", "Remind me to call the synthetic clinic at 18:30.", T0 - 18)
+    tz3 = host_tz.add("chat", "user", "Keep password: hunter2xyz for the synthetic account.", T0 - 16)
+    ktz.tick()
+    ptz = seen(ktz.build_packet("intake"))
+    ktz.submit(ptz["id"], [
+        {"ref": tz1, "disposition": "saved", "commitment": {"action": "add", "kind": "reminder",
+            "what": "Renew the synthetic pass", "due": "2026-11-10"}},
+        {"ref": tz2, "disposition": "saved", "commitment": {"action": "add", "kind": "reminder",
+            "what": "Call the synthetic clinic", "due": "2026-11-10T18:30:00"}},
+        {"ref": tz3, "disposition": "saved", "commitment": {"action": "add", "what": "Keep password: hunter2xyz",
+            "quote": "password: hunter2xyz"}}], now=clock_tz[0])
+    ctz1 = ktz.store.query("commitment", natural_key=store_keys.commitment_key(tz1, "Renew the synthetic pass"))[0]
+    ctz2 = ktz.store.query("commitment", natural_key=store_keys.commitment_key(tz2, "Call the synthetic clinic"))[0]
+    ctz3 = next(x for x in ktz.store.query("commitment") if x["payload"].get("signal_ref") == tz3)
+    tz_date = datetime(2026, 11, 10, 9, 0, tzinfo=IST).timestamp()
+    tz_naive = datetime(2026, 11, 10, 18, 30, tzinfo=IST).timestamp()
+    tz_listed = commitments.open_list(ktz)
+    check("K1 date-only 09:00 and naive ISO due use the profile timezone; open list shows profile-local offset",
+          ctz1["payload"]["due_at"] == tz_date and ctz2["payload"]["due_at"] == tz_naive
+          and next(x for x in tz_listed if x["id"] == ctz1["id"])["due_at"] == "2026-11-10T09:00:00+05:30"
+          and next(x for x in tz_listed if x["id"] == ctz2["id"])["due_at"] == "2026-11-10T18:30:00+05:30",
+          {"date": ctz1["payload"]["due_at"], "naive": ctz2["payload"]["due_at"], "listed": tz_listed[:2]})
+    check("K1 commitment what and quote are redacted before storing",
+          ctz3["payload"]["what"] == "Keep password: [REDACTED]"
+          and ctz3["payload"]["quote"] == "password: [REDACTED]"
+          and "hunter2xyz" not in json.dumps(ctz3["payload"]), ctz3["payload"])
+
+    clock_rb = [T0]
+    host_rb = FakeHost(lambda: clock_rb[0])
+    home_rb = make_home(base / "range", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    krb = Kernel(home_rb, adapter=host_rb, clock=lambda: clock_rb[0])
+    rb1 = host_rb.add("chat", "user", "Synthetic range lower bound accepted.", T0 - 12)
+    rb2 = host_rb.add("chat", "user", "Synthetic range lower bound rejected.", T0 - 11)
+    rb3 = host_rb.add("chat", "user", "Synthetic range upper bound accepted.", T0 - 10)
+    rb4 = host_rb.add("chat", "user", "Synthetic range upper bound rejected.", T0 - 9)
+    rb5 = host_rb.add("chat", "user", "Synthetic range due too long.", T0 - 8)
+    krb.tick()
+    prb = seen(krb.build_packet("intake"))
+    rb_out = krb.submit(prb["id"], [
+        {"ref": rb1, "disposition": "saved", "commitment": {"action": "add", "what": "Lower accepted",
+            "due": "2026-10-28T10:00:00"}},
+        {"ref": rb2, "disposition": "saved", "commitment": {"action": "add", "what": "Lower rejected",
+            "due": "2026-10-28T09:59:59"}},
+        {"ref": rb3, "disposition": "saved", "commitment": {"action": "add", "what": "Upper accepted",
+            "due": "2027-10-29T10:00:00"}},
+        {"ref": rb4, "disposition": "saved", "commitment": {"action": "add", "what": "Upper rejected",
+            "due": "2027-10-29T10:00:01"}},
+        {"ref": rb5, "disposition": "saved", "commitment": {"action": "add", "what": "Due too long",
+            "due": "2026-11-10" + " " * 32}}], now=clock_rb[0])
+    rb_rows = {x["payload"]["signal_ref"]: x for x in krb.store.query("commitment")}
+    check("K1 due range accepts exactly now-1d and now+1y boundaries, rejects outside and strings over 40 chars",
+          [x.get("state") for x in rb_out] == ["disposed", None, "disposed", None, None]
+          and rb_rows.get(rb1, {}).get("payload", {}).get("due_at") == T0 - D
+          and rb_rows.get(rb3, {}).get("payload", {}).get("due_at") == T0 + 365 * D
+          and "between yesterday" in (rb_out[1].get("error") or "")
+          and "between yesterday" in (rb_out[3].get("error") or "")
+          and "1–40 characters" in (rb_out[4].get("error") or "")
+          and all(krb.store.query("signal", natural_key=r)[0]["state"] == "new" for r in (rb2, rb4, rb5)),
+          {"out": [x.get("error") or x.get("state") for x in rb_out], "rows": sorted(rb_rows)})
+
+    clock_cap = [T0]
+    host_cap = FakeHost(lambda: clock_cap[0])
+    home_cap = make_home(base / "cap", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kcap = Kernel(home_cap, adapter=host_cap, clock=lambda: clock_cap[0])
+    host_cap.add("chat", "user", "Synthetic cap trigger message.", T0 - 5)
+    for i in range(22):
+        commitments.add(kcap, f"cap:signal:{i:02d}", what=f"Cap commitment {i:02d}",
+                        due_at=T0 + (i + 1) * D, now=T0)
+    kcap.tick()
+    pcap = seen(kcap.build_packet("intake"))
+    cap_listed = pcap["context"]["open_commitments"]
+    check("K1 context.open_commitments caps the list at 20 ordered by due time",
+          len(cap_listed) == commitments.OPEN_LISTED == 20
+          and [x["what"] for x in cap_listed] == [f"Cap commitment {i:02d}" for i in range(20)]
+          and all(x["due_at"] == datetime.fromtimestamp(T0 + (i + 1) * D, UTC).isoformat()
+                  for i, x in enumerate(cap_listed)),
+          {"count": len(cap_listed), "first": cap_listed[0], "last": cap_listed[-1]})
+
+    clock_ex = [T0]
+    host_ex = FakeHost(lambda: clock_ex[0])
+    home_ex = make_home(base / "existing", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kex = Kernel(home_ex, adapter=host_ex, clock=lambda: clock_ex[0])
+    exm = host_ex.add("chat", "user", "Remind me to water the synthetic fern.", T0 - 4)
+    kex.tick()
+    pex = seen(kex.build_packet("intake"))
+    ex_due = T0 + 2 * D
+    kex.submit(pex["id"], [{"ref": exm, "disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Water the synthetic fern", "due": "2026-10-31T10:00:00"}}],
+        now=clock_ex[0])
+    cex = kex.store.query("commitment", natural_key=store_keys.commitment_key(exm, "Water the synthetic fern"))[0]
+    clock_ex[0] = ex_due
+    first_ex = kex.tick()
+    ex_notice = kex.store.query("notice", natural_key=store_keys.commitment_notice_key(cex["id"], ex_due))[0]
+    cleared = commitments.update(kex, cex["id"], due_at=ex_due, now=ex_due + 1)
+    clock_ex[0] = ex_due + 2
+    second_ex = kex.tick()
+    cex_after = kex.store.get(cex["id"])
+    ex_notices = [n for n in kex.store.query("notice") if f"commitment:{cex['id']}" in (n["payload"].get("evidence") or ())]
+    check("K1 an already-existing reminder notice still gets reminded_at on the next tick without a duplicate",
+          cex is not None and first_ex.get("commitments") == 1 and ex_notice["state"] == "scheduled"
+          and cleared["payload"]["reminded_at"] is None and cleared["deadline"] == ex_due + 7 * D
+          and second_ex.get("commitments") == 1 and cex_after["payload"]["reminded_at"] == ex_due + 2
+          and len(ex_notices) == 1 and ex_notices[0]["id"] == ex_notice["id"]
+          and ex_notices[0]["state"] == "scheduled",
+          {"first": first_ex.get("commitments"), "second": second_ex.get("commitments"),
+           "reminded": cex_after["payload"]["reminded_at"], "notices": len(ex_notices)})
+
+    clock_g = [T0]
+    host_g = FakeHost(lambda: clock_g[0])
+    home_g = make_home(base / "goal_touch", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kg = Kernel(home_g, adapter=host_g, clock=lambda: clock_g[0])
+    from hermes_muse.kernel import goals
+    gslug = goals.create(kg, title="Synthetic goal touch", criteria="Done", by="user", session_id="chat", now=T0)["goal_id"]
+    mg = host_g.add("chat", "user", "Synthetic commitment tied to goal.", T0 - 10)
+    mg_bad = host_g.add("chat", "user", "Synthetic failing commitment goal hint.", T0 - 9)
+    kg.tick()
+    pg = seen(kg.build_packet("intake"))
+    goal0 = kg.store.get(f"goal:{gslug}")
+    tomb_g = store_keys.commitment_key(mg_bad, "Rollback goal touch")
+    kg.store.create("tombstone", tomb_g, {"kind": "commitment", "at": T0}, now=T0)
+    bad_g = kg.submit(pg["id"], [{"ref": mg_bad, "disposition": "saved", "goal_hint": gslug,
+        "commitment": {"action": "add", "what": "Rollback goal touch"}}], now=T0)[0]
+    goal1 = kg.store.get(f"goal:{gslug}")
+    check("K1 failing commitment with goal_hint leaves signal new and goal untouched",
+          "forgotten" in (bad_g.get("error") or "")
+          and kg.store.query("signal", natural_key=mg_bad)[0]["state"] == "new"
+          and goal1["version"] == goal0["version"] and goal1["payload"] == goal0["payload"],
+          {"out": bad_g, "signal": kg.store.query("signal", natural_key=mg_bad)[0]["state"]})
+    calls = []
+    real_touch = goals.touch_if_open
+    from hermes_muse.kernel.store import Store as KernelStore
+    def spy_touch(kk, slug, now, note=None):
+        separate = KernelStore.for_home(kk.home, readonly=True)
+        calls.append((slug, separate.query("signal", natural_key=mg)[0]["state"],
+                      getattr(kk.store._local, "db", None) is not None))
+        return real_touch(kk, slug, now, note)
+    goals.touch_if_open = spy_touch
+    try:
+        ok_g = kg.submit(pg["id"], [{"ref": mg, "disposition": "saved", "goal_hint": gslug}], now=T0)[0]
+    finally:
+        goals.touch_if_open = real_touch
+    goal2 = kg.store.get(f"goal:{gslug}")
+    check("K1 goal touch runs after the signal disposal commits",
+          ok_g.get("state") == "disposed" and calls == [(gslug, "disposed", False)]
+          and goal2["version"] == goal0["version"] + 1,
+          {"out": ok_g, "calls": calls, "version": [goal0["version"], goal2["version"]]})
+
+    # Update what without a due time withdraws a drafted reminder and clears reminded_at so the next tick re-drafts.
+    clock_ru = [T0]
+    host_ru = FakeHost(lambda: clock_ru[0])
+    home_ru = make_home(base / "reminded_update", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    kru = Kernel(home_ru, adapter=host_ru, clock=lambda: clock_ru[0])
+    rum1 = host_ru.add("chat", "user", "Remind me to water the synthetic fern.", T0 - 30)
+    rum2 = host_ru.add("chat", "user", "Use gentler wording for the synthetic fern reminder.", T0 - 25)
+    kru.tick()
+    pru = seen(kru.build_packet("intake"))
+    due_ru = utc(2026, 10, 31, 10)
+    kru.submit(pru["id"], [{"ref": rum1, "disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Water the synthetic fern", "due": "2026-10-31T10:00:00"}}], now=clock_ru[0])
+    cru = kru.store.query("commitment", natural_key=store_keys.commitment_key(rum1, "Water the synthetic fern"))[0]
+    clock_ru[0] = due_ru
+    kru.tick()
+    old_ru = kru.store.query("notice", natural_key=store_keys.commitment_notice_key(cru["id"], due_ru))[0]
+    pru2 = seen(kru.build_packet("intake"))
+    upd_ru = kru.submit(pru2["id"], [{"ref": rum2, "disposition": "saved", "commitment": {
+        "action": "update", "ref": cru["id"], "what": "Water the synthetic fern gently"}}], now=clock_ru[0])[0]
+    cru_mid = kru.store.get(cru["id"])
+    old_ru_after = kru.store.get(old_ru["id"])
+    next_ru = kru.tick()
+    ru_notices = [n for n in kru.store.query("notice")
+                  if f"commitment:{cru['id']}" in (n["payload"].get("evidence") or ())]
+    new_ru = next((n for n in ru_notices if n["state"] == "scheduled"), None)
+    cru_end = kru.store.get(cru["id"])
+    check("K1 update without due clears reminded_at after withdrawing the reminder so the next tick re-drafts new text",
+          upd_ru.get("state") == "disposed" and old_ru_after["state"] == "withdrawn"
+          and "commitment:updated" in [ev["reason"] for ev in kru.store.events(old_ru["id"])]
+          and cru_mid["payload"]["what"] == "Water the synthetic fern gently"
+          and cru_mid["payload"]["due_at"] == due_ru and cru_mid["payload"]["reminded_at"] is None
+          and next_ru.get("commitments") == 1 and new_ru is not None and new_ru["id"] != old_ru["id"]
+          and new_ru["payload"]["text"] == "Reminder: Water the synthetic fern gently"
+          and cru_end["payload"]["reminded_at"] == due_ru,
+          {"out": upd_ru, "mid": cru_mid["payload"], "next": next_ru.get("commitments"),
+           "old": old_ru_after["state"], "new": new_ru and new_ru["payload"]["text"],
+           "reminded": cru_end["payload"]["reminded_at"]})
+
+    # A late replay of an update submit for an already-disposed signal must not revert a later update.
+    clock_rp = [T0]
+    host_rp = FakeHost(lambda: clock_rp[0])
+    home_rp = make_home(base / "replay_update", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    krp = Kernel(home_rp, adapter=host_rp, clock=lambda: clock_rp[0])
+    rp1 = host_rp.add("chat", "user", "Remind me to update the synthetic plan.", T0 - 30)
+    rp2 = host_rp.add("chat", "user", "Rename the synthetic plan to v2.", T0 - 25)
+    rp3 = host_rp.add("chat", "user", "Rename the synthetic plan to v3.", T0 - 20)
+    krp.tick()
+    prp = seen(krp.build_packet("intake"))
+    krp.submit(prp["id"], [{"ref": rp1, "disposition": "saved", "commitment": {
+        "action": "add", "kind": "reminder", "what": "Synthetic plan v1", "due": "2026-10-31"}}], now=clock_rp[0])
+    crp = krp.store.query("commitment", natural_key=store_keys.commitment_key(rp1, "Synthetic plan v1"))[0]
+    clock_rp[0] = T0 + H  # next intake period offers the remaining signals and the open commitment in context
+    prp2 = seen(krp.build_packet("intake"))
+    rp_u2 = {"disposition": "saved", "commitment": {"action": "update", "ref": crp["id"], "what": "Synthetic plan v2"}}
+    rp_u3 = {"disposition": "saved", "commitment": {"action": "update", "ref": crp["id"], "what": "Synthetic plan v3"}}
+    krp.submit(prp2["id"], [{"ref": rp2, **rp_u2}], now=clock_rp[0])
+    krp.submit(prp2["id"], [{"ref": rp3, **rp_u3}], now=clock_rp[0])
+    crp_v3 = krp.store.get(crp["id"])
+    replay_rp = krp.submit(prp2["id"], [{"ref": rp2, **rp_u2}], now=clock_rp[0])[0]
+    crp_end = krp.store.get(crp["id"])
+    check("K1 replay of an update submit from a disposed signal does not revert a later update",
+          replay_rp.get("state") == "disposed" and crp_v3["payload"]["what"] == "Synthetic plan v3"
+          and crp_end["payload"]["what"] == "Synthetic plan v3" and crp_end["version"] == crp_v3["version"]
+          and krp.store.query("signal", natural_key=rp2)[0]["state"] == "disposed",
+          {"replay": replay_rp, "what": crp_end["payload"]["what"],
+           "versions": [crp_v3["version"], crp_end["version"]]})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -3229,7 +3956,8 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
-                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal)):
+                           ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
+                           ("commitment", part_commitment)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

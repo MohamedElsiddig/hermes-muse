@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
+kernel/             intake · notifier · commitments · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -70,6 +70,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | source | ok / limited / failing / unavailable | — |
 | finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
 | candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
+| commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -187,6 +188,23 @@ origin while the tick step `journal` scrubs their text fields (idempotent, no ve
 notice key or `why`; `why.trace(entity_id=<candidate id>)` resolves the origin packet item, its stored result
 and live notice.
 
+Commitments (kind `commitment`, key `commit:<sha256(signal_ref|normalized what)[:24]>`, payload `{what, quote,
+kind, due_at, signal_ref, created, reminded_at}`): explicit promises and "remind me" requests captured from saved
+intake messages. One signal carries at most one commitment (a different one on the same `signal_ref` is refused) and a
+tombstone refuses old evidence; `what` is clipped to 300 and `quote` to 500 characters, both redacted, and a non-empty
+quote must appear in the message's redacted excerpt (casefolded, whitespace collapsed). `due_at` is None or an epoch
+time parsed from ISO 8601 (a date-only value means 09:00 profile local time; naive values use profile time; accepted
+in `[now - 1d, now + 1y]`); `kind` is commitment or reminder, and a reminder needs `due_at`. The open deadline is
+`due_at + 7d` or `created + 14d`. The tick step `commitments` (after `expired`, before `fade`) drafts one ordinary
+`tell` notice per open dated commitment due at or before now that has no `reminded_at`: notice key
+`commitment:<id>:<due_at>`, topic `muse-commitment` (a code topic), evidence `commitment:<id>`, and deterministic
+text built from `what` and `quote`. It then sets `reminded_at` even if the draft already exists or `blocked_topics`
+withdraws it; invalid preferences fail the step before anything is marked. Updating `due_at` clears `reminded_at`, and
+undated commitments never notify. The main session reads them (`read(kind="commitment")`, `status` open counts) and
+ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdrawn); `forget` scrubs `what`/`quote`,
+writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs and drops the commitments
+derived from it (with their tombstones and reminders).
+
 ## Flows
 
 1. **Intake.** Private user turns from `USER_SOURCES` are read through the host, redacted and cut to head/tail
@@ -196,6 +214,10 @@ and live notice.
    store is at least 90% full (read through `HostAdapter.memory`), the packet names it (`memory_full`, at most 3
    packets a day) and the model may merge or shorten entries in the batch that saves the new fact; each change goes
    to the day's note and the next nightly packet. A fact that still does not fit stays unanswered and retries.
+   Only a `saved` submission may carry one `commitment` action (`add`, or `update`/`done`/`drop` on an id from
+   `context.open_commitments`); it is validated before any write and applied in the same transaction as the signal
+   disposal, so a per-item error leaves the signal `new`. Reminders are drafted by the kernel from the due time,
+   not by a job prompt.
 2. **Patrol → Notice → delivery.** Patrol wakes every period because only the model can read external sources;
    the packet lists sources past their minimum interval and due notices. The model observes sources, then submits a
    verdict, text, priority and topic (and, on `skip`, a short `why` recorded in the candidate journal). The notifier derives the notice key (`src:<upstream id>` or a weak title+day
@@ -213,7 +235,7 @@ and live notice.
    Muse owns no connectors and cannot tell a provider id, a comment URL and a news id apart; topic grouping was
    rejected because topics are free text that drifts. The gates are quiet hours and per-priority daily budgets; urgent may pass
    quiet hours only within `urgent_per_day` (default 2) and is gated as time-sensitive past it; blocked topics are
-   withdrawn. Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
+   withdrawn (`muse-commitment` is reserved for code-drafted reminders and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
    never due and never counted. Only `sources.record` (through observe) writes source rows; legacy history is not
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
@@ -355,7 +377,9 @@ head/tail excerpts. There is one gate (`host.sessions.clean`) on both ways Muse 
 Script Output, and every Muse read (files, entities, lists) pages at 12k with `next_offset`. A labelled credential is
 redacted only when its value looks like one (6+ characters with a digit), so prose and code are not mangled. Only private user surfaces are read; groups and unlisted sources are neither read nor
 authorizing. Forget clears the payload, writes a tombstone so later evidence cannot rebuild it, and says what remains.
-The candidate journal stores only clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
+Forgetting a signal also scrubs its derived commitments and their unsent reminders; commitment `what`/`quote` and
+the optional excerpt-quote check keep the same redaction as every store path. The candidate journal stores only
+clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
 Retention is listed in [CATALOG-COMPATIBILITY.md](CATALOG-COMPATIBILITY.md).
 
 ## Verification

@@ -74,6 +74,10 @@ anything. Longer explanations belong in the silent Feed. None of this creates jo
 Interest news is the Feed's job, not the patrol's: the Feed researches the user's current interests once a day and
 may raise one notice for a real development. When such a notice comes back as due, re-confirm it like any other.
 
+Explicit commitments and reminders the user stated in private messages are captured by intake, and code drafts
+their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time, respecting quiet
+hours and daily budgets so one may arrive after the exact time; patrol neither re-checks nor reuses that topic.
+
 ## User feedback
 
 - "Already handled" updates the related goal.

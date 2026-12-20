@@ -1,10 +1,27 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal, commitment reminders
 
 **Upgrade notes.** No Store schema change, no new cron job; prompts and `interface.md` are updated (additive fields and enum). Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
 handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged. Decision fields are additive: patrol and assignment schemas accept optional `options` and `recommendation` only on question paths, `muse_manage feedback` accepts `value=answered` with optional `choice` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged, and existing notices without options work as before. Prompts (`system.md`, `patrol.md`, `communication.md`) are updated. Delivery now sends at most one question per message and holds other model questions while one is open (up to 3 days after it was sent); code questions are exempt.
 Patrol observations and due notices may be judged into a new additive Store kind `candidate` (30-day journal), and the patrol result schema accepts an optional `why` on `skip` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged.
+Commitments are a new additive Store kind `commitment` captured through an optional `commitment` object in the intake result schema; `muse_manage` gains `commitment` in `read`/`status`/`forget` and `feedback` kinds (`interface.md` regenerated), with no Store schema change (old databases work as before) and still 16 actions, 6 schema names and unchanged cron keys.
 
+- **Commitment and reminder memory.** A `saved` intake result may carry one `commitment` object (`action`
+  `add`/`update`/`done`/`drop`, optional `ref` from the new `context.open_commitments` list of up to 20 open
+  commitments, `kind` commitment or reminder, `what` at most 300 characters, optional `quote` at most 500 and,
+  when non-empty, present in the redacted excerpt, and optional ISO 8601 `due`; date-only means 09:00 profile
+  time, naive uses profile time, accepted in `[now - 1d, now + 1y]`). Validation runs before any write in the same
+  transaction as the signal disposal, so a per-item error leaves the signal waiting. Each commitment is keyed by
+  `commit:<sha256(signal_ref|normalized what)[:24]>`, one per signal, payload `{what, quote, kind, due_at,
+  signal_ref, created, reminded_at}`, and expires at `due_at + 7d` or `created + 14d`; a tombstone refuses old
+  evidence after forgetting. The new tick step `commitments` (after `expired`, before `fade`) drafts one ordinary
+  `tell` notice per open dated commitment at `due_at` (topic `muse-commitment`, notice key
+  `commitment:<id>:<due_at>`, evidence `commitment:<id>`, text from `what` and `quote`), sets `reminded_at` even
+  if it is withdrawn by `blocked_topics`, and fails without marking when preferences are invalid. Updating
+  `due_at` clears `reminded_at`; undated commitments never notify. `read(kind=commitment)`, `status` counts,
+  `feedback(kind=commitment, value=stop)` (drops an open commitment and withdraws its unsent reminder) and
+  `forget(kind=commitment)` (scrubs `what`/`quote`, writes a tombstone, withdraws unsent reminders; forgetting a
+  signal also scrubs its derived commitments) are additive; prompts and references updated, no field tables.
 - **Candidate journal and why lookup.** Each duplicate-omitted observation and each successfully handled patrol
   `observed` or `notice` item records one `candidate` row (`cand:<packet_id>:<ref>`, replayed submits return the
   same row): verdict, clipped and redacted title, upstream id, notice key, optional `why` (at most 200 characters,

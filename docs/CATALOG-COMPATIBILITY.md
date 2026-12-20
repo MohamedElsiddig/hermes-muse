@@ -32,6 +32,7 @@ Muse stores, under `<profile home>/muse/`:
 | Packets | the items handed to one job run (redacted excerpts) | no automatic expiry |
 | Events | state transitions with short reason codes | 30 days |
 | Candidate journal | clipped/redacted title, upstream ID, notice key, source ID, rule/do/topic, optional skip reason and origin (`packet_id`, `item_ref`); never an excerpt or body | 30 days, then text fields scrubbed while the row (verdict, do, at, origin) is kept |
+| Commitments | redacted/clipped `what` and optional `quote`, kind (commitment/reminder), `due_at`, source `signal_ref`, created and reminded times; unsent reminder notice evidence names `commitment:<id>` | until forgotten, or expiry at `due_at + 7d` (undated: `created + 14d`); forget scrubs `what`/`quote`, keeps a tombstone and withdraws an unsent reminder |
 | `health.json` | health items with entity ids as evidence, recent host fault messages | replaced every run |
 | `state.db` (0.3.x) | the old database, read-only after migration | until the user deletes it |
 | `backup/cron-prompts-0.3.json`, `muse-backup-<time>/` | 0.3.x job prompts; the cutover preflight copy of `muse/` | until the user deletes them |

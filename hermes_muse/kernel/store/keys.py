@@ -73,3 +73,13 @@ def health_notice_key(items):
 def candidate_key(packet_id, ref):
     """Candidate journal row key: one row per packet item, so a repeated submit is the same row."""
     return f"cand:{packet_id}:{ref}"
+
+
+def commitment_key(signal_ref, what):
+    """Commitment natural key: one commitment per signal and normalized statement."""
+    return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]
+
+
+def commitment_notice_key(entity_id, due_at):
+    """The reminder notice key of a commitment at one due time; a new due time is a new key."""
+    return f"commitment:{entity_id}:{float(due_at)}"

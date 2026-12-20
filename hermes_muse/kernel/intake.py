@@ -3,13 +3,20 @@
 The host already selects user-surface sessions and redacts; excerpts are redacted again when handed
 out because migrated v1 signals hold raw text. Disposing never requires reading the whole original.
 """
+import re
+from datetime import datetime
+
 from ..host.sessions import EXCERPT, excerpt, redact
+from . import commitments
 from .common import D, count_today, one, patch
 from .sources import classify
 from .store import signal_key
 
 DISPOSITIONS = ("saved", "ignored", "context")
 QUIET_WAKE_AFTER, QUIET_WAKES_PER_DAY = 300, 3
+ACTIONS = ("add", "update", "done", "drop")
+COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due")
+DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def capture(k, now):
@@ -47,19 +54,170 @@ def item(e):
             "pointer": pointer.get("ref") or pointer.get("turn_id")}
 
 
-def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None):
-    """saved / ignored / context; idempotent. A goal_hint naming an open goal records it as progress (activity, next
-    check) and notifies nobody; assignments are started only by the patrol."""
+def _norm(text):
+    return " ".join(str(text or "").casefold().split())
+
+
+def _check_quote(signal, quote):
+    excerpt_text = redact((signal or {}).get("payload", {}).get("excerpt") or "")
+    if not quote or _norm(quote) not in _norm(excerpt_text):
+        raise ValueError("commitment.quote must be text from the message excerpt")
+
+
+def _parse_due(k, value, now):
+    if not isinstance(value, str):
+        raise ValueError("commitment.due must be an ISO 8601 date or time")
+    if len(value) > 40:
+        raise ValueError("commitment.due must be 1–40 characters of ISO 8601")
+    raw = value.strip()
+    if not raw:
+        raise ValueError("commitment.due must be 1–40 characters of ISO 8601")
+    try:
+        if DATE_ONLY.match(raw):
+            day = datetime.strptime(raw, "%Y-%m-%d")
+            at = day.replace(hour=9, tzinfo=k.tz())
+        elif "T" in raw or " " in raw:
+            at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=k.tz())
+        else:
+            raise ValueError("basic or week ISO forms are not accepted")
+    except ValueError:
+        raise ValueError(f"commitment.due {value!r} is not an ISO 8601 date or time") from None
+    ts = at.timestamp()
+    if not now - D <= ts <= now + 365 * D:
+        raise ValueError("commitment.due must be between yesterday and one year from now")
+    return ts
+
+
+def _prepare(k, signal, raw, allowed, now):
+    """Validate one commitment action before any write; returns (action, values)."""
+    if not isinstance(raw, dict):
+        raise ValueError("commitment must be an object")
+    extra = sorted(set(raw) - set(COMMITMENT_FIELDS))
+    if extra:
+        raise ValueError(f"commitment.{extra[0]} is not a field; fields: {', '.join(COMMITMENT_FIELDS)}")
+    action = raw.get("action")
+    if action not in ACTIONS:
+        raise ValueError("commitment.action must be one of add, update, done, drop")
+    ref = raw.get("ref")
+    if ref is not None:
+        if not isinstance(ref, str) or not ref.strip() or len(ref) > 200:
+            raise ValueError("commitment.ref must be an id from context.open_commitments")
+        ref = ref.strip()
+    if action == "add":
+        if ref is not None:
+            raise ValueError("commitment.ref is not allowed for add")
+        kind = raw.get("kind", "commitment")
+        if kind not in commitments.KINDS:
+            raise ValueError(f"commitment.kind must be one of {', '.join(commitments.KINDS)}")
+        if "what" not in raw:
+            raise ValueError("commitment.what is required for add")
+        what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True)
+        quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else None
+        if quote is not None:
+            _check_quote(signal, quote)
+        due = _parse_due(k, raw["due"], now) if "due" in raw else None
+        if kind == "reminder" and due is None:
+            raise ValueError("commitment.due is required for a reminder")
+        return "add", {"kind": kind, "what": what, "quote": quote, "due_at": due}
+    if ref is None:
+        raise ValueError(f"commitment.ref is required for {action}")
+    if allowed is not None and ref not in allowed:
+        raise ValueError(f"commitment.ref {ref!r} is not in context.open_commitments")
+    entity = k.store.get(ref)
+    if entity is None or entity["kind"] != "commitment":
+        raise ValueError(f"commitment.ref {ref!r} is not a known commitment")
+    if action == "update":
+        if not any(f in raw for f in ("kind", "what", "quote", "due")):
+            raise ValueError("commitment update needs one of kind, what, quote or due")
+        if entity["state"] != "open":
+            raise ValueError(f"commitment is {entity['state']}, not open")
+        p = entity["payload"]
+        kind = p.get("kind", "commitment")
+        if "kind" in raw:
+            kind = raw["kind"]
+            if kind not in commitments.KINDS:
+                raise ValueError(f"commitment.kind must be one of {', '.join(commitments.KINDS)}")
+        what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True) if "what" in raw else None
+        quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else commitments.UNSET
+        if quote is not commitments.UNSET and quote is not None:
+            _check_quote(one(k.store, "signal", p.get("signal_ref")), quote)
+        due = _parse_due(k, raw["due"], now) if "due" in raw else commitments.UNSET
+        resulting_due = p.get("due_at") if due is commitments.UNSET else due
+        if kind == "reminder" and resulting_due is None:
+            raise ValueError("commitment.due is required for a reminder")
+        return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due}
+    if any(f in raw for f in ("kind", "what", "quote", "due")):
+        raise ValueError(f"commitment.{action} accepts only action and ref")
+    target = "done" if action == "done" else "dropped"
+    if entity["state"] == target:
+        return action, {"ref": ref, "noop": True}
+    if entity["state"] != "open":
+        raise ValueError(f"commitment is {entity['state']}, not open")
+    return action, {"ref": ref, "noop": False}
+
+
+def _apply(k, signal, action, values, now, replayed=False):
+    if action == "add":
+        return commitments.add(k, signal["natural_key"], kind=values["kind"], what=values["what"],
+                               quote=values["quote"], due_at=values["due_at"], now=now)
+    if action in ("done", "drop"):
+        if values.get("noop"):
+            return k.store.get(values["ref"])
+        return commitments.close(k, values["ref"], "done" if action == "done" else "dropped", now)
+    e = k.store.get(values["ref"])
+    if e is None or e["kind"] != "commitment":
+        raise ValueError(f"commitment.ref {values['ref']!r} is not a known commitment")
+    if e["state"] != "open":
+        raise ValueError(f"commitment is {e['state']}, not open")
+    if replayed:
+        return e  # a repeated submit of a disposed signal must not re-apply stale changes
+    p = e["payload"]
+    changed = (values["kind"] != p.get("kind", "commitment")
+               or (values["what"] is not None and values["what"] != p.get("what"))
+               or (values["quote"] is not commitments.UNSET and values["quote"] != p.get("quote"))
+               or (values["due_at"] is not commitments.UNSET and values["due_at"] != p.get("due_at")))
+    if not changed:
+        if not replayed and values["due_at"] is not commitments.UNSET and p.get("reminded_at") is not None:
+            return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
+                                      due_at=values["due_at"], now=now)
+        return e
+    return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
+                              due_at=values["due_at"], now=now)
+
+
+def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None):
+    """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, or update/done/drop
+    on an id from the packet's context.open_commitments), validated before any write and applied with the disposal.
+    A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody; assignments
+    are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
-    e = one(k.store, "signal", ref)
-    if e is None:
-        raise KeyError(f"unknown signal {ref!r}")
-    if e["state"] == "disposed":
-        return e
+    if commitment is not None and disposition != "saved":
+        raise ValueError("commitment is allowed only with disposition=saved")
     facts = [str(f).strip()[:1000] for f in facts or () if str(f).strip()][:20]
-    moved = patch(k.store, e["id"], "disposed", expect=("new", "parked"), reason=f"intake:{disposition}",
-                  payload={"disposition": disposition, "facts": facts, "goal_hint": goal_hint}, now=now)
+    replayed = False
+    moved = None
+    with k.store.atomic():
+        e = one(k.store, "signal", ref)
+        if e is None:
+            raise KeyError(f"unknown signal {ref!r}")
+        action, values = (None, None)
+        if commitment is not None:
+            allowed_ids = None if allowed is None else {str(x) for x in allowed}
+            action, values = _prepare(k, e, commitment, allowed_ids, now)
+        replayed = e["state"] == "disposed"
+        if replayed:
+            if action:
+                _apply(k, e, action, values, now, replayed=True)
+        else:
+            moved = patch(k.store, e["id"], "disposed", expect=("new", "parked"), reason=f"intake:{disposition}",
+                          payload={"disposition": disposition, "facts": facts, "goal_hint": goal_hint}, now=now)
+            if action:
+                _apply(k, e, action, values, now)
+    if replayed:
+        return e
     if goal_hint and goal_hint != "new":
         from . import goals
         goals.touch_if_open(k, goal_hint, now, "; ".join(facts)[:1000] or None)

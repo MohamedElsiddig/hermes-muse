@@ -44,7 +44,7 @@ def count(low, high):
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "watch", "source", "signal")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "watch", "source", "signal")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -58,7 +58,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k != "preferences")
-FORGETTABLE = ("signal", "interest", "idea", "feed", "note", "dream", "goal_file")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "feed", "note", "dream", "goal_file")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -92,8 +92,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         weather_context={**BOOL, "description": "allow weather checks for known plans (uses the user's location)"},
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea or review finding; stop ends an interest/idea and withdraws an unsent notice; answered records their answer to a sent question.",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "finding"), id=ID,
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment or review finding; stop ends an interest/idea or drops a commitment and withdraws an unsent notice; answered records their answer to a sent question.",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "finding"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
@@ -243,7 +243,7 @@ def page(field, text, offset):
 
 def row(e):
     p = e["payload"]
-    label = p.get("title") or p.get("text") or p.get("message") or p.get("reason") or p.get("excerpt") or p.get("handle") or ""
+    label = p.get("title") or p.get("text") or p.get("message") or p.get("reason") or p.get("excerpt") or p.get("handle") or p.get("what") or ""
     return {"id": e["id"], "state": e["state"], "title": str(label)[:200], "updated": e["updated"],
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 
@@ -488,7 +488,7 @@ class Surface:
     def status(self):
         open_states = {"goal": ("active", "waiting"), "notice": ("drafted", "scheduled", "sending", "unknown"),
                        "finding": ("open",), "watch": ("active",), "interest": ("active",), "idea": ("active",),
-                       "signal": ("new", "parked")}
+                       "commitment": ("open",), "signal": ("new", "parked")}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
         return {"health": health.summary(self.k.home), "open": counts}
 

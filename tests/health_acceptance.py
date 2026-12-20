@@ -35,7 +35,7 @@ def digest(path):
 def seed_store(home, now, host):
     """Store v2 holding today's failure patterns (synthetic ids only). Fields Health reads come from the kernel
     writers; raw creates only reproduce states the kernel prevents (oneshot captured, duplicate sends, stuck rows)."""
-    from hermes_muse.kernel import Kernel, goals, notifier, packets, review, sources
+    from hermes_muse.kernel import Kernel, commitments, goals, notifier, packets, review, sources
     from hermes_muse.kernel.store import Store
     s = Store.for_home(home, clock=lambda: now)
     k = Kernel(home, adapter=host, store=s, clock=lambda: now)
@@ -71,6 +71,9 @@ def seed_store(home, now, host):
     sources.record(s, "mail:work", error="timeout", now=now - H)                   # 1: not yet
     review.record(k, "review:chat:8", "agent_gap", "claimed sent without a send", now - H, rules=["claim_without_write"])
     s.create("finding", "review:chat:9", {}, now=now - H)                          # migrated 0.3.x finding, no evidence
+    commitments.add(k, "seed:commit-dated", kind="reminder", what="Synthetic dated commitment",
+                    quote="synthetic quote", due_at=now + D, now=now - H)          # deadline due+7d
+    commitments.add(k, "seed:commit-undated", kind="commitment", what="Synthetic undated commitment", now=now - H)
     return s
 
 
@@ -181,6 +184,26 @@ def main():
               "missing" in by["deliver_stalled"]["detail"] and by["deliver_stalled"]["value"] == 1
               and stalled == {"ran": "high", "four_hourly": "ok", "never_ran": "ok", "paused": "low", "unreadable": "ok"},
               {"detail": by["deliver_stalled"]["detail"], "levels": stalled})
+
+        # K1: a stale code-topic commitment reminder is due even when its evidence is older than a day
+        from hermes_muse.kernel import Kernel, commitments
+        stale_home = base / "k1-stale"
+        (stale_home / "muse").mkdir(parents=True)
+        (stale_home / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
+        (stale_home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            '<!-- hermes-muse {"start_hour": 0, "end_hour": 24, "blocked_topics": []} -->\n# Preferences\n',
+            encoding="utf-8")
+        sstore = Store.for_home(stale_home, clock=lambda: now)
+        sk = Kernel(stale_home, store=sstore, adapter=HostAdapter(stale_home), clock=lambda: now)
+        when = now - 20 * H
+        commitments.add(sk, "seed:stale-reminder", kind="reminder", what="Stale synthetic reminder",
+                        due_at=when, now=when - H)
+        commitments.due(sk, when)
+        stale_level = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-commitment reminder counts as due despite old verified_at",
+              stale_level["level"] == "high" and stale_level["value"] == 1
+              and any(e.startswith("notice:") for e in stale_level["evidence"]),
+              {"level": stale_level["level"], "detail": stale_level["detail"], "evidence": stale_level["evidence"]})
 
         again = health.run(home, now=now + 60)
         report2 = health.load(home)
