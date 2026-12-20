@@ -189,6 +189,13 @@ origin while the tick step `journal` scrubs their text fields (idempotent, no ve
 notice key or `why`; `why.trace(entity_id=<candidate id>)` resolves the origin packet item, its stored result
 and live notice.
 
+Patrol packets also carry `context.recent_outcomes`: the last 24h (at most 10) tool-result outcomes from private
+user sessions and Muse-owned cron sessions only (no subagents, group chats, hidden non-Bot-Chat sessions or other
+profiles), each `{at, tool, ok, refs}` with identifiers only, extracted from a bounded head/tail scan (http(s) URLs with
+query and fragment stripped, dots/home/absolute and relative POSIX paths, Windows paths, quoted and hex ids),
+clipped to 200 characters and redacted, never raw output; `ok` comes from the tool result's failure shape. It is recomputed per packet as advisory look-first evidence, not a stored ledger;
+a host read failure yields an empty list. No schema, gate, hook, prompt field table or tool allowlist changes.
+
 Commitments (kind `commitment`, key `commit:<sha256(signal_ref|normalized what)[:24]>`, payload `{what, quote,
 kind, due_at, signal_ref, created, reminded_at}`): explicit promises and "remind me" requests captured from saved
 intake messages. One signal carries at most one commitment (a different one on the same `signal_ref` is refused) and a
@@ -404,6 +411,9 @@ Forgetting a signal also scrubs its derived commitments and annual dates and the
 `what`/`quote`, annual-date `label`/`quote` and the optional excerpt-quote check keep the same redaction as every
 store path. The candidate journal stores only
 clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
+The recent-outcomes look-first context reads only private user sessions and Muse-owned cron sessions, returns only
+clipped, redacted identifiers (URLs without query or fragment) from a bounded head/tail scan and never raw output,
+and stores no ledger; subagents, group chats, hidden non-Bot-Chat sessions and other profiles are excluded.
 Retention is listed in [CATALOG-COMPATIBILITY.md](CATALOG-COMPATIBILITY.md).
 
 ## Verification

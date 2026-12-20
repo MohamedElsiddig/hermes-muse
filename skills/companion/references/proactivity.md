@@ -48,6 +48,9 @@ replaces what is still waiting.
 - **Read the user's situation.** Check `recent_user_messages` first, because the user may already have handled it.
   Silence or an unread mark is not a problem in itself. Never nag about a dismissed topic, and never invent urgency
   because nobody replied.
+- **Look before re-raising.** Before re-raising a claimed action, check `context.recent_outcomes` and goal/assignment
+  evidence. Recent outcomes are bounded, redacted identifiers from the user's private and Muse-owned cron tool
+  results; treat them as advisory look-first evidence, not a ledger.
 - **Write it so it stands alone.** `text` is self-contained and in the user's language. Give the original title and
   time, what changed, why it matters now, the work already done, and the source link. Say "prepared" when you did not
   act.

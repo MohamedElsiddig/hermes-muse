@@ -375,10 +375,66 @@ def main():
         assert batch["reason"] == "capacity", batch
 
         with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
-            assert host.sessions.user_turns(0) == [] and host.sessions.job_of("local-run") is None
+            assert host.sessions.user_turns(0) == [] and host.sessions.job_of("local-run") is None \
+                and host.sessions.recent_outcomes(0) == []
         assert host.fault_count > faults
         with profile_scope(home):
             assert len(list_jobs(include_disabled=True)) == 5  # patrol, intake, nightly, deliver, ponder-1: no duplicates
+
+        # K5: bounded outcomes from private user sessions and Muse-owned cron only, identifiers only, newest first.
+        from hermes_muse.host.sessions import outcomes_query
+        t = time.time() + 10
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES ('sub-run','subagent','dm',NULL,?)", (t,))
+            rows = [
+                ("chat", "sk-abcdefghijklmnopqrstuvwx", json.dumps({
+                    "ok": False, "error": "x",
+                    "note": "https://user:secret123@example.invalid/run?token=abc123#frag password: hunter2xyz id abcdef123456"}), t),
+                ("bot", "terminal", " ".join(["https://example.invalid/" + c * 300 for c in "abcdef"]), t - 1),
+                ("chat", "read_file", "Read /home/user/notes.md and C:\\Users\\me\\doc.txt", t - 2),
+                ("local-owned", "web_search", json.dumps({"success": False, "id": "123e4567-e89b-12d3-a456-426614174000"}), t - 3),
+                ("other-run", "terminal", "https://example.invalid/other", t - 4),
+                ("room", "terminal", "https://example.invalid/room", t - 5),
+                ("sub-run", "terminal", "https://example.invalid/sub", t - 6),
+                ("shelved", "terminal", "https://example.invalid/shelved", t - 7),
+                ("once", "terminal", "https://example.invalid/once", t - 8),
+                ("local-foreign", "terminal", "https://example.invalid/foreign", t - 9),
+                ("chat", "terminal", "https://example.invalid/old", t - 172800),
+            ]
+            for i, (sid, tool, content, ts) in enumerate(rows):
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, tool_name, message_uid) "
+                           "VALUES (?,?,?,?,?,?)", (sid, "tool", content, ts, tool, f"outcome-{i}"))
+        state_before = (home / "state.db").read_bytes()
+        outcomes = host.sessions.recent_outcomes(t - 3600)
+        assert [o["tool"] for o in outcomes] == ["[REDACTED]", "terminal", "read_file", "web_search"], outcomes
+        assert all(set(o) == {"at", "tool", "ok", "refs"} for o in outcomes), outcomes
+        assert [o["at"] for o in outcomes] == [t, t - 1, t - 2, t - 3], outcomes
+        assert outcomes[0]["ok"] is False and outcomes[0]["refs"] == [
+            "https://user:[REDACTED]@example.invalid/run", "abcdef123456"], outcomes[0]
+        dumped = json.dumps(outcomes)
+        assert all(secret not in dumped for secret in ("secret123", "hunter2xyz", "sk-abcdef", "token=abc123", "#frag")), dumped
+        assert outcomes[1]["ok"] is True and len(outcomes[1]["refs"]) == 5 \
+            and all(len(ref) <= 200 for ref in outcomes[1]["refs"]), outcomes[1]
+        assert outcomes[2]["ok"] is True and outcomes[2]["refs"] == [
+            "/home/user/notes.md", "C:\\Users\\me\\doc.txt"], outcomes[2]
+        assert outcomes[3]["ok"] is False and outcomes[3]["refs"] == ["123e4567-e89b-12d3-a456-426614174000"], outcomes[3]
+        assert [o["tool"] for o in host.sessions.recent_outcomes(t - 2.5)] == ["[REDACTED]", "terminal", "read_file"]
+        assert [o["tool"] for o in host.sessions.recent_outcomes(t - 3600, limit=2)] == ["[REDACTED]", "terminal"]
+        assert host.sessions.recent_outcomes(t - 3600, limit=0) == []
+        assert (home / "state.db").read_bytes() == state_before, "recent_outcomes must stay read-only"
+        empty = base / "empty-home"
+        empty.mkdir()
+        assert HostAdapter(empty).sessions.recent_outcomes(0) == []
+        with closing(sqlite3.connect(home / "state.db")) as db:
+            sql, args = outcomes_query(db, 0, 40)
+            columns = [column[0] for column in db.execute(sql, args).description]
+            plan = " | ".join(row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+        assert columns == ["id", "content", "timestamp", "tool_name", "session_id"], columns
+        assert "SEARCH s USING" in plan and "idx_messages_session " in plan and "SCAN m" not in plan, plan
+        count = host.fault_count
+        with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
+            assert host.sessions.recent_outcomes(t - 3600) == []
+        assert host.fault_count == count + 1 and host.faults[-1]["call"] == "sessions.recent_outcomes"
     print("PASS native_host_contract")
 
 

@@ -1,4 +1,4 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal, commitment reminders, annual-date look-ahead
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal, commitment reminders, annual-date look-ahead, bounded outcomes and look-first patrol context
 
 **Upgrade notes.** No Store schema change, no new cron job; prompts and `interface.md` are updated (additive fields and enum). Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
@@ -6,7 +6,17 @@ handled patrol observations after upgrading (`meta.patrol_seen`). Existing `fail
 Patrol observations and due notices may be judged into a new additive Store kind `candidate` (30-day journal), and the patrol result schema accepts an optional `why` on `skip` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged.
 Commitments are a new additive Store kind `commitment` captured through an optional `commitment` object in the intake result schema; `muse_manage` gains `commitment` in `read`/`status`/`forget` and `feedback` kinds (`interface.md` regenerated), with no Store schema change (old databases work as before) and still 16 actions, 6 schema names and unchanged cron keys.
 Annual dates are a new additive Store kind `annual_date` captured through an optional `annual_date` object in the intake result schema; `muse_manage` gains `annual_date` in `read`/`status`/`forget` and `feedback` kinds (`interface.md` regenerated), still 16 actions, 6 schema names, no Store schema change and unchanged cron keys.
+Patrol packets gain an additive `context.recent_outcomes` list (last 24h, at most 10 tool results from private user sessions and Muse-owned cron sessions only, identifiers only, redacted and clipped, never raw output, advisory look-first evidence with no stored ledger; a host read failure yields an empty list); no Store schema change, no new kind, action, schema, column, cron key or hook, and `interface.md` is unchanged.
 
+- **Bounded outcomes and look-first patrol context.** Patrol's packet context includes `recent_outcomes`:
+  tool-result rows from the last 24 hours (at most 10, newest first) in private user sessions and Muse-owned cron
+  sessions only (no subagents, group chats, hidden non-Bot-Chat sessions or other profiles), each `{at, tool, ok,
+  refs}`. Only identifiers are extracted from a bounded head/tail scan of each result (http(s) URLs with query and
+  fragment stripped, POSIX and Windows paths, quoted and hex ids), clipped to 200 characters and redacted; raw
+  output is never returned and `ok` comes from the result's failure shape. It is recomputed per packet as advisory
+  look-first evidence, not a ledger; a host read failure returns an empty list. The patrol prompt and proactivity
+  reference ask the model to check it before re-raising a claimed action; no new action, schema, kind, column,
+  hook or cron key.
 - **Annual-date look-ahead.** A `saved` intake result may carry one `annual_date` object (`label` at most 120
   characters, `month_day` as `MM-DD` with a real calendar date, Feb 29 allowed, `kind`
   birthday/anniversary/renewal/deadline, optional `quote` at most 500 characters present in the redacted excerpt),

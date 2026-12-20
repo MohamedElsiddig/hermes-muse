@@ -15,11 +15,13 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from hermes_muse import health, hooks, rules  # noqa: E402
-from hermes_muse.host.sessions import SECRETS, excerpt, memory_result, redact  # noqa: E402
+import hermes_muse.host.sessions as host_sessions  # noqa: E402
+from hermes_muse.host.sessions import SECRETS, Sessions, excerpt, memory_result, redact  # noqa: E402
 from hermes_muse.health import invariants  # noqa: E402
 from hermes_muse.kernel import Kernel, assignments, goals, intake, notifier, packets, ponder, receipts, records, review, sources, upkeep  # noqa: E402
 from hermes_muse.kernel.common import patch, render  # noqa: E402
@@ -45,7 +47,8 @@ class FakeHost:
         self.clock, self.rows, self.delivered, self.receipts = clock, [], {}, {}  # by execution id
         self.paused, self.outcomes, self.owner, self.removed = [], {}, {}, []
         self.legacy, self.legacy_receipts = {}, {}  # 0.4.1 one-shot delivery jobs by key, their receipts
-        self.sessions = SimpleNamespace(user_turns=self.user_turns, read=self.read)
+        self.recent = []
+        self.sessions = SimpleNamespace(user_turns=self.user_turns, read=self.read, recent_outcomes=self.recent_outcomes)
         self.deliver = SimpleNamespace(receipt=self.receipt, legacy_jobs=lambda: dict(self.legacy),
                                        legacy_receipt=lambda key: self.legacy_receipts.get(key, {"status": "unknown", "reason": "no_delivery_job"}))
         self.woken, self.stores = [], {}
@@ -81,6 +84,10 @@ class FakeHost:
         text = redact(row["text"])
         part = text[offset:offset + min(length, 12000)]
         return {"ref": ref, "available": True, "offset": offset, "total": len(text), "text": part, "more": offset + len(part) < len(text)}
+
+    def recent_outcomes(self, since, limit=40):
+        rows = sorted((r for r in self.recent if r["at"] > since), key=lambda r: (r["at"], r.get("id", 0)), reverse=True)
+        return rows[:max(0, int(limit))]
 
     def receipt(self, job_id, execution_id=None):
         return {"job_id": job_id, **self.receipts.get(execution_id, {"status": "sending"})}
@@ -4496,6 +4503,197 @@ def part_annual_dates(base):
     return k
 
 
+
+class OutcomeHost:
+    def __init__(self, home, owned=("job-owned",), jobs=None, fail_owned=False):
+        self.home, self.fault_count, self.faults, self.fail_owned = home, 0, [], fail_owned
+        self.owned = {jid: {"id": jid} for jid in owned}
+        self.cron = SimpleNamespace(
+            owned_jobs=self.owned_jobs,
+            jobs=lambda: dict(jobs if jobs is not None else {"job-owned": {"name": "muse-patrol"},
+                                                             "job-user": {"name": "user-job"}}),
+            executions=lambda since: [])
+
+    def owned_jobs(self):
+        if self.fail_owned:
+            raise RuntimeError("host down")
+        return dict(self.owned)
+
+    def fault(self, call, exc):
+        self.fault_count += 1
+        self.faults.append({"call": call, "error": f"{type(exc).__name__}: {exc}"})
+
+
+def outcome_db(home, sessions=(), messages=()):
+    db = sqlite3.connect(home / "state.db")
+    db.executescript(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_type TEXT, title TEXT, started_at REAL, "
+        "hidden INTEGER DEFAULT 0);"
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content, timestamp REAL, "
+        "tool_name TEXT, display_kind TEXT, active INTEGER DEFAULT 1, compacted INTEGER DEFAULT 0);")
+    for sid, source, chat_type, title, hidden in sessions:
+        db.execute("INSERT INTO sessions (id, source, chat_type, title, started_at, hidden) VALUES (?,?,?,?,?,?)",
+                   (sid, source, chat_type, title, T0 - 600, hidden))
+    for sid, role, content, at, tool in messages:
+        db.execute("INSERT INTO messages (session_id, role, content, timestamp, tool_name) VALUES (?,?,?,?,?)",
+                   (sid, role, content, at, tool))
+    db.commit()
+    db.close()
+    return home
+
+
+def part_k5(base):
+    """K5: bounded outcomes in the patrol context and the host outcome lookup (scope, identifiers only, limits)."""
+    host = FakeHost(lambda: T0)
+    k = Kernel(make_home(base / "fake"), adapter=host, clock=lambda: T0)
+    host.recent = [
+        {"at": T0 - 100, "tool": "terminal", "ok": False, "refs": ["https://example.invalid/a", "/home/user/x.txt"]},
+        {"at": T0 - 200, "tool": "web_search", "ok": True, "refs": ["deadbeef99"]},
+        {"at": T0 - D - 1, "tool": "old_tool", "ok": True, "refs": ["old"]},
+    ]
+    outcomes = seen(k.build_packet("patrol", T0))["context"]["recent_outcomes"]
+    check("K5 patrol context recent_outcomes: last 24h, newest first, exact keys {at, tool, ok, refs}",
+          [r["tool"] for r in outcomes] == ["terminal", "web_search"]
+          and [r["at"] for r in outcomes] == [T0 - 100, T0 - 200]
+          and all(set(r) == {"at", "tool", "ok", "refs"} for r in outcomes)
+          and outcomes[0]["ok"] is False and outcomes[1]["ok"] is True, outcomes)
+    host2 = FakeHost(lambda: T0)
+    host2.recent = [{"at": T0 - 60 * i, "tool": f"t{i}", "ok": True, "refs": []} for i in range(15)]
+    capped = seen(Kernel(make_home(base / "cap"), adapter=host2, clock=lambda: T0)
+                  .build_packet("patrol", T0))["context"]["recent_outcomes"]
+    check("K5 recent_outcomes capped at 10 newest rows",
+          len(capped) == 10 and [r["tool"] for r in capped] == [f"t{i}" for i in range(10)],
+          [r["tool"] for r in capped])
+    empty = seen(Kernel(make_home(base / "empty"), adapter=FakeHost(lambda: T0), clock=lambda: T0).build_packet("patrol", T0))
+    check("K5 empty recent_outcomes still issues a patrol packet",
+          bool(empty["id"]) and empty["context"]["recent_outcomes"] == [], empty.get("id"))
+
+    sessions = [("chat", "cli", "dm", "Plans", 0), ("bot", "cli", "dm", "Bot Chat", 1),
+                ("cron_job-owned_1", "cron", "dm", None, 0), ("cron_job-user_1", "cron", "dm", None, 0),
+                ("foreign-cron", "cron", "dm", "other", 0), ("room", "telegram", "group", None, 0),
+                ("sub", "subagent", "dm", None, 0), ("mystery", "mystery-source", "dm", None, 0),
+                ("shelved", "cli", "dm", "Put away", 1)]
+    msgs = [
+        ("chat", "tool", "https://example.invalid/chat?utm=1#frag", T0 - 100, "terminal"),
+        ("bot", "tool", "Ok /home/user/notes.md", T0 - 90, "read_file"),
+        ("cron_job-owned_1", "tool", '{"error": "boom", "id": "deadbeef1234"}', T0 - 80, "web_search"),
+        ("cron_job-user_1", "tool", "https://example.invalid/user-job", T0 - 70, "terminal"),
+        ("foreign-cron", "tool", "https://example.invalid/foreign", T0 - 65, "terminal"),
+        ("room", "tool", "https://example.invalid/room", T0 - 60, "terminal"),
+        ("sub", "tool", "https://example.invalid/sub", T0 - 50, "terminal"),
+        ("mystery", "tool", "https://example.invalid/mystery", T0 - 40, "terminal"),
+        ("shelved", "tool", "https://example.invalid/shelved", T0 - 30, "terminal"),
+        ("chat", "tool", "https://example.invalid/old", T0 - 2 * D, "terminal"),
+        ("chat", "user", "https://example.invalid/user-role", T0 - 20, None),
+        ("chat", "assistant", "https://example.invalid/assistant-role", T0 - 25, None),
+    ]
+    scope_home = make_home(base / "scope")
+    outcome_db(scope_home, sessions, msgs)
+    h = OutcomeHost(scope_home)
+    s = Sessions(h)
+    out = s.recent_outcomes(T0 - D, limit=40)
+    check("K5 real outcomes: private user + Bot Chat + Muse-owned cron only (non-owned, group, subagent, other, hidden, old excluded)",
+          [r["tool"] for r in out] == ["web_search", "read_file", "terminal"]
+          and out[0]["ok"] is False and out[0]["refs"] == ["deadbeef1234"]
+          and out[1]["ok"] is True and out[1]["refs"] == ["/home/user/notes.md"]
+          and out[2]["ok"] is True and out[2]["refs"] == ["https://example.invalid/chat"]
+          and all(set(r) == {"at", "tool", "ok", "refs"} for r in out)
+          and not h.faults, {"out": out, "faults": h.faults})
+    check("K5 limit and since window bound the real outcomes",
+          [r["tool"] for r in s.recent_outcomes(T0 - D, limit=2)] == ["web_search", "read_file"]
+          and [r["tool"] for r in s.recent_outcomes(T0 - 95)] == ["read_file"]
+          and s.recent_outcomes(T0 - D, limit=0) == [], "limit/window")
+    nodb = OutcomeHost(make_home(base / "nodb"))
+    check("K5 missing state.db returns [] without faults",
+          Sessions(nodb).recent_outcomes(0) == [] and not nodb.faults, nodb.faults)
+    with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
+        failed = s.recent_outcomes(T0 - D)
+    check("K5 reader failure returns [] and records a fault",
+          failed == [] and any(f["call"] == "sessions.recent_outcomes" for f in h.faults), h.faults)
+    h_fail = OutcomeHost(scope_home, fail_owned=True)
+    check("K5 owned_jobs failure returns [] and records a fault",
+          Sessions(h_fail).recent_outcomes(T0 - D) == []
+          and any(f["call"] == "sessions.recent_outcomes" for f in h_fail.faults), h_fail.faults)
+    corrupt_home = make_home(base / "corrupt")
+    (corrupt_home / "state.db").write_bytes(b"not a sqlite database")
+    h_corrupt = OutcomeHost(corrupt_home)
+    check("K5 corrupt state.db returns [] and records a fault",
+          Sessions(h_corrupt).recent_outcomes(T0 - D) == []
+          and any(f["call"] == "sessions.recent_outcomes" for f in h_corrupt.faults), h_corrupt.faults)
+
+    ext_home = make_home(base / "extract")
+    outcome_db(ext_home, [("chat", "cli", "dm", "Plans", 0)], [
+        ("chat", "tool", "open https://example.invalid/a/b?token=abc123#frag), /home/user/project/file.py and "
+                           "'abc-123-def' plus 123e4567-e89b-12d3-a456-426614174000 and deadbeef99", T0 - 10, "terminal"),
+        ("chat", "tool", r"copy C:\Users\me\doc.txt then 'sk-abcdefghijklmnopqrstuvwx' and "
+                           "https://user:secret123@example.invalid/x and password: hunter2xyz", T0 - 20,
+         "sk-abcdefghijklmnopqrstuvwx"),
+        ("chat", "tool", "https://example.invalid/" + "a" * 300, T0 - 30, "t" * 150),
+    ])
+    ext = Sessions(OutcomeHost(ext_home)).recent_outcomes(0)
+    dumped = json.dumps(ext, ensure_ascii=False)
+    check("K5 extraction: URL query/fragment stripped, paths, quoted/hex ids, capped at 5 and clipped to 200",
+          len(ext) == 3
+          and ext[0]["refs"] == ["https://example.invalid/a/b", "/home/user/project/file.py", "abc-123-def",
+                                 "123e4567-e89b-12d3-a456-426614174000", "deadbeef99"]
+          and ext[1]["refs"] == ["C:\\Users\\me\\doc.txt", "[REDACTED]",
+                                 "https://user:[REDACTED]@example.invalid/x"]
+          and len(ext[2]["refs"]) == 1 and len(ext[2]["refs"][0]) == 200
+          and ext[2]["refs"][0].startswith("https://example.invalid/")
+          and len(ext[2]["tool"]) == 100, ext[:2])
+    check("K5 redaction: tool name and refs redacted; no secret or raw output returned",
+          ext[1]["tool"] == "[REDACTED]"
+          and all(secret not in dumped for secret in ("secret123", "hunter2xyz", "sk-abcdef")), ext[1])
+
+    path_home = make_home(base / "paths")
+    outcome_db(path_home, [("chat", "cli", "dm", "Plans", 0)], [
+        ("chat", "tool", "dup https://example.invalid/dup https://example.invalid/dup ./src/app.py "
+                          "../notes/todo.txt src/app/main.py `feature-42`", T0 - 10, "terminal"),
+        ("chat", "tool", "url `https://example.invalid/x?q=1#f` and 'sk-abcdefghijklmnopqrstuvwx'", T0 - 20, "terminal"),
+    ])
+    paths = Sessions(OutcomeHost(path_home)).recent_outcomes(0)
+    check("K5 relative/dot paths, backtick ids, dedupe and backtick-wrapped URL stripping",
+          paths[0]["refs"] == ["https://example.invalid/dup", "./src/app.py", "../notes/todo.txt",
+                               "src/app/main.py", "feature-42"]
+          and paths[1]["refs"] == ["https://example.invalid/x", "[REDACTED]"], paths)
+
+    big = ("https://example.invalid/head " + "x" * 9000 + " /middle/only/path " + "y" * 9000
+           + " 123e4567-e89b-12d3-a456-426614174000")
+    big_home = make_home(base / "big")
+    outcome_db(big_home, [("chat", "cli", "dm", "Plans", 0)], [("chat", "tool", big, T0 - 10, "terminal")])
+    big_out = Sessions(OutcomeHost(big_home)).recent_outcomes(0)
+    refs = big_out[0]["refs"] if big_out else []
+    check("K5 head/tail scan only (>16k): head and tail identifiers kept, middle identifier absent",
+          refs == ["https://example.invalid/head", "123e4567-e89b-12d3-a456-426614174000"]
+          and big_out[0]["ok"] is True, refs)
+
+    shapes = [("fail_ok", '{"ok": false}', False), ("fail_success", '{"success": false}', False),
+              ("fail_error", '{"error": "x"}', False), ("fail_iserror", '{"isError": true}', False),
+              ("fail_status", '{"status": "failed"}', False),
+              ("fail_huge", json.dumps({"ok": False, "blob": "x" * 9000}), False),
+              ("fail_nested_ok", json.dumps({"ok": False, "detail": 'nested says "ok": true and "success": true'}), False),
+              ("pass_nested_fail", json.dumps({"ok": True, "detail": "ok: false; error: something"}), True),
+              ("plain", "all good", True), ("pass_json", '{"ok": true, "result": "fine"}', True)]
+    ok_home = make_home(base / "okshape")
+    outcome_db(ok_home, [("chat", "cli", "dm", "Plans", 0)],
+               [("chat", "tool", content, T0 - 10 - i, tool) for i, (tool, content, _) in enumerate(shapes)])
+    by_tool = {r["tool"]: r["ok"] for r in Sessions(OutcomeHost(ok_home)).recent_outcomes(0)}
+    check("K5 ok comes from failed_result on the full text",
+          by_tool == {tool: expected for tool, _, expected in shapes}, by_tool)
+
+    bad_home = make_home(base / "badrow")
+    outcome_db(bad_home, [("chat", "cli", "dm", "Plans", 0)],
+               [("chat", "tool", "good https://example.invalid/good", T0 - 10, "terminal"),
+                ("chat", "tool", b"\xff\xfe", T0 - 5, "broken")])
+    hbad = OutcomeHost(bad_home)
+    bad = Sessions(hbad).recent_outcomes(0)
+    check("K5 malformed row skipped with a fault while other rows are returned",
+          [r["refs"] for r in bad] == [["https://example.invalid/good"]]
+          and any(f["call"] == "sessions.recent_outcomes.row" for f in hbad.faults),
+          {"out": bad, "faults": hbad.faults})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -4504,7 +4702,7 @@ def main():
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
-                           ("commitment", part_commitment), ("annual_date", part_annual_dates)):
+                           ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

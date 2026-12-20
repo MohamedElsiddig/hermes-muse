@@ -202,6 +202,66 @@ def as_text(content) -> str:
     return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
 
+OUTCOME_SCAN, OUTCOME_REFS, OUTCOME_REF_MAX, OUTCOME_TOOL_MAX = EXCERPT, 5, 200, 100
+OUTCOME_URL = re.compile(r"https?://[^\s\"'`<>]+")
+OUTCOME_POSIX = re.compile(r"(?<![\w./~:-])(?:~/|\.{1,2}/|/)[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*")
+OUTCOME_RELATIVE = re.compile(r"(?<![\w./~:-])(?:[A-Za-z0-9_.@+-]+/)+[A-Za-z0-9_.@+-]+(?:/[A-Za-z0-9_.@+-]+)*")
+OUTCOME_WINDOWS = re.compile(r"(?<![\w])[A-Za-z]:[\\/][^\s\"'`<>]+")
+OUTCOME_QUOTED = re.compile(r"([\"'`])([^\s\"'`]{3,200})\1")
+OUTCOME_HEX = re.compile(r"\b(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{7,})\b")
+
+
+def outcome_scan(text: str) -> str:
+    """At most 8k head and tail of a tool result for identifier extraction; never used for `ok`."""
+    return text[:OUTCOME_SCAN] + "\n" + text[-OUTCOME_SCAN:] if len(text) > 2 * OUTCOME_SCAN else text
+
+
+def outcome_clip(text: str, limit: int) -> str:
+    return redact(text)[:limit]
+
+
+def outcome_refs(text: str) -> list[str]:
+    """Up to 5 unique identifiers from a bounded head/tail scan: URLs (query/fragment stripped), paths and quoted
+    or hex ids; each clipped to 200 characters and redacted. Never output text."""
+    current, hits = outcome_scan(text), []
+    for kind, pattern in (("url", OUTCOME_URL), ("posix", OUTCOME_POSIX), ("relative", OUTCOME_RELATIVE),
+                          ("windows", OUTCOME_WINDOWS), ("quoted", OUTCOME_QUOTED), ("hex", OUTCOME_HEX)):
+        spans = []
+        for match in pattern.finditer(current):
+            start, end = match.span()
+            value = match.group(2) if kind == "quoted" else match.group(0)
+            if kind == "quoted" and not re.search(r"[0-9:/@-]", value):
+                continue
+            if kind in ("url", "posix", "relative", "windows"):
+                value = value.rstrip(".,;:!?)]}")
+            if kind == "url":
+                value = value.split("?", 1)[0].split("#", 1)[0]
+                if len(value) <= len("https://"):
+                    continue
+            spans.append((start, end))
+            hits.append((start, value))
+        if spans:
+            chars = list(current)
+            for start, end in spans:
+                chars[start:end] = " " * (end - start)
+            current = "".join(chars)
+    refs = []
+    for _, value in sorted(hits):
+        ref = outcome_clip(value, OUTCOME_REF_MAX)
+        if ref and ref not in refs:
+            refs.append(ref)
+            if len(refs) >= OUTCOME_REFS:
+                break
+    return refs
+
+
+def outcome_row(row) -> dict:
+    """One tool-result message as {at, tool, ok, refs}: identifiers only, redacted and clipped, never raw output."""
+    text = as_text(row["content"])
+    return {"at": row["timestamp"], "tool": outcome_clip(str(row["tool_name"] or ""), OUTCOME_TOOL_MAX),
+            "ok": not failed_result(text), "refs": outcome_refs(text)}
+
+
 @contextmanager
 def reader(path: Path):
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
@@ -300,6 +360,16 @@ def turns_query(db, since, roles, limit):
             (since, *roles, *args, *HIDDEN_KINDS, limit))
 
 
+def outcomes_query(db, since, limit):
+    """(sql, args) of `recent_outcomes` private-user branch; the native contract asserts its columns and plan."""
+    _, private, args = private_user(db)
+    return ("SELECT m.id, m.content, m.timestamp, m.tool_name, m.session_id FROM messages m "
+            "JOIN sessions s ON s.id = m.session_id "
+            f"WHERE m.timestamp > ? AND m.role = 'tool' AND {private} AND {LIVE_TURN} "
+            "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
+            (since, *args, *HIDDEN_KINDS, limit))
+
+
 class Sessions(Part):
     @property
     def path(self):
@@ -333,6 +403,41 @@ class Sessions(Part):
             except Exception as exc:
                 self.adapter.fault("sessions.user_turns.row", exc)
         return turns
+
+    @tolerant(list)
+    def recent_outcomes(self, since, limit=40):
+        """Tool-result rows after `since` from private user sessions and Muse-owned cron sessions, newest first
+        (timestamp desc, id desc), each `{at, tool, ok, refs}`, at most `limit`: identifiers only, redacted and
+        clipped, never raw output. Tolerant: [] on a host failure. Cron rows are resolved on the same connection
+        from cron sessions started after `since`, so a long run started earlier is not included."""
+        limit = max(0, int(limit))
+        if not limit or not self.path.exists():
+            return []
+        with reader(self.path) as db:
+            rows = [dict(r) for r in db.execute(*outcomes_query(db, since, limit))]
+            owned = set(self.adapter.cron.owned_jobs())
+            runs = []
+            if owned:
+                found = cron_admissions(db, [dict(r) for r in db.execute(
+                    "SELECT id, source, title, started_at FROM sessions "
+                    "WHERE started_at > ? AND (source = 'cron' OR id LIKE 'cron\\_%' ESCAPE '\\')", (since,))])
+                if found:
+                    jobs, executions = self.adapter.cron.jobs(), self.adapter.cron.executions(since - 86400)
+                    runs = [row["id"] for row in found if match_job(row, jobs, executions) in owned]
+            if runs:
+                ids = sorted(set(runs))
+                rows += [dict(r) for r in db.execute(
+                    "SELECT m.id, m.content, m.timestamp, m.tool_name, m.session_id FROM messages m "
+                    f"WHERE m.session_id IN ({','.join('?' * len(ids))}) AND m.role = 'tool' "
+                    "AND m.timestamp > ? AND m.content IS NOT NULL AND m.content != '' "
+                    "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?", (*ids, since, limit))]
+        out = []
+        for row in sorted(rows, key=lambda r: (r["timestamp"], r["id"]), reverse=True)[:limit]:
+            try:
+                out.append(outcome_row(row))
+            except Exception as exc:
+                self.adapter.fault("sessions.recent_outcomes.row", exc)
+        return out
 
     @tolerant(lambda: {"available": False})
     def read(self, ref, offset=0, length=READ_MAX):
