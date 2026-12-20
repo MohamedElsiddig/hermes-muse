@@ -234,6 +234,25 @@ def main():
         recovered = health.run(clean)
         check("alert then recovery message", "signal_watermark" in alert and "recovered" in recovered,
               {"alert": alert.splitlines()[-1:], "recovered": recovered})
+        # -- F2: a retried run_failed delivery is rescheduled with a deadline over a legal edge ---
+        from hermes_muse.kernel import Kernel, notifier
+        from hermes_muse.kernel.store import MACHINES
+        retry_home = base / "retry"
+        (retry_home / "muse").mkdir(parents=True)
+        (retry_home / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
+        rstore = Store.for_home(retry_home)
+        rk = Kernel(retry_home, store=rstore, adapter=HostAdapter(retry_home))
+        at = time.time()
+        rn = notifier.draft(rk, text="Retry me", priority="urgent", upstream_id="synthetic-retry", now=at)
+        claimed = notifier.claim(rk, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-retry", at)
+        notifier.apply(rk, claimed[0], {"status": "failed", "reason": "run_failed"}, at)
+        retried = rstore.get(rn["id"])
+        check("F2 retry: a run_failed delivery is rescheduled with a deadline (A3) over a legal failed->scheduled edge",
+              len(claimed) == 1 and retried["state"] == "scheduled"
+              and retried["deadline"] == at + notifier.RETRY_TTL
+              and retried["payload"].get("retries") == 1 and invariants.deadlines(rstore, at)[0]["value"] == 0
+              and ("failed", "scheduled") in MACHINES["notice"].edges,
+              {"state": retried["state"], "deadline": retried["deadline"], "retries": retried["payload"].get("retries")})
         none = base / "none"
         none.mkdir()
         check("missing Store v2 is high, never a crash", invariants.worst(

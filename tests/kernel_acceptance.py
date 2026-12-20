@@ -1832,6 +1832,173 @@ def part_patrol_trim(base):
     return k
 
 
+def part_retry(base):
+    """F2: a delivery whose host run failed (`run_failed`) is retried at most twice with backoff; other failures are final."""
+    prefs = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50}
+
+    def fresh(name):
+        c = [T0]
+        h = FakeHost(lambda: c[0])
+        return Kernel(make_home(base / name, prefs), adapter=h, clock=lambda: c[0]), h, c
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base / "main", prefs), adapter=host, clock=lambda: clock[0])
+    notice = notifier.draft(k, text="Retry me", priority="ordinary", title="Retry", upstream_id="synthetic-retry-1", now=clock[0])
+    text = run_deliver(k, host)
+    execution = list(host.delivered)[-1]
+    sending = k.store.get(notice["id"])
+    key = sending["payload"]["delivery_key"]
+    host.receipts[execution] = {"status": "failed", "reason": "run_failed", "detail": "exit 1"}
+    k.tick()
+    first = k.store.get(notice["id"])
+    events = [(e["from_state"], e["to_state"], e["reason"]) for e in k.store.events(notice["id"])]
+    check("F2 retry 1: a run_failed delivery is rescheduled once with backoff, deadline and the same delivery_key",
+          bool(text) and sending["state"] == "sending" and first["state"] == "scheduled"
+          and first["payload"]["retries"] == 1
+          and first["payload"]["next_eligible"] == T0 + 600
+          and first["deadline"] == T0 + notifier.RETRY_TTL
+          and first["payload"]["delivery_key"] == key
+          and first["payload"]["receipt"]["reason"] == "run_failed"
+          and ("sending", "failed", "receipt:failed:run_failed") in events
+          and ("failed", "scheduled", "retry:1") in events,
+          {"state": first["state"], "retries": first["payload"].get("retries"), "events": events,
+           "next_eligible": first["payload"].get("next_eligible"), "deadline": first["deadline"]})
+
+    clock[0] = T0 + 599
+    silent = run_deliver(k, host)
+    early = k.store.get(notice["id"])
+    clock[0] = T0 + 600
+    second_text = run_deliver(k, host)
+    second_exec = list(host.delivered)[-1]
+    claimed2 = k.store.get(notice["id"])
+    check("F2 backoff: not claimed before next_eligible; a new run claims it with a new execution, same key",
+          silent == "" and early["state"] == "scheduled" and bool(second_text)
+          and claimed2["state"] == "sending" and second_exec != execution
+          and claimed2["payload"]["execution_id"] == second_exec
+          and claimed2["payload"]["delivery_key"] == key,
+          {"silent": silent, "early": early["state"], "second_exec": second_exec, "state": claimed2["state"]})
+
+    host.receipts[second_exec] = {"status": "failed", "reason": "run_failed", "detail": "exit 2"}
+    k.tick()
+    second = k.store.get(notice["id"])
+    check("F2 retry 2: a second run_failed delivery is rescheduled once more (+1800s, deadline +D, same key)",
+          second["state"] == "scheduled" and second["payload"]["retries"] == 2
+          and second["payload"]["next_eligible"] == T0 + 600 + 1800
+          and second["deadline"] == T0 + 600 + notifier.RETRY_TTL
+          and second["payload"]["delivery_key"] == key
+          and k.store.events(notice["id"])[-1]["reason"] == "retry:2",
+          {"state": second["state"], "retries": second["payload"].get("retries"),
+           "next_eligible": second["payload"].get("next_eligible"), "deadline": second["deadline"]})
+
+    clock[0] = T0 + 600 + 1800
+    third_text = run_deliver(k, host)
+    third_exec = list(host.delivered)[-1]
+    host.receipts[third_exec] = {"status": "failed", "reason": "run_failed", "detail": "exit 3"}
+    k.tick()
+    exhausted = k.store.get(notice["id"])
+    clock[0] += 600
+    never = run_deliver(k, host)
+    check("F2 exhausted: a third run_failed failure is terminal failed and never claimed again",
+          bool(third_text) and third_exec not in (execution, second_exec) and exhausted["state"] == "failed"
+          and exhausted["payload"].get("retries") == 2 and exhausted["deadline"] is None
+          and exhausted["payload"]["receipt"]["reason"] == "run_failed"
+          and never == "" and k.store.get(notice["id"])["state"] == "failed",
+          {"state": exhausted["state"], "retries": exhausted["payload"].get("retries"),
+           "deadline": exhausted["deadline"], "never": never})
+
+    kk, hh, cc = fresh("guards")
+    n1 = notifier.draft(kk, text="Host config", priority="ordinary", title="Host config", upstream_id="synthetic-guard-1", now=cc[0])
+    run_deliver(kk, hh)
+    e1 = list(hh.delivered)[-1]
+    hh.receipts[e1] = {"status": "failed", "reason": "host_config", "detail": "invalid_params field=cwd"}
+    kk.tick()
+    n2 = notifier.draft(kk, text="Transport", priority="ordinary", title="Transport", upstream_id="synthetic-guard-2", now=cc[0])
+    run_deliver(kk, hh)
+    e2 = list(hh.delivered)[-1]
+    hh.receipts[e2] = {"status": "failed", "reason": "transport"}
+    kk.tick()
+    n3 = notifier.draft(kk, text="Unknown", priority="ordinary", title="Unknown", upstream_id="synthetic-guard-3", now=cc[0])
+    run_deliver(kk, hh)
+    e3 = list(hh.delivered)[-1]
+    hh.receipts[e3] = {"status": "unknown", "reason": "no_receipt"}
+    kk.tick()
+    n4 = notifier.draft(kk, text="Host error", priority="ordinary", title="Host error", upstream_id="synthetic-guard-4", now=cc[0])
+    run_deliver(kk, hh)
+    e4 = list(hh.delivered)[-1]
+    hh.receipts[e4] = {"status": "unknown", "reason": "host_error"}
+    kk.tick()
+    got = {name: kk.store.get(n["id"]) for name, n in (("host_config", n1), ("transport", n2), ("unknown", n3), ("host_error", n4))}
+    check("F2 guards: host_config/transport failures and unknown outcomes stay final; host_error leaves the notice sending",
+          got["host_config"]["state"] == "failed" and not got["host_config"]["payload"].get("retries")
+          and got["transport"]["state"] == "failed" and not got["transport"]["payload"].get("retries")
+          and got["unknown"]["state"] == "unknown" and not got["unknown"]["payload"].get("retries")
+          and got["host_error"]["state"] == "sending" and not got["host_error"]["payload"].get("retries"),
+          {name: [value["state"], value["payload"].get("retries")] for name, value in got.items()})
+
+    kk, hh, cc = fresh("legacy")
+    n = notifier.draft(kk, text="Legacy", priority="ordinary", title="Legacy", upstream_id="synthetic-legacy-1", now=cc[0])
+    legacy_key = notifier.delivery_key(n["natural_key"], n["payload"].get("generation", 0))
+    patch(kk.store, n["id"], "sending", expect=("drafted", "scheduled"), reason="test:legacy",
+          payload={"job_id": "job-old", "delivery_key": legacy_key, "dispatched_at": cc[0]}, now=cc[0])
+    hh.legacy_receipts[legacy_key] = {"status": "failed", "reason": "run_failed", "job_id": "job-old"}
+    kk.tick()
+    legacy = kk.store.get(n["id"])
+    check("F2 legacy guard: a 0.4.1 notice without execution_id is not retried on run_failed",
+          legacy["state"] == "failed" and not legacy["payload"].get("retries")
+          and legacy["payload"]["receipt"]["reason"] == "run_failed",
+          {"state": legacy["state"], "retries": legacy["payload"].get("retries")})
+
+    kk, hh, cc = fresh("expired")
+    n = notifier.draft(kk, text="Expired", priority="ordinary", title="Expired", upstream_id="synthetic-expired-1", now=cc[0])
+    run_deliver(kk, hh)
+    ex = list(hh.delivered)[-1]
+    claimed = kk.store.get(n["id"])
+    hh.receipts[ex] = {"status": "failed", "reason": "run_failed"}
+    kk.tick(claimed["deadline"] + 1)
+    expired = kk.store.get(n["id"])
+    check("F2 deadline guard: a run_failed receipt after the notice deadline passed is not retried",
+          expired["state"] == "failed" and not expired["payload"].get("retries")
+          and not any(e["reason"].startswith("retry:") for e in kk.store.events(n["id"])),
+          {"state": expired["state"], "retries": expired["payload"].get("retries"),
+           "events": [(e["from_state"], e["to_state"], e["reason"]) for e in kk.store.events(n["id"])]})
+
+    kk, hh, cc = fresh("fade")
+    write_goal(kk.home, "fade-retry", title="Fade retry")
+    kk.tick()
+    ask = next(e for e in kk.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC)
+    run_deliver(kk, hh)
+    ex = list(hh.delivered)[-1]
+    hh.receipts[ex] = {"status": "failed", "reason": "run_failed"}
+    kk.tick()
+    retried = kk.store.get(ask["id"])
+    asks_after = [e for e in kk.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC]
+    check("F2 fade retry: a failed fade question is rescheduled, attempt does not advance while retries remain",
+          retried["state"] == "scheduled" and retried["payload"]["retries"] == 1 and len(asks_after) == 1,
+          {"state": retried["state"], "attempts": len(asks_after)})
+
+    cc[0] = T0 + 600
+    run_deliver(kk, hh)
+    ex2 = list(hh.delivered)[-1]
+    hh.receipts[ex2] = {"status": "failed", "reason": "run_failed"}
+    kk.tick()
+    retried2 = kk.store.get(ask["id"])
+    cc[0] = T0 + 600 + 1800
+    run_deliver(kk, hh)
+    ex3 = list(hh.delivered)[-1]
+    hh.receipts[ex3] = {"status": "failed", "reason": "run_failed"}
+    kk.tick()
+    exhausted = kk.store.get(ask["id"])
+    attempt2 = kk.store.query("notice", natural_key="goal:fade-retry:fade:20261022:2")
+    check("F2 fade exhaustion: after the second retry fails, the question is failed and attempt 2 is asked",
+          retried2["state"] == "scheduled" and retried2["payload"].get("retries") == 2
+          and exhausted["state"] == "failed" and exhausted["payload"].get("retries") == 2
+          and len([e for e in kk.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC]) == 2
+          and attempt2 and attempt2[0]["state"] == "scheduled",
+          {"exhausted": exhausted["state"], "attempt2": [e["state"] for e in attempt2]})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -1839,7 +2006,7 @@ def main():
         for name, part in (("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("followups", part_followups),
-                           ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("views", part_views)):
+                           ("ponder", part_ponder), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("views", part_views)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

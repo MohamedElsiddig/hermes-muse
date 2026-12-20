@@ -29,6 +29,10 @@ LIVE = frozenset({"drafted", "scheduled", "sending", "sent"})
 SPENT = ("sending", "sent", "unknown")
 VERIFY_EVERY = D      # evidence older than this goes back to patrol before it is sent
 STUCK_AFTER = 6 * H   # eligible this long and still unsent: forced into the next patrol packet
+RETRY_REASONS = ("run_failed",)  # a failed delivery run may be retried; host_config, transport and unknown are final
+MAX_DELIVERY_RETRIES = 2
+RETRY_BACKOFF = (600, 1800)  # seconds before each retry
+RETRY_TTL = D
 COOLDOWN = 6 * H      # between updates of one event
 FADE_TOPIC = "goal-fade"
 HEALTH_TOPIC = "muse-health"
@@ -361,7 +365,9 @@ def message(notices):
 
 
 def apply(k, e, receipt, now):
-    """Move a sending/unknown notice by a host receipt; transient host errors leave it for the next tick."""
+    """Move a sending/unknown notice by a host receipt; transient host errors leave it for the next tick.
+    A v2 notice whose delivery run failed (`run_failed`) is rescheduled up to MAX_DELIVERY_RETRIES times with
+    backoff, keeping its delivery_key; one transaction records the failure and the retry."""
     status, reason = receipt.get("status"), receipt.get("reason")
     to = {"sent": "sent", "failed": "failed"}.get(status)
     if status == "unknown" and reason != "host_error":
@@ -376,6 +382,21 @@ def apply(k, e, receipt, now):
         if payload["job_id"] == e["payload"].get("job_id"):
             return e
         to = e["state"]
+    if to == "failed" and reason in RETRY_REASONS:
+        with k.store.atomic():
+            current = k.store.get(e["id"])
+            p = current["payload"] if current else {}
+            retries = (p.get("retries") or 0) + 1
+            if (current and current["state"] == e["state"] and current["state"] in ("sending", "unknown")
+                    and p.get("delivery_key") and p.get("execution_id")
+                    and retries <= MAX_DELIVERY_RETRIES
+                    and (current["deadline"] is None or current["deadline"] > now)):
+                failed = patch(k.store, e["id"], "failed", expect=(e["state"],), reason=f"receipt:failed:{reason}",
+                               payload=payload, now=now)
+                if failed:
+                    return patch(k.store, e["id"], "scheduled", expect=("failed",), reason=f"retry:{retries}",
+                                 payload={**payload, "retries": retries, "next_eligible": now + RETRY_BACKOFF[retries - 1]},
+                                 deadline=now + RETRY_TTL, now=now) or k.store.get(e["id"])
     return patch(k.store, e["id"], to, expect=(e["state"],), reason=f"receipt:{status}:{reason or ''}", payload=payload, now=now)
 
 

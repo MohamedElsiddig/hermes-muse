@@ -63,7 +63,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | signal | new → disposed / parked | new: 72h or 3 packets → parked |
 | goal | active ↔ waiting → done / cancelled (and back) | deadline is the next check (a nightly assessment sets 1 day − 6h); handled by nightly and fade |
 | assignment | running ↔ waiting → done / failed / stalled / stopped / lost (stalled, lost → running, done, failed, stopped) | running: min(expected end, last check + 2h), checked by patrol; waiting: 3 days → stalled |
-| notice | drafted ↔ scheduled → sending → sent / failed / unknown → … | expiry (3 days) → expired; sending 2h → unknown; unknown 48h → closed_unknown |
+| notice | drafted ↔ scheduled → sending → sent / failed / unknown; failed → scheduled (v2 `run_failed` retry, up to 2, 10/30 min backoff) | expiry (3 days; a retried scheduled notice 1 day) → expired; sending 2h → unknown; unknown 48h → closed_unknown |
 | watch | active → stopped / expired | 30 days, renewed while the goal is open |
 | interest / idea | active → expired / stopped | 14 days or expiry |
 | feed | published → deleted | — |
@@ -197,7 +197,10 @@ the packet with `duplicate: true` and omitted from the returned items. Known eve
    last line could parse as Hermes' `{"wakeAgent": false}` gate) that Hermes delivers to the job's route. A `deliver` preference becomes that
    route at the next run (that run stays silent). An
    urgent notice that may go now wakes `muse-deliver` at once instead of waiting up to 10 minutes. Reconciliation
-   reads that execution's delivery receipt; an outcome that is unknown is never resent. Notices that 0.4.1 left
+   reads that execution's delivery receipt; an outcome that is unknown is never resent. A v2 notice whose delivery
+   run failed (`run_failed`) is rescheduled in the same transaction, at most twice (backoff 10 then 30 minutes,
+   1-day retry expiry, same delivery key) and re-enters the normal claim and gates; `host_config`, `transport`,
+   legacy notices and exhausted retries stay failed. Notices that 0.4.1 left
    `sending` keep being read from their one-shot job by delivery key until they settle; finished one-shot jobs
    that no notice waits for are removed by install and by each deliver run.
 3. **Assignments.** `muse/RULES.md` holds `executors` (command templates) and `rules` (`when` regexes, `thread`, `do`,
