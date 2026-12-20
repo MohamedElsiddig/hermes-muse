@@ -68,8 +68,15 @@ def surface():
 
 def local_surfaces():
     """Hermes' LOCAL creation labels (those a peer refresh stores as `local`) and the client each one is."""
-    from gateway.session_policy import STORED_AS_LOCAL, SURFACES
-    return {label: SURFACES[label] for label in sorted(STORED_AS_LOCAL)}
+    try:
+        from gateway.session_policy import STORED_AS_LOCAL, SURFACES
+    except ImportError:  # older Hermes has no LOCAL provenance
+        return {}
+    get = getattr(SURFACES, "get", None)
+    if not callable(get):
+        return {}
+    return {label: mapped for label in sorted(STORED_AS_LOCAL)
+            if isinstance(label, str) and label and isinstance(mapped := get(label), str) and mapped}
 
 
 def machinery(display_kind, content) -> bool:
@@ -252,7 +259,9 @@ def private_user(db):
     columns = {r[1] for r in db.execute("PRAGMA table_info(sessions)")}
     source, guards, native = "s.source", [], "''"
     surfaces = local_surfaces()
-    labels = ",".join(f"'{s}'" for s in surfaces)
+    labels = ",".join(f"'{s}'" for s in surfaces) or "''"
+    # Hermes stores created_source as the mapped surface (`gui` -> `desktop`); legacy/synthetic rows keep the label.
+    created_labels = ",".join(f"'{s}'" for s in sorted(set(surfaces) | set(surfaces.values()))) or "''"
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "state_meta" in tables and {"session_key", "chat_id", "user_id"} <= columns:
         try:
@@ -263,7 +272,7 @@ def private_user(db):
         native = ("(SELECT muse_local_surface(value,s.id,s.session_key,s.chat_id,s.user_id) "
                   f"FROM state_meta WHERE key = '{POLICY_PREFIX}' || s.id)")
     if "created_source" in columns:
-        source = f"CASE WHEN s.source = 'local' AND s.created_source IN ({labels}) THEN s.created_source ELSE s.source END"
+        source = f"CASE WHEN s.source = 'local' AND s.created_source IN ({created_labels}) THEN s.created_source ELSE s.source END"
         guards.append("(s.created_source IS NULL OR s.created_source = '' OR s.created_source IN ("
                       + ",".join("?" * len(USER_SOURCES))
                       + f") OR (s.created_source = 'unknown' AND {native} IN ({labels})))")
