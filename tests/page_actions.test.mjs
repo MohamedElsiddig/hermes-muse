@@ -10,7 +10,7 @@ const {makeMusePage, museDraftText, museComposerDraft} =
   new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft};')();
 
 // Just enough React to render MusePage, run its effects and click its buttons.
-function mount(request, draft) {
+function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}) {
   const states = [], refs = [], effects = [];
   let index = 0, refIndex = 0, effectIndex = 0, dirty = true, tree = null;
   const React = {
@@ -30,7 +30,6 @@ function mount(request, draft) {
       }
     },
   };
-  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
   const Page = makeMusePage(React, () => scope, request, draft);
   async function settle() {
     for (let round = 0; round < 50 && dirty; round++) {
@@ -41,7 +40,7 @@ function mount(request, draft) {
     }
     return tree;
   }
-  return {settle, unmount: () => effects.forEach(e => e?.cleanup?.())};
+  return {settle, rerender: () => { dirty = true; }, unmount: () => effects.forEach(e => e?.cleanup?.())};
 }
 
 const nodes = (tree, found = []) => {
@@ -155,6 +154,235 @@ test('Runs and Findings list what background jobs did and what the review found;
   click(tree, 'Findings');
   tree = await page.settle();
   assert.match(text(nodes(tree).find(n => n.props.className === 'muse-empty')), /No open findings.*14 days/);
+  page.unmount();
+});
+
+test('Why trace: list rows and article load readable fields, close and tab switch clear it', async () => {
+  const trace = id => ({
+    shell: {id, kind: 'idea', natural_key: 'n:' + id, state: 'active', state_since: 1700000000, deadline: null,
+      attempts: 1, version: 3, updated: 1700000100},
+    events: [{at: 1700000000, from_state: 'new', to_state: 'active', reason: 'intake:saved'}],
+    events_truncated: true,
+    origin: {packet_id: 'intake:1:1', item_ref: 'i1'},
+    packet: {id: 'intake:1:1', job: 'intake', state: 'submitted', issued_at: 1700000000},
+    item: {rule: 'newsletter', do: 'tell', thread: 't1', goal: 'goal-1', assignment: null},
+    result: {verdict: 'send', text: 'A readable result'},
+    live_notice: {id: 'notice-1', natural_key: 'weak:x', state: 'scheduled', kind: 'tell', topic: 'news',
+      title: 'Live title', text: 'Live text'},
+    keys: ['alias:1'], supersedes: 'old-notice', superseded_by: null,
+    priority: 'urgent', requested_priority: 'ordinary', kind: 'ask', topic: 'news',
+    next_eligible: 1700000200, verified_at: 1700000050, dispatched_at: null, sent_at: null,
+    delivery_key: 'dk-1', job_id: 'job-1', execution_id: 'exec-1', receipt: {outcome: 'sent', reason: 'ok'}, retries: 1,
+  });
+  const whyCalls = [];
+  const base = api({feed: [{id: 'feed-1', title: 'Article title', why: 'Blurb', created: 1, source_count: 1}]});
+  const request = async path => {
+    if (path.startsWith('/why/')) {
+      whyCalls.push(path);
+      return trace(decodeURIComponent(path.slice('/why/'.length)));
+    }
+    if (path.startsWith('/feed/feed-1')) return {kind: 'feed', id: 'feed-1', revision: 'r1',
+      metadata: {title: 'Article title', created: 1, sources: []}, body: 'Article body', next_offset: null};
+    return base(path);
+  };
+  const whyBox = tree => nodes(tree).find(n => n.props.className === 'muse-why');
+  const page = mount(request, null);
+  let tree = await page.settle();
+  click(tree, 'Ideas');
+  tree = await page.settle();
+  assert.ok(buttons(tree).some(b => b.props['aria-label'] === 'Why trace for Try a standing desk'));
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.equal(whyCalls.at(-1), '/why/idea-1');
+  let shown = text(whyBox(tree));
+  for (const part of ['Kind', 'idea', 'State', 'active', 'Natural key', 'n:idea-1', 'State since',
+    'Origin', 'intake:1:1', 'i1', 'Packet', 'Job', 'intake', 'Rule', 'newsletter', 'Action', 'tell',
+    'Thread', 't1', 'Goal', 'goal-1', 'Result', 'verdict', 'A readable result', 'Priority', 'urgent',
+    'Requested priority', 'Delivery key', 'dk-1', 'Receipt', 'outcome', 'sent', 'reason', 'ok', 'Retries',
+    'Live notice', 'Live title', 'Live text', 'Recent events', 'new → active', 'intake:saved',
+    'Older events were omitted.'])
+    assert.ok(shown.includes(part), part);
+  assert.ok(!shown.includes('{"shell"'), 'renders readable fields, not raw JSON');
+  assert.ok(!shown.includes('{"outcome"'), 'receipt object renders as readable pairs');
+  await click(tree, 'Close');
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined);
+
+  click(tree, 'Runs');
+  tree = await page.settle();
+  assert.ok(buttons(tree).some(b => b.props['aria-label'] === 'Why trace for Patrol'));
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.equal(whyCalls.at(-1), '/why/run-1');
+  assert.ok(whyBox(tree));
+  click(tree, 'Findings');
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined, 'switching tabs clears the trace');
+  assert.ok(buttons(tree).some(b => b.props['aria-label'] === 'Why trace for Claimed it was sent without sending'));
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.equal(whyCalls.at(-1), '/why/finding-1');
+  assert.ok(whyBox(tree));
+
+  click(tree, 'Feed');
+  tree = await page.settle();
+  const articleRow = buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Article title'));
+  await articleRow.props.onClick();
+  tree = await page.settle();
+  await click(tree, 'Why trace');
+  tree = await page.settle();
+  assert.equal(whyCalls.at(-1), '/why/feed-1');
+  assert.ok(whyBox(tree), 'article shows the trace');
+  await click(tree, '← Back to list');
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined, 'closing the article clears the trace');
+  page.unmount();
+});
+
+test('Why trace: 404 has no Retry, errors retry, and a stale response never renders', async () => {
+  let mode = '404', calls = 0, release;
+  const base = api();
+  const request = async path => {
+    if (path.startsWith('/why/')) {
+      calls++;
+      if (mode === '404') { const e = new Error('Not Found'); e.status = 404; throw e; }
+      if (mode === 'error') throw new Error('Network down');
+      if (mode === 'inner404') throw new Error('GET /why/404abc failed: 500');
+      if (mode === 'slow') return new Promise(resolve => { release = resolve; });
+      const id = decodeURIComponent(path.slice('/why/'.length));
+      return {shell: {id, kind: 'run', natural_key: 'n:' + id, state: 'ok', state_since: 1, attempts: 1,
+        version: 1, updated: 2}, events: [], events_truncated: false, origin: null, packet: null, item: null,
+        result: null, live_notice: null, keys: [], supersedes: null, superseded_by: null};
+    }
+    return base(path);
+  };
+  const whyBox = tree => nodes(tree).find(n => n.props.className === 'muse-why');
+  const page = mount(request, null);
+  let tree = await page.settle();
+  click(tree, 'Runs');
+  tree = await page.settle();
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.ok(text(whyBox(tree)).includes('No trace available for this item.'));
+  assert.ok(!buttons(whyBox(tree)).some(b => text(b) === 'Retry'), 'no Retry on 404');
+  await click(tree, 'Close');
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined);
+
+  mode = 'error';
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.match(text(whyBox(tree)), /Could not load the trace/);
+  assert.ok(buttons(whyBox(tree)).some(b => text(b) === 'Retry'));
+  mode = 'ok';
+  await click(tree, 'Retry');
+  tree = await page.settle();
+  assert.ok(text(whyBox(tree)).includes('run-1'));
+  assert.ok(text(whyBox(tree)).includes('No origin recorded.'));
+  assert.ok(text(whyBox(tree)).includes('No live notice.'));
+  assert.ok(!buttons(whyBox(tree)).some(b => text(b) === 'Retry'));
+
+  await click(tree, 'Close');
+  tree = await page.settle();
+  mode = 'inner404';
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.match(text(whyBox(tree)), /Could not load the trace/, 'interior 404 text is not a 404 status');
+  assert.ok(!text(whyBox(tree)).includes('No trace available'));
+  assert.ok(buttons(whyBox(tree)).some(b => text(b) === 'Retry'));
+
+  mode = 'slow';
+  await click(tree, 'Close');
+  tree = await page.settle();
+  const pending = click(tree, 'Why');
+  click(tree, 'Findings');
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined);
+  release({shell: {id: 'run-1', kind: 'run', state: 'ok'}, events: []});
+  await pending;
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined, 'stale response ignored after switching tabs');
+  assert.equal(calls, 5);
+  page.unmount();
+});
+
+test('Why trace: goal detail asks for the goal:<slug> entity id', async () => {
+  const whyCalls = [];
+  const base = api({goals: [{id: 'ship-it', title: 'Ship it', status: 'active'}]});
+  const request = async path => {
+    if (path.startsWith('/why/')) {
+      whyCalls.push(path);
+      return {shell: {id: 'goal:ship-it', kind: 'goal', natural_key: 'goal:ship-it', state: 'active',
+        state_since: 1, attempts: 1, version: 1, updated: 2}, events: [], events_truncated: false,
+        origin: null, packet: null, item: null, result: null, live_notice: null, keys: [], supersedes: null,
+        superseded_by: null};
+    }
+    if (path.startsWith('/goals/ship-it')) return {kind: 'goal', id: 'ship-it', revision: 'r1',
+      metadata: {title: 'Ship it', status: 'active'}, body: 'body', next_offset: null};
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  click(tree, 'Goals');
+  tree = await page.settle();
+  const goalRow = buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Ship it'));
+  assert.ok(goalRow);
+  await goalRow.props.onClick();
+  tree = await page.settle();
+  await click(tree, 'Why trace');
+  tree = await page.settle();
+  assert.deepEqual(whyCalls, ['/why/goal%3Aship-it']);
+  assert.equal(decodeURIComponent(whyCalls[0].slice('/why/'.length)), 'goal:ship-it');
+  const box = nodes(tree).find(n => n.props.className === 'muse-why');
+  assert.ok(box);
+  assert.ok(text(box).includes('goal:ship-it'));
+  page.unmount();
+});
+
+test('Why trace: a scope change clears it and a stale response cannot render after scope.current() turns false', async () => {
+  const whyBox = tree => nodes(tree).find(n => n.props.className === 'muse-why');
+  const base = api();
+  let hold = false, release;
+  const request = async path => {
+    if (path.startsWith('/why/')) {
+      if (hold) return new Promise(resolve => { release = resolve; });
+      return {shell: {id: 'run-1', kind: 'run', natural_key: 'n:run-1', state: 'ok', state_since: 1,
+        attempts: 1, version: 1, updated: 2}, events: [], events_truncated: false, origin: null, packet: null,
+        item: null, result: null, live_notice: null, keys: [], supersedes: null, superseded_by: null};
+    }
+    return base(path);
+  };
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  let page = mount(request, null, scope);
+  let tree = await page.settle();
+  click(tree, 'Runs');
+  tree = await page.settle();
+  await click(tree, 'Why');
+  tree = await page.settle();
+  assert.ok(text(whyBox(tree)).includes('run-1'));
+  scope.key = 'host:q'; scope.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.equal(whyBox(tree), undefined, 'changing profile/connection clears the open trace');
+  page.unmount();
+
+  hold = true;
+  const scope2 = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  page = mount(request, null, scope2);
+  tree = await page.settle();
+  click(tree, 'Runs');
+  tree = await page.settle();
+  const waiting = click(tree, 'Why');
+  tree = await page.settle();
+  assert.ok(text(whyBox(tree)).includes('Loading trace…'));
+  scope2.current = () => false;
+  release({shell: {id: 'run-1', kind: 'run', state: 'ok'}, events: []});
+  await waiting;
+  page.rerender();
+  tree = await page.settle();
+  const shown = text(tree);
+  assert.ok(!shown.includes('Natural key') && !shown.includes('No origin recorded.'),
+    'a response arriving after scope.current() turns false never renders');
   page.unmount();
 });
 

@@ -103,6 +103,17 @@ const MUSE_CSS = `
 .muse-admin{margin:16px 0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);font-size:.9rem}
 .muse-admin p{margin:8px 0 0}
 .muse-sub{margin:4px 0 0;color:var(--muse-muted);font-size:.85rem}
+.muse-why{margin:16px 0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);font-size:.9rem}
+.muse-why-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.muse-why-title{margin:0;font-size:.95rem;font-weight:600}
+.muse-why h4.muse-sh{margin:12px 0 4px}
+.muse-why dl{display:grid;grid-template-columns:minmax(7rem,auto) minmax(0,1fr);gap:2px 12px;margin:0 0 8px}
+.muse-why dt{color:var(--muse-muted)}
+.muse-why dd{margin:0}
+.muse-why p{margin:0 0 8px}
+.muse-why .muse-section{margin-top:12px}
+.muse-why pre{margin:0 0 8px;padding:8px 12px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:transparent;overflow-x:auto;max-width:100%}
+.muse-why ol{margin:0 0 8px;padding-left:20px}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -280,7 +291,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [busy, setBusy] = React.useState(false);
     const [health, setHealth] = React.useState(null);
     const [composed, setComposed] = React.useState(null);
+    const [why, setWhy] = React.useState(null);
     const generation = React.useRef(0);
+    const whyToken = React.useRef(0);
     const identity = scope.key + ':' + tab + ':' + query + ':' + topic;
     const active = React.useRef(identity);
     active.current = identity;
@@ -320,7 +333,23 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       } catch (e) { if (active.current === captured && scope.current()) setError(String(e.message || e)); }
       finally { if (active.current === captured) setBusy(false); }
     }
-    React.useEffect(() => { setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; }; }, [identity, ready]);
+    function clearWhy() { whyToken.current++; setWhy(null); }
+    async function showWhy(id) {
+      const captured = identity, token = ++whyToken.current;
+      setWhy({id, identity: captured, status: 'loading'});
+      try {
+        const trace = await request('/why/' + encodeURIComponent(id), scope);
+        if (whyToken.current !== token || active.current !== captured || !scope.current()) return;
+        setWhy({id, identity: captured, status: 'ready', trace});
+      } catch (e) {
+        if (whyToken.current !== token || active.current !== captured || !scope.current()) return;
+        const status = e && typeof e.status === 'number' ? e.status : e && typeof e.statusCode === 'number' ? e.statusCode : null;
+        const notFound = status !== null ? status === 404 :
+          /^(?:HTTP\s*)?404\b|\bstatus\s*404\b|unknown entity|Muse data not available/i.test(String((e && e.message) || e));
+        setWhy({id, identity: captured, status: notFound ? 'empty' : 'error', error: String((e && e.message) || e)});
+      }
+    }
+    React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; whyToken.current++; }; }, [identity, ready]);
     React.useEffect(() => {
       if (!ready) return;
       let live = true;
@@ -337,6 +366,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       return ()=>{live=false;};
     }, [scope.key, ready]);
     async function open(item, continuation) {
+      clearWhy();
       const captured = identity, token = ++generation.current;
       setBusy(true); setError('');
       try {
@@ -370,6 +400,89 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const button = (label, onClick, disabled=false, variant='secondary', extra) => h('button', {type:'button', className:'muse-btn '+variant, onClick, disabled, ...extra}, label);
     const badge = (label, tone) => h('span', {className:'muse-badge'+(tone ? ' '+tone : '')}, label);
     const empty = (title, text, action, alert) => h('div', {className:'muse-empty'+(alert ? ' muse-alert' : ''), role:alert ? 'alert' : undefined}, h('strong', null, title), text, action);
+    const whyVal = value => {
+      if (value === null || value === undefined) return '';
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+      if (Array.isArray(value)) return value.map(whyVal).join(', ');
+      if (typeof value === 'object') {
+        try { return Object.entries(value).map(([k, v]) => k + ': ' + whyVal(v)).join(' · '); } catch (e) { return String(value); }
+      }
+      return String(value);
+    };
+    const whyJson = value => { try { return JSON.stringify(value, null, 2); } catch (e) { return String(value); } };
+    const whyTime = value => typeof value === 'number' && isFinite(value) ? museTime(value, true) : whyVal(value);
+    const whyRows = rows => rows.filter(([, value]) => value !== null && value !== undefined && value !== '' &&
+      !(Array.isArray(value) && value.length === 0) &&
+      !(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0));
+    const whyDl = rows => h('dl', null, ...rows.flatMap(([label, value]) => [h('dt', {key: label + 't'}, label), h('dd', {key: label + 'd'}, value)]));
+    const whySection = (title, ...children) => h('section', {className:'muse-section'}, h('h4', {className:'muse-sh'}, title), ...children);
+    const renderWhy = trace => {
+      if (!trace || typeof trace !== 'object' || Array.isArray(trace) || !trace.shell || typeof trace.shell !== 'object') return h('pre', null, whyJson(trace));
+      const shell = trace.shell, out = [];
+      const add = (title, rows, fallback) => {
+        const kept = whyRows(rows);
+        if (kept.length) out.push(whySection(title, whyDl(kept)));
+        else if (fallback) out.push(whySection(title, h('p', {className:'muse-sub'}, fallback)));
+      };
+      add('Entity', [
+        ['Kind', whyVal(shell.kind)], ['State', whyVal(shell.state)], ['ID', whyVal(shell.id)],
+        ['Natural key', whyVal(shell.natural_key)], ['State since', whyTime(shell.state_since)],
+        ['Deadline', shell.deadline == null ? '' : whyTime(shell.deadline)], ['Attempts', shell.attempts],
+        ['Version', shell.version], ['Updated', whyTime(shell.updated)]]);
+      const origin = trace.origin && typeof trace.origin === 'object' ? trace.origin : null;
+      add('Origin', origin ? [['Packet ID', whyVal(origin.packet_id)], ['Item ref', whyVal(origin.item_ref)]] : [], 'No origin recorded.');
+      if (trace.packet && typeof trace.packet === 'object') add('Packet', [
+        ['ID', whyVal(trace.packet.id)], ['Job', whyVal(trace.packet.job)], ['State', whyVal(trace.packet.state)],
+        ['Issued at', trace.packet.issued_at == null ? '' : whyTime(trace.packet.issued_at)]]);
+      if (trace.item && typeof trace.item === 'object') add('Item', [
+        ['Rule', whyVal(trace.item.rule)], ['Action', whyVal(trace.item.do)], ['Thread', whyVal(trace.item.thread)],
+        ['Goal', whyVal(trace.item.goal)], ['Assignment', whyVal(trace.item.assignment)]]);
+      if (trace.result !== null && trace.result !== undefined) {
+        const result = trace.result;
+        if (result && typeof result === 'object' && !Array.isArray(result)) {
+          const kept = whyRows(Object.entries(result).map(([k, v]) => [k, whyVal(v)]));
+          out.push(whySection('Result', kept.length ? whyDl(kept) : h('p', {className:'muse-sub'}, 'No result recorded.')));
+        } else out.push(whySection('Result', h('pre', null, whyJson(result))));
+      }
+      const gate = [
+        ['Priority', whyVal(trace.priority)], ['Requested priority', whyVal(trace.requested_priority)],
+        ['Kind', whyVal(trace.kind)], ['Topic', whyVal(trace.topic)],
+        ['Next eligible', trace.next_eligible == null ? '' : whyTime(trace.next_eligible)],
+        ['Verified at', trace.verified_at == null ? '' : whyTime(trace.verified_at)],
+        ['Dispatched at', trace.dispatched_at == null ? '' : whyTime(trace.dispatched_at)],
+        ['Sent at', trace.sent_at == null ? '' : whyTime(trace.sent_at)],
+        ['Delivery key', whyVal(trace.delivery_key)], ['Job ID', whyVal(trace.job_id)],
+        ['Execution ID', whyVal(trace.execution_id)], ['Receipt', whyVal(trace.receipt)], ['Retries', trace.retries]];
+      if (Array.isArray(trace.keys) && trace.keys.length) gate.push(['Keys', trace.keys.map(whyVal).join(', ')]);
+      if (trace.supersedes) gate.push(['Supersedes', whyVal(trace.supersedes)]);
+      if (trace.superseded_by) gate.push(['Superseded by', whyVal(trace.superseded_by)]);
+      add('Gate and delivery', gate);
+      const live = trace.live_notice && typeof trace.live_notice === 'object' ? trace.live_notice : null;
+      add('Live notice', live ? [
+        ['Title', whyVal(live.title)], ['Text', whyVal(live.text)], ['State', whyVal(live.state)],
+        ['Kind', whyVal(live.kind)], ['Topic', whyVal(live.topic)], ['ID', whyVal(live.id)],
+        ['Natural key', whyVal(live.natural_key)]] : [], 'No live notice.');
+      const events = (Array.isArray(trace.events) ? trace.events : []).filter(e => e && typeof e === 'object');
+      const evKids = [events.length ? h('ol', {key:'l'}, ...events.map((e, i) => h('li', {key:i},
+        (e.at != null ? whyTime(e.at) + ' — ' : '') + (e.from_state || '—') + ' → ' + (e.to_state || '—') + (e.reason ? ' · ' + e.reason : ''))))
+        : h('p', {key:'e', className:'muse-sub'}, 'No events recorded.')];
+      if (trace.events_truncated) evKids.push(h('p', {key:'t', className:'muse-sub'}, 'Older events were omitted.'));
+      out.push(whySection('Recent events', ...evKids));
+      return h('div', null, ...out);
+    };
+    const whyPanel = id => {
+      if (!why || why.identity !== identity || why.id !== id) return null;
+      let body;
+      if (why.status === 'loading') body = h('p', {role:'status', className:'muse-sub'}, 'Loading trace…');
+      else if (why.status === 'empty') body = h('p', {className:'muse-sub'}, 'No trace available for this item.');
+      else if (why.status === 'error') body = h('div', null,
+        h('p', {role:'alert', className:'muse-sub'}, 'Could not load the trace for this item.'),
+        button('Retry', ()=>showWhy(why.id)));
+      else body = renderWhy(why.trace);
+      return h('section', {className:'muse-why', role:'region', 'aria-label':'Why trace'},
+        h('div', {className:'muse-why-head'}, h('h4', {className:'muse-why-title'}, 'Why trace'), button('Close', clearWhy, false, 'text')),
+        body);
+    };
     const goalState = g => g.status === 'done' ? ['Done','ok'] : g.status === 'cancelled' ? ['Cancelled',''] : g.waiting_user ? ['Needs you','warn'] : g.blocked ? ['Blocked','danger'] : ['In progress',''];
     const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const icon = (paths, extra) => h('svg', {viewBox:'0 0 16 16', fill:'none', stroke:'currentColor', strokeWidth:2, strokeLinecap:'round', strokeLinejoin:'round', 'aria-hidden':'true', ...extra}, ...paths);
@@ -405,11 +518,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     if (currentArticle) {
       const md = currentArticle.metadata || {};
       const goal = currentArticle.kind === 'goal';
+      const traceId = goal ? 'goal:' + currentArticle.id : currentArticle.id;
       const [label, tone] = goalState(md);
       const sources = (md.sources || []).filter(s => typeof s === 'string');
       content = h('article', null,
         h('div', {className:'muse-article-head'},
-          button('← Back to list', ()=>setArticle(null), false, 'text'),
+          button('← Back to list', ()=>{clearWhy(); setArticle(null);}, false, 'text'),
           h('h2', {className:'muse-detail-title'}, md.title || currentArticle.id),
           h('div', {className:'muse-meta'}, ...(goal ?
             [badge(label, tone), md.owner && badge('Owner: ' + md.owner.kind), md.deadline && h('span',null,'Due ' + museTime(md.deadline)), md.next_check_at && md.status === 'active' && h('span',null,'Next check ' + museTime(md.next_check_at, true))] :
@@ -424,9 +538,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           sources.length > 0 && h('section', {className:'muse-section'}, h('h3', {className:'muse-sh'}, 'Sources'),
             h('ul', {className:'muse-plain'}, ...sources.map((s,i)=>h('li',{key:i}, museSource(h, s, 's'+i))))),
           h('div', {className:'muse-detail-actions'},
+            button('Why trace',()=>showWhy(traceId)),
             button(goal?'Discuss or change this goal':'Give feedback in chat',()=>compose(currentArticle,currentArticle.kind,goal?'discuss':'feedback'),busy),
             goal && md.status === 'active' && button('Cancel goal in chat',()=>compose(currentArticle,'goal','cancel'),busy)),
-          composePanel(currentArticle.id)));
+          composePanel(currentArticle.id),
+          whyPanel(traceId)));
     } else if (!currentPage) {
       content = error ? null : busy ? h('p', {role:'status', className:'muse-sub'}, 'Loading…') : null;
     } else if (tab === 'feed') {
@@ -454,8 +570,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('div', {className:'muse-idea-actions'},
                 item.goal_id && button('Explore topic',()=>{setTab('feed');setTopic(item.goal_id);setTopicLabel(group.name);}),
                 button('Discuss idea in chat',()=>compose(item,'idea','discuss')),
-                button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary')),
-              composePanel(item.id))));
+                button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary'),
+                button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || item.id)})),
+              composePanel(item.id),
+              whyPanel(item.id))));
         });
     } else if (tab === 'runs') {
       content = currentPage.items.length === 0 ?
@@ -470,8 +588,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             h('span', {className:'muse-row-main'},
               h('span', {className:'muse-row-title'}, MUSE_JOBS[r.job] || r.job || 'Run'),
               h('span', {className:'muse-row-text'}, did),
-              h('span', {className:'muse-row-meta'}, (r.started ? 'Started ' + museTime(r.started, true) : '') + (r.ended ? (r.started ? ' · ' : '') + 'ended ' + museTime(r.ended, true) : ''))),
-            h('span', {className:'muse-row-side'}, badge(label, tone))));
+              h('span', {className:'muse-row-meta'}, (r.started ? 'Started ' + museTime(r.started, true) : '') + (r.ended ? (r.started ? ' · ' : '') + 'ended ' + museTime(r.ended, true) : '')),
+              h('span', {className:'muse-idea-actions'}, button('Why',()=>showWhy(r.id),false,'text',{'aria-label':'Why trace for ' + (MUSE_JOBS[r.job] || r.job || r.id)}))),
+            h('span', {className:'muse-row-side'}, badge(label, tone))), whyPanel(r.id));
         }));
     } else if (tab === 'findings') {
       content = currentPage.items.length === 0 ?
@@ -484,9 +603,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             h('div', {className:'muse-idea-actions'},
               button('Dismiss in chat',()=>compose(f,'finding','dismiss')),
               button('Mark useful in chat',()=>compose(f,'finding','useful')),
-              button('Discuss in chat',()=>compose(f,'finding','discuss'),false,'text')),
+              button('Discuss in chat',()=>compose(f,'finding','discuss'),false,'text'),
+              button('Why',()=>showWhy(f.id),false,'text',{'aria-label':'Why trace for ' + (f.title || f.id)})),
             composePanel(f.id)),
-          h('span', {className:'muse-row-side'}, museTime(f.created))))));
+          h('span', {className:'muse-row-side'}, museTime(f.created))), whyPanel(f.id))));
     } else {
       content = h(React.Fragment, null,
         h('h3', {className:'muse-sect'}, 'Active', h('span', {className:'muse-count'}, currentPage.total)),
