@@ -6,6 +6,7 @@ A briefing the user asked for (daily or on demand) is built from reads:
   past its next check, or changed today;
 - `read(kind=notice)` for what Muse told the user recently or holds for later;
 - `read(kind=finding)` for open review findings;
+- `read(kind=annual_date)` for birthdays, anniversaries, renewals and deadlines the user stated;
 - `calendar_view` for the coming days.
 
 Lead with what needs the user's decision today, then what changed, then what is coming. A partial calendar or failing

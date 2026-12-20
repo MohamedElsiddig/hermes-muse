@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · commitments · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
+kernel/             intake · notifier · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -71,6 +71,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
 | candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
 | commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
+| annual_date | active → removed | — |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -205,6 +206,26 @@ ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdraw
 writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs and drops the commitments
 derived from it (with their tombstones and reminders).
 
+Annual dates (kind `annual_date`, key `annual:<sha256(normalized label|month|day|kind)[:24]>`, payload `{label, month,
+day, kind, quote, signal_ref, created}`, untimed `active → removed`): birthdays, anniversaries, renewals and
+deadlines stated by the user, captured from one saved intake message through an optional `annual_date` `{label,
+month_day "MM-DD", kind one of birthday/anniversary/renewal/deadline, quote}`. `label` is at most 120 characters
+and `quote` at most 500, both redacted; `month_day` must be a real calendar date (Feb 29 allowed); a non-empty
+quote must appear in the redacted excerpt (casefolded, whitespace collapsed). Fields are validated before any
+write and applied in the same transaction as the signal disposal, so a per-item error leaves the signal `new`.
+One signal carries at most one annual date; a repeat mention of the same key returns the existing row (a removed
+row stays removed) and a tombstone refuses old evidence. The tick step `dates` (after `commitments`) computes
+occurrences in profile local time (Feb 29 falls on Feb 28 in non-leap years; Dec→Jan wraps to the next year) and
+drafts an ordinary `tell` notice only on exact lead local days: 14/1/0 days before a birthday or anniversary and
+7/1/0 days before a renewal or deadline. A skipped tick does not catch up, and there is one notice per lead per
+occurrence year, ever. Each draft has notice key `annual_date:<id>:<occurrence_year>:<lead>`, topic `muse-dates`
+(a code topic: `blocked_topics` withdraws it and patrol neither re-checks nor reuses it), evidence
+`annual_date:<id>` and deterministic English text naming the label, kind and lead; quiet hours and budgets apply
+through the normal gate. The main session reads them (`read(kind="annual_date")`, `status` open counts) and
+removes one with `feedback(value=stop)` (active → removed, unsent notices withdrawn); `forget` scrubs
+`label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
+annual dates derived from it.
+
 ## Flows
 
 1. **Intake.** Private user turns from `USER_SOURCES` are read through the host, redacted and cut to head/tail
@@ -217,7 +238,9 @@ derived from it (with their tombstones and reminders).
    Only a `saved` submission may carry one `commitment` action (`add`, or `update`/`done`/`drop` on an id from
    `context.open_commitments`); it is validated before any write and applied in the same transaction as the signal
    disposal, so a per-item error leaves the signal `new`. Reminders are drafted by the kernel from the due time,
-   not by a job prompt.
+   not by a job prompt. A `saved` submission may also carry one `annual_date` (`label`, `month_day` `MM-DD`,
+   `kind`, optional `quote`), validated and applied in the same transaction; the kernel drafts its lead
+   reminders (`muse-dates`) on exact lead days.
 2. **Patrol → Notice → delivery.** Patrol wakes every period because only the model can read external sources;
    the packet lists sources past their minimum interval and due notices. The model observes sources, then submits a
    verdict, text, priority and topic (and, on `skip`, a short `why` recorded in the candidate journal). The notifier derives the notice key (`src:<upstream id>` or a weak title+day
@@ -235,7 +258,7 @@ derived from it (with their tombstones and reminders).
    Muse owns no connectors and cannot tell a provider id, a comment URL and a news id apart; topic grouping was
    rejected because topics are free text that drifts. The gates are quiet hours and per-priority daily budgets; urgent may pass
    quiet hours only within `urgent_per_day` (default 2) and is gated as time-sensitive past it; blocked topics are
-   withdrawn (`muse-commitment` is reserved for code-drafted reminders and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
+   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
    never due and never counted. Only `sources.record` (through observe) writes source rows; legacy history is not
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
@@ -377,8 +400,9 @@ head/tail excerpts. There is one gate (`host.sessions.clean`) on both ways Muse 
 Script Output, and every Muse read (files, entities, lists) pages at 12k with `next_offset`. A labelled credential is
 redacted only when its value looks like one (6+ characters with a digit), so prose and code are not mangled. Only private user surfaces are read; groups and unlisted sources are neither read nor
 authorizing. Forget clears the payload, writes a tombstone so later evidence cannot rebuild it, and says what remains.
-Forgetting a signal also scrubs its derived commitments and their unsent reminders; commitment `what`/`quote` and
-the optional excerpt-quote check keep the same redaction as every store path. The candidate journal stores only
+Forgetting a signal also scrubs its derived commitments and annual dates and their unsent reminders; commitment
+`what`/`quote`, annual-date `label`/`quote` and the optional excerpt-quote check keep the same redaction as every
+store path. The candidate journal stores only
 clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
 Retention is listed in [CATALOG-COMPATIBILITY.md](CATALOG-COMPATIBILITY.md).
 

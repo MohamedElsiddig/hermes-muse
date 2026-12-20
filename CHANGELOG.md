@@ -1,11 +1,28 @@
-# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal, commitment reminders
+# Unreleased — Bounded patrol packets, duplicate prefilter, bounded delivery retry, finding collapse, packet size in Health, read-only why trace, randomised ponder times, decision fields and answers, candidate journal, commitment reminders, annual-date look-ahead
 
 **Upgrade notes.** No Store schema change, no new cron job; prompts and `interface.md` are updated (additive fields and enum). Packets created before this
 version have no `size` or `items_count`; Health ignores the missing size. The duplicate prefilter starts remembering
 handled patrol observations after upgrading (`meta.patrol_seen`). Existing `failed` notices stay failed. Existing findings stay as they are; duplicate open findings collapse on the next tick. New notices store `origin` (`packet_id`, `item_ref`) and submitted packets accumulate clipped `results` (strings at most 300 characters) in the packet payload; older notices and packets without them still trace, showing `null` fields. `read` gains `kind=trace` with optional `packet_id` and `ref` (`interface.md` regenerated); the 16 `muse_manage` actions, 6 job schemas, prompts and cron keys are unchanged. The owned `ponder-1` and `ponder-2` jobs get daily randomised schedules after upgrading (`meta.ponder_times` only, no Store schema change); their default schedules are unchanged. Decision fields are additive: patrol and assignment schemas accept optional `options` and `recommendation` only on question paths, `muse_manage feedback` accepts `value=answered` with optional `choice` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged, and existing notices without options work as before. Prompts (`system.md`, `patrol.md`, `communication.md`) are updated. Delivery now sends at most one question per message and holds other model questions while one is open (up to 3 days after it was sent); code questions are exempt.
 Patrol observations and due notices may be judged into a new additive Store kind `candidate` (30-day journal), and the patrol result schema accepts an optional `why` on `skip` (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged.
 Commitments are a new additive Store kind `commitment` captured through an optional `commitment` object in the intake result schema; `muse_manage` gains `commitment` in `read`/`status`/`forget` and `feedback` kinds (`interface.md` regenerated), with no Store schema change (old databases work as before) and still 16 actions, 6 schema names and unchanged cron keys.
+Annual dates are a new additive Store kind `annual_date` captured through an optional `annual_date` object in the intake result schema; `muse_manage` gains `annual_date` in `read`/`status`/`forget` and `feedback` kinds (`interface.md` regenerated), still 16 actions, 6 schema names, no Store schema change and unchanged cron keys.
 
+- **Annual-date look-ahead.** A `saved` intake result may carry one `annual_date` object (`label` at most 120
+  characters, `month_day` as `MM-DD` with a real calendar date, Feb 29 allowed, `kind`
+  birthday/anniversary/renewal/deadline, optional `quote` at most 500 characters present in the redacted excerpt),
+  validated before any write in the same transaction as the signal disposal so a per-item error leaves the signal
+  waiting. Each date is keyed by `annual:<sha256(normalized label|month|day|kind)[:24]>`, one per signal, payload
+  `{label, month, day, kind, quote, signal_ref, created}`, untimed; a repeat mention returns the existing row (a
+  removed row stays removed) and a tombstone refuses old evidence. The new tick step `dates` (after
+  `commitments`) drafts ordinary `tell` notices under topic `muse-dates` on each exact lead local day: 14/1/0
+  days before birthdays and anniversaries, 7/1/0 before renewals and deadlines, Feb 29 falling on Feb 28 in
+  non-leap years and local dates wrapping across years; notice key `annual_date:<id>:<occurrence_year>:<lead>`,
+  evidence `annual_date:<id>`, deterministic English text, one notice per lead per occurrence year, no missed-day
+  catch-up. `muse-dates` is a code topic (blocked topics withdraw it; patrol neither re-checks nor reuses it).
+  `read(kind=annual_date)`, `status` counts, `feedback(kind=annual_date, value=stop)` (removes the date and
+  withdraws its unsent notice) and `forget(kind=annual_date)` (scrubs `label`/`quote`, writes a tombstone,
+  withdraws unsent notices; forgetting a signal also scrubs its derived annual dates) are additive;
+  calendar/proactivity/briefing references and the intake prompt updated, no field tables; no new cron key.
 - **Commitment and reminder memory.** A `saved` intake result may carry one `commitment` object (`action`
   `add`/`update`/`done`/`drop`, optional `ref` from the new `context.open_commitments` list of up to 20 open
   commitments, `kind` commitment or reminder, `what` at most 300 characters, optional `quote` at most 500 and,

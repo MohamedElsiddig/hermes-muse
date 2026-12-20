@@ -57,6 +57,8 @@ MACHINES = {
     "candidate": Machine("logged", {"logged": (30 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
+    # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
+    "annual_date": Machine("active", {}, edges({"active": "removed"})),
     "memory_receipt": Machine("pending_notice", {"pending_notice": (24 * H, "noticed")},
                        edges({"pending_notice": "noticed", "noticed": "pending_notice"})),
     "packet": Machine("issued", {"issued": (None, "expired")}, edges({"issued": "submitted expired"})),

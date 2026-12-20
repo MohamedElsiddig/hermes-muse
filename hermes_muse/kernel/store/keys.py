@@ -83,3 +83,14 @@ def commitment_key(signal_ref, what):
 def commitment_notice_key(entity_id, due_at):
     """The reminder notice key of a commitment at one due time; a new due time is a new key."""
     return f"commitment:{entity_id}:{float(due_at)}"
+
+
+def annual_date_key(label, month, day, kind):
+    """Annual date natural key: the normalized label (casefold, collapsed whitespace), month, day and kind."""
+    norm = " ".join(str(label).casefold().split())
+    return "annual:" + hashlib.sha256(f"{norm}|{int(month)}|{int(day)}|{kind}".encode()).hexdigest()[:24]
+
+
+def annual_date_notice_key(entity_id, occurrence_year, lead):
+    """The lead notice of an annual date: one key per date, occurrence year and lead."""
+    return f"annual_date:{entity_id}:{int(occurrence_year)}:{int(lead)}"

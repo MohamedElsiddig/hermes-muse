@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, commitments, goals, intake, journal, notifier, records, review, sources, upkeep
+from . import assignments, commitments, dates, goals, intake, journal, notifier, records, review, sources, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -55,7 +55,12 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                  kind=enum(*commitments.KINDS),
                                  what={"type": "string", "maxLength": commitments.WHAT_MAX, "description": "the commitment or reminder in your words"},
                                  quote={"type": "string", "maxLength": commitments.QUOTE_MAX, "description": "the user's own words from the excerpt"},
-                                 due={"type": "string", "maxLength": 40, "description": "ISO 8601 due time or date (a date means 09:00 profile time)"})),
+                                 due={"type": "string", "maxLength": 40, "description": "ISO 8601 due time or date (a date means 09:00 profile time)"}),
+                  annual_date=obj(["label", "month_day", "kind"],
+                                  label={"type": "string", "maxLength": 120, "description": "the occasion or deadline label in your words"},
+                                  month_day={"type": "string", "maxLength": 5, "description": "MM-DD"},
+                                  kind=enum(*dates.KINDS),
+                                  quote={"type": "string", "maxLength": 500, "description": "the user's own words from the excerpt"})),
     "patrol": obj(["candidate_ref", "verdict"], candidate_ref=REF, verdict=enum(*notifier.VERDICTS, *ASSIGNED),
                   text={"type": "string", "maxLength": notifier.TEXT_MAX}, priority=enum(*notifier.PRIORITIES),
                   topic={"type": "string", "maxLength": 100,
@@ -444,7 +449,8 @@ def observed_result(k, item, r, now):
 HANDLERS = {
     "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"),
                                                           r.get("goal_hint"), now, commitment=r.get("commitment"),
-                                                          allowed=i.get("allowed_commitments"))["state"]},
+                                                          allowed=i.get("allowed_commitments"),
+                                                          annual_date=r.get("annual_date"))["state"]},
     "observed": observed_result,
     "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
                                                    options=r.get("options"), recommendation=r.get("recommendation"), now=now),

@@ -78,6 +78,12 @@ Explicit commitments and reminders the user stated in private messages are captu
 their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time, respecting quiet
 hours and daily budgets so one may arrive after the exact time; patrol neither re-checks nor reuses that topic.
 
+Annual dates (birthdays, anniversaries, renewals and deadlines) the user states in private messages are captured
+by intake with a month and day; code drafts ordinary-priority `tell` reminders under topic `muse-dates` 14/1/0
+days ahead for birthdays and anniversaries, or 7/1/0 days ahead for renewals and deadlines (Feb 29 falls on Feb 28
+in non-leap years). Only the exact lead local day notifies, respecting quiet hours and daily budgets; patrol
+neither re-checks nor reuses that topic.
+
 ## User feedback
 
 - "Already handled" updates the related goal.

@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact
-from . import commitments
+from . import commitments, dates
 from .common import D, count_today, one, patch
 from .sources import classify
 from .store import signal_key
@@ -17,6 +17,8 @@ QUIET_WAKE_AFTER, QUIET_WAKES_PER_DAY = 300, 3
 ACTIONS = ("add", "update", "done", "drop")
 COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
+MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
 
 
 def capture(k, now):
@@ -58,10 +60,42 @@ def _norm(text):
     return " ".join(str(text or "").casefold().split())
 
 
-def _check_quote(signal, quote):
+def _check_quote(signal, quote, field="commitment.quote"):
     excerpt_text = redact((signal or {}).get("payload", {}).get("excerpt") or "")
     if not quote or _norm(quote) not in _norm(excerpt_text):
-        raise ValueError("commitment.quote must be text from the message excerpt")
+        raise ValueError(f"{field} must be text from the message excerpt")
+
+
+def _prepare_annual_date(signal, raw):
+    """Validate one annual_date object before any write; returns its validated fields."""
+    if not isinstance(raw, dict):
+        raise ValueError("annual_date must be an object")
+    extra = sorted(set(raw) - set(ANNUAL_FIELDS))
+    if extra:
+        raise ValueError(f"annual_date.{extra[0]} is not a field; fields: {', '.join(ANNUAL_FIELDS)}")
+    if "label" not in raw:
+        raise ValueError("annual_date.label is required")
+    label = dates.text(raw["label"], "annual_date.label", dates.LABEL_MAX, required=True)
+    if "month_day" not in raw:
+        raise ValueError("annual_date.month_day is required")
+    md = raw["month_day"]
+    match = MONTH_DAY.match(md) if isinstance(md, str) else None
+    if not match:
+        raise ValueError("annual_date.month_day must be MM-DD with a real calendar date (Feb 29 allowed)")
+    month, day = int(match.group(1)), int(match.group(2))
+    try:
+        datetime(2024, month, day)
+    except ValueError:
+        raise ValueError("annual_date.month_day must be MM-DD with a real calendar date (Feb 29 allowed)") from None
+    if "kind" not in raw:
+        raise ValueError("annual_date.kind is required")
+    kind = raw["kind"]
+    if kind not in dates.KINDS:
+        raise ValueError(f"annual_date.kind must be one of {', '.join(dates.KINDS)}")
+    quote = dates.text(raw["quote"], "annual_date.quote", dates.QUOTE_MAX) if "quote" in raw else None
+    if quote is not None:
+        _check_quote(signal, quote, "annual_date.quote")
+    return {"label": label, "month": month, "day": day, "kind": kind, "quote": quote}
 
 
 def _parse_due(k, value, now):
@@ -187,15 +221,22 @@ def _apply(k, signal, action, values, now, replayed=False):
                               due_at=values["due_at"], now=now)
 
 
-def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None):
+def _apply_annual(k, signal, values, now):
+    return dates.add(k, signal["natural_key"], label=values["label"], month=values["month"], day=values["day"],
+                     kind=values["kind"], quote=values["quote"], now=now)
+
+
+def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None):
     """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, or update/done/drop
-    on an id from the packet's context.open_commitments), validated before any write and applied with the disposal.
-    A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody; assignments
-    are started only by the patrol."""
+    on an id from the packet's context.open_commitments) or one annual_date (label, month_day, kind, optional quote),
+    validated before any write and applied with the disposal. A goal_hint naming an open goal records it as progress
+    (activity, next check) and notifies nobody; assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
     if commitment is not None and disposition != "saved":
         raise ValueError("commitment is allowed only with disposition=saved")
+    if annual_date is not None and disposition != "saved":
+        raise ValueError("annual_date is allowed only with disposition=saved")
     facts = [str(f).strip()[:1000] for f in facts or () if str(f).strip()][:20]
     replayed = False
     moved = None
@@ -207,15 +248,20 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         if commitment is not None:
             allowed_ids = None if allowed is None else {str(x) for x in allowed}
             action, values = _prepare(k, e, commitment, allowed_ids, now)
+        annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         replayed = e["state"] == "disposed"
         if replayed:
             if action:
                 _apply(k, e, action, values, now, replayed=True)
+            if annual_values is not None:
+                _apply_annual(k, e, annual_values, now)
         else:
             moved = patch(k.store, e["id"], "disposed", expect=("new", "parked"), reason=f"intake:{disposition}",
                           payload={"disposition": disposition, "facts": facts, "goal_hint": goal_hint}, now=now)
             if action:
                 _apply(k, e, action, values, now)
+            if annual_values is not None:
+                _apply_annual(k, e, annual_values, now)
     if replayed:
         return e
     if goal_hint and goal_hint != "new":

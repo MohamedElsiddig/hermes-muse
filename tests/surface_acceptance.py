@@ -505,6 +505,122 @@ def dynamic(base):
           and len(k1_tomb) == 1 and k1_tomb[0]["payload"]["kind"] == "commitment",
           {"forget": k1_fg, "payload": k1_c2_after["payload"], "tombstone": len(k1_tomb)})
 
+    # K3: annual dates through the surface (intake schema, read/status, paging, feedback stop, forget)
+    k3_clock = [T0]
+    k3_host = Host(lambda: k3_clock[0])
+    k3_home = make_home(base / "k3-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k3 = Kernel(k3_home, adapter=k3_host, clock=lambda: k3_clock[0])
+    k3_host.home = k3.home
+    k3_ui = s.Surface(k3)
+
+    def k3_call(tool, action, data, caller=MAIN_CALL):
+        return k3_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    k3_host.add("chat", "user", "My synthetic surface birthday is 11-12. Remember the SURFACE birthday.", T0 - 10)
+    k3_packet = json.loads(job_output(k3, "memory-upkeep"))
+    k3_item = k3_packet["items"][0]
+    k3_aschema = k3_packet["schema"]["intake"]["properties"]["annual_date"]
+    check("K3 surface intake schema declares annual_date fields, enums, required and limits; new kinds listed",
+          set(k3_aschema["properties"]) == {"label", "month_day", "kind", "quote"}
+          and k3_aschema["required"] == ["label", "month_day", "kind"]
+          and k3_aschema["additionalProperties"] is False
+          and k3_aschema["properties"]["kind"]["enum"] == ["birthday", "anniversary", "renewal", "deadline"]
+          and k3_aschema["properties"]["label"]["maxLength"] == 120
+          and k3_aschema["properties"]["month_day"]["maxLength"] == 5
+          and k3_aschema["properties"]["quote"]["maxLength"] == 500
+          and "annual_date" in s.ENTITY_KINDS and "annual_date" in s.FORGETTABLE
+          and "annual_date" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"],
+          k3_aschema)
+    k3_invalids = {}
+    for name, annual, expected in (
+            ("bad_kind", {"label": "X", "month_day": "11-12", "kind": "holiday"}, "annual_date.kind"),
+            ("long_month_day", {"label": "X", "month_day": "2026-01-01", "kind": "birthday"}, "annual_date.month_day"),
+            ("long_label", {"label": "l" * 121, "month_day": "11-12", "kind": "birthday"}, "annual_date.label"),
+            ("extra_field", {"label": "X", "month_day": "11-12", "kind": "birthday", "colour": "red"},
+             "annual_date.colour")):
+        k3_invalids[name] = (k3_call("muse_job", "submit", {"packet_id": k3_packet["id"], "results": [
+            {"ref": k3_item["ref"], "disposition": "saved", "annual_date": annual}]}, CRON_CALL), expected)
+    check("K3 schema refuses invalid kind, month_day, label and extra field before the handler",
+          all(not out["ok"] and out["code"] == "invalid_argument"
+              and expected in (out.get("field", "") + out.get("error", ""))
+              and k3.store.query("signal", natural_key=k3_item["ref"])[0]["state"] == "new"
+              for out, expected in k3_invalids.values())
+          and not k3.store.query("annual_date"),
+          {name: out.get("error") for name, (out, _) in k3_invalids.items()})
+    k3_sub = k3_call("muse_job", "submit", {"packet_id": k3_packet["id"], "results": [
+        {"ref": k3_item["ref"], "disposition": "saved", "annual_date": {
+            "label": " Synthetic surface birthday ", "month_day": "11-12", "kind": "birthday",
+            "quote": "the SURFACE birthday"}}]}, CRON_CALL)
+    from hermes_muse.kernel.store import keys as k3_keys
+    k3_rows = k3.store.query("annual_date", natural_key=k3_keys.annual_date_key("Synthetic surface birthday", 11, 12, "birthday"))
+    k3_c = k3_rows[0] if k3_rows else None
+    check("K3 surface muse_job submit creates an active untimed annual_date with normalized quote",
+          k3_sub["ok"] and k3_sub["result"][0].get("state") == "disposed" and k3_c
+          and k3_c["state"] == "active" and k3_c["deadline"] is None
+          and k3_c["payload"]["label"] == "Synthetic surface birthday"
+          and k3_c["payload"]["quote"] == "the SURFACE birthday"
+          and k3_c["payload"]["signal_ref"] == k3_item["ref"],
+          {"out": k3_sub, "payload": k3_c and k3_c["payload"]})
+    k3_clock[0] = T0
+    k3.tick()
+    cid3 = k3_c["id"] if k3_c else ""
+    k3_list = k3_call("muse_manage", "read", {"kind": "annual_date"})
+    k3_query = k3_call("muse_manage", "read", {"kind": "annual_date", "query": "SYNTHETIC SURFACE"})
+    k3_byid = k3_call("muse_manage", "read", {"kind": "annual_date", "id": cid3})
+    k3_status = k3_call("muse_manage", "read", {"kind": "status"})
+    k3_notice = next((n for n in k3.store.query("notice") if f"annual_date:{cid3}" in (n["payload"].get("evidence") or ())), None)
+    check("K3 read(kind=annual_date) row label is label, query matches casefold, by-id returns payload, status counts active, tick notice topic",
+          k3_list["ok"] and k3_list["result"]["total"] == 1
+          and k3_list["result"]["items"][0]["title"] == "Synthetic surface birthday"
+          and k3_list["result"]["items"][0]["id"] == cid3
+          and k3_query["ok"] and k3_query["result"]["total"] == 1
+          and k3_byid["ok"] and k3_byid["result"]["payload"]["month"] == 11
+          and k3_byid["result"]["payload"]["day"] == 12
+          and k3_byid["result"]["deadline"] is None
+          and k3_status["ok"] and k3_status["result"]["open"]["annual_date"] == {"active": 1}
+          and k3_notice is not None and k3_notice["payload"]["topic"] == "muse-dates",
+          {"list": k3_list.get("result"), "status": k3_status.get("result", {}).get("open"),
+           "notice": k3_notice and k3_notice["payload"]["topic"]})
+    k3_clock[0] = T0 + 2 * 3600
+    k3_host.add("chat", "user", "Our synthetic surface anniversary is 12-24.", k3_clock[0] - 1)
+    k3.tick()
+    k3_packet2 = json.loads(job_output(k3, "memory-upkeep"))
+    k3_item2 = k3_packet2["items"][0]
+    k3_sub2 = k3_call("muse_job", "submit", {"packet_id": k3_packet2["id"], "results": [
+        {"ref": k3_item2["ref"], "disposition": "saved", "annual_date": {
+            "label": "Synthetic surface anniversary", "month_day": "12-24", "kind": "anniversary"}}]}, CRON_CALL)
+    k3_c2 = k3.store.query("annual_date", natural_key=k3_keys.annual_date_key("Synthetic surface anniversary", 12, 24, "anniversary"))[0]
+    k3_page1 = k3_call("muse_manage", "read", {"kind": "annual_date", "limit": 1})
+    k3_page2 = k3_call("muse_manage", "read", {"kind": "annual_date", "offset": 1, "limit": 1})
+    check("K3 read(kind=annual_date) pages with next_offset across two rows",
+          k3_sub2["ok"] and k3_page1["ok"] and k3_page2["ok"]
+          and len(k3_page1["result"]["items"]) == 1 and k3_page1["result"]["next_offset"] == 1
+          and len(k3_page2["result"]["items"]) == 1
+          and {k3_page1["result"]["items"][0]["id"], k3_page2["result"]["items"][0]["id"]} == {cid3, k3_c2["id"]}
+          and k3_page1["result"]["total"] == k3_page2["result"]["total"] == 2 and "next_offset" not in k3_page2["result"],
+          {"p1": k3_page1.get("result"), "p2": k3_page2.get("result")})
+    k3_fb = k3_call("muse_manage", "feedback", {"kind": "annual_date", "id": cid3, "value": "stop"})
+    k3_removed = k3.store.get(cid3)
+    k3_notice_after = k3.store.get(k3_notice["id"]) if k3_notice else None
+    k3_status2 = k3_call("muse_manage", "read", {"kind": "status"})
+    check("K3 surface feedback stop removes an annual date and withdraws its unsent notice; status counts active",
+          k3_fb["ok"] and k3_fb["result"]["state"] == "removed" and k3_removed["state"] == "removed"
+          and k3_removed["payload"]["feedback"]["value"] == "stop"
+          and k3_notice_after is not None and k3_notice_after["state"] == "withdrawn"
+          and "user_feedback" in [ev["reason"] for ev in k3.store.events(k3_notice_after["id"])]
+          and k3_status2["ok"] and k3_status2["result"]["open"]["annual_date"] == {"active": 1},
+          {"feedback": k3_fb, "notice": k3_notice_after and k3_notice_after["state"],
+           "status": k3_status2.get("result", {}).get("open")})
+    k3_fg = k3_call("muse_manage", "forget", {"kind": "annual_date", "id": k3_c2["id"]})
+    k3_c2_after = k3.store.get(k3_c2["id"])
+    k3_tomb = k3.store.query("tombstone", natural_key=k3_c2["natural_key"])
+    check("K3 surface forget annual_date scrubs label/quote, writes tombstone and removes it",
+          k3_fg["ok"] and k3_fg["result"]["result"] == "forgotten"
+          and k3_c2_after["state"] == "removed" and k3_c2_after["payload"]["label"] == ""
+          and k3_c2_after["payload"]["quote"] == "" and k3_c2_after["payload"]["forgotten"] is True
+          and len(k3_tomb) == 1 and k3_tomb[0]["payload"]["kind"] == "annual_date",
+          {"forget": k3_fg, "payload": k3_c2_after["payload"], "tombstone": len(k3_tomb)})
+
 
 def native(base):
     try:

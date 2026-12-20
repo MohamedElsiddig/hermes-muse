@@ -3949,6 +3949,553 @@ def part_commitment(base):
     return k
 
 
+def part_annual_dates(base):
+    """K3: annual dates from saved intake messages, validation, leads, timezone/year-wrap, feedback and forget."""
+    from datetime import timedelta
+    from hermes_muse.kernel import dates
+    from hermes_muse.kernel.store import keys as store_keys
+
+    def utc(y, m, d, h=0, mi=0):
+        return datetime(y, m, d, h, mi, tzinfo=UTC).timestamp()
+
+    def prefs_file(home_dir, **changes):
+        prefs = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+                 "urgent_per_day": 50, "blocked_topics": [], **changes}
+        (home_dir / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps(prefs) + " -->\n# Preferences\n", encoding="utf-8")
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type:
+            return True
+        except Exception:
+            return False
+        return False
+
+    def new_kernel(name, **prefs):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None,
+                                       "urgent_per_day": 50, **prefs})
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+        return k, host, home, clock
+
+    # -- schema, creation, normalization, replay, rollback and validation -----------------------------
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "intake", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    m_bday = host.add("chat", "user", "My synthetic birthday is on 11-12. Remember the SYNTHETIC birthday.", T0 - 100)
+    m_anniv = host.add("chat", "user", "Our synthetic anniversary is 12-24.", T0 - 96)
+    m_renew = host.add("chat", "user", "The synthetic renewal is due 01-15.", T0 - 92)
+    m_deadline = host.add("chat", "user", "The synthetic deadline is 10-31.", T0 - 88)
+    m_repeat = host.add("chat", "user", "Again: my synthetic birthday is on 11-12.", T0 - 84)
+    m_leap = host.add("chat", "user", "Synthetic leap birthday on 02-29.", T0 - 80)
+    m_red = host.add("chat", "user", "My synthetic secret birthday: password: hunter2xyz on 07-04. Keep password: hunter2xyz.", T0 - 76)
+    m_one = host.add("chat", "user", "Synthetic one-date message.", T0 - 72)
+    m_replay = host.add("chat", "user", "Synthetic replay birthday 08-08.", T0 - 68)
+    mval = host.add("chat", "user", "Synthetic annual validation message.", T0 - 64)
+    mctx = host.add("chat", "user", "Synthetic context birthday 05-05.", T0 - 60)
+    m_roll = host.add("chat", "user", "Synthetic rollback birthday 03-04.", T0 - 56)
+    captured = k.tick()
+    p0 = seen(k.build_packet("intake"))
+    aschema = p0["schema"]["intake"]["properties"]["annual_date"]
+    check("K3 annual_date schema declares exact fields, enums, limits and required; context open counts unaffected",
+          captured.get("signals_captured") == 12 and p0["context"]["open_commitments"] == [] and "open_goals" in p0["context"]
+          and set(aschema["properties"]) == {"label", "month_day", "kind", "quote"}
+          and aschema["required"] == ["label", "month_day", "kind"] and aschema["additionalProperties"] is False
+          and aschema["properties"]["label"]["maxLength"] == 120
+          and aschema["properties"]["month_day"]["maxLength"] == 5
+          and aschema["properties"]["kind"]["enum"] == ["birthday", "anniversary", "renewal", "deadline"]
+          and aschema["properties"]["quote"]["maxLength"] == 500,
+          {"captured": captured.get("signals_captured"), "schema": aschema, "context": list(p0["context"])})
+
+    def submit(packet, ref, result, now=None):
+        return k.submit(packet["id"], [{"ref": ref, **result}], now=clock[0] if now is None else now)[0]
+
+    def row_for(ref):
+        rows = [e for e in k.store.query("annual_date") if e["payload"].get("signal_ref") == ref]
+        return rows[0] if rows else None
+
+    out_bday = submit(p0, m_bday, {"disposition": "saved", "annual_date": {
+        "label": "  Synthetic Birthday ", "month_day": "11-12", "kind": "birthday",
+        "quote": "the SYNTHETIC birthday"}})
+    c_bday = row_for(m_bday)
+    check("K3 birthday add creates active untimed row with exact payload and key; signal disposed",
+          out_bday.get("state") == "disposed" and c_bday is not None and c_bday["state"] == "active"
+          and c_bday["deadline"] is None and set(c_bday["payload"]) == set(dates.FIELDS)
+          and c_bday["payload"] == {"label": "Synthetic Birthday", "month": 11, "day": 12, "kind": "birthday",
+                                    "quote": "the SYNTHETIC birthday", "signal_ref": m_bday, "created": T0}
+          and c_bday["natural_key"] == store_keys.annual_date_key("Synthetic Birthday", 11, 12, "birthday")
+          and c_bday["natural_key"] == store_keys.annual_date_key("  SYNTHETIC   birthday ", 11, 12, "birthday")
+          and c_bday["natural_key"].startswith("annual:") and len(c_bday["natural_key"]) == 31
+          and k.store.query("signal", natural_key=m_bday)[0]["state"] == "disposed",
+          {"out": out_bday, "payload": c_bday and c_bday["payload"], "deadline": c_bday and c_bday["deadline"]})
+
+    out_anniv = submit(p0, m_anniv, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic anniversary", "month_day": "12-24", "kind": "anniversary"}})
+    out_renew = submit(p0, m_renew, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic renewal", "month_day": "01-15", "kind": "renewal"}})
+    out_deadline = submit(p0, m_deadline, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic deadline", "month_day": "10-31", "kind": "deadline"}})
+    out_leap = submit(p0, m_leap, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic leap", "month_day": "02-29", "kind": "birthday"}})
+    c_anniv, c_renew, c_deadline, c_leap = (row_for(r) for r in (m_anniv, m_renew, m_deadline, m_leap))
+    check("K3 anniversary, renewal, deadline and Feb 29 annual dates store their kind and real month/day",
+          all(o.get("state") == "disposed" for o in (out_anniv, out_renew, out_deadline, out_leap))
+          and [(c["payload"]["kind"], c["payload"]["month"], c["payload"]["day"], c["payload"]["quote"])
+               for c in (c_anniv, c_renew, c_deadline, c_leap)]
+          == [("anniversary", 12, 24, None), ("renewal", 1, 15, None), ("deadline", 10, 31, None), ("birthday", 2, 29, None)]
+          and all(c["deadline"] is None and c["state"] == "active" for c in (c_anniv, c_renew, c_deadline, c_leap))
+          and dates.occurrence(2027, 2, 29).isoformat() == "2027-02-28"
+          and dates.occurrence(2028, 2, 29).isoformat() == "2028-02-29",
+          {"rows": [(c["payload"]["kind"], c["payload"]["month"], c["payload"]["day"]) for c in (c_anniv, c_renew, c_deadline, c_leap)]})
+
+    out_red = submit(p0, m_red, {"disposition": "saved", "annual_date": {
+        "label": "Keep password: hunter2xyz", "month_day": "07-04", "kind": "birthday",
+        "quote": "keep password: hunter2xyz"}})
+    c_red = row_for(m_red)
+    check("K3 annual_date label and quote are redacted before storing",
+          out_red.get("state") == "disposed" and c_red
+          and c_red["payload"]["label"] == "Keep password: [REDACTED]"
+          and c_red["payload"]["quote"] == "keep password: [REDACTED]"
+          and "hunter2xyz" not in json.dumps(c_red["payload"]), c_red and c_red["payload"])
+
+    bday_count = len(k.store.query("annual_date"))
+    out_repeat = submit(p0, m_repeat, {"disposition": "saved", "annual_date": {
+        "label": "synthetic birthday", "month_day": "11-12", "kind": "birthday"}})
+    c_bday_again = row_for(m_repeat)
+    check("K3 repeat mention of the same annual date returns the existing row and disposes the signal",
+          out_repeat.get("state") == "disposed" and c_bday_again is None
+          and len(k.store.query("annual_date")) == bday_count
+          and len(k.store.query("annual_date", natural_key=c_bday["natural_key"])) == 1,
+          {"out": out_repeat, "rows": len(k.store.query("annual_date"))})
+
+    out_one1 = submit(p0, m_one, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic first date", "month_day": "04-04", "kind": "anniversary"}})
+    out_one2 = submit(p0, m_one, {"disposition": "saved", "annual_date": {
+        "label": "Synthetic second date", "month_day": "05-05", "kind": "anniversary"}})
+    check("K3 a second different annual_date on the same signal errors and creates no second row",
+          out_one1.get("state") == "disposed" and "already has an annual date" in (out_one2.get("error") or "")
+          and not [e for e in k.store.query("annual_date") if e["payload"].get("signal_ref") == m_one
+                   and e["payload"]["label"] == "Synthetic second date"],
+          {"first": out_one1, "second": out_one2})
+
+    replay_result = {"disposition": "saved", "annual_date": {
+        "label": "Synthetic replay", "month_day": "08-08", "kind": "birthday"}}
+    first_rep = submit(p0, m_replay, replay_result)
+    c_replay = row_for(m_replay)
+    sig_rep = k.store.query("signal", natural_key=m_replay)[0]
+    second_rep = submit(p0, m_replay, replay_result)
+    sig_rep2 = k.store.query("signal", natural_key=m_replay)[0]
+    check("K3 replay of the same annual_date submit on a disposed signal returns existing state without version churn",
+          first_rep.get("state") == "disposed" and second_rep.get("state") == "disposed" and c_replay
+          and k.store.get(c_replay["id"])["version"] == c_replay["version"]
+          and sig_rep2["version"] == sig_rep["version"] and sig_rep2["state"] == "disposed",
+          {"replay": second_rep, "signal_versions": [sig_rep["version"], sig_rep2["version"]]})
+
+    out_ctx = submit(p0, mctx, {"disposition": "context", "annual_date": {
+        "label": "Synthetic context", "month_day": "05-05", "kind": "birthday"}})
+    check("K3 annual_date is allowed only with disposition=saved and leaves the signal new",
+          "annual_date is allowed only with disposition=saved" in (out_ctx.get("error") or "")
+          and k.store.query("signal", natural_key=mctx)[0]["state"] == "new" and row_for(mctx) is None, out_ctx)
+
+    bad_payloads = {
+        "not_object": ("not an object", "annual_date must be an object"),
+        "extra_field": ({"label": "X", "month_day": "01-02", "kind": "birthday", "colour": "red"},
+                        "annual_date.colour is not a field; fields: label, month_day, kind, quote"),
+        "missing_label": ({"month_day": "01-02", "kind": "birthday"}, "annual_date.label is required"),
+        "label_type": ({"label": 7, "month_day": "01-02", "kind": "birthday"}, "annual_date.label must be a string"),
+        "label_blank": ({"label": "   ", "month_day": "01-02", "kind": "birthday"}, "annual_date.label must not be empty"),
+        "label_long": ({"label": "l" * 121, "month_day": "01-02", "kind": "birthday"}, "at most 120"),
+        "missing_month_day": ({"label": "X", "kind": "birthday"}, "annual_date.month_day is required"),
+        "md_single": ({"label": "X", "month_day": "1-1", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_year": ({"label": "X", "month_day": "2026-01-01", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_slash": ({"label": "X", "month_day": "01/01", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_type": ({"label": "X", "month_day": 7, "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_month13": ({"label": "X", "month_day": "13-01", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_month00": ({"label": "X", "month_day": "00-10", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_feb30": ({"label": "X", "month_day": "02-30", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "md_apr31": ({"label": "X", "month_day": "04-31", "kind": "birthday"}, "annual_date.month_day must be MM-DD"),
+        "missing_kind": ({"label": "X", "month_day": "01-02"}, "annual_date.kind is required"),
+        "kind_bad": ({"label": "X", "month_day": "01-02", "kind": "holiday"},
+                     "annual_date.kind must be one of birthday, anniversary, renewal, deadline"),
+        "quote_type": ({"label": "X", "month_day": "01-02", "kind": "birthday", "quote": 7},
+                       "annual_date.quote must be a string"),
+        "quote_long": ({"label": "X", "month_day": "01-02", "kind": "birthday", "quote": "q" * 501}, "at most 500"),
+        "quote_missing": ({"label": "X", "month_day": "01-02", "kind": "birthday", "quote": "gamma delta"},
+                          "annual_date.quote must be text from the message excerpt"),
+    }
+    bad_results = {name: (submit(p0, mval, {"disposition": "saved", "annual_date": payload}), expected)
+                   for name, (payload, expected) in bad_payloads.items()}
+    check("K3 annual_date validation errors are per item, field-named, and leave the signal new with no row",
+          all(out.get("error") and expected in out["error"] for out, expected in bad_results.values())
+          and k.store.query("signal", natural_key=mval)[0]["state"] == "new" and row_for(mval) is None,
+          {name: out.get("error") for name, (out, _) in bad_results.items()})
+
+    check("K3 dates.add validates kind and real calendar month/day directly",
+          raises(ValueError, lambda: dates.add(k, "direct:bad-date", label="X", month=2, day=30, kind="birthday", now=T0))
+          and raises(ValueError, lambda: dates.add(k, "direct:bad-kind", label="X", month=2, day=3, kind="holiday", now=T0))
+          and raises(ValueError, lambda: dates.add(k, "direct:bad-label", label="   ", month=2, day=3, kind="birthday", now=T0)),
+          {})
+
+    gres = goals.create(k, title="Synthetic annual goal", criteria="Done", by="user", session_id="chat", now=T0)
+    gslug = gres["goal_id"]
+    goal0 = k.store.get(f"goal:{gslug}")
+    tomb_key = store_keys.annual_date_key("Rollback birthday", 3, 4, "birthday")
+    k.store.create("tombstone", tomb_key, {"kind": "annual_date", "at": T0}, now=T0)
+    roll = submit(p0, m_roll, {"disposition": "saved", "goal_hint": gslug, "annual_date": {
+        "label": "Rollback birthday", "month_day": "03-04", "kind": "birthday"}})
+    goal1 = k.store.get(f"goal:{gslug}")
+    check("K3 tombstone refusal rolls back the signal disposal and leaves the goal untouched",
+          "forgotten" in (roll.get("error") or "")
+          and k.store.query("signal", natural_key=m_roll)[0]["state"] == "new"
+          and not k.store.query("annual_date", natural_key=tomb_key)
+          and goal1["version"] == goal0["version"] and goal1["payload"] == goal0["payload"],
+          {"out": roll, "signal": k.store.query("signal", natural_key=m_roll)[0]["state"],
+           "goal_versions": [goal0["version"], goal1["version"]]})
+
+    # -- leads: birthday 14/1/0, once per lead/year, next occurrence year ---------------------------------
+    kt, host_t, home_t, clock_t = new_kernel("leads")
+    b = dates.add(kt, "sig:bday-lead", label="Synthetic birthday", month=11, day=12, kind="birthday", now=T0)
+    check("K3 annual_date entity has no deadline", b["deadline"] is None and b["state"] == "active", b)
+    clock_t[0] = utc(2026, 10, 29, 10)
+    r14 = kt.tick()
+    n14 = kt.store.query("notice", natural_key=store_keys.annual_date_notice_key(b["id"], 2026, 14))
+    n = n14[0] if n14 else None
+    check("K3 lead 14 drafts one ordinary tell with code text, key, topic, evidence and title",
+          r14.get("dates") == 1 and len(n14) == 1 and n["state"] == "scheduled"
+          and n["natural_key"] == f"annual_date:{b['id']}:2026:14"
+          and n["payload"]["topic"] == notifier.DATES_TOPIC == "muse-dates"
+          and notifier.DATES_TOPIC in notifier.CODE_TOPICS
+          and n["payload"]["kind"] == "tell" and n["payload"]["priority"] == "ordinary"
+          and n["payload"]["evidence"] == [f"annual_date:{b['id']}"]
+          and n["payload"]["title"] == "Synthetic birthday"
+          and n["payload"]["text"] == "Synthetic birthday: birthday in 14 days (2026-11-12)"
+          and n["deadline"] is not None,
+          {"report": r14.get("dates"), "notice": n and n["payload"], "key": n and n["natural_key"]})
+    r_again = kt.tick()
+    r_oct30 = (clock_t.__setitem__(0, utc(2026, 10, 30, 10)), kt.tick())[1]
+    r_nov10 = (clock_t.__setitem__(0, utc(2026, 11, 10, 10)), kt.tick())[1]
+    check("K3 repeated tick and non-lead days draft no duplicate or extra notice",
+          r_again.get("dates") == 0 and r_oct30.get("dates") == 0 and r_nov10.get("dates") == 0
+          and len([x for x in kt.store.query("notice")
+                   if f"annual_date:{b['id']}" in (x["payload"].get("evidence") or ())]) == 1,
+          {"reports": [r_again.get("dates"), r_oct30.get("dates"), r_nov10.get("dates")]})
+    clock_t[0] = utc(2026, 11, 11, 10)
+    r1 = kt.tick()
+    clock_t[0] = utc(2026, 11, 12, 10)
+    r0 = kt.tick()
+    n1 = kt.store.query("notice", natural_key=store_keys.annual_date_notice_key(b["id"], 2026, 1))
+    n0 = kt.store.query("notice", natural_key=store_keys.annual_date_notice_key(b["id"], 2026, 0))
+    check("K3 lead 1 and lead 0 draft on their exact local days with distinct keys",
+          r1.get("dates") == 1 and r0.get("dates") == 1 and len(n1) == 1 and len(n0) == 1
+          and "tomorrow" in n1[0]["payload"]["text"] and "today" in n0[0]["payload"]["text"]
+          and "(2026-11-12)" in n0[0]["payload"]["text"],
+          {"r1": r1.get("dates"), "r0": r0.get("dates"), "texts": [n1[0]["payload"]["text"], n0[0]["payload"]["text"]]})
+    clock_t[0] = utc(2026, 11, 13, 10)
+    r_after = kt.tick()
+    clock_t[0] = utc(2027, 10, 29, 10)
+    r_next = kt.tick()
+    n_next = kt.store.query("notice", natural_key=store_keys.annual_date_notice_key(b["id"], 2027, 14))
+    check("K3 the day after and later non-lead days draft nothing; next year lead 14 drafts for the next occurrence year",
+          r_after.get("dates") == 0 and r_next.get("dates") == 1 and len(n_next) == 1
+          and n_next[0]["natural_key"] == f"annual_date:{b['id']}:2027:14"
+          and "(2027-11-12)" in n_next[0]["payload"]["text"],
+          {"after": r_after.get("dates"), "next": r_next.get("dates"), "key": n_next and n_next[0]["natural_key"]})
+
+    # renewal/deadline: 7/1/0 days only
+    kr, hr, home_r, clock_r = new_kernel("leads_renewal")
+    dl = dates.add(kr, "sig:deadline-lead", label="Synthetic deadline", month=1, day=15, kind="deadline", now=utc(2027, 1, 1, 10))
+    clock_r[0] = utc(2027, 1, 1, 10)
+    rdl0 = kr.tick()
+    clock_r[0] = utc(2027, 1, 8, 10)
+    rdl7 = kr.tick()
+    clock_r[0] = utc(2027, 1, 14, 10)
+    rdl1 = kr.tick()
+    clock_r[0] = utc(2027, 1, 15, 10)
+    rdl_0 = kr.tick()
+    dl_notices = [x for x in kr.store.query("notice") if f"annual_date:{dl['id']}" in (x["payload"].get("evidence") or ())]
+    check("K3 renewal/deadline drafts only at leads 7/1/0 and never at 14",
+          rdl0.get("dates") == 0 and rdl7.get("dates") == 1 and rdl1.get("dates") == 1 and rdl_0.get("dates") == 1
+          and sorted(x["natural_key"] for x in dl_notices)
+          == sorted(store_keys.annual_date_notice_key(dl["id"], 2027, lead) for lead in (7, 1, 0)),
+          {"reports": [rdl0.get("dates"), rdl7.get("dates"), rdl1.get("dates"), rdl_0.get("dates")],
+           "keys": sorted(x["natural_key"] for x in dl_notices)})
+
+    # Feb 29: Feb 28 in non-leap 2027, Feb 29 in leap 2028
+    kl, hl, home_l, clock_l = new_kernel("leap")
+    leap = dates.add(kl, "sig:leap-lead", label="Synthetic leap", month=2, day=29, kind="birthday", now=utc(2027, 2, 1, 10))
+    clock_l[0] = utc(2027, 2, 14, 10)
+    l27_14 = kl.tick()
+    clock_l[0] = utc(2027, 2, 15, 10)
+    l27_13 = kl.tick()
+    clock_l[0] = utc(2027, 2, 28, 10)
+    l27_0 = kl.tick()
+    l27n14 = kl.store.query("notice", natural_key=store_keys.annual_date_notice_key(leap["id"], 2027, 14))
+    l27n0 = kl.store.query("notice", natural_key=store_keys.annual_date_notice_key(leap["id"], 2027, 0))
+    check("K3 Feb 29 birthday occurs on Feb 28 in non-leap 2027 (lead 14 and 0, not 13)",
+          l27_14.get("dates") == 1 and l27_13.get("dates") == 0 and l27_0.get("dates") == 1
+          and len(l27n14) == 1 and "(2027-02-28)" in l27n14[0]["payload"]["text"]
+          and len(l27n0) == 1 and "(2027-02-28)" in l27n0[0]["payload"]["text"],
+          {"reports": [l27_14.get("dates"), l27_13.get("dates"), l27_0.get("dates")],
+           "texts": [l27n14 and l27n14[0]["payload"]["text"], l27n0 and l27n0[0]["payload"]["text"]]})
+    clock_l[0] = utc(2028, 2, 15, 10)
+    l28_14 = kl.tick()
+    clock_l[0] = utc(2028, 2, 28, 10)
+    l28_1 = kl.tick()
+    clock_l[0] = utc(2028, 2, 29, 10)
+    l28_0 = kl.tick()
+    l28n14 = kl.store.query("notice", natural_key=store_keys.annual_date_notice_key(leap["id"], 2028, 14))
+    l28n1 = kl.store.query("notice", natural_key=store_keys.annual_date_notice_key(leap["id"], 2028, 1))
+    l28n0 = kl.store.query("notice", natural_key=store_keys.annual_date_notice_key(leap["id"], 2028, 0))
+    check("K3 Feb 29 birthday occurs on Feb 29 in leap 2028 with lead 14, 1 and 0 keys",
+          l28_14.get("dates") == 1 and l28_1.get("dates") == 1 and l28_0.get("dates") == 1
+          and len(l28n14) == 1 and len(l28n1) == 1 and len(l28n0) == 1
+          and all("(2028-02-29)" in x[0]["payload"]["text"] for x in (l28n14, l28n1, l28n0)),
+          {"reports": [l28_14.get("dates"), l28_1.get("dates"), l28_0.get("dates")],
+           "keys": [x[0]["natural_key"] for x in (l28n14, l28n1, l28n0) if x]})
+
+    # year wrap: Jan 3 from Dec 20
+    kw, hw, home_w, clock_w = new_kernel("wrap")
+    w = dates.add(kw, "sig:wrap", label="Synthetic new year", month=1, day=3, kind="birthday", now=utc(2026, 12, 1, 10))
+    clock_w[0] = utc(2026, 12, 20, 10)
+    w14 = kw.tick()
+    clock_w[0] = utc(2027, 1, 2, 10)
+    w1 = kw.tick()
+    clock_w[0] = utc(2027, 1, 3, 10)
+    w0 = kw.tick()
+    w_notices = [x for x in kw.store.query("notice") if f"annual_date:{w['id']}" in (x["payload"].get("evidence") or ())]
+    check("K3 year wrap: December leads draft for the next year's January occurrence",
+          w14.get("dates") == 1 and w1.get("dates") == 1 and w0.get("dates") == 1
+          and sorted(x["natural_key"] for x in w_notices)
+          == sorted(store_keys.annual_date_notice_key(w["id"], 2027, lead) for lead in (14, 1, 0))
+          and all("(2027-01-03)" in x["payload"]["text"] for x in w_notices)
+          and not any(f":{w['id']}:2026:" in x["natural_key"] for x in kw.store.query("notice")),
+          {"reports": [w14.get("dates"), w1.get("dates"), w0.get("dates")],
+           "keys": sorted(x["natural_key"] for x in w_notices)})
+
+    # no missed-day catch-up
+    kn, hn, home_n, clock_n = new_kernel("nocatchup")
+    nc = dates.add(kn, "sig:nocatch", label="Synthetic no catchup", month=11, day=12, kind="birthday", now=utc(2026, 11, 1, 10))
+    clock_n[0] = utc(2026, 11, 9, 10)
+    n9 = kn.tick()
+    clock_n[0] = utc(2026, 11, 10, 10)
+    n10 = kn.tick()
+    clock_n[0] = utc(2026, 11, 11, 10)
+    n11 = kn.tick()
+    nc_notices = [x for x in kn.store.query("notice") if f"annual_date:{nc['id']}" in (x["payload"].get("evidence") or ())]
+    check("K3 skipped lead days do not catch up; the exact lead 1 day still drafts",
+          n9.get("dates") == 0 and n10.get("dates") == 0 and n11.get("dates") == 1
+          and [x["natural_key"] for x in nc_notices] == [store_keys.annual_date_notice_key(nc["id"], 2026, 1)],
+          {"reports": [n9.get("dates"), n10.get("dates"), n11.get("dates")], "keys": [x["natural_key"] for x in nc_notices]})
+
+    # profile timezone boundary and DST
+    class TzHost(FakeHost):
+        def __init__(self, clock_fn, zone):
+            super().__init__(clock_fn)
+            self.zone = zone
+
+        def now(self):
+            return datetime.fromtimestamp(self.clock(), self.zone)
+
+    IST = timezone(timedelta(hours=5, minutes=30))
+    clock_z = [utc(2026, 10, 31, 18, 29)]  # 2026-10-31 23:59 +05:30
+    host_z = TzHost(lambda: clock_z[0], IST)
+    home_z = make_home(base / "tz", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50,
+                                     "start_hour": 0, "end_hour": 24})
+    kz = Kernel(home_z, adapter=host_z, clock=lambda: clock_z[0])
+    z = dates.add(kz, "sig:tz", label="Synthetic tz birthday", month=11, day=1, kind="birthday", now=clock_z[0])
+    z_first = kz.tick()  # local 23:59 -> lead 1
+    clock_z[0] = utc(2026, 10, 31, 19, 0)  # local 2026-11-01 00:30 -> lead 0
+    z_second = kz.tick()
+    zn1 = kz.store.query("notice", natural_key=store_keys.annual_date_notice_key(z["id"], 2026, 1))
+    zn0 = kz.store.query("notice", natural_key=store_keys.annual_date_notice_key(z["id"], 2026, 0))
+    check("K3 profile timezone local day decides the lead: 23:59 local is lead 1, 00:30 next local day is lead 0",
+          z_first.get("dates") == 1 and z_second.get("dates") == 1 and len(zn1) == 1 and len(zn0) == 1
+          and "tomorrow" in zn1[0]["payload"]["text"] and "today" in zn0[0]["payload"]["text"]
+          and "(2026-11-01)" in zn0[0]["payload"]["text"],
+          {"reports": [z_first.get("dates"), z_second.get("dates")],
+           "texts": [zn1 and zn1[0]["payload"]["text"], zn0 and zn0[0]["payload"]["text"]]})
+    try:
+        from zoneinfo import ZoneInfo
+        NY = ZoneInfo("America/New_York")
+    except Exception:
+        NY = None
+    if NY is not None:
+        clock_d = [utc(2026, 11, 2, 4, 30)]  # 2026-11-01 23:30 EST (after DST fallback)
+        host_d = TzHost(lambda: clock_d[0], NY)
+        home_d = make_home(base / "tz_dst", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50,
+                                             "start_hour": 0, "end_hour": 24})
+        kd = Kernel(home_d, adapter=host_d, clock=lambda: clock_d[0])
+        dd = dates.add(kd, "sig:dst", label="Synthetic dst birthday", month=11, day=2, kind="birthday", now=clock_d[0])
+        d1 = kd.tick()  # Nov 1 23:30 EST -> lead 1
+        clock_d[0] = utc(2026, 11, 2, 5, 0)  # Nov 2 00:00 EST -> lead 0
+        d0 = kd.tick()
+        dn1 = kd.store.query("notice", natural_key=store_keys.annual_date_notice_key(dd["id"], 2026, 1))
+        dn0 = kd.store.query("notice", natural_key=store_keys.annual_date_notice_key(dd["id"], 2026, 0))
+        check("K3 DST boundary uses local dates after the America/New_York fallback (23:30 is lead 1, midnight is lead 0)",
+              d1.get("dates") == 1 and d0.get("dates") == 1 and len(dn1) == 1 and len(dn0) == 1
+              and "(2026-11-02)" in dn0[0]["payload"]["text"],
+              {"reports": [d1.get("dates"), d0.get("dates")]})
+    else:
+        print("K3 DST boundary SKIP zoneinfo data unavailable")
+
+    # waking hours gate, claim before eligible and at the opening; blocked topic
+    kg, hg, home_g, clock_g = new_kernel("waking", start_hour=9, end_hour=22)
+    clock_g[0] = utc(2026, 10, 29, 23, 30)
+    gd = dates.add(kg, "sig:wake", label="Synthetic waking birthday", month=11, day=12, kind="birthday", now=clock_g[0])
+    g_rep = kg.tick()
+    gn_list = [x for x in kg.store.query("notice") if f"annual_date:{gd['id']}" in (x["payload"].get("evidence") or ())]
+    gn = gn_list[0] if gn_list else None
+    open_at = utc(2026, 10, 30, 9)
+    check("K3 ordinary dates notice in quiet hours is scheduled for the next waking hour",
+          g_rep.get("dates") == 1 and gn is not None and gn["state"] == "scheduled"
+          and gn["payload"]["next_eligible"] == open_at,
+          {"report": g_rep.get("dates"), "notice": gn and gn["payload"].get("next_eligible"), "expected": open_at})
+    early_claim = notifier.claim(kg, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-early", utc(2026, 10, 30, 8, 59))
+    clock_g[0] = open_at
+    on_time_claim = notifier.claim(kg, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-open", open_at)
+    check("K3 deliver claim before next_eligible claims nothing; at the waking hour it claims the notice",
+          early_claim == [] and [x["id"] for x in on_time_claim] == ([gn["id"]] if gn else []),
+          {"early": early_claim, "on_time": [x["id"] for x in on_time_claim]})
+
+    kb, hb, home_b, clock_b = new_kernel("blocked", blocked_topics=["muse-dates"])
+    bd = dates.add(kb, "sig:blocked", label="Synthetic blocked birthday", month=11, day=12, kind="birthday", now=T0)
+    clock_b[0] = utc(2026, 10, 29, 10)
+    b_rep = kb.tick()
+    bkey = store_keys.annual_date_notice_key(bd["id"], 2026, 14)
+    bn = kb.store.query("notice", natural_key=bkey)
+    b_rep2 = kb.tick()
+    b_events = kb.store.events(bn[0]["id"]) if bn else []
+    check("K3 blocked muse-dates withdraws the draft with topic_blocked and a later tick does not redraft",
+          b_rep.get("dates") == 1 and len(bn) == 1 and bn[0]["state"] == "withdrawn"
+          and "topic_blocked" in [ev["reason"] for ev in b_events]
+          and b_rep2.get("dates") == 0 and len(kb.store.query("notice", natural_key=bkey)) == 1,
+          {"reports": [b_rep.get("dates"), b_rep2.get("dates")],
+           "notice": bn and bn[0]["state"], "events": b_events})
+
+    # feedback stop, re-mention stays removed, forget keeps removed and scrubs
+    kf, hf, home_f, clock_f = new_kernel("feedback")
+    fb = dates.add(kf, "sig:fb", label="Synthetic feedback birthday", month=11, day=12, kind="birthday",
+                   quote="synthetic quote", now=T0)
+    clock_f[0] = utc(2026, 10, 29, 10)
+    kf.tick()
+    fbn = [x for x in kf.store.query("notice") if f"annual_date:{fb['id']}" in (x["payload"].get("evidence") or ())]
+    stopped = records.feedback(kf, kf.store.get(fb["id"]), "stop", now=clock_f[0])
+    fb_s = kf.store.get(fb["id"])
+    check("K3 feedback stop removes an annual date and withdraws its unsent notice",
+          stopped["state"] == "removed" and fb_s["state"] == "removed"
+          and fb_s["payload"]["feedback"]["value"] == "stop"
+          and len(fbn) == 1 and kf.store.get(fbn[0]["id"])["state"] == "withdrawn"
+          and "user_feedback" in [ev["reason"] for ev in kf.store.events(fbn[0]["id"])],
+          {"result": stopped, "notice": fbn and fbn[0]["state"]})
+    hf.add("chat", "user", "Again: my synthetic feedback birthday is 11-12.", clock_f[0] - 1)
+    clock_f[0] += H
+    kf.tick()
+    pfb = seen(kf.build_packet("intake"))
+    refb = next(i["ref"] for i in pfb["items"] if i["ref"].startswith("chat:"))
+    again = kf.submit(pfb["id"], [{"ref": refb, "disposition": "saved", "annual_date": {
+        "label": "Synthetic feedback birthday", "month_day": "11-12", "kind": "birthday"}}], now=clock_f[0])[0]
+    clock_f[0] = utc(2026, 11, 11, 10)
+    kf.tick()
+    fb_notices = [x for x in kf.store.query("notice") if f"annual_date:{fb['id']}" in (x["payload"].get("evidence") or ())]
+    check("K3 re-mention returns the removed row (no active row, no new notice); forget keeps it removed and scrubs",
+          again.get("state") == "disposed" and len(kf.store.query("annual_date")) == 1
+          and kf.store.get(fb["id"])["state"] == "removed" and len(fb_notices) == 1
+          and records.forget(kf, kf.store.get(fb["id"]), now=clock_f[0])["result"] == "forgotten"
+          and (lambda e: e["state"] == "removed" and e["payload"]["label"] == "" and e["payload"]["quote"] == ""
+                          and e["payload"]["forgotten"] is True)(kf.store.get(fb["id"])),
+          {"again": again, "state": kf.store.get(fb["id"])["state"], "notices": len(fb_notices)})
+
+    # forget annual date: scrub, tombstone, withdraw; re-add refused; forget source signal cleans derived rows
+    kfo, hfo, home_fo, clock_fo = new_kernel("forget")
+    fo = dates.add(kfo, "sig:forget", label="Synthetic forget birthday", month=11, day=12, kind="birthday",
+                   quote="forget quote", now=T0)
+    clock_fo[0] = utc(2026, 10, 29, 10)
+    kfo.tick()
+    fon = [x for x in kfo.store.query("notice") if f"annual_date:{fo['id']}" in (x["payload"].get("evidence") or ())]
+    forg = records.forget(kfo, kfo.store.get(fo["id"]), now=clock_fo[0])
+    fo_s = kfo.store.get(fo["id"])
+    tomb = kfo.store.query("tombstone", natural_key=fo["natural_key"])
+    check("K3 forget annual_date scrubs label/quote, writes tombstone, removes it and withdraws its notice",
+          forg == {"result": "forgotten", "id": fo["id"]} and fo_s["state"] == "removed"
+          and fo_s["payload"]["label"] == "" and fo_s["payload"]["quote"] == ""
+          and fo_s["payload"]["forgotten"] is True and len(tomb) == 1
+          and tomb[0]["payload"] == {"kind": "annual_date", "at": clock_fo[0]}
+          and len(fon) == 1 and kfo.store.get(fon[0]["id"])["state"] == "withdrawn"
+          and "forget" in [ev["reason"] for ev in kfo.store.events(fon[0]["id"])],
+          {"result": forg, "payload": fo_s["payload"], "tombstone": tomb[0]["payload"] if tomb else None})
+    hfo.add("chat", "user", "My synthetic forget birthday is 11-12.", clock_fo[0] - 1)
+    clock_fo[0] += H
+    kfo.tick()
+    pfo = seen(kfo.build_packet("intake"))
+    refo = next(i["ref"] for i in pfo["items"] if i["ref"].startswith("chat:"))
+    re_fo = kfo.submit(pfo["id"], [{"ref": refo, "disposition": "saved", "annual_date": {
+        "label": "Synthetic forget birthday", "month_day": "11-12", "kind": "birthday"}}], now=clock_fo[0])[0]
+    check("K3 old evidence cannot re-add a forgotten annual date and leaves the new signal new",
+          "forgotten" in (re_fo.get("error") or "")
+          and kfo.store.query("signal", natural_key=refo)[0]["state"] == "new"
+          and not [x for x in kfo.store.query("annual_date") if x["payload"].get("signal_ref") == refo],
+          re_fo)
+
+    ks, hs, home_s, clock_s = new_kernel("forget_signal")
+    ms = hs.add("chat", "user", "My synthetic derived birthday is 06-06.", T0 - 50)
+    ks.tick()
+    ps = seen(ks.build_packet("intake"))
+    refs = next(i["ref"] for i in ps["items"] if i["ref"].startswith("chat:"))
+    ks.submit(ps["id"], [{"ref": refs, "disposition": "saved", "annual_date": {
+        "label": "Synthetic derived", "month_day": "06-06", "kind": "birthday"}}], now=T0)
+    derived = next(x for x in ks.store.query("annual_date") if x["payload"].get("signal_ref") == refs)
+    clock_s[0] = utc(2027, 5, 23, 10)
+    ks.tick()
+    dsn = [x for x in ks.store.query("notice") if f"annual_date:{derived['id']}" in (x["payload"].get("evidence") or ())]
+    sig_s = ks.store.query("signal", natural_key=refs)[0]
+    forgotten_s = records.forget(ks, sig_s, now=clock_s[0])
+    derived_s = ks.store.get(derived["id"])
+    dtomb = ks.store.query("tombstone", natural_key=derived["natural_key"])
+    check("K3 forgetting a source signal scrubs and removes its derived annual date, writes tombstone and withdraws its notice",
+          forgotten_s == {"result": "forgotten", "id": sig_s["id"]}
+          and ks.store.get(sig_s["id"])["state"] == "disposed"
+          and derived_s["state"] == "removed" and derived_s["payload"]["label"] == ""
+          and derived_s["payload"]["quote"] == "" and derived_s["payload"]["forgotten"] is True
+          and len(dtomb) == 1 and dtomb[0]["payload"]["kind"] == "annual_date"
+          and len(dsn) == 1 and ks.store.get(dsn[0]["id"])["state"] == "withdrawn",
+          {"signal": ks.store.get(sig_s["id"])["payload"], "derived": derived_s["payload"],
+           "tombstone": dtomb[0]["payload"] if dtomb else None})
+    check("K3 a forgotten source annual date refuses old evidence",
+          raises(ValueError, lambda: dates.add(ks, "sig:new-evidence", label="Synthetic derived",
+                                               month=6, day=6, kind="birthday", now=clock_s[0])), {})
+
+    # code topic patrol refusal and invalid preferences step failure
+    item = {"kind": "observed", "ref": "o1", "title": "Synthetic observed", "upstream_id": "syn-obs-1",
+            "url": "https://example.invalid/syn", "source_id": "mail:test"}
+    topic_refused = raises(ValueError, lambda: notifier.decide(k, item, "send", text="Synthetic", topic=notifier.DATES_TOPIC, now=T0))
+    check("K3 muse-dates is a code topic: not stale, excluded from notified events, patrol send with it refused",
+          notifier.DATES_TOPIC in notifier.CODE_TOPICS
+          and not notifier.stale({"topic": notifier.DATES_TOPIC, "verified_at": 0}, T0)
+          and topic_refused
+          and all(x["topic"] not in notifier.CODE_TOPICS for x in notifier.recent(kt.store, utc(2026, 10, 29, 12))),
+          {"code_topics": notifier.CODE_TOPICS, "refused": topic_refused})
+
+    kp, hp, home_p, clock_p = new_kernel("bad_prefs")
+    bp = dates.add(kp, "sig:badprefs", label="Synthetic bad prefs", month=11, day=12, kind="birthday", now=T0)
+    (home_p / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+        "<!-- hermes-muse {\"start_hour\": \"nine\"} -->\n# Broken\n", encoding="utf-8")
+    clock_p[0] = utc(2026, 10, 29, 10)
+    broken = kp.tick()
+    bp_notices = [x for x in kp.store.query("notice") if f"annual_date:{bp['id']}" in (x["payload"].get("evidence") or ())]
+    prefs_file(home_p)
+    repaired = kp.tick()
+    bp_notices2 = [x for x in kp.store.query("notice") if f"annual_date:{bp['id']}" in (x["payload"].get("evidence") or ())]
+    check("K3 invalid preferences fail the dates step and draft nothing; after repair the next tick drafts once",
+          "dates" in (broken.get("errors") or {}) and not bp_notices
+          and repaired.get("dates") == 1 and len(bp_notices2) == 1,
+          {"errors": broken.get("errors"), "repaired": repaired.get("dates"), "notices": len(bp_notices2)})
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -3957,7 +4504,7 @@ def main():
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
-                           ("commitment", part_commitment)):
+                           ("commitment", part_commitment), ("annual_date", part_annual_dates)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

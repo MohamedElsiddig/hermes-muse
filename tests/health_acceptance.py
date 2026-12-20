@@ -186,7 +186,7 @@ def main():
               {"detail": by["deliver_stalled"]["detail"], "levels": stalled})
 
         # K1: a stale code-topic commitment reminder is due even when its evidence is older than a day
-        from hermes_muse.kernel import Kernel, commitments
+        from hermes_muse.kernel import Kernel, commitments, dates
         stale_home = base / "k1-stale"
         (stale_home / "muse").mkdir(parents=True)
         (stale_home / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
@@ -204,6 +204,25 @@ def main():
               stale_level["level"] == "high" and stale_level["value"] == 1
               and any(e.startswith("notice:") for e in stale_level["evidence"]),
               {"level": stale_level["level"], "detail": stale_level["detail"], "evidence": stale_level["evidence"]})
+
+        # K3: a stale muse-dates annual-date lead is also a code topic due; untimed rows do not violate A3
+        occ_day = datetime.fromtimestamp(when, sk.tz())
+        annual = dates.add(sk, "seed:stale-birthday", label="Stale synthetic birthday",
+                           month=occ_day.month, day=occ_day.day, kind="birthday", now=when - H)
+        drafts = dates.due(sk, when)
+        stale_dates = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-dates lead notice counts as due despite old verified_at",
+              drafts == 1 and stale_dates["level"] == "high" and stale_dates["value"] == 2
+              and any(e.startswith("notice:") for e in stale_dates["evidence"]),
+              {"drafts": drafts, "level": stale_dates["level"], "value": stale_dates["value"],
+               "detail": stale_dates["detail"], "evidence": stale_dates["evidence"]})
+        deadline_items = invariants.deadlines(sstore, now)
+        annual_live = sstore.get(annual["id"])
+        check("annual_date is untimed (deadline None) and deadlines invariant ignores it with zero missing deadlines",
+              annual_live["state"] == "active" and annual_live["deadline"] is None
+              and deadline_items[0]["id"] == "deadlines" and deadline_items[0]["value"] == 0
+              and deadline_items[0]["level"] == "ok",
+              {"deadline": annual_live["deadline"], "deadlines": deadline_items[0]})
 
         again = health.run(home, now=now + 60)
         report2 = health.load(home)

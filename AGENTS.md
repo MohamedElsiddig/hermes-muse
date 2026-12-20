@@ -46,7 +46,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 |---|---|---|---|---|
 | `signal` | `new → disposed / parked`；`parked → disposed` | `<session_id>:<message_id>`（`keys.signal_key`） | `new`：72h 或 attempts≥3 → `parked` | `intake.capture/dispose`；`records.forget`；`packets.close`（payload `proposed_at`） |
 | `goal` | `active ↔ waiting → done / cancelled`；`done/cancelled → active` | goal slug | `active`/`waiting`：deadline 即 next_check（触碰后 +1d；nightly 评估后 +1d−6h，次晚必到期），exit —（由 nightly 和 `goals.fade` 处理） | `goals`。**事实源是 GOAL.md**；权限见第 2.2 节 |
-| `notice` | `drafted ↔ scheduled → sending → sent / failed / unknown`；`unknown → sent / failed / closed_unknown`；`failed → scheduled`（仅 v2 的 `run_failed`，最多 2 次，退避 10/30 分钟，同一 `delivery_key`）；`drafted/scheduled → withdrawn / expired / superseded` | notice key：`src:<上游ID>`、`weak:<标题+日>`、`commitment:<id>:<due_at>`（承诺提醒），或淡出询问的 `goal:<id>:fade:<episode>:<attempt>`；同一事件的其他来源 key 记在 payload `keys`（别名，`notifier.alias`） | drafted/scheduled：到 expires（默认 3 天，重试的 `scheduled` 为 `RETRY_TTL` 1 天）→ `expired`；`sending` 2h → `unknown`；`unknown` 48h → `closed_unknown` | `notifier`（认领为 `sending` 只在 muse-deliver run 里由 `notifier.claim` 做，回执由 `reconcile`/`notifier.apply` 推进；`failed→scheduled` 的重试在同一个事务里记失败和重试）；`goals.fade`；`commitments.due`（承诺到期提醒）；`records.feedback`；`packets.feed_result`（带 `interest_id`，兴趣不再 active 时由代码撤回，reason `interest_closed`） |
+| `notice` | `drafted ↔ scheduled → sending → sent / failed / unknown`；`unknown → sent / failed / closed_unknown`；`failed → scheduled`（仅 v2 的 `run_failed`，最多 2 次，退避 10/30 分钟，同一 `delivery_key`）；`drafted/scheduled → withdrawn / expired / superseded` | notice key：`src:<上游ID>`、`weak:<标题+日>`、`commitment:<id>:<due_at>`（承诺提醒）、`annual_date:<id>:<occurrence_year>:<lead>`（年日提醒），或淡出询问的 `goal:<id>:fade:<episode>:<attempt>`；同一事件的其他来源 key 记在 payload `keys`（别名，`notifier.alias`） | drafted/scheduled：到 expires（默认 3 天，重试的 `scheduled` 为 `RETRY_TTL` 1 天）→ `expired`；`sending` 2h → `unknown`；`unknown` 48h → `closed_unknown` | `notifier`（认领为 `sending` 只在 muse-deliver run 里由 `notifier.claim` 做，回执由 `reconcile`/`notifier.apply` 推进；`failed→scheduled` 的重试在同一个事务里记失败和重试）；`goals.fade`；`commitments.due`（承诺到期提醒）；`dates.due`（年日提醒）；`records.feedback`；`packets.feed_result`（带 `interest_id`，兴趣不再 active 时由代码撤回，reason `interest_closed`） |
 | `assignment` | `running ↔ waiting → done / failed / stalled / stopped / lost`；`stalled/lost → running / done / failed / stopped` | `goal:<slug>:a:<n>`（`keys.assignment_key`；重试是新的 n） | `running`：deadline = min(预计结束, 上次检查 + 2h)，exit —（patrol 检查；连续 3 个 packet 未作答 → `lost`，由 `assignments.sweep` 处理，Health 报）；`waiting`：3 天 → `stalled` | `assignments.open/record/report/forward/sweep` |
 | `watch` | `active → stopped / expired` | `goal:<id>:watch:<n>`（`goals.watch_slot`） | `active`：到 expires，或 30 天（goal 仍开放时自动续期）→ `expired` | `goals.add_watch/stop_watch/watches` |
 | `interest` / `idea` | `active → expired / stopped`，可回到 `active` | title key（`keys.title_key`）；复盘产生的 idea 用 `review:<ref>` | `active`：14 天或 expires → `expired` | `records.remember/feedback/forget`；`review.record`；`packets.feed_result`（interest payload `checked_at`） |
@@ -55,6 +55,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 | `finding` | `open → resolved / dismissed` | `review:<session>:<message>` | `open`：14 天 → `dismissed` | `review.record`（payload 带 `evidence`）；`review.sweep`（同指纹的旧 `open` 副本置为 `dismissed`，reason `superseded`，payload `superseded_by`）；`records.feedback` |
 | `candidate` | `logged → expired` | `cand:<packet_id>:<ref>`（`keys.candidate_key`） | `logged`：30 天 → `expired` | `packets.observe`（仅被省略的重复条目，`verdict=duplicate`）；`packets.submit`（成功处理的 patrol `observed`/`notice` 条目，可选 `skip` 原因 `why`）；`journal.sweep`（tick 步骤 `journal`：清空 `expired` 条目的文本字段，保留 `verdict`/`do`/`at`/`origin`） |
 | `commitment` | `open → done / dropped / expired` | `commit:<sha256(signal_ref\|规范化 what)[:24]>`（`keys.commitment_key`） | `open`：到 deadline（有 `due_at` 时 `due_at + 7d`，否则 `created + 14d`）→ `expired` | `commitments.add/update/close/due`（intake 经 `intake.dispose`）；`records.forget/feedback` |
+| `annual_date` | `active → removed` | `annual:<sha256(规范化 label\|month\|day\|kind)[:24]>`（`keys.annual_date_key`） | 无（不计时，永不自动过期） | `dates.add/due`（intake 经 `intake.dispose`）；`records.forget/feedback` |
 | `memory_receipt` | `pending_notice → noticed`；`noticed → pending_notice` | `tool_call_id` | `pending_notice`：24h → `noticed` | `receipts.record/due`；只记 failed/staged，staged 一天后再提示一次 |
 | `packet` | `issued → submitted / expired` | `<job>:<周期序号>`；drain job（intake、nightly、feed）第 1 批起加 `:<批次>` | `issued`：租约（patrol 等于 job 周期；drain job 为 min(周期, 2h)，intake 即 1h）→ `expired` | `packets.build/submit/close`（run 结束时：issued → `expired`；失败 run 的 submitted 批次标记 `released`） |
 | `run` | `running → ok / degraded / failed / abandoned` | 宿主 execution ID | `running`：2h，exit —（由 `runs.check` 依据宿主终态决定） | `runs.start/check`；结果来自宿主执行状态和 packet 处置情况，**不来自模型自评** |
@@ -66,6 +67,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 - Notice 的强键：7 天内只要已有 `drafted/scheduled/sending/sent` 记录，就返回该记录。弱键只和未发送的记录去重。
 - 同一个 key 想生成新 Notice（generation+1），只能用 `supersede`，并附带新的 observed 证据。
 - `commitment` 每个信号最多一条：同一 natural_key 重放返回已有记录；同一 `signal_ref` 的另一条承诺报错；被遗忘后的 tombstone 拒绝旧证据重建。
+- `annual_date` 每个信号最多一条：规范化后的 `label`+月+日+`kind` 决定键，重复提及返回已有记录（已 `removed` 的仍返回该记录并保持 `removed`）；同一 `signal_ref` 的另一条年日报错；被遗忘后的 tombstone 拒绝旧证据重建。
 
 ### 2.2 授权模型（可检验规则）
 
@@ -78,7 +80,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
    - 隐藏会话是 `other`，只有 Hermes 的规范 Bot Chat 例外（`sessions.BOT_CHAT`：生来隐藏，靠确切标题识别，它就是主会话）；
    - 只有 `user` 构成授权，也只有 `user` 的轮次会收到注入。CLI/TUI 靠存储的 `sessions.source`（`cli`、`tui`）识别。
    - 拒绝 `other` 时报错为 `sessions.UNRECOGNIZED`，Health 的 `main_session` 在主会话的工具结果里找它。
-2. **`user`（私聊主会话）**：可以使用 `muse_manage` 的全部 16 个动作。Goal 的状态和设置只能在这里修改；例外只有规则建的目标（`goals.create(by="rule")`）：用户写的规则构成授权，分派 `done` 带证据后由代码置 `done`。`status=done` 必须带 `evidence`（链接、提交、文件路径或一句可核对的观测），由代码校验。`feedback` 的 `value=answered`（记录用户对已送达询问的回答，`choice` 和/或 `note`）也只能由 `user` 记录；`feedback(value=stop)` 可停止 interest/idea 或丢弃 commitment 并撤回其未投递通知；`cron`、`child`、`automation`、`group`、`other` 一律拒绝。
+2. **`user`（私聊主会话）**：可以使用 `muse_manage` 的全部 16 个动作。Goal 的状态和设置只能在这里修改；例外只有规则建的目标（`goals.create(by="rule")`）：用户写的规则构成授权，分派 `done` 带证据后由代码置 `done`。`status=done` 必须带 `evidence`（链接、提交、文件路径或一句可核对的观测），由代码校验。`feedback` 的 `value=answered`（记录用户对已送达询问的回答，`choice` 和/或 `note`）也只能由 `user` 记录；`feedback(value=stop)` 可停止 interest/idea、丢弃 commitment 或移除 annual_date 并撤回其未投递通知；`cron`、`child`、`automation`、`group`、`other` 一律拒绝。
 3. **`cron`（job run）** 只能做这些：
    - `muse_job` 的 read/observe/submit，ref 必须属于本 run 拿到的 packet（`packets.packet_of` 校验，packet ID 不可猜）；
    - `muse_manage` 中只允许 `read`、`calendar_view`，以及用 `content_write` 写 note/dream/alignment；
@@ -138,6 +140,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - `goal_hint` 指向某个开放目标时，触碰该目标；为 `new` 时，进入 nightly 的建目标提案；
    - 3 次 packet 或 72h 后仍未处置的 signal 转为 `parked`，计入 Health，**不阻塞水位**；
    - 承诺与提醒：只有 `saved` 的提交可带一个 `commitment`（`add`，或针对 `context.open_commitments` 中 id 的 `update`/`done`/`drop`），校验后与 `dispose` 在同一事务内应用；`what` ≤300、`quote` ≤500 且非空时必须（折叠空白并小写后）出现在脱敏摘录中，`due` 为 ISO 8601（纯日期按 profile 时区 09:00，无时区按 profile 时区，范围 `[now-1d, now+1y]`），`reminder` 必须有 `due`；一个信号最多一条承诺（`commit:<sha256(signal_ref|规范化 what)[:24]>`），逐条校验失败不写入、信号保持 `new`。tick 步骤 `commitments`（在 `expired` 之后、`fade` 之前）对到期的 open 且有 `due_at`、尚未提醒的承诺起草一条 `kind=tell`、priority `ordinary`、topic `muse-commitment`、`notice_key=commitment:<id>:<due_at>`、evidence `commitment:<id>` 的 Notice（文本由代码用 `what`+`quote` 拼出并裁剪），然后置 `reminded_at`（Notice 已存在或 topic 被屏蔽而撤回也照样标记；偏好元数据无效时整步报错且不标记）。更新 `due` 清空 `reminded_at`；无日期的承诺不提醒；
+   - 年日：只有 `saved` 的提交可带一个 `annual_date`（`label` ≤120 必填、`month_day` 为 `MM-DD` 且必须是真实日历日期（允许 02-29）、`kind` 为 `birthday`/`anniversary`/`renewal`/`deadline`、`quote` ≤500 且非空时必须（折叠空白并小写后）出现在脱敏摘录中），校验后与 `dispose` 在同一事务内应用；键 `annual:<sha256(规范化 label|month|day|kind)[:24]>`，payload `{label, month, day, kind, quote, signal_ref, created}`，不计时，无 deadline；重复提及返回已有记录，同一 `signal_ref` 的另一条年日报错，逐条校验失败不写入、信号保持 `new`。tick 步骤 `dates`（在 `commitments` 之后）按 profile 本地日期计算下一次发生（非闰年 02-29 落在 02-28，跨年取次年），只在精确的提前天数当天（生日/纪念日 14/1/0，续期/截止 7/1/0）起草一条 `kind=tell`、priority `ordinary`、topic `muse-dates`、`notice_key=annual_date:<id>:<occurrence_year>:<lead>`、evidence `annual_date:<id>` 的 Notice（文本由代码用 label、kind 和提前天数拼出并裁剪）；不补发错过的日期，每个发生年每个提前天数最多一条（已有该 key 的 Notice，即使已撤回/过期，也不再起草），静默时段和预算照常生效，偏好元数据无效时整步报错；遗忘 signal 时一并清理并 tombstone 由它派生的年日；
    - 记忆整理：有条目时 `upkeep.full` 经 `host.memory.stores()` 读用量，任一 store ≥90% 时 packet 带 `context.memory_full`（每天最多 3 次）。模型只能在保存新事实的同一个原生 memory batch 里**合并重复或缩短冗长条目**，不得直接删除；`hooks.pre_tool` 否决违规写入，`hooks.post_tool` 用前后快照由 `upkeep.record` 把改动写进 `meta.memory_changes` 和当天的 `memory/<日期>.md`。仍放不下的事实不作答，下个周期重试。Muse 从不写记忆文件，`memory.write_approval` 保持关闭（它会把 cron 的每次写入都暂存待批）。
 2. **Patrol → Notice → 投递**：
    - patrol 每轮都唤醒，因为外部来源只有模型能读。packet 包含 `context.sources_due`（已过最小检查间隔的来源，最久未查的在前，最多 `packets.SOURCES_DUE`（8）个）、`context.notified`（7 天内的 LIVE Notice，即已告诉或将告诉用户的事件，最新的在前，最多 `notifier.NOTIFIED`（20）条，ref 为 notice id；正文摘要就在 context 里，ref 只用于 `about`，`read` 它会被拒绝并指向 `about`）、到期的 Notice（证据超过 1 天，或可发送已超过 6h，最多 `n`（8）条）和到期的 running 分派（最多 `n`（8）个）；一轮最多 2n（16）项。`packets.build()` 把 `size`（items+context 的确定性 JSON 字节数）和 `items_count` 存进 packet payload，`view()` 不暴露；Health 的 `packet_expiry` detail 附上过期 packet 的 `size`（旧 packet 没有该字段时忽略）；
@@ -150,7 +153,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - `notifier.decide()` → `draft()` 用 notice key 去重 → `schedule()` 由 `gate()` 计算 `next_eligible`。门控规则：
      - ordinary 和 time_sensitive 受静默时段和各自的每日预算约束；
      - urgent 可以越过静默时段，但受 `urgent_per_day` 约束（默认 2），超出后按 time_sensitive 处理；
-     - topic 在 blocked_topics 中的直接撤回（`goal-fade` 保留给淡出询问，`muse-health` 保留给 health 接手，`muse-commitment` 保留给代码提醒）；
+     - topic 在 blocked_topics 中的直接撤回（`goal-fade` 保留给淡出询问，`muse-health` 保留给 health 接手，`muse-commitment` 保留给代码提醒，`muse-dates` 保留给年日提醒）；
      - supersede 产生的更新距同事件上次发出不足 `COOLDOWN`（6h）时等待（urgent 和 kind=ask 除外）；等待期间的新更新直接替换它。
    - `tick` 和主会话 hooks 都不投递。只有 owned no_agent job `muse-deliver`（每 10 分钟）投递：它的 run 先 tick，再由 `entry.deliver` 读到本次宿主 execution（claimed/running；读不到就静默，不认领），`notifier.claim()` 在一个事务里按 `gate()` 复查静默时段、预算、`urgent_per_day` 和 blocked_topics，把到期 Notice 按优先级、同级积压最久（`state_since`）的先认领为 `sending`（写入 `delivery_key`、`job_id`、`execution_id`），每轮最多 `PER_MESSAGE`（5）条，且一条消息里最多一条 `kind=ask`；`notifier.claim()` 在同一个事务里先算 `open_model_ask(store, now)`：模型询问（`kind=ask` 且无 `goal_id`/`assignment_id`、无 `payload.answer`）在另一条模型询问处于 `sending`/`unknown`（不论多久）或 `sent` 且 `(payload.sent_at or state_since) >= now - OPEN_ASK_AGE`（3 天）时等待，被跳过的询问保持 `scheduled` 原样（不调 `schedule()`，不改状态、`next_eligible`、版本或 `state_since`）；带 `goal_id`/`assignment_id` 的代码询问不受 3 天门控限制，但仍计入每消息一条询问。`notifier.message()` 用分隔线拼成一条消息（助手本人在说话，不加署名；只有末行可能被解析成 Hermes 的 `{"wakeAgent": false}` 门时才补一行分隔，任何通知正文都不能让自己的投递静默），作为 stdout 由 Hermes 投到该 job 的路由；
    - 主会话收到的是 Bot Chat 内部轮次：Hermes 把 stdout 存成 `role=user`、`display_kind=internal_notification` 的一行，content 以固定前缀开头（`[Cronjob "muse-deliver" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]`，`cron/scheduler_delivery.py` 的 `bot_chat_message`），Desktop 把它渲染成普通气泡，所有客户端都看得到。插件侧换不掉它：bot-chat 通道没有配置项（`cron.wrap_response` 只管平台路由的 "Cronjob Response" 包装），agent job 同样被包装，`pre_gateway_dispatch` 不处理内部轮次且该行在 admission 时就已入库，`inject_message` 排入 user 轮次，`post_message` 在会话轮次之外拒绝、在本地会话里只是不入库的通知，平台路由离开这段对话（镜像也只是 user 行）。去掉气泡需要 Hermes 在 bot-chat 通道支持 cron 结果的 producer card（渲染为通知行而非 user 气泡），Muse 不改宿主。所以保留 `bot-chat`，助手的声音就是主会话对该轮的回复，由 `prompts/system.md` 和 `communication.md` 规定：`muse-*` 投递是助手刚得知的事；通知、watch 结果、周报用一两句第一人称接上对话说出要点，再给需要的决定或动作；health 告警说清影响和下一步由谁做什么；只有对用户没有新信息时才答 `[SILENT]`（Hermes 在内部轮次上丢弃单独的静默标记），即用户没听说过的问题的恢复、patrol 自身的输出、本对话已说过的事；不评审投递、不提核对与否、不点名 job、发送方或 Muse；
@@ -213,7 +216,7 @@ Hermes 宿主
 应用层：surface.py（模型工具，register）· hooks.py（主会话）· entry.py（job 输出）· install.py（安装/升级/迁移/ensure_watch）
         · views.py（Dashboard 只读）· health/（独立只读）
    ▼
-kernel/：intake · notifier · commitments · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
+kernel/：intake · notifier · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · Kernel.tick
          ← 实体状态写入只在这里
    ▼
 kernel/store/：Store v2 + keys + machines + migrate + bridge（只依赖 stdlib）
@@ -305,7 +308,7 @@ Hermes 宿主
 | 入站入口 | 接收宿主插件 API 调用的文件 | 第 3.1 节 |
 | caller kind | 调用方分类：`user|cron|child|automation|group|other`，只有 `user` 构成授权；`automation` 是宿主注入用户会话的后台轮次 | `host.sessions.caller`、`HostAdapter.caller` |
 | Kernel / tick | 确定性内核门面 / 幂等、按依赖顺序执行所有到期处理 | `Kernel`、`Kernel.tick`、`Store.tick` |
-| Store v2 / entity / kind / event | 存储 / 一条状态记录 / 记录的类型（第 2.1 节的 16 种）/ 一次状态迁移的日志 | `kernel/store/`、`MACHINES` |
+| Store v2 / entity / kind / event | 存储 / 一条状态记录 / 记录的类型（第 2.1 节的 17 种）/ 一次状态迁移的日志 | `kernel/store/`、`MACHINES` |
 | natural_key | 由代码派生的业务身份键。默认在同一 kind 内永久唯一 | `kernel/store/keys.py` |
 | 计时状态 / 不计时状态 | 在 `Machine.ttl` 中、必须有 deadline 的状态 / 不在 ttl 中、没有 deadline、可能仍有出边的状态 | `Machine.ttl`。注意 `Machine.terminal()` 判断的是“不计时”，不能据此推断“没有出边” |
 | 终态 | 没有出边的状态，例如 `notice.sent`、`tombstone.forgotten` | `Machine.edges` |
@@ -323,7 +326,7 @@ Hermes 宿主
 | result schema | 每种 item 的 submit 结果形状（共 6 种） | `packets.SCHEMAS` |
 | observe / observation | patrol 上报一次来源检查 / 由此得到的条目 `o<n>` | `packets.observe` |
 | upstream_id | 来源给出的原始 ID（message-id、事件 ID+revision、URL） | `keys.upstream` |
-| notice key | Notice 的 natural_key：`src:`（强键）、`weak:`（弱键）、`goal:<id>:fade:…`（淡出询问）、`goal:<id>:done:…`（建议完成）、`goal:<id>:a:<n>:…`（分派）、`health:…`（health 接手）、`commitment:<id>:<due_at>`（承诺提醒） | `keys.notice_key` 派生前两种；`goals.fade` 派生第三种；`commitments.due` 派生最后一种 |
+| notice key | Notice 的 natural_key：`src:`（强键）、`weak:`（弱键）、`goal:<id>:fade:…`（淡出询问）、`goal:<id>:done:…`（建议完成）、`goal:<id>:a:<n>:…`（分派）、`health:…`（health 接手）、`commitment:<id>:<due_at>`（承诺提醒）、`annual_date:<id>:<occurrence_year>:<lead>`（年日提醒） | `keys.notice_key` 派生前两种；`goals.fade` 派生淡出询问；`commitments.due` 派生承诺提醒；`dates.due` 派生年日提醒 |
 | title key | Interest/Idea 的 natural_key（规范化标题的摘要） | `keys.title_key` |
 | notified event / about / alias | 7 天内已告诉或将告诉用户的 Notice（patrol 的 `context.notified`）/ 条目指向某事件的 ref / 记在事件 payload `keys` 里的其他来源 notice key | `notifier.recent/known/alias`、`packets.SCHEMAS["patrol"].about` |
 | model gate | Muse 交给模型的两条通道（工具结果、Script Output）上唯一的脱敏入口；所有读都按 12k 分页（`next_offset`） | `host.sessions.clean`、`surface.page` |
@@ -341,12 +344,13 @@ Hermes 宿主
 | Watch / watch slot | 为开放 Goal 定时检查的 owned job / 它的序号 `n` 和 cron key | kind `watch`、`goals.watch_slot`、`install.ensure_watch` |
 | Interest / Idea / FeedItem | 短期兴趣 / 稍后再说的想法 / 一篇 Feed 文章（Store 记录 + md 正文） | kind `interest`/`idea`/`feed`、`kernel/records.py` |
 | Commitment / reminder | 用户在私聊消息里明确说出的承诺或“提醒我”；intake 从 `saved` 消息捕获，代码负责到期提醒与遗忘 | kind `commitment`、`kernel/commitments.py` |
-| records | 主会话的记录与删除：interest/idea、commitment、feedback、forget、Feed 记录与文件 | `kernel/records.py` |
+| Annual date / lead | 用户在私聊消息里说出的生日、纪念日、续期或截止日（只记月和日）；intake 从 `saved` 消息捕获，代码在提前天数当天提醒，由反馈或遗忘移除 | kind `annual_date`、`kernel/dates.py` |
+| records | 主会话的记录与删除：interest/idea、commitment、annual_date、feedback、forget、Feed 记录与文件 | `kernel/records.py` |
 | review candidate / Finding | 由代码按规则挑选的复盘轮次 / 复盘中确认的 agent 失误 | `kernel/review.py`、kind `finding` |
 | candidate journal | patrol 条目的判断日志：被省略的重复项与成功处理的 `observed`/`notice` 各一条，30 天后清空文本字段；不存正文 | kind `candidate`、`kernel/journal.py` |
 | memory_receipt | 失败或待批准的原生记忆写入提示 | kind `memory_receipt`、`kernel/receipts.py` |
 | Run / outcome | 一次被唤醒的 job 执行 / 由代码计算的执行结果 | kind `run`、`kernel/runs.py` |
-| tombstone / forget | 遗忘标记 / 用户要求删除 | kind `tombstone`、`records.forget` |
+| tombstone / forget | 遗忘标记 / 用户要求删除（遗忘 signal 也清理派生的 commitment 与 annual_date） | kind `tombstone`、`records.forget` |
 | migration marker / stale | 安装或回滚期间让所有 job 静默的标记文件 / 安装进程已死、没有 error 的标记 | `install.migrating`、`muse/migrating.json` |
 | install fingerprint | 决定加载时要不要安装的内容摘要 | `install.fingerprint`、`muse/installed.json` |
 | Health / invariant / health item | 独立健康服务 / 不变量 / 一条检查结果（`health.json` 的 `invariants[]`；模型面 `read(kind=status).health.items[]`） | `hermes_muse/health/` |
@@ -441,7 +445,7 @@ Hermes 宿主
 - 只读私聊用户来源。群聊和不在白名单里的来源一律不读、不授权。
 - 代码、测试、文档、fixture 和提交里，不得出现个人数据、私有导出、真实会话、机器名、profile 名或凭据；测试只用合成数据。
 - 不扩大来源访问范围；子代理只读；profile 之间相互隔离。
-- forget 必须删除或清空 payload，并写入 tombstone；同时向用户说明哪些内容仍然存在。遗忘 commitment 清理 `what`/`quote` 并撤回未投递提醒；遗忘 signal 还清理并 tombstone 由它派生的 commitment。
+- forget 必须删除或清空 payload，并写入 tombstone；同时向用户说明哪些内容仍然存在。遗忘 commitment 清理 `what`/`quote` 并撤回未投递提醒；遗忘 annual_date 清理 `label`/`quote` 并撤回未投递提醒；遗忘 signal 还清理并 tombstone 由它派生的 commitment 和 annual_date。
 
 ### 5.7 依赖与外部调用
 - 不加第三方依赖。Hermes API 只经 HostAdapter 调用；Hermes 的数据库只用 `mode=ro` 打开。
