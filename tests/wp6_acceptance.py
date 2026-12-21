@@ -190,8 +190,10 @@ def part_install(home, ids):
           and all(not (home / "scripts" / f"hermes-muse-{k}.py").exists() for k in V1_KEYS)
           and jobs[ids["keep-me"]]["prompt"] == "Unrelated user job",
           {k: (j["state"], j["schedule"].get("expr")) for k, j in refreshed.items()})
-    check("install: Health no_agent cron created; 0.3.x prompts (with markers) backed up",
-          health_job and health_job.get("no_agent") and first["health_cron"] == health_job["id"]
+    check("install: Health wording cron created; 0.3.x prompts (with markers) backed up",
+          health_job and not health_job.get("no_agent") and first["health_cron"] == health_job["id"]
+          and "hermes-muse:companion" in health_job["skills"]
+          and health_job["prompt"] == (ROOT / "prompts" / "jobs" / "health.md").read_text(encoding="utf-8")
           and sorted(json.loads((home / PROMPTS_BACKUP).read_text())) == sorted(ids[k] for k in V1_KEYS),
           {"health": health_job and health_job["name"], "jobs": len(jobs)})
     deliver_job = jobs.get(first["jobs"]["deliver"]) or {}
@@ -575,6 +577,16 @@ def part_marker(home, ids):
     health_job = adapter.cron.job("health")["id"]
     adapter.cron.remove(health_job)
     job_gone = upgrade_ran() and adapter.cron.job("health")
+    from cron.jobs import update_job
+    health_id = adapter.cron.job("health")["id"]
+    health_prompt = (ROOT / "prompts" / "jobs" / "health.md").read_text(encoding="utf-8")
+    update_job(health_id, {"no_agent": True, "prompt": "an older wording"})
+    health_legacy = (upgrade_ran() and not adapter.cron.job("health").get("no_agent")
+                     and adapter.cron.job("health")["prompt"] == health_prompt)
+    update_job(health_id, {"no_agent": False, "prompt": "an older wording"})
+    health_prompt_back = upgrade_ran() and adapter.cron.job("health")["prompt"] == health_prompt
+    check("load: installs again for a raw-output health job or an older health prompt",
+          health_legacy and health_prompt_back, {"legacy": bool(health_legacy), "prompt": bool(health_prompt_back)})
     adapter.cron.set_prompt(ids["proactive-watch"], "an older version's prompt")
     prompt_old = upgrade_ran() and adapter.cron.job("proactive-watch")["prompt"] == prompt("proactive-watch")
     (home / "muse" / "DECISIONS.md").unlink()
