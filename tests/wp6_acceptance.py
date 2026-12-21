@@ -530,7 +530,135 @@ def part_hooks(home, ids):
           dismissed["state"] == "dismissed"
           and (after_dismiss is None or f"[Muse suggestion {sug['id']}]" not in after_dismiss.get("context", "")),
           {"after": after_dismiss, "dismissed": dismissed})
-    hooks.close()
+
+    # T15: read-only hint lines for open commitments due today / reminded in the last day and annual dates on a lead day.
+    from datetime import timedelta, timezone
+    from hermes_muse import hooks as hook_module
+    from hermes_muse.kernel import commitments as hook_commitments, dates as hook_dates
+    from hermes_muse.kernel.common import patch as hook_patch
+    orig_hook_clock = hooks.clock
+    now_h = datetime(2026, 6, 15, 9, 0, tzinfo=hk.tz()).timestamp()  # pinned so seed and assertion cannot cross local midnight
+    hooks.clock = lambda: now_h
+    try:
+        local_now = datetime.fromtimestamp(now_h, hk.tz())
+        today = local_now.date()
+        due_today = local_now.replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+        due_tomorrow = (local_now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
+        due_later = (local_now + timedelta(days=3)).replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
+        c_today = hook_commitments.add(hk, "chat:seed-hint-today", kind="commitment",
+                                       what="Send the synthetic brief", due_at=due_today, now=now_h)
+        c_rem = hook_commitments.add(hk, "chat:seed-hint-reminded", kind="commitment",
+                                     what="Review the synthetic contract", due_at=due_tomorrow, now=now_h)
+        hook_patch(hk.store, c_rem["id"], reason="test:reminded",
+                   payload={"reminded_at": now_h - 3600}, now=now_h)
+        c_old_rem = hook_commitments.add(hk, "chat:seed-hint-old-reminded", kind="commitment",
+                                         what="Archive the synthetic minutes", due_at=due_tomorrow, now=now_h)
+        hook_patch(hk.store, c_old_rem["id"], reason="test:reminded",
+                   payload={"reminded_at": now_h - D - 60}, now=now_h)
+        c_later = hook_commitments.add(hk, "chat:seed-hint-later", kind="commitment",
+                                       what="Plan the synthetic offsite", due_at=due_later, now=now_h)
+        renew_occ = today + timedelta(days=7)
+        d_today = hook_dates.add(hk, "chat:seed-date-today", label="Synthetic passport deadline",
+                                 month=today.month, day=today.day, kind="deadline", now=now_h)
+        d_renew = hook_dates.add(hk, "chat:seed-date-renew", label="Synthetic licence renewal",
+                                 month=renew_occ.month, day=renew_occ.day, kind="renewal", now=now_h)
+        ctrl_occ = today + timedelta(days=5)
+        d_ctrl = hook_dates.add(hk, "chat:seed-date-control", label="Synthetic birthday control",
+                                month=ctrl_occ.month, day=ctrl_occ.day, kind="birthday", now=now_h)
+        seeds = (c_today, c_rem, c_old_rem, c_later, d_today, d_renew, d_ctrl)
+        dbefore = tuple((hk.store.get(e["id"])["version"], len(hk.store.events(e["id"])))
+                        for e in seeds)
+        first_h = hooks.pre_turn(session_id="s1", platform="cli")
+        h_text = (first_h or {}).get("context", "")
+        second_h = hooks.pre_turn(session_id="s1", platform="cli")
+        h_text2 = (second_h or {}).get("context", "")
+        dafter = tuple((hk.store.get(e["id"])["version"], len(hk.store.events(e["id"])))
+                       for e in seeds)
+        h_lines = h_text.splitlines()
+        due_today_local = datetime.fromtimestamp(due_today, hk.tz()).strftime("%Y-%m-%d %H:%M")
+        reminded_local = datetime.fromtimestamp(now_h - 3600, hk.tz()).strftime("%Y-%m-%d %H:%M")
+        c_line = next((ln for ln in h_lines if ln.startswith("[Muse open commitments]")), "")
+        d_line = next((ln for ln in h_lines if ln.startswith("[Muse annual dates]")), "")
+        check("T15 hooks: open commitments due today and reminded in the last 24h are hinted once each with local times and commitment_update; a later control and an old reminder are absent",
+              f"{c_today['id']}" in c_line and "Send the synthetic brief" in c_line
+              and f"due {due_today_local} profile time" in c_line
+              and c_rem["id"] in c_line and "Review the synthetic contract" in c_line
+              and f"reminded {reminded_local} profile time" in c_line
+              and due_tomorrow != due_today and c_later["id"] not in c_line
+              and "Plan the synthetic offsite" not in c_line
+              and c_old_rem["id"] not in c_line and "Archive the synthetic minutes" not in c_line
+              and "muse_manage commitment_update" in c_line and 'state="done"' in c_line and "dropped" in c_line
+              and "<id>" not in c_line and "/muse" not in c_line
+              and sum(ln.startswith("[Muse open commitments]") for ln in h_lines) == 1,
+              {"line": c_line, "today": due_today_local, "reminded": reminded_local})
+        check("T15 hooks: active annual dates on a lead day are hinted with date, lead and feedback stop; a non-lead control is absent",
+              d_today["id"] in d_line and "Synthetic passport deadline" in d_line and "(deadline)" in d_line
+              and f"on {today.isoformat()} (today, 0-day lead)" in d_line
+              and d_renew["id"] in d_line and "Synthetic licence renewal" in d_line and "(renewal)" in d_line
+              and f"on {renew_occ.isoformat()} (in 7 days, 7-day lead)" in d_line
+              and d_ctrl["id"] not in d_line and "Synthetic birthday control" not in d_line
+              and "muse_manage feedback" in d_line and 'kind="annual_date"' in d_line and 'value="stop"' in d_line
+              and "<id>" not in d_line and "/muse" not in d_line
+              and sum(ln.startswith("[Muse annual dates]") for ln in h_lines) == 1,
+              {"line": d_line, "today": today.isoformat(), "renew": renew_occ.isoformat()})
+        check("T15 hooks: both hint lines repeat on the next turn and are read-only for the seeded rows",
+              c_line and c_line in h_text2 and d_line and d_line in h_text2 and dbefore == dafter,
+              {"repeat": [c_line in h_text2, d_line in h_text2], "versions": [dbefore, dafter]})
+        hook_commitments.close(hk, c_today["id"], "done", now_h + 1)
+        hook_records.feedback(hk, hk.store.get(d_today["id"]), "stop", now=now_h + 1)
+        after_close = (hooks.pre_turn(session_id="s1", platform="cli") or {}).get("context", "")
+        check("T15 hooks: after the commitment is done and the annual date stopped neither id is hinted; the remaining ones still are",
+              c_today["id"] not in after_close and "Send the synthetic brief" not in after_close
+              and d_today["id"] not in after_close and "Synthetic passport deadline" not in after_close
+              and c_rem["id"] in after_close and d_renew["id"] in after_close,
+              {"after": after_close[:500]})
+        os.environ["HERMES_SESSION_CHAT_TYPE"] = "group"
+        hint_others = [hooks.pre_turn(session_id="s2", platform="telegram")]
+        del os.environ["HERMES_SESSION_CHAT_TYPE"]
+        hint_others += [hooks.pre_turn(session_id="s2", platform="cron"),
+                        hooks.pre_turn(session_id="s2", platform="cli", parent_session_id="p"),
+                        hooks.pre_turn(session_id="s2", platform="local"),
+                        hooks.pre_turn(session_id="s2", platform="webhook")]
+        try:
+            hk.adapter.caller = lambda session_id="", **kwargs: "automation"
+            auto_hint = hooks.pre_turn(session_id="s1", platform="cli")
+            hk.adapter.caller = lambda session_id="", **kwargs: "child"
+            child_hint = hooks.pre_turn(session_id="s1", platform="cli")
+        finally:
+            hk.adapter.caller = orig_caller
+        check("T15 hooks: commitment and annual-date hints are absent for group, cron, child, automation, local and webhook callers",
+              hint_others == [None] * 5 and auto_hint is None and child_hint is None,
+              {"others": hint_others, "automation": auto_hint, "child": child_hint})
+        # Timezone and leap-year boundaries: the hint follows the profile-local day, not UTC.
+        tz10 = timezone(timedelta(hours=10))
+        now_b = datetime(2026, 6, 2, 0, 30, tzinfo=tz10).timestamp()  # 2026-06-01 14:30 UTC
+        c_boundary = hook_commitments.add(hk, "chat:seed-hint-boundary", kind="reminder",
+                                          what="Synthetic boundary reminder",
+                                          due_at=datetime(2026, 6, 2, 23, 0, tzinfo=tz10).timestamp(), now=now_h)
+        boundary_row = hk.store.get(c_boundary["id"])
+        line_local = hook_module.commitments_line([boundary_row], now_b, tz10)
+        line_utc = hook_module.commitments_line([boundary_row], now_b, timezone.utc)
+        check("T15 hooks: commitment hint day uses the profile timezone near midnight (hinted when the local due date is today even if the UTC date differs; absent in UTC)",
+              line_local is not None and c_boundary["id"] in line_local
+              and "due 2026-06-02 23:00 profile time" in line_local and line_utc is None,
+              {"local": line_local, "utc": line_utc})
+        now_leap = datetime(2027, 2, 14, 10, 0, tzinfo=hk.tz()).timestamp()
+        d_leap = hook_dates.add(hk, "chat:seed-date-leap", label="Synthetic leap birthday",
+                                month=2, day=29, kind="birthday", now=now_h)
+        leap_row = hk.store.get(d_leap["id"])
+        leap_line = hook_module.annual_date_line([leap_row], now_leap, hk.tz())
+        leap_after = hook_module.annual_date_line([leap_row], now_leap - 2 * D, hk.tz())
+        check("T15 hooks: Feb 29 falls on Feb 28 in a non-leap year for the 14-day lead hint; one day earlier it is absent",
+              leap_line is not None and d_leap["id"] in leap_line
+              and "on 2027-02-28 (in 14 days, 14-day lead)" in leap_line and leap_after is None,
+              {"line": leap_line, "earlier": leap_after})
+        for c_row in (c_rem, c_old_rem, c_later, c_boundary):
+            hook_commitments.close(hk, c_row["id"], "dropped", now_h + 2)
+        for d_row in (d_renew, d_ctrl, d_leap):
+            hook_records.feedback(hk, hk.store.get(d_row["id"]), "stop", now=now_h + 2)
+    finally:
+        hooks.clock = orig_hook_clock
+        hooks.close()
 
 
 KILLED_INSTALL = """

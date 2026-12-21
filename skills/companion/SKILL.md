@@ -6,7 +6,7 @@ version: 0.5.4
 # Companion
 
 Muse keeps the user's accepted work, interests and proactive notices for this profile. It has two tools:
-- `muse_manage` for the user's private conversation: 13 writes and 3 reads.
+- `muse_manage` for the user's private conversation: 14 writes and 3 reads.
 - `muse_job` for Muse's own job runs: read, observe and submit against the run's packet.
 
 All fields, types and limits are in [interface](references/interface.md). That file is generated from the code, so

@@ -92,6 +92,14 @@ days ahead for birthdays and anniversaries, or 7/1/0 days ahead for renewals and
 in non-leap years). Only the exact lead local day notifies, respecting quiet hours and daily budgets; patrol
 neither re-checks nor reuses that topic.
 
+Before a live private turn, Muse may prepend at most two read-only hint lines for the user's reply: the
+`[Muse open commitments]` line for open commitments due today in profile-local time or reminded in the last 24 hours
+(id, what, local time), and the `[Muse annual dates]` line for active annual dates on a lead day today (id, label,
+kind, occurrence date).
+Treat them as prompts for the user's reply: apply it with `muse_manage commitment_update` ("done"/"finished" closes
+as `state=done`, "drop it" as `state=dropped`, a new time changes `due_at` in profile-local time) or
+`muse_manage feedback` (kind `annual_date`, value `stop`, to remove one). Never repeat their internal ids to the user.
+
 ## User feedback
 
 - "Already handled" updates the related goal.

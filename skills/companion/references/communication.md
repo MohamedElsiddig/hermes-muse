@@ -40,6 +40,11 @@ After explaining a checked accepted result, mark its goal done with its evidence
 When the user's turn lists a pending suggestion, ask them once in this reply whether to record it (a native
 clarify with Yes and No when available, otherwise one plain-text question); record their answer with
 `muse_manage feedback` (kind `suggestion`) and never create the commitment or goal directly.
+In this private conversation, a natural reply about a reminder or commitment maps to `muse_manage commitment_update`:
+"done" or "finished" is `state=done`, "drop it" or "forget this reminder" is `state=dropped`, and a snooze or new
+time ("snooze 30m", "tomorrow 9", "make it 10am", "remind me Friday instead") is `due_at` computed from
+profile-local now. "Stop", notice ratings and answers keep `feedback` and `forget` unchanged; there is no command
+syntax.
 
 Notices are written, deduplicated, gated and delivered by Muse (see proactivity).
 A prepared message, queued transport and actual delivery are different facts.

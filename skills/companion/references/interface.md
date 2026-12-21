@@ -116,6 +116,17 @@ The user's reaction to a notice, interest, idea, commitment, annual date, review
 | `note` |  | string; ≤500 chars |
 | `choice` |  | string; ≤200 chars — answered: the option the user chose; one of the notice's options when it listed them |
 
+### `commitment_update` (write)
+
+Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.
+
+| field | | type |
+|---|---|---|
+| `id` | required | string; ≤200 chars — an id returned by Muse |
+| `state` |  | done / dropped |
+| `due_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
+| `what` |  | string; ≤300 chars |
+
 ### `forget` (write)
 
 Delete what the user asked Muse to forget; content kinds need expected_revision.

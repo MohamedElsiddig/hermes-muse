@@ -37,8 +37,8 @@ def check(name, ok, detail=""):
 
 def static():
     kinds = [kind for kind, _, _ in s.MAIN.values()]
-    check("S1 counts: muse_manage 16 (13 write + 3 read), muse_job read/observe/submit",
-          len(s.MAIN) == 16 and kinds.count("write") == 13 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
+    check("S1 counts: muse_manage 17 (14 write + 3 read), muse_job read/observe/submit",
+          len(s.MAIN) == 17 and kinds.count("write") == 14 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"main": len(s.MAIN), "writes": kinds.count("write"), "reads": kinds.count("read"), "job": list(s.JOB_ACTIONS)})
     read_schema = s.MAIN["read"][2]["properties"]
     check("F3 read schema adds kind=trace with optional packet_id and ref",
@@ -86,11 +86,15 @@ def static():
     except DomainError as exc:
         reset_msg = str(exc)
     check("T7 preferences schema adds chat-only reset_learning; PREFERENCES_UI/preferences_fields exclude it and check_preferences_changes refuses it as chat-only",
-          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 16
+          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 17
           and "reset_learning" not in fields and "reset_learning" not in s.PREFERENCES_UI
           and reset_err == ("invalid_argument", "reset_learning") and "can be changed only in chat" in reset_msg,
           {"reset": prefs_schema["properties"].get("reset_learning"), "ui": list(s.PREFERENCES_UI),
            "error": reset_err, "message": reset_msg})
+    check("T15 static: commitment_update is a user-only write and not in AUTOMATION; the automation action table is unchanged",
+          s.MAIN["commitment_update"][0] == "write" and "commitment_update" not in s.AUTOMATION
+          and set(s.AUTOMATION) == {"goal_update", "assignment_record", "assignment_update"},
+          {"automation": sorted(s.AUTOMATION)})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
     branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
@@ -827,7 +831,7 @@ def dynamic(base):
     k6_clock[0] = T0 + 32
     out3, c3 = run_command([p4["id"], "not_useful"])
     meta3 = k6.store.meta("notice_feedback")
-    check("T8 /muse command rates a recent sent notice through records.feedback: same value is a no-op, changed value appends one meta entry; 16 actions and 7 schema names unchanged",
+    check("T8 /muse command rates a recent sent notice through records.feedback: same value is a no-op, changed value appends one meta entry; 17 actions and 7 schema names unchanged",
           "Recorded useful" in out1 and "Synthetic k6-cmd-4" in out1
           and payload1 == {"value": "useful", "note": "", "at": T0 + 30}
           and meta1 == {"patrol": [{"at": T0 + 30, "value": "useful"}]}
@@ -836,7 +840,7 @@ def dynamic(base):
           and "Recorded not useful" in out3
           and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
           and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
-          and len(s.MAIN) == 16 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"],
+          and len(s.MAIN) == 17 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"],
           {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
 
     k6_clock[0] = T0 + 33
@@ -871,7 +875,7 @@ def dynamic(base):
         return k8_ui.handle(tool, {"action": action, "data": data}, caller)
 
     schema8 = packets.SCHEMAS["opportunity"]
-    check("K8 surface schema: opportunity is the 7th submit schema in nightly, enums/limits/required set, 16 actions, 3 job actions and no new cron key or job",
+    check("K8 surface schema: opportunity is the 7th submit schema in nightly, enums/limits/required set, 17 actions, 3 job actions and no new cron key or job",
           list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
           and packets.TYPE_SCHEMAS["nightly"] == ("goals", "review", "opportunity")
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
@@ -887,7 +891,7 @@ def dynamic(base):
           and schema8["properties"]["title"]["maxLength"] == 200
           and schema8["properties"]["suggestion"]["maxLength"] == 1000
           and schema8["properties"]["reason"]["maxLength"] == 200
-          and len(s.MAIN) == 16 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and "opportunity" in s.ENTITY_KINDS and "opportunity" in s.FORGETTABLE
           and "opportunity" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"],
           {"schemas": list(packets.SCHEMAS), "required": schema8["required"]})
@@ -1008,12 +1012,12 @@ def dynamic(base):
     from hermes_muse.kernel import suggestions as k9_suggestions
     from hermes_muse.kernel.store import keys as k9_keys
     k9_project_schema = packets.SCHEMAS["intake"]["properties"]["project"]
-    check("K9 surface static: suggestion in ENTITY_KINDS/FORGETTABLE/feedback/read/forget; project schema exact; 16 actions, 3 job actions, 7 schemas",
+    check("K9 surface static: suggestion in ENTITY_KINDS/FORGETTABLE/feedback/read/forget; project schema exact; 17 actions, 3 job actions, 7 schemas",
           "suggestion" in s.ENTITY_KINDS and "suggestion" in s.FORGETTABLE
           and "suggestion" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["read"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["forget"][2]["properties"]["kind"]["enum"]
-          and len(s.MAIN) == 16 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
           and set(k9_project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
           and k9_project_schema["required"] == ["name", "summary"]
@@ -1168,6 +1172,191 @@ def dynamic(base):
           and k9.store.query("tombstone", natural_key=s2["natural_key"])[0]["payload"]["kind"] == "suggestion",
           {"forget": k9_fg, "payload": s2_after["payload"]})
 
+
+    # T15: commitment_update changes an open commitment (done/dropped/due_at/what) and is user-only.
+    from hermes_muse.kernel import commitments as k10_commitments
+    from hermes_muse.kernel.store import keys as k10_keys
+    schema10 = s.MAIN["commitment_update"][2]
+    check("T15 static: commitment_update schema exact (write, required id; id/state/due_at/what; state enum done/dropped; what maxLength 300; additionalProperties false)",
+          s.MAIN["commitment_update"][0] == "write"
+          and schema10["required"] == ["id"]
+          and set(schema10["properties"]) == {"id", "state", "due_at", "what"}
+          and schema10["properties"]["id"] == s.ID
+          and schema10["properties"]["state"] == {"type": "string", "enum": ["done", "dropped"]}
+          and schema10["properties"]["due_at"] == s.TIME
+          and schema10["properties"]["what"] == {"type": "string", "maxLength": 300}
+          and schema10["additionalProperties"] is False,
+          schema10)
+    k10_clock = [T0]
+    k10_host = Host(lambda: k10_clock[0])
+    k10_home = make_home(base / "k10-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k10 = Kernel(k10_home, adapter=k10_host, clock=lambda: k10_clock[0])
+    k10_host.home = k10.home
+    k10_ui = s.Surface(k10)
+
+    def k10_call(tool, action, data, caller=MAIN_CALL):
+        return k10_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    k10_due = T0 + 3600
+    k10_c1 = k10_commitments.add(k10, "chat:k10-1", kind="reminder", what="Send the synthetic report", due_at=k10_due, now=T0)
+    k10_c2 = k10_commitments.add(k10, "chat:k10-2", kind="commitment", what="Plan synthetic trip",
+                                 due_at=T0 + 3 * D, now=T0)
+    k10_c3 = k10_commitments.add(k10, "chat:k10-3", kind="reminder", what="Call synthetic plumber", due_at=k10_due, now=T0)
+    k10_c1_id, k10_c2_id, k10_c3_id = k10_c1["id"], k10_c2["id"], k10_c3["id"]
+    k10_clock[0] = k10_due
+    k10.tick()
+    n1 = k10.store.query("notice", natural_key=k10_keys.commitment_notice_key(k10_c1_id, k10_due))
+    n3 = k10.store.query("notice", natural_key=k10_keys.commitment_notice_key(k10_c3_id, k10_due))
+    n1, n3 = (r[0] if r else None for r in (n1, n3))
+    k10_what = k10_call("muse_manage", "commitment_update", {"id": k10_c2_id, "what": "Plan the synthetic trip"})
+    k10_c2_after = k10.store.get(k10_c2_id)
+    from datetime import datetime, timedelta, timezone
+    k10_due_iso = datetime.fromtimestamp(k10_due, k10.tz()).isoformat()
+    k10_due_iso2 = datetime.fromtimestamp(T0 + 3 * D, k10.tz()).isoformat()
+    k10_due_iso5 = datetime.fromtimestamp(datetime.fromisoformat("2026-11-05T09:00:00+00:00").timestamp(), k10.tz()).isoformat()
+    check("T15 update what returns local ISO due_at with offset and keeps the due time",
+          k10_what["ok"] and k10_what["result"] == {"result": "updated", "id": k10_c2_id, "state": "open",
+                                                    "due_at": k10_due_iso2, "what": "Plan the synthetic trip"}
+          and k10_due_iso2.endswith("+00:00") and k10_c2_after["payload"]["what"] == "Plan the synthetic trip"
+          and k10_c2_after["payload"]["due_at"] == T0 + 3 * D,
+          {"out": k10_what, "due": k10_due_iso2})
+    k10_reminded_before = k10.store.get(k10_c1_id)["payload"]["reminded_at"]
+    k10_move = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "due_at": "2026-11-05T09:00:00+00:00"})
+    k10_c1_after = k10.store.get(k10_c1_id)
+    k10_n1_after = k10.store.get(n1["id"]) if n1 else None
+    check("T15 update due_at moves the time, clears reminded_at, withdraws the unsent reminder and returns local ISO with offset",
+          n1 is not None and n1["state"] == "scheduled" and k10_reminded_before == k10_due
+          and k10_move["ok"] and k10_move["result"] == {"result": "updated", "id": k10_c1_id, "state": "open",
+                                                       "due_at": k10_due_iso5, "what": "Send the synthetic report"}
+          and k10_move["result"]["due_at"].endswith("+00:00")
+          and k10_c1_after["payload"]["due_at"] == datetime.fromisoformat("2026-11-05T09:00:00+00:00").timestamp()
+          and k10_c1_after["payload"]["reminded_at"] is None and k10_n1_after and k10_n1_after["state"] == "withdrawn",
+          {"move": k10_move, "notice": k10_n1_after and k10_n1_after["state"],
+           "reminded_before": k10_reminded_before, "reminded_at": k10_c1_after["payload"]["reminded_at"]})
+    k10_bad_due = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "due_at": "not-a-date"})
+    k10_empty_what = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "what": ""})
+    k10_blank_what = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "what": "   "})
+    k10_bad_state = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "state": "open"})
+    k10_c1_after_bad = k10.store.get(k10_c1_id)
+    check("T15 validation: malformed due_at, empty/blank what and an unknown state are refused with invalid_argument and leave state, due_at and what unchanged",
+          all(not r["ok"] and r["code"] == "invalid_argument"
+              for r in (k10_bad_due, k10_empty_what, k10_blank_what, k10_bad_state))
+          and "ISO 8601" in k10_bad_due["error"]
+          and "not be empty" in k10_empty_what["error"] and "not be empty" in k10_blank_what["error"]
+          and k10_bad_state.get("field") == "data.state"
+          and k10_c1_after_bad["state"] == "open"
+          and k10_c1_after_bad["payload"]["due_at"] == datetime.fromisoformat("2026-11-05T09:00:00+00:00").timestamp()
+          and k10_c1_after_bad["payload"]["what"] == "Send the synthetic report",
+          {"due": k10_bad_due, "what": k10_empty_what, "blank": k10_blank_what, "state": k10_bad_state})
+    k10_edit = k10_call("muse_manage", "commitment_update", {"id": k10_c3_id, "what": "Call the synthetic plumber now"})
+    k10_c3_after = k10.store.get(k10_c3_id)
+    k10_n3_after = k10.store.get(n3["id"]) if n3 else None
+    check("T15 update what alone withdraws the unsent reminder and clears reminded_at",
+          n3 is not None and n3["state"] == "scheduled" and k10_edit["ok"]
+          and k10_edit["result"] == {"result": "updated", "id": k10_c3_id, "state": "open",
+                                     "due_at": k10_due_iso, "what": "Call the synthetic plumber now"}
+          and k10_c3_after["payload"]["what"] == "Call the synthetic plumber now"
+          and k10_c3_after["payload"]["reminded_at"] is None
+          and k10_n3_after and k10_n3_after["state"] == "withdrawn",
+          {"edit": k10_edit, "notice": k10_n3_after and k10_n3_after["state"],
+           "reminded_at": k10_c3_after["payload"]["reminded_at"]})
+    k10_done = k10_call("muse_manage", "commitment_update", {"id": k10_c2_id, "state": "done"})
+    k10_done_row = k10.store.get(k10_c2_id)
+    k10_replay_notice = notifier.draft(k10, text="Synthetic stale reminder", priority="ordinary", title="Reminder",
+                                       notice_key="commitment:test:k10-replay", topic=notifier.COMMITMENT_TOPIC,
+                                       kind="tell", evidence=[f"commitment:{k10_c2_id}"], now=k10_due)
+    k10_done_versions = (k10_done_row["version"], len(k10.store.events(k10_c2_id)))
+    k10_replay = k10_call("muse_manage", "commitment_update", {"id": k10_c2_id, "state": "done"})
+    k10_replay_row = k10.store.get(k10_c2_id)
+    k10_replay_notice_after = k10.store.get(k10_replay_notice["id"])
+    check("T15 state done closes the commitment; same-state replay returns unchanged without a write, event or version bump and withdraws no unsent notice",
+          k10_done["ok"] and k10_done["result"] == {"result": "done", "id": k10_c2_id, "state": "done",
+                                                    "due_at": k10_due_iso2, "what": "Plan the synthetic trip"}
+          and k10_done_row["state"] == "done"
+          and k10_replay_notice["state"] == "scheduled"
+          and k10_replay["ok"] and k10_replay["result"] == {**k10_done["result"], "result": "unchanged"}
+          and (k10_replay_row["version"], len(k10.store.events(k10_c2_id))) == k10_done_versions
+          and k10_replay_notice_after["state"] == "scheduled"
+          and k10_replay_notice_after["version"] == k10_replay_notice["version"],
+          {"done": k10_done, "replay": k10_replay, "versions": k10_done_versions,
+           "notice": k10_replay_notice_after["state"]})
+    k10_dropped = k10_call("muse_manage", "commitment_update", {"id": k10_c3_id, "state": "dropped"})
+    k10_c3_closed = k10.store.get(k10_c3_id)
+    check("T15 state dropped closes an open commitment",
+          k10_dropped["ok"] and k10_dropped["result"]["result"] == "dropped"
+          and k10_dropped["result"]["state"] == "dropped" and k10_c3_closed["state"] == "dropped",
+          {"dropped": k10_dropped, "state": k10_c3_closed["state"]})
+    k10_c4 = k10_commitments.add(k10, "chat:k10-4", kind="reminder", what="Water the synthetic plants",
+                                 due_at=k10_due, now=k10_due)
+    k10.tick()
+    k10_n4 = next((n for n in k10.store.query("notice", natural_key=k10_keys.commitment_notice_key(k10_c4["id"], k10_due))), None)
+    k10_c4_reminded = k10.store.get(k10_c4["id"])["payload"]["reminded_at"]
+    k10_withdrawn = notifier.withdraw(k10, k10_n4["id"], reason="test:withdrawn", now=k10_due) if k10_n4 else None
+    k10_keep_edit = k10_call("muse_manage", "commitment_update", {"id": k10_c4["id"], "what": "Water all the synthetic plants"})
+    k10_c4_after = k10.store.get(k10_c4["id"])
+    check("T15 update what with no unsent reminder keeps reminded_at and withdraws nothing",
+          k10_n4 is not None and k10_n4["state"] == "scheduled" and k10_c4_reminded == k10_due
+          and k10_withdrawn is not None and k10_withdrawn["state"] == "withdrawn"
+          and k10_keep_edit["ok"] and k10_keep_edit["result"]["result"] == "updated"
+          and k10_keep_edit["result"]["what"] == "Water all the synthetic plants"
+          and k10_c4_after["payload"]["reminded_at"] == k10_due
+          and k10.store.get(k10_n4["id"])["state"] == "withdrawn",
+          {"edit": k10_keep_edit, "reminded": k10_c4_after["payload"]["reminded_at"],
+           "notice": k10_n4["state"] if k10_n4 else None})
+    k10_conflict = k10_call("muse_manage", "commitment_update", {"id": k10_c2_id, "state": "dropped"})
+    k10_terminal_edit = k10_call("muse_manage", "commitment_update", {"id": k10_c2_id, "what": "x"})
+    k10_no_field = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id})
+    k10_mix_due = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "state": "done", "due_at": "2026-11-06T09:00:00+00:00"})
+    k10_mix_what = k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "state": "done", "what": "x"})
+    k10_unknown = k10_call("muse_manage", "commitment_update", {"id": "commitment:missing", "state": "done"})
+    check("T15 validation: terminal mismatch/edits and unknown id are refused; no field or state combined with due_at/what names data.state; state untouched",
+          all(not r["ok"] and r["code"] == "invalid_argument"
+              for r in (k10_conflict, k10_terminal_edit, k10_no_field, k10_mix_due, k10_mix_what))
+          and [r.get("field") for r in (k10_no_field, k10_mix_due, k10_mix_what)] == ["data.state"] * 3
+          and "give at least one" in k10_no_field["error"] and "cannot be combined" in k10_mix_due["error"]
+          and "not open" in k10_conflict["error"]
+          and k10_unknown["code"] == "not_found"
+          and k10.store.get(k10_c1_id)["state"] == "open" and k10.store.get(k10_c2_id)["state"] == "done",
+          {"codes": [r.get("code") for r in (k10_conflict, k10_terminal_edit, k10_no_field, k10_mix_due, k10_mix_what, k10_unknown)],
+           "fields": [r.get("field") for r in (k10_no_field, k10_mix_due, k10_mix_what)],
+           "errors": [r.get("error") for r in (k10_conflict, k10_no_field, k10_mix_due)]})
+    k10_callers = (CRON_CALL, {"kind": "child", "session_id": "child"}, {"kind": "automation", "session_id": "auto"},
+                   {"kind": "group", "session_id": "group"}, {"kind": "other", "session_id": "other"},
+                   {"kind": "plain", "session_id": "other"})
+    k10_auth = [k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "state": "done"}, c) for c in k10_callers]
+    k10_auth += [k10_call("muse_manage", "commitment_update", {"id": k10_c1_id, "what": "x"}, c) for c in k10_callers]
+    check("T15 authorization: commitment_update is refused for cron/child/automation/group/other callers and the commitment stays open",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in k10_auth)
+          and k10.store.get(k10_c1_id)["state"] == "open",
+          {"codes": [r.get("code") for r in k10_auth]})
+
+    class HostOffset(Host):
+        def now(self):
+            return datetime.fromtimestamp(self.clock(), timezone(timedelta(hours=8)))
+    k10b_clock = [T0]
+    k10b_host = HostOffset(lambda: k10b_clock[0])
+    k10b_home = make_home(base / "k10-surface-offset", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k10b = Kernel(k10b_home, adapter=k10b_host, clock=lambda: k10b_clock[0])
+    k10b_host.home = k10b.home
+    k10b_ui = s.Surface(k10b)
+    k10b_c = k10_commitments.add(k10b, "chat:k10-offset-1", kind="commitment", what="Offset synthetic check",
+                                 due_at=T0 + D, now=T0)
+    k10b_naive = k10b_ui.handle("muse_manage", {"action": "commitment_update",
+                                               "data": {"id": k10b_c["id"], "due_at": "2026-11-05T09:00:00"}}, MAIN_CALL)
+    k10b_naive_after = k10b.store.get(k10b_c["id"])
+    k10b_naive_epoch = datetime(2026, 11, 5, 9, 0, tzinfo=timezone(timedelta(hours=8))).timestamp()
+    k10b_aware = k10b_ui.handle("muse_manage", {"action": "commitment_update",
+                                               "data": {"id": k10b_c["id"], "due_at": "2026-11-05T09:00:00+00:00"}}, MAIN_CALL)
+    k10b_after = k10b.store.get(k10b_c["id"])
+    k10b_aware_epoch = datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc).timestamp()
+    check("T15 profile-local ISO: a naive due_at is read in the profile timezone (+08:00) and an aware due_at is returned as local ISO with offset",
+          k10b_naive["ok"] and k10b_naive["result"] == {"result": "updated", "id": k10b_c["id"], "state": "open",
+                                                        "due_at": "2026-11-05T09:00:00+08:00", "what": "Offset synthetic check"}
+          and k10b_naive_after["payload"]["due_at"] == k10b_naive_epoch
+          and k10b_naive_epoch != k10b_aware_epoch
+          and k10b_aware["ok"] and k10b_aware["result"]["due_at"] == "2026-11-05T17:00:00+08:00"
+          and k10b_after["payload"]["due_at"] == k10b_aware_epoch,
+          {"naive": k10b_naive, "aware": k10b_aware})
 
 def native(base):
     try:
