@@ -65,6 +65,7 @@ Workers write what they find into Muse's ledger (`state-v2.db`); a few readers h
 | patrol (`proactive-watch`) | every 30 min | reads your sources with your tools, follows your rules (starts an executor, passes on later events, checks running work), judges what is worth a notice and writes it | your route |
 | nightly (`nightly-review`) | 03:20 | assesses every due goal, judges every review candidate, records or dismisses mined workflow opportunities, writes dream and alignment | local |
 | feed (`feed-pulse`) | 08:00 | researches each active interest once a day, writes Feed articles, may raise one notice for real news | silent; a notice goes through the notice gates |
+| research (`project-research`) | hourly, in batches until done | reads due project research tracks and writes cited research briefs | local |
 | weekly (`weekly-governance-review`) | Sunday 21:15 | one digest from the Health summary, 7-day counts and up to five open workflow opportunities | your route |
 | deliver (`deliver`) | every 10 min | nothing: no model. Sends the notices that are due as one message (urgent ones wake it at once) | your route |
 
