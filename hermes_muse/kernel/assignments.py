@@ -164,7 +164,7 @@ def forward(k, item, now):
 
 def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), options=None, recommendation=None, now):
     """A notice about this state change of the assignment; same gates, budgets and delivery as any other."""
-    title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or e["payload"]["goal_id"]
+    title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or "(untitled)"
     return notifier.draft(k, text=text, priority=priority, title=title, topic=TOPIC, goal_id=e["payload"]["goal_id"],
                           sources=sources, evidence=[e["id"]], kind=kind, assignment_id=e["id"],
                           options=options, recommendation=recommendation, now=now,
@@ -172,7 +172,7 @@ def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), opt
 
 
 def told_text(k, e, template):
-    title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or e["payload"]["goal_id"]
+    title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or "(untitled)"
     return template.format(title=title, executor=e["payload"].get("executor"))
 
 

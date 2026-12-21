@@ -62,6 +62,7 @@ TEXT_MAX = 2000
 DELIVER = "deliver"   # cron key of the owned no-agent job that prints claimed notices
 PER_MESSAGE = 5       # notices in one delivered message; the rest go in the next run
 SEPARATOR = "\n\n---\n\n"
+REPLY_HINT = 'Reply in chat to act on a notice ("done", "snooze 1h", "stop") or ask "What can Muse do?".'
 NOTIFIED = 20         # notified events shown to patrol, newest first
 
 
@@ -467,6 +468,7 @@ def claim(k, job, execution_id, now):
     with store.atomic():
         open_ask = open_model_ask(store, now)
         ask_claimed = False
+        hint = store.meta("reply_hint") is None
         queue = sorted(store.query("notice", state="scheduled"),
                        key=lambda e: (rank.get(e["payload"].get("priority"), 2), e["state_since"], e["id"]))
         for e in queue:
@@ -497,11 +499,16 @@ def claim(k, job, execution_id, now):
                     or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
+            extra = {}
+            if hint and not claimed:
+                extra["reply_hint"] = True
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
-                "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now})
+                "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now, **extra})
             if moved:
                 claimed.append(moved)
+                if hint and len(claimed) == 1:
+                    store.set_meta("reply_hint", now)
                 if p.get("kind") == "ask":
                     ask_claimed = True
     return claimed
@@ -549,9 +556,14 @@ def health_followup(k, now):
 
 def message(notices):
     """The run's stdout: each claimed notice's own text and sources, separated by a rule ('' is silent). It is the
-    assistant speaking, so there is no signature; a last line that could parse as Hermes' {"wakeAgent": false}
-    gate gets a closing rule, so no notice text can silence its own delivery."""
+    assistant speaking, so there is no signature; the first delivery carries a one-time reply hint line, and a
+    last line that could parse as Hermes' {"wakeAgent": false} gate gets a closing rule, so no notice text can
+    silence its own delivery."""
     text = SEPARATOR.join(render(e["payload"]) for e in notices)
+    if not text:
+        return ""
+    if any(e["payload"].get("reply_hint") for e in notices):
+        text += "\n\n" + REPLY_HINT
     return text + ("\n\n—" if text.rstrip().rsplit("\n", 1)[-1].lstrip().startswith("{") else "")
 
 

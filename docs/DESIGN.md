@@ -3,6 +3,7 @@
 This is the public design of Muse v2. The engineering contract for contributors (layer rules, change checklist,
 review list) is [AGENTS.md](../AGENTS.md); where the two differ, AGENTS.md and the code's single tables win.
 The model interface is generated from code: [interface.md](../skills/companion/references/interface.md).
+A plain-language user guide lives at [help.md](../skills/companion/references/help.md).
 
 ## Goal and approach
 
@@ -377,7 +378,12 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
-   last line could parse as Hermes' `{"wakeAgent": false}` gate) that Hermes delivers to the job's route. A message
+   last line could parse as Hermes' `{"wakeAgent": false}` gate) that Hermes delivers to the job's route. The first
+   claimed delivery after install (meta `reply_hint` unset) sets meta `reply_hint` and marks its first claimed
+   notice's payload `reply_hint: true` in the same claim transaction; `message` then appends one reply-hint line
+   after the rendered notices (at most once, never on an empty message) before the final last-line gate check, and
+   a retry merge keeps the payload flag. Rendered notice text carries no internal ids, natural keys, topic names or
+   job ids; title-less goals and assignments show `(untitled)`. A message
    carries at most one question (`kind=ask`); other asks stay scheduled untouched. While a model question (no goal
    or assignment) is unanswered and `sending`/`unknown`, or `sent` within 3 days (`OPEN_ASK_AGE`), another model
    question waits; code questions (goal or assignment) are exempt. The main session records the user's answer to a
@@ -538,7 +544,9 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
 `POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
-`readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences}` where preferences holds
+`readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
+profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,
+preferences are invalid or the clock read fails) and preferences holds
 only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
 schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage

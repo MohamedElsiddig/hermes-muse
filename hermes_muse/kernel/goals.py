@@ -176,7 +176,7 @@ def assess(k, slug, assessment=None, progress_note=None, evidence=None, text=Non
     record = update(k, slug, changes, by="cron", now=now, check_in=CHECK_EVERY - NIGHT_SLACK)
     out = {"result": "assessed", "next_check_at": record["next_check_at"]}
     if suggested:
-        e = notifier.draft(k, text=text, title=record.get("title") or slug, topic=DONE_TOPIC, goal_id=slug, kind="ask",
+        e = notifier.draft(k, text=text, title=record.get("title") or "(untitled)", topic=DONE_TOPIC, goal_id=slug, kind="ask",
                            sources=[evidence], evidence=[f"goal:{slug}"], now=now,
                            notice_key=f"goal:{slug}:done:{int(activity(record))}")
         out["notice"] = {"result": "existing" if e["existing"] else "drafted", "id": e["id"], "state": e["state"]}
@@ -320,8 +320,8 @@ def fade(k, now):
                             break  # tomorrow; nothing has started counting towards a cancel
                         # The cancel clock starts on delivery, so a date counted from now is never too early.
                         date = fade_days and datetime.fromtimestamp(now + fade_days * D, tz).date().isoformat()
-                        notifier.draft(k, text=question(prefs, record.get("title") or slug, days, date), topic=notifier.FADE_TOPIC,
-                                       goal_id=slug, notice_key=key, kind="ask", title=record.get("title") or slug,
+                        notifier.draft(k, text=question(prefs, record.get("title") or "(untitled)", days, date), topic=notifier.FADE_TOPIC,
+                                       goal_id=slug, notice_key=key, kind="ask", title=record.get("title") or "(untitled)",
                                        evidence=[f"goal:{slug}"], expires=now + 3 * D, now=now)
                         asked += 1
                     elif ask["state"] == "sent" and fade_days:

@@ -33,6 +33,8 @@ _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
+_brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
+_adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
 _kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -314,6 +316,18 @@ def capabilities(selected_profile: str | None = None):
             "writes": ["preferences"]}
 
 
+def _next_brief(home_dir, snap):
+    """Next brief time in the profile's local time, or None when preferences are invalid or unreadable."""
+    if not snap.get("parseable") or not snap.get("valid"):
+        return None
+    try:
+        now = _adapter.HostAdapter(home_dir).now()
+        return _brief.next_brief(snap["values"], now.timestamp(), now.tzinfo)
+    except Exception:
+        log.warning("Muse next brief calculation failed", exc_info=True)
+        return None
+
+
 @router.get("/settings")
 def settings(selected_profile: str | None = None):
     """Shared read of the profile's effective preferences, projected to the UI-editable fields."""
@@ -326,7 +340,7 @@ def settings(selected_profile: str | None = None):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return {"profile": selected_profile or Path(home_dir).name,
             "capabilities": {"writes": list(_surface.PREFERENCES_UI)},
-            "preferences": _project(snap)}
+            "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap)}
 
 
 @router.put("/preferences")

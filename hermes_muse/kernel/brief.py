@@ -73,19 +73,31 @@ def _sections(k, now, tz):
     for e in k.store.query("assignment", state=("running", "waiting")):
         p = e["payload"]
         goal = k.store.get(f"goal:{p.get('goal_id')}")
-        title = (goal["payload"].get("title") if goal else None) or p.get("goal_id") or ""
+        title = (goal["payload"].get("title") if goal else None) or "(untitled)"
         line = f'{_label(p.get("executor"), 60)} for "{_label(title, 100)}" ({e["state"]})'
         work.append((e["state"], p.get("opened_at") or 0, e["id"], line))
     work.sort(key=lambda row: (row[0], row[1], row[2]))
     lines = [
-        ("Goals due", [_label(e["payload"].get("title") or e["natural_key"]) for e in due_goals]),
-        ("Waiting on you", [_label(e["payload"].get("title") or e["natural_key"]) for e in waiting]),
+        ("Goals due", [_label(e["payload"].get("title") or "(untitled)") for e in due_goals]),
+        ("Waiting on you", [_label(e["payload"].get("title") or "(untitled)") for e in waiting]),
         ("Open questions", [f'"{label}" (sent {day})' for _, _, label, day in asks]),
         ("Commitments due", [what + (" (overdue)" if overdue else "") for _, _, what, overdue in commitments]),
         ("Dates", [f"{label}: {kind} {_when(lead)}" for lead, label, _, kind in dated]),
         ("Assignments", [line for _, _, _, line in work]),
     ]
     return [f"{heading}: " + "; ".join(items) for heading, items in lines if items]
+
+
+def next_brief(prefs, now, tz):
+    """Profile-local ISO 8601 time of the next brief (seconds precision), or None when `brief` is not on.
+    Inside the waking window it is now; otherwise the next local start_hour:00, matching notifier.awake."""
+    if prefs.get("brief") is not True:
+        return None
+    local = datetime.fromtimestamp(now, tz)
+    if not notifier.awake(prefs, local):
+        opening = local.replace(hour=prefs["start_hour"], minute=0, second=0, microsecond=0)
+        local = opening if opening > local else opening + timedelta(days=1)
+    return local.isoformat(timespec="seconds")
 
 
 def due(k, now):

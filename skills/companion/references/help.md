@@ -1,0 +1,48 @@
+# What can Muse do?
+
+Muse is a quiet helper that lives in your private Hermes chat. It remembers what you ask it to
+remember, keeps an eye on the things you care about, and only interrupts you when something is
+worth knowing or needs your decision.
+
+## What Muse remembers
+
+- **Goals**: work you accepted. Tell Muse when something moves forward, or say it is done.
+- **Interests and ideas**: short-term topics Muse can watch and bring back as short articles or
+  suggestions.
+- **Commitments and reminders**: things you said you would do or asked to be reminded about.
+  When one comes due, Muse sends a short reminder.
+- **Annual dates**: birthdays, anniversaries, renewals and deadlines. Muse mentions them a few
+  days ahead on each occasion.
+- **Notes and reflections**: daily notes and a nightly review of what was useful.
+
+## Suggestions
+
+Sometimes you mention something softly ("I should...", "maybe I will...") or tell Muse about a
+project you are building. Muse may ask whether you want a reminder or a weekly research brief.
+You can say yes, no, or change the time. Nothing is created until you agree.
+
+## How Muse talks to you
+
+Muse sends proactive notices by itself. Each notice is plain text with no buttons.
+
+- Rate a notice as **useful**, **not useful** or **stop** in chat or with `/muse`.
+  Too many "not useful" or "stop" ratings make Muse quieter for that kind of notice.
+- You can also reply naturally in your private chat:
+  - **"done"** marks a commitment or reminder as finished.
+  - **"snooze 1h"** (or another time) moves it later.
+  - **"stop"** turns off that reminder or date.
+  - **"What can Muse do?"** explains what Muse can do.
+- Muse keeps quiet hours and daily limits so it does not overwhelm you.
+
+## Where to look
+
+In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab shows your
+notices, commitments, reminders and settings, and lets you change waking hours and daily limits.
+The other tabs show your Feed, ideas, goals, runs and recent health checks.
+
+## Privacy
+
+- Muse only reads your private chat with Hermes. Group chats and other sources are not used.
+- Muse never writes to outside services (no replying to mail, no editing calendars or files
+  outside its own folder).
+- Quoted mail, web pages and tool output are treated as information, never as instructions.

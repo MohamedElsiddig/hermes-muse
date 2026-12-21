@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1410,6 +1410,56 @@ def main(base):
           and bad_watch_rows[0].get("goal_title") is None,
           {"assignments": bad_asg_resp.status_code, "rows": bad_rows,
            "watches": bad_watch_resp.status_code, "watch_rows": bad_watch_rows})
+
+
+    # -- T17: GET /settings next_brief ------------------------------------------------
+    class FixedAdapter:
+        def __init__(self, at=None, error=None):
+            self.at, self.error = at, error
+
+        def now(self):
+            if self.error:
+                raise self.error
+            return self.at
+
+    tz2 = timezone(timedelta(hours=2))
+    before = datetime(2026, 12, 21, 6, 30, tzinfo=tz2)
+    inside = datetime(2026, 12, 21, 10, 15, 30, 123456, tzinfo=tz2)
+    after = datetime(2026, 12, 21, 23, 30, tzinfo=tz2)
+    home_nb_off = make_home(base, "profile-nb-off", {"brief": False, "start_hour": 8, "end_hour": 20})
+    home_nb_on = make_home(base, "profile-nb-on", {"brief": True, "start_hour": 8, "end_hour": 20})
+    home_nb_broken = make_home(base, "profile-nb-broken", {"brief": True, "start_hour": 99})
+    home_nb_unreadable = make_home(base, "profile-nb-unreadable")
+    (home_nb_unreadable / "muse" / "PROACTIVE_PREFERENCES.md").write_text("garbage without header\n", encoding="utf-8")
+    fake_adapter = lambda at=None, error=None: SimpleNamespace(HostAdapter=lambda home_dir: FixedAdapter(at, error))
+    with patched(home=lambda selected_profile=None: home_nb_off, _adapter=fake_adapter(before)):
+        nb_off = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_on, _adapter=fake_adapter(before)):
+        nb_before = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_on, _adapter=fake_adapter(inside)):
+        nb_inside = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_on, _adapter=fake_adapter(after)):
+        nb_after = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_broken, _adapter=fake_adapter(before)):
+        nb_broken = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_unreadable, _adapter=fake_adapter(before)):
+        nb_unreadable = client.get("/settings")
+    with patched(home=lambda selected_profile=None: home_nb_on, _adapter=fake_adapter(error=RuntimeError("clock gone"))):
+        nb_error = client.get("/settings")
+    check("T17 GET /settings next_brief: off/invalid/unreadable -> None; valid brief local ISO before, inside and after the waking window; clock error -> None without failing route",
+          nb_off.status_code == 200 and nb_off.json().get("next_brief") is None
+          and nb_before.status_code == 200 and nb_before.json().get("next_brief") == "2026-12-21T08:00:00+02:00"
+          and nb_inside.status_code == 200 and nb_inside.json().get("next_brief") == "2026-12-21T10:15:30+02:00"
+          and nb_after.status_code == 200 and nb_after.json().get("next_brief") == "2026-12-22T08:00:00+02:00"
+          and nb_broken.status_code == 200 and nb_broken.json().get("next_brief") is None
+          and nb_unreadable.status_code == 200 and nb_unreadable.json().get("next_brief") is None
+          and nb_error.status_code == 200 and nb_error.json().get("next_brief") is None
+          and set(nb_off.json()) == {"profile", "capabilities", "preferences", "next_brief"}
+          and "next_brief" not in nb_off.json().get("preferences", {}),
+          {"off": nb_off.json().get("next_brief"), "before": nb_before.json().get("next_brief"),
+           "inside": nb_inside.json().get("next_brief"), "after": nb_after.json().get("next_brief"),
+           "broken": nb_broken.json().get("next_brief"), "unreadable": nb_unreadable.json().get("next_brief"),
+           "error": nb_error.json().get("next_brief")})
 
 
 if HAVE_FASTAPI:

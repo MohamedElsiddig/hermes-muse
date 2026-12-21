@@ -6892,6 +6892,187 @@ def part_quieting(base):
     return k
 
 
+def part_t17(base):
+    """T17: one-time reply hint on the first delivered notice, leak-free wording, views fallbacks, next_brief."""
+    from datetime import date, timedelta, timezone as tz_mod
+    from hermes_muse.kernel import brief, commitments, dates
+    from hermes_muse.kernel.common import preferences as read_prefs
+    from hermes_muse.views import Views
+
+    full = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+            "urgent_per_day": 50, "blocked_topics": []}
+
+    def new_kernel(name, **overrides):
+        home = make_home(base / name, {**full, **overrides})
+        host = FakeHost(lambda: T0)
+        return Kernel(home, adapter=host, clock=lambda: T0), host, home
+
+    # reply hint once: first claimed notice flagged, meta set, message appends one hint line, later runs plain
+    k, host, home = new_kernel("hint")
+    a = notifier.draft(k, text="First body", priority="ordinary", title="First", upstream_id="t17-a", now=T0)
+    b = notifier.draft(k, text="Second body", priority="ordinary", title="Second", upstream_id="t17-b", now=T0)
+    job = {"id": "job-deliver", "deliver": "bot-chat"}
+    first = notifier.claim(k, job, "exec-t17-1", T0)
+    text = notifier.message(first)
+    meta_after = k.store.meta("reply_hint", "missing")
+    first_ids = [e["id"] for e in first]
+    first_flag = k.store.get(first[0]["id"])["payload"].get("reply_hint")
+    other_flag = k.store.get(first[1]["id"])["payload"].get("reply_hint")
+    notifier.apply(k, k.store.get(a["id"]), {"status": "sent", "outcome": "delivered"}, T0)
+    notifier.apply(k, k.store.get(b["id"]), {"status": "sent", "outcome": "delivered"}, T0)
+    c = notifier.draft(k, text="Third body", priority="ordinary", title="Third", upstream_id="t17-c", now=T0 + 10)
+    second = notifier.claim(k, job, "exec-t17-2", T0 + 10)
+    second_text = notifier.message(second)
+    check("T17 reply hint: first claim flags only its first notice and sets meta.reply_hint in the same transaction; message adds the hint line once",
+          sorted(first_ids) == sorted([a["id"], b["id"]]) and first_flag is True and other_flag is None
+          and meta_after == T0 and text.startswith("First body" if first_ids[0] == a["id"] else "Second body")
+          and text.count("body") == 2 and notifier.SEPARATOR in text
+          and text.count(notifier.REPLY_HINT) == 1 and text.endswith("\n\n" + notifier.REPLY_HINT)
+          and not text.rstrip().rsplit("\n", 1)[-1].startswith("{"),
+          {"first": first_flag, "other": other_flag, "meta": meta_after, "text": text})
+    check("T17 reply hint is one-time: later runs claim without the flag, append no hint, and leave meta unchanged",
+          [e["id"] for e in second] == [c["id"]] and k.store.get(c["id"])["payload"].get("reply_hint") is None
+          and k.store.meta("reply_hint") == T0 and second_text == "Third body" and notifier.REPLY_HINT not in second_text,
+          {"claimed": [e["id"] for e in second], "text": second_text})
+
+    # claiming nothing leaves meta unset and message stays '' (no hint on a silent run)
+    k_empty, _, _ = new_kernel("hint_empty")
+    none = notifier.claim(k_empty, job, "exec-t17-empty", T0)
+    check("T17 silent run: claiming nothing changes nothing, meta.reply_hint stays unset and message([]) is ''",
+          none == [] and k_empty.store.meta("reply_hint", "missing") == "missing" and notifier.message([]) == ""
+          and notifier.message(none) == "",
+          {"claimed": none, "meta": k_empty.store.meta("reply_hint", "missing")})
+
+    # retry merge keeps the reply hint flag and message still carries the hint after re-claim
+    k_r, _, home_r = new_kernel("hint_retry")
+    n = notifier.draft(k_r, text="Retry body", priority="ordinary", title="Retry", upstream_id="t17-retry", now=T0)
+    claimed_r = notifier.claim(k_r, job, "exec-t17-r1", T0)
+    notifier.apply(k_r, claimed_r[0], {"status": "failed", "reason": "run_failed"}, T0 + 5)
+    retried = k_r.store.get(n["id"])
+    second_r = notifier.claim(k_r, job, "exec-t17-r2", T0 + 1000)
+    check("T17 retry keeps payload.reply_hint through failed->scheduled and its message keeps the hint line",
+          claimed_r[0]["payload"].get("reply_hint") is True and retried["state"] == "scheduled"
+          and retried["payload"].get("reply_hint") is True and second_r[0]["payload"].get("reply_hint") is True
+          and notifier.message(second_r).count(notifier.REPLY_HINT) == 1
+          and k_r.store.meta("reply_hint") == T0,
+          {"retried": retried["payload"].get("reply_hint"), "second": second_r[0]["payload"].get("reply_hint")})
+
+    # wording: code-drafted notices never render internal ids, natural keys, topics or job ids
+    k_l, _, home_l = new_kernel("wording", brief=True)
+    commitments.add(k_l, "sig:t17-commit", what="Send the synthetic report", quote="I will send it", due_at=T0 - 60, now=T0)
+    commitments.due(k_l, T0)
+    dates.add(k_l, "sig:t17-date", label="Synthetic deadline", month=11, day=5, kind="deadline", now=T0)
+    dates.due(k_l, T0)
+    goals.create(k_l, title="Brief goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T0)
+    slug_u = goals.create(k_l, title="Temporary title", criteria="Synthetic criteria", by="user", session_id="chat", now=T0)["goal_id"]
+    patch(k_l.store, f"goal:{slug_u}", reason="t17", payload={"title": "", "deadline": T0 - 10}, now=T0)
+    brief.due(k_l, T0)
+    write_goal(home_l, "untitled-fade", title="", created=T0 - 10 * D, updated=T0 - 10 * D, next_check_at=T0 - D)
+    k_l.tick(T0)
+    drafts = [e for e in k_l.store.query("notice") if e["payload"].get("topic") in (
+        notifier.COMMITMENT_TOPIC, notifier.DATES_TOPIC, notifier.BRIEF_TOPIC, notifier.FADE_TOPIC)]
+    rendered = {e["payload"].get("topic"): notifier.render(e["payload"]) for e in drafts}
+    leaked = []
+    for e in drafts:
+        p = e["payload"]
+        shown = p.get("text", "") + " " + p.get("title", "")
+        for needle in (e["id"], e["natural_key"], p.get("topic") or "", "job-deliver", "job-t17"):
+            if needle and needle in shown:
+                leaked.append((e["id"], needle))
+    fade_text = rendered.get(notifier.FADE_TOPIC, "")
+    brief_text = rendered.get(notifier.BRIEF_TOPIC, "")
+    check("T17 wording: commitment, date, brief and fade notices render no internal ids, natural keys, topics or job ids; title-less items say (untitled)",
+          len(drafts) == 4 and len(rendered) == 4 and not leaked
+          and "Send the synthetic report" in rendered.get(notifier.COMMITMENT_TOPIC, "")
+          and "Synthetic deadline" in rendered.get(notifier.DATES_TOPIC, "")
+          and "(untitled)" in fade_text and "untitled-fade" not in fade_text
+          and "(untitled)" in brief_text and slug_u not in brief_text
+          and notifier.render({"text": "Plain", "sources": ["https://example.org/a"]}) == "Plain\n\nSources: https://example.org/a",
+          {"leaked": leaked, "rendered": rendered, "brief_slug": slug_u})
+
+    # wording: assignment stalled/lost notices for a title-less goal say (untitled), never the slug or ids
+    k_a, _, home_a = new_kernel("wording_assignment")
+
+    def untitled_goal():
+        slug = goals.create(k_a, title="Temp assignment goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T0)["goal_id"]
+        write_goal(home_a, slug, title="", created=T0, updated=T0, next_check_at=T0 + D)
+        patch(k_a.store, f"goal:{slug}", reason="t17", payload={"title": ""}, now=T0)
+        return slug
+
+    slug_s = untitled_goal()
+    e_s = assignments.open(k_a, goal_id=slug_s, executor="agent", handle="h-st", expected_end=T0 + 60, by="patrol", now=T0)
+    st = assignments.report(k_a, e_s["id"], "stalled", by="patrol", now=T0)
+    slug_l = untitled_goal()
+    e_l = assignments.open(k_a, goal_id=slug_l, executor="agent", handle="h-lost", expected_end=T0 + 60, by="patrol", now=T0)
+    patch(k_a.store, e_l["id"], reason="t17", payload={"unanswered": 3}, deadline=T0 - 1, now=T0)
+    assignments.sweep(k_a, T0)
+    st_n = k_a.store.get(st["notice"])
+    lost_n = next(n for n in k_a.store.query("notice") if n["payload"].get("assignment_id") == e_l["id"])
+    a_leaks, a_shown = [], {}
+    for n, slug, aid in ((st_n, slug_s, e_s["id"]), (lost_n, slug_l, e_l["id"])):
+        shown = n["payload"].get("title", "") + " " + notifier.render(n["payload"]) + " " + n["payload"].get("text", "")
+        a_shown[n["payload"].get("title")] = shown
+        if "(untitled)" not in shown or any(x and x in shown for x in (slug, aid, n["id"], n["natural_key"])):
+            a_leaks.append((n["id"], slug, aid))
+    check("T17 wording: assignment stalled and lost notices for a title-less goal render (untitled) and no slug or internal ids",
+          len(a_leaks) == 0 and "(untitled)" in a_shown.get("(untitled)", "") and notifier.render(st_n["payload"]).startswith("The work on “(untitled)”")
+          and "agent" in a_shown.get("(untitled)", ""),
+          {"leaked": a_leaks, "shown": a_shown})
+
+    # views: display fields fall back to empty strings, never to the row id
+    k_v, _, home_v = new_kernel("views_fallback")
+    vn = notifier.draft(k_v, text="Temp body", priority="ordinary", title="Temp title", upstream_id="t17-view", now=T0)
+    cv = notifier.claim(k_v, job, "exec-t17-view", T0)[0]
+    notifier.apply(k_v, cv, {"status": "sent", "outcome": "delivered"}, T0)
+    patch(k_v.store, vn["id"], reason="t17", payload={"title": "", "text": ""}, now=T0)
+    vc = commitments.add(k_v, "sig:t17-view", what="Temporary what", now=T0)
+    patch(k_v.store, vc["id"], reason="t17", payload={"what": ""}, now=T0)
+    views = Views(home_v)
+    notice_row = views.notices(now=T0 + 1)["items"][0]
+    commitment_row = views.commitments(state="all")["items"][0]
+    check("T17 views: missing notice title/text and commitment what show '' and keep id separate, never falling back to an internal id",
+          notice_row["id"] == vn["id"] and notice_row["title"] == "" and notice_row["text"] == ""
+          and commitment_row["id"] == vc["id"] and commitment_row["what"] == "",
+          {"notice": notice_row, "commitment": commitment_row})
+
+    # next_brief: off -> None; window edges, inside/outside, wrap and start==end follow notifier.awake
+    tz = tz_mod(timedelta(hours=2))
+    on = {"brief": True, "start_hour": 9, "end_hour": 22}
+    at = lambda h, m=0, s=0, us=0, day=21: datetime(2026, 12, day, h, m, s, us, tzinfo=tz).timestamp()
+    iso = lambda h, m=0, s=0, day=21: f"2026-12-{day:02d}T{h:02d}:{m:02d}:{s:02d}+02:00"
+    cases = [
+        ({"brief": False, "start_hour": 9, "end_hour": 22}, at(10), None),
+        ({}, at(10), None),
+        ({"brief": "yes", "start_hour": 9, "end_hour": 22}, at(10), None),
+        (on, at(7, 30), iso(9)),
+        (on, at(9, 0), iso(9)),
+        (on, at(10, 15, 30, 123456), iso(10, 15, 30)),
+        (on, at(21, 59, 59), iso(21, 59, 59)),
+        (on, at(22, 0), iso(9, day=22)),
+        (on, at(23, 30), iso(9, day=22)),
+        ({"brief": True, "start_hour": 22, "end_hour": 6}, at(23), iso(23)),
+        ({"brief": True, "start_hour": 22, "end_hour": 6}, at(6), iso(22, day=21)),
+        ({"brief": True, "start_hour": 7, "end_hour": 7}, at(3, 5), iso(3, 5)),
+        ({"brief": True, "start_hour": 7, "end_hour": 7}, at(23, 5), iso(23, 5)),
+    ]
+    got = [(next_brief, brief.next_brief(prefs, next_brief, tz)) for prefs, next_brief, _ in cases]
+    check("T17 next_brief: off/non-bool -> None; before/at start -> next start_hour; inside -> now (seconds); at/after end -> tomorrow; wrap and start==end match awake",
+          all(actual == want for (_, actual), (_, _, want) in zip(got, cases))
+          and all(notifier.awake(prefs, datetime.fromtimestamp(now, tz)) == (actual == datetime.fromtimestamp(now, tz).isoformat(timespec="seconds"))
+                  for (prefs, now, _), (_, actual) in zip(cases, got) if prefs.get("brief") is True),
+          {"expected": [want for _, _, want in cases], "actual": [actual for _, actual in got]})
+    help_path = ROOT / "skills/companion/references/help.md"
+    help_text = help_path.read_text(encoding="utf-8") if help_path.is_file() else ""
+    skill_text = (ROOT / "skills/companion/SKILL.md").read_text(encoding="utf-8")
+    check("T17 help reference exists, is linked from SKILL.md and is at most 60 lines; job prompts stay <=15 lines (S4 covers prompts too)",
+          help_path.is_file() and 1 <= len(help_text.strip().splitlines()) <= 60
+          and "[help](references/help.md)" in skill_text
+          and "What can Muse do?" in help_text
+          and all(len(p.read_text(encoding="utf-8").strip().splitlines()) <= 15 for p in (ROOT / "prompts/jobs").glob("*.md")),
+          {"lines": len(help_text.strip().splitlines()), "linked": "[help](references/help.md)" in skill_text})
+    return k
+
+
 def part_store_concurrency(base):
     """A WAL reader must not reserve the writer slot (runs_closed and deliver.sweep)."""
     k = Kernel(make_home(base), adapter=FakeHost(lambda: T0), clock=lambda: T0)
@@ -7001,7 +7182,7 @@ def main():
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
-                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities)):
+                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

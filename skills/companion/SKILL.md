@@ -22,6 +22,7 @@ Judgment, by topic:
 - Conversation review findings: [review](references/review.md).
 - Feed and briefings: [Feed](references/feed.md), [briefings](references/briefings.md).
 - How to write to the user: [communication](references/communication.md).
+- What Muse does for the user, in plain words: [help](references/help.md).
 
 Muse code owns the bookkeeping: signal intake watermarks, notice dedupe, quiet hours, budgets, delivery receipts,
 next checks, dormancy questions and cancellation. Never imitate these in prose, and never claim a notice was
