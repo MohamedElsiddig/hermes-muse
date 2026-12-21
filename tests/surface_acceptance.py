@@ -988,6 +988,170 @@ def dynamic(base):
           and "health" in weekly8 and "last_7_days" in weekly8 and "assignments" in weekly8
           and op5 not in [o["id"] for o in opps8],
           {"opps": opps8})
+    # K9/T29: soft-commitment and project suggestions through the surface
+    from hermes_muse.kernel import suggestions as k9_suggestions
+    from hermes_muse.kernel.store import keys as k9_keys
+    k9_project_schema = packets.SCHEMAS["intake"]["properties"]["project"]
+    check("K9 surface static: suggestion in ENTITY_KINDS/FORGETTABLE/feedback/read/forget; project schema exact; 16 actions, 3 job actions, 7 schemas",
+          "suggestion" in s.ENTITY_KINDS and "suggestion" in s.FORGETTABLE
+          and "suggestion" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"]
+          and "suggestion" in s.MAIN["read"][2]["properties"]["kind"]["enum"]
+          and "suggestion" in s.MAIN["forget"][2]["properties"]["kind"]["enum"]
+          and len(s.MAIN) == 16 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
+          and set(k9_project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
+          and k9_project_schema["required"] == ["name", "summary"]
+          and k9_project_schema["additionalProperties"] is False
+          and k9_project_schema["properties"]["name"]["maxLength"] == 120
+          and k9_project_schema["properties"]["summary"]["maxLength"] == 1000
+          and k9_project_schema["properties"]["questions"]["maxItems"] == 5
+          and k9_project_schema["properties"]["questions"]["items"]["maxLength"] == 200
+          and k9_project_schema["properties"]["weekday"]["minimum"] == 0
+          and k9_project_schema["properties"]["weekday"]["maximum"] == 6
+          and k9_project_schema["properties"]["hour"]["minimum"] == 0
+          and k9_project_schema["properties"]["hour"]["maximum"] == 23,
+          {"suggestion_kinds": "suggestion" in s.ENTITY_KINDS and "suggestion" in s.FORGETTABLE})
+    k9_clock = [T0]
+    k9_host = Host(lambda: k9_clock[0])
+    k9_home = make_home(base / "k9-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k9 = Kernel(k9_home, adapter=k9_host, clock=lambda: k9_clock[0])
+    k9_host.home = k9.home
+    k9_ui = s.Surface(k9)
+
+    def k9_call(tool, action, data, caller=MAIN_CALL):
+        return k9_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    m1 = k9_host.add("chat", "user", "Maybe I should start the synthetic newsletter. start the synthetic newsletter", T0 - 50)
+    m2 = k9_host.add("chat", "user", "I run the synthetic bakery for local offices. Our password: hunter2xyz funds it.", T0 - 40)
+    m3 = k9_host.add("chat", "user", "Maybe I should archive the synthetic files.", T0 - 30)
+    m4 = k9_host.add("chat", "user", "Maybe I should call the synthetic plumber.", T0 - 20)
+    m5 = k9_host.add("chat", "user", "I run the synthetic pottery studio for the town.", T0 - 10)
+    k9_packet = json.loads(job_output(k9, "memory-upkeep"))
+    k9_bad_schema = k9_call("muse_job", "submit", {"packet_id": k9_packet["id"], "results": [
+        {"ref": m5, "disposition": "saved", "project": {"name": "X", "summary": "Y", "colour": "red"}}]}, CRON_CALL)
+    check("K9 surface schema rejects an unknown project field before the handler and leaves the signal new",
+          not k9_bad_schema["ok"] and k9_bad_schema["code"] == "invalid_argument"
+          and "colour" in (k9_bad_schema.get("field", "") + k9_bad_schema.get("error", ""))
+          and k9.store.query("signal", natural_key=m5)[0]["state"] == "new"
+          and not k9.store.query("suggestion"),
+          {"error": k9_bad_schema.get("error"), "field": k9_bad_schema.get("field")})
+    k9_sub = k9_call("muse_job", "submit", {"packet_id": k9_packet["id"], "results": [
+        {"ref": m1, "disposition": "saved", "commitment": {"action": "suggest", "what": "Start the synthetic newsletter",
+                                                           "quote": "start the synthetic newsletter", "due": "2026-11-05"}},
+        {"ref": m2, "disposition": "saved", "project": {"name": "Synthetic Bakery",
+                                                        "summary": "Bakery boxes password: hunter2xyz for local offices",
+                                                        "questions": ["Which flour?"], "weekday": 1, "hour": 8}},
+        {"ref": m3, "disposition": "saved", "commitment": {"action": "suggest", "what": "Archive the synthetic files"}}]}, CRON_CALL)
+    s1 = k9.store.query("suggestion", natural_key=k9_keys.suggestion_key("commitment", m1))
+    s2 = k9.store.query("suggestion", natural_key=k9_keys.suggestion_key("project", "Synthetic Bakery"))
+    s3 = k9.store.query("suggestion", natural_key=k9_keys.suggestion_key("commitment", m3))
+    s1, s2, s3 = (x[0] if x else None for x in (s1, s2, s3))
+    check("K9 surface muse_job submit saved suggest/project creates pending suggestions and neither commitments nor goals before confirmation",
+          k9_sub["ok"] and all(r.get("state") == "disposed" for r in k9_sub["result"])
+          and s1 and s2 and s3 and all(r["state"] == "pending" for r in (s1, s2, s3))
+          and s1["payload"]["what"] == "Start the synthetic newsletter" and s2["payload"]["name"] == "Synthetic Bakery"
+          and s2["payload"]["summary"] == "Bakery boxes password: [REDACTED] for local offices"
+          and s3["payload"]["what"] == "Archive the synthetic files"
+          and not k9.store.query("commitment") and not k9.store.query("goal"),
+          {"states": [r.get("state") for r in k9_sub.get("result", [])], "s1": s1 and s1["id"]})
+    k9.tick()
+    k9_status = k9_call("muse_manage", "read", {"kind": "status"})
+    check("K9 read(kind=status) counts pending suggestions",
+          k9_status["ok"] and k9_status["result"]["open"]["suggestion"] == {"pending": 3},
+          k9_status.get("result", {}).get("open", {}).get("suggestion"))
+    k9_list = k9_call("muse_manage", "read", {"kind": "suggestion"})
+    k9_page1 = k9_call("muse_manage", "read", {"kind": "suggestion", "limit": 1})
+    k9_page2 = k9_call("muse_manage", "read", {"kind": "suggestion", "offset": 1, "limit": 2})
+    k9_q_news = k9_call("muse_manage", "read", {"kind": "suggestion", "query": "SYNTHETIC NEWSLETTER"})
+    k9_q_bakery = k9_call("muse_manage", "read", {"kind": "suggestion", "query": "synthetic bakery"})
+    k9_byid = k9_call("muse_manage", "read", {"kind": "suggestion", "id": s2["id"]})
+    k9_byid_json = json.dumps(k9_byid, ensure_ascii=False)
+    check("K9 read(kind=suggestion) lists rows with title/what/name, casefold query, paging, by-id payload and redacted text",
+          k9_list["ok"] and k9_list["result"]["total"] == 3
+          and {i["id"] for i in k9_list["result"]["items"]} == {s1["id"], s2["id"], s3["id"]}
+          and {i["id"]: i["title"] for i in k9_list["result"]["items"]} == {s1["id"]: "Start the synthetic newsletter",
+                                                                            s2["id"]: "Synthetic Bakery",
+                                                                            s3["id"]: "Archive the synthetic files"}
+          and k9_page1["ok"] and len(k9_page1["result"]["items"]) == 1 and k9_page1["result"]["next_offset"] == 1
+          and k9_page2["ok"] and len(k9_page2["result"]["items"]) == 2 and "next_offset" not in k9_page2["result"]
+          and k9_page1["result"]["total"] == k9_page2["result"]["total"] == 3
+          and {k9_page1["result"]["items"][0]["id"], *(i["id"] for i in k9_page2["result"]["items"])} == {s1["id"], s2["id"], s3["id"]}
+          and k9_q_news["ok"] and [i["id"] for i in k9_q_news["result"]["items"]] == [s1["id"]]
+          and k9_q_bakery["ok"] and [i["id"] for i in k9_q_bakery["result"]["items"]] == [s2["id"]]
+          and k9_byid["ok"] and k9_byid["result"]["payload"]["kind"] == "project"
+          and k9_byid["result"]["payload"]["name"] == "Synthetic Bakery"
+          and k9_byid["result"]["payload"]["questions"] == ["Which flour?"]
+          and "hunter2xyz" not in k9_byid_json and "[REDACTED]" in k9_byid["result"]["payload"]["summary"]
+          and "events" in k9_byid["result"],
+          {"list": [i["id"] for i in k9_list.get("result", {}).get("items", [])],
+           "titles": [i.get("title") for i in k9_list.get("result", {}).get("items", [])]})
+    k9_trace = k9_call("muse_manage", "read", {"kind": "trace", "id": s1["id"]})
+    check("K9 read(kind=trace, id=suggestion_id) resolves the suggestion shell and events",
+          k9_trace["ok"] and k9_trace["result"]["shell"]["kind"] == "suggestion"
+          and k9_trace["result"]["shell"]["id"] == s1["id"]
+          and len(k9_trace["result"]["events"]) >= 1, {"shell": k9_trace.get("result", {}).get("shell")})
+    k9_fb = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s1["id"], "value": "useful"})
+    s1_after = k9.store.get(s1["id"])
+    k9_commits = [c for c in k9.store.query("commitment") if c["payload"].get("signal_ref") == m1]
+    k9_v1, k9_e1 = s1_after["version"], len(k9.store.events(s1["id"]))
+    k9_fb_again = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s1["id"], "value": "useful"})
+    check("K9 surface feedback useful accepts a commitment suggestion, creates one commitment, and replay is a no-op",
+          k9_fb["ok"] and k9_fb["result"] == {"result": "recorded", "id": s1["id"], "state": "accepted"}
+          and s1_after["state"] == "accepted" and s1_after["payload"]["outcome"] == "accepted"
+          and k9_commits and s1_after["payload"]["commitment_id"] == k9_commits[0]["id"] and len(k9_commits) == 1
+          and k9_commits[0]["payload"]["what"] == "Start the synthetic newsletter"
+          and k9_fb_again["ok"] and k9_fb_again["result"] == {"result": "recorded", "id": s1["id"], "state": "accepted"}
+          and k9.store.get(s1["id"])["version"] == k9_v1 and len(k9.store.events(s1["id"])) == k9_e1,
+          {"fb": k9_fb, "commitment": k9_commits[0]["payload"] if k9_commits else None})
+    k9_conflict = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s1["id"], "value": "not_useful"})
+    k9_answered = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s2["id"], "value": "answered", "note": "x"})
+    k9_choice = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s2["id"], "value": "useful", "choice": "x"})
+    k9_invalid = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s2["id"], "value": "other"})
+    k9_unknown = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": "suggestion:missing", "value": "useful"})
+    k9_forget_unknown = k9_call("muse_manage", "forget", {"kind": "suggestion", "id": "suggestion:missing"})
+    check("K9 surface feedback on suggestions refuses conflicting accepted value, answered, choice with useful and unknown value as invalid_argument; unknown id is not_found",
+          all(not r["ok"] and r["code"] == "invalid_argument" for r in (k9_conflict, k9_answered, k9_choice, k9_invalid))
+          and k9_unknown["code"] == "not_found" and k9_forget_unknown["code"] == "not_found"
+          and k9.store.get(s1["id"])["state"] == "accepted" and k9.store.get(s2["id"])["state"] == "pending",
+          {"codes": [r.get("code") for r in (k9_conflict, k9_answered, k9_choice, k9_invalid, k9_unknown, k9_forget_unknown)]})
+    k9_fb_not = k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s3["id"], "value": "not_useful"})
+    check("K9 surface feedback not_useful dismisses another suggestion",
+          k9_fb_not["ok"] and k9_fb_not["result"]["state"] == "dismissed"
+          and k9.store.get(s3["id"])["payload"]["reason"] == "not_useful",
+          {"fb": k9_fb_not, "payload": k9.store.get(s3["id"])["payload"]})
+    k9_callers = (CRON_CALL, {"kind": "child", "session_id": "child"}, {"kind": "automation", "session_id": "auto"},
+                  {"kind": "group", "session_id": "group"}, {"kind": "other", "session_id": "other"})
+    k9_auth = [k9_call("muse_manage", "feedback", {"kind": "suggestion", "id": s2["id"], "value": "not_useful"}, c) for c in k9_callers]
+    k9_auth += [k9_call("muse_manage", "forget", {"kind": "suggestion", "id": s2["id"]}, c) for c in k9_callers]
+    check("K9 surface feedback and forget on suggestions are refused for cron/child/automation/group/other callers",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in k9_auth)
+          and k9.store.get(s2["id"])["state"] == "pending",
+          {"codes": [r.get("code") for r in k9_auth]})
+    k9_sub4 = k9_call("muse_job", "submit", {"packet_id": k9_packet["id"], "results": [
+        {"ref": m4, "disposition": "saved", "commitment": {"action": "suggest", "what": "Call the synthetic plumber"}}]}, CRON_CALL)
+    s4_rows = k9.store.query("suggestion", natural_key=k9_keys.suggestion_key("commitment", m4))
+    s4 = s4_rows[0] if s4_rows else None
+    sig4 = k9.store.query("signal", natural_key=m4)[0]
+    k9_fg_sig = k9_call("muse_manage", "forget", {"kind": "signal", "id": sig4["id"]})
+    s4_after = k9.store.get(s4["id"]) if s4 else None
+    check("K9 surface forget(kind=signal) scrubs and tombstones the derived suggestion",
+          k9_sub4["ok"] and s4 is not None and k9_fg_sig["ok"] and k9_fg_sig["result"]["result"] == "forgotten"
+          and s4_after["state"] == "dismissed" and s4_after["payload"]["forgotten"] is True
+          and s4_after["payload"]["title"] == "" and s4_after["payload"]["what"] == ""
+          and len(k9.store.query("tombstone", natural_key=s4["natural_key"])) == 1
+          and k9.store.get(sig4["id"])["payload"]["forgotten"] is True,
+          {"forget": k9_fg_sig, "payload": s4_after and s4_after["payload"]})
+    k9_fg = k9_call("muse_manage", "forget", {"kind": "suggestion", "id": s2["id"]})
+    s2_after = k9.store.get(s2["id"])
+    check("K9 surface forget(kind=suggestion) scrubs text, dismisses and writes one tombstone",
+          k9_fg["ok"] and k9_fg["result"]["result"] == "forgotten"
+          and s2_after["state"] == "dismissed" and s2_after["payload"]["forgotten"] is True
+          and s2_after["payload"]["title"] == "" and s2_after["payload"]["name"] == ""
+          and s2_after["payload"]["summary"] == "" and s2_after["payload"]["questions"] == []
+          and len(k9.store.query("tombstone", natural_key=s2["natural_key"])) == 1
+          and k9.store.query("tombstone", natural_key=s2["natural_key"])[0]["payload"]["kind"] == "suggestion",
+          {"forget": k9_fg, "payload": s2_after["payload"]})
+
 
 def native(base):
     try:

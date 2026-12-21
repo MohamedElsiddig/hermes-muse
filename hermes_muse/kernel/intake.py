@@ -7,15 +7,16 @@ import re
 from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact
-from . import commitments, dates
+from . import commitments, dates, suggestions
 from .common import D, count_today, one, patch
 from .sources import classify
 from .store import signal_key
 
 DISPOSITIONS = ("saved", "ignored", "context")
 QUIET_WAKE_AFTER, QUIET_WAKES_PER_DAY = 300, 3
-ACTIONS = ("add", "update", "done", "drop")
+ACTIONS = ("add", "update", "done", "drop", "suggest")
 COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due")
+PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
 MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
@@ -98,6 +99,35 @@ def _prepare_annual_date(signal, raw):
     return {"label": label, "month": month, "day": day, "kind": kind, "quote": quote}
 
 
+def _prepare_project(signal, raw):
+    """Validate one project object before any write; returns its validated fields."""
+    if not isinstance(raw, dict):
+        raise ValueError("project must be an object")
+    extra = sorted(set(raw) - set(PROJECT_FIELDS))
+    if extra:
+        raise ValueError(f"project.{extra[0]} is not a field; fields: {', '.join(PROJECT_FIELDS)}")
+    if "name" not in raw:
+        raise ValueError("project.name is required")
+    name = suggestions.text(raw["name"], "project.name", suggestions.NAME_MAX, required=True)
+    if "summary" not in raw:
+        raise ValueError("project.summary is required")
+    summary = suggestions.text(raw["summary"], "project.summary", suggestions.SUMMARY_MAX, required=True)
+    questions = []
+    if "questions" in raw:
+        items = raw["questions"]
+        if not isinstance(items, list) or len(items) > suggestions.QUESTIONS_MAX:
+            raise ValueError(f"project.questions must be a list of at most {suggestions.QUESTIONS_MAX} strings")
+        for i, q in enumerate(items):
+            questions.append(suggestions.text(q, f"project.questions[{i}]", suggestions.QUESTION_MAX, required=True))
+    weekday = raw.get("weekday")
+    if weekday is not None and (type(weekday) is not int or not 0 <= weekday <= 6):
+        raise ValueError("project.weekday must be an integer 0-6 (Monday is 0)")
+    hour = raw.get("hour")
+    if hour is not None and (type(hour) is not int or not 0 <= hour <= 23):
+        raise ValueError("project.hour must be an integer 0-23")
+    return {"name": name, "summary": summary, "questions": questions, "weekday": weekday, "hour": hour}
+
+
 def _parse_due(k, value, now):
     if not isinstance(value, str):
         raise ValueError("commitment.due must be an ISO 8601 date or time")
@@ -133,20 +163,20 @@ def _prepare(k, signal, raw, allowed, now):
         raise ValueError(f"commitment.{extra[0]} is not a field; fields: {', '.join(COMMITMENT_FIELDS)}")
     action = raw.get("action")
     if action not in ACTIONS:
-        raise ValueError("commitment.action must be one of add, update, done, drop")
+        raise ValueError(f"commitment.action must be one of {', '.join(ACTIONS)}")
     ref = raw.get("ref")
     if ref is not None:
         if not isinstance(ref, str) or not ref.strip() or len(ref) > 200:
             raise ValueError("commitment.ref must be an id from context.open_commitments")
         ref = ref.strip()
-    if action == "add":
+    if action in ("add", "suggest"):
         if ref is not None:
-            raise ValueError("commitment.ref is not allowed for add")
+            raise ValueError(f"commitment.ref is not allowed for {action}")
         kind = raw.get("kind", "commitment")
         if kind not in commitments.KINDS:
             raise ValueError(f"commitment.kind must be one of {', '.join(commitments.KINDS)}")
         if "what" not in raw:
-            raise ValueError("commitment.what is required for add")
+            raise ValueError(f"commitment.what is required for {action}")
         what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True)
         quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else None
         if quote is not None:
@@ -154,7 +184,7 @@ def _prepare(k, signal, raw, allowed, now):
         due = _parse_due(k, raw["due"], now) if "due" in raw else None
         if kind == "reminder" and due is None:
             raise ValueError("commitment.due is required for a reminder")
-        return "add", {"kind": kind, "what": what, "quote": quote, "due_at": due}
+        return action, {"kind": kind, "what": what, "quote": quote, "due_at": due}
     if ref is None:
         raise ValueError(f"commitment.ref is required for {action}")
     if allowed is not None and ref not in allowed:
@@ -193,6 +223,10 @@ def _prepare(k, signal, raw, allowed, now):
 
 
 def _apply(k, signal, action, values, now, replayed=False):
+    if action == "suggest":
+        return suggestions.add(k, "commitment", signal["natural_key"],
+                               fields={"what": values["what"], "quote": values["quote"],
+                                       "due_at": values["due_at"], "due_kind": values["kind"]}, now=now)
     if action == "add":
         return commitments.add(k, signal["natural_key"], kind=values["kind"], what=values["what"],
                                quote=values["quote"], due_at=values["due_at"], now=now)
@@ -221,22 +255,30 @@ def _apply(k, signal, action, values, now, replayed=False):
                               due_at=values["due_at"], now=now)
 
 
+def _apply_project(k, signal, values, now):
+    return suggestions.add(k, "project", signal["natural_key"], fields=values, now=now)
+
+
 def _apply_annual(k, signal, values, now):
     return dates.add(k, signal["natural_key"], label=values["label"], month=values["month"], day=values["day"],
                      kind=values["kind"], quote=values["quote"], now=now)
 
 
-def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None):
-    """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, or update/done/drop
-    on an id from the packet's context.open_commitments) or one annual_date (label, month_day, kind, optional quote),
-    validated before any write and applied with the disposal. A goal_hint naming an open goal records it as progress
-    (activity, next check) and notifies nobody; assignments are started only by the patrol."""
+def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None,
+            project=None):
+    """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, suggest, or update/done/drop
+    on an id from the packet's context.open_commitments), one annual_date (label, month_day, kind, optional quote), or
+    one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
+    disposal. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
+    assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
     if commitment is not None and disposition != "saved":
         raise ValueError("commitment is allowed only with disposition=saved")
     if annual_date is not None and disposition != "saved":
         raise ValueError("annual_date is allowed only with disposition=saved")
+    if project is not None and disposition != "saved":
+        raise ValueError("project is allowed only with disposition=saved")
     facts = [str(f).strip()[:1000] for f in facts or () if str(f).strip()][:20]
     replayed = False
     moved = None
@@ -248,11 +290,14 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         if commitment is not None:
             allowed_ids = None if allowed is None else {str(x) for x in allowed}
             action, values = _prepare(k, e, commitment, allowed_ids, now)
+        project_values = _prepare_project(e, project) if project is not None else None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         replayed = e["state"] == "disposed"
         if replayed:
             if action:
                 _apply(k, e, action, values, now, replayed=True)
+            if project_values is not None:
+                _apply_project(k, e, project_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
         else:
@@ -260,6 +305,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                           payload={"disposition": disposition, "facts": facts, "goal_hint": goal_hint}, now=now)
             if action:
                 _apply(k, e, action, values, now)
+            if project_values is not None:
+                _apply_project(k, e, project_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
     if replayed:

@@ -106,11 +106,11 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date, review finding or workflow opportunity; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts and not_useful or stop dismisses an opportunity; answered records their answer to a sent question.
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity or suggestion; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity |
+| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `value` | required | useful / not_useful / stop / answered |
 | `note` |  | string; ≤500 chars |
@@ -122,7 +122,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -173,7 +173,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -249,6 +249,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `goal_hint` |  | string — the id of the context.open_goals entry this message is about, or 'new' to propose a goal |
 | `commitment` |  | object |
 | `annual_date` |  | object |
+| `project` |  | object |
 
 ### patrol
 

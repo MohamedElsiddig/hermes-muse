@@ -354,7 +354,9 @@ def deliver_stalled(store, job, now, readable=True):
         _epoch(job["next_run_at"]) - _epoch(job["last_run_at"])
     grace = 3 * period if period and period > 0 else None
     due = [n for n in store.query("notice", state="scheduled") if (n["payload"].get("next_eligible") or now) < now - (grace or 0)
-           and (n["payload"].get("topic") in ("goal-fade", "muse-health", "muse-commitment", "muse-dates", "muse-brief") or (n["payload"].get("verified_at") or 0) >= now - D)] if store else []
+           and (n["payload"].get("topic") in ("goal-fade", "muse-health", "muse-commitment", "muse-dates", "muse-brief",
+                                        "muse-commitment-suggestion", "muse-research")
+                or (n["payload"].get("verified_at") or 0) >= now - D)] if store else []
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     quiet = not due or state == "unreadable" or state == "enabled" and not grace
     level = "ok" if quiet else "low" if state == "paused" else "high"

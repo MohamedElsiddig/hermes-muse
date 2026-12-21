@@ -229,6 +229,39 @@ def main():
               and stale_brief["value"] == 3 and any(e.startswith("notice:") for e in stale_brief["evidence"]),
               {"state": stale_brief_notice["state"], "level": stale_brief["level"], "value": stale_brief["value"],
                "detail": stale_brief["detail"], "evidence": stale_brief["evidence"]})
+
+        # K9/T29: the two new code topics count as due despite old verified_at and map to code categories
+        stale_sug_notice = notifier.draft(sk, text="You mentioned synthetic commitment; reply yes or no.",
+                                          priority="ordinary", title="Synthetic suggestion",
+                                          topic=notifier.COMMITMENT_SUGGESTION_TOPIC, kind="tell",
+                                          notice_key=stale_keys.suggestion_notice_key("suggestion:synthetic-sug-1"), now=when)
+        stale_sug = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-commitment-suggestion notice counts as due despite old verified_at",
+              stale_sug_notice["state"] == "scheduled" and stale_sug["level"] == "high"
+              and stale_sug["value"] == 4
+              and any(e.startswith("notice:") for e in stale_sug["evidence"])
+              and stale_sug_notice["id"] in stale_sug["evidence"],
+              {"state": stale_sug_notice["state"], "level": stale_sug["level"], "value": stale_sug["value"],
+               "detail": stale_sug["detail"], "evidence": stale_sug["evidence"]})
+        stale_research_notice = notifier.draft(sk, text="You mentioned Synthetic project; reply yes or no.",
+                                               priority="ordinary", title="Synthetic project",
+                                               topic=notifier.RESEARCH_TOPIC, kind="tell",
+                                               notice_key=stale_keys.suggestion_notice_key("suggestion:synthetic-proj-1"), now=when)
+        stale_research = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-research notice counts as due; both new topics are code topics with categories",
+              stale_research_notice["state"] == "scheduled" and stale_research["level"] == "high"
+              and stale_research["value"] == 5
+              and stale_research_notice["id"] in stale_research["evidence"]
+              and stale_sug_notice["id"] in stale_research["evidence"]
+              and notifier.COMMITMENT_SUGGESTION_TOPIC in notifier.CODE_TOPICS
+              and notifier.RESEARCH_TOPIC in notifier.CODE_TOPICS
+              and notifier.TOPIC_CATEGORIES.get(notifier.COMMITMENT_SUGGESTION_TOPIC) == "commitment_suggestion"
+              and notifier.TOPIC_CATEGORIES.get(notifier.RESEARCH_TOPIC) == "research"
+              and notifier.category({"topic": notifier.COMMITMENT_SUGGESTION_TOPIC}) == "commitment_suggestion"
+              and notifier.category({"topic": notifier.RESEARCH_TOPIC}) == "research",
+              {"state": stale_research_notice["state"], "level": stale_research["level"], "value": stale_research["value"],
+               "detail": stale_research["detail"], "evidence": stale_research["evidence"]})
+
         deadline_items = invariants.deadlines(sstore, now)
         annual_live = sstore.get(annual["id"])
         check("annual_date is untimed (deadline None) and deadlines invariant ignores it with zero missing deadlines",

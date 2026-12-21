@@ -3701,6 +3701,878 @@ def part_journal(base):
     return k
 
 
+def part_suggestions(base):
+    """K9/T29: soft-commitment and project suggestions from intake, ask-first notices, accept/dismiss and forget."""
+    from hashlib import sha256
+    from hermes_muse import install
+    from hermes_muse.kernel import commitments, suggestions, why
+    from hermes_muse.kernel.store import keys as store_keys, machine
+    from hermes_muse.kernel.store import store as store_module
+    from hermes_muse.kernel.store import Store as StoreClass
+
+    def utc(y, m, d, h=0, mi=0):
+        return datetime(y, m, d, h, mi, tzinfo=UTC).timestamp()
+
+    def prefs_file(home_dir, **changes):
+        prefs = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+                 "urgent_per_day": 50, "blocked_topics": [], **changes}
+        (home_dir / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps(prefs) + " -->\n# Preferences\n", encoding="utf-8")
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type:
+            return True
+        except Exception:
+            return False
+        return False
+
+    def fresh(name, **prefs):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name)
+        prefs_file(home, **prefs)
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), host, clock, home
+
+    def submit(k, packet, ref, result, now=None):
+        return k.submit(packet["id"], [{"ref": ref, **result}], now=k.clock() if now is None else now)[0]
+
+    # -- A: schema, keys, machine, unchanged job tables ------------------------------------------
+    project_schema = packets.SCHEMAS["intake"]["properties"]["project"]
+    commitment_schema = packets.SCHEMAS["intake"]["properties"]["commitment"]
+    sug_machine = machine("suggestion")
+    ref1 = "chat:1"
+    expected_key = "suggest:commitment:" + sha256(ref1.encode()).hexdigest()[:24]
+    expected_proj = "suggest:project:" + sha256("synthetic venture".encode()).hexdigest()[:24]
+    check("K9 schema and tables: intake project property with exact fields/limits, commitment action suggest, 7 schemas and job tables unchanged",
+          set(project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
+          and project_schema["required"] == ["name", "summary"] and project_schema["additionalProperties"] is False
+          and project_schema["properties"]["name"]["maxLength"] == 120
+          and project_schema["properties"]["summary"]["maxLength"] == 1000
+          and project_schema["properties"]["questions"]["type"] == "array"
+          and project_schema["properties"]["questions"]["maxItems"] == 5
+          and project_schema["properties"]["questions"]["items"]["maxLength"] == 200
+          and project_schema["properties"]["weekday"]["type"] == "integer"
+          and project_schema["properties"]["weekday"]["minimum"] == 0 and project_schema["properties"]["weekday"]["maximum"] == 6
+          and project_schema["properties"]["hour"]["type"] == "integer"
+          and project_schema["properties"]["hour"]["minimum"] == 0 and project_schema["properties"]["hour"]["maximum"] == 23
+          and commitment_schema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
+          and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2"]
+          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder"]
+          and install.NO_AGENT == {"deliver"} and "suggestion" not in install.JOBS and "suggestion" not in packets.JOBS,
+          {"project": project_schema, "action": commitment_schema["properties"]["action"]["enum"]})
+    check("K9 keys and machine: suggestion keys normalize commitment ref and project name; notice key suggestion:<id>; pending 7d->expired with edges",
+          store_keys.suggestion_key("commitment", ref1) == expected_key
+          and store_keys.suggestion_key("project", "  Synthetic  Venture ") == expected_proj
+          and store_keys.suggestion_key("project", "synthetic venture") == expected_proj
+          and store_keys.suggestion_notice_key("suggestion:abc") == "suggestion:suggestion:abc"
+          and raises(ValueError, lambda: store_keys.suggestion_key("bogus", "x"))
+          and sug_machine.initial == "pending" and sug_machine.ttl == {"pending": (7 * D, "expired")}
+          and sug_machine.edges == {("pending", "accepted"), ("pending", "dismissed"), ("pending", "expired")}
+          and not sug_machine.terminal("pending") and all(sug_machine.terminal(s) for s in ("accepted", "dismissed", "expired")),
+          {"key": expected_key, "project_key": expected_proj, "ttl": sug_machine.ttl})
+
+    # -- B: intake suggest (saved only, validation, one pending suggestion, replay) -----------------
+    k1, h1, clock1, home1 = fresh("suggest-intake")
+    m_sug = h1.add("chat", "user", "Maybe I should start the synthetic newsletter. I'll try to draft the synthetic newsletter next week.", T0 - 100)
+    m_val = h1.add("chat", "user", "Maybe I will tidy the synthetic shelf. Keep alpha beta in mind.", T0 - 90)
+    m_ign = h1.add("chat", "user", "Maybe I will paint the synthetic fence. Keep gamma delta in mind.", T0 - 80)
+    m_add = h1.add("chat", "user", "I promise to send the synthetic report. Review the draft.", T0 - 70)
+    captured = k1.tick()
+    p0 = seen(k1.build_packet("intake"))
+    check("K9 intake packet carries the project schema and no open suggestions context",
+          captured.get("signals_captured") == 4 and p0["schema"]["intake"]["properties"]["project"] == project_schema
+          and p0["context"]["open_commitments"] == [], {"captured": captured.get("signals_captured")})
+    bad_suggest = {
+        "not_saved_context": (m_ign, {"disposition": "context", "commitment": {"action": "suggest", "what": "Paint the fence"}}, "disposition=saved"),
+        "not_saved_ignored": (m_ign, {"disposition": "ignored", "commitment": {"action": "suggest", "what": "Paint the fence"}}, "disposition=saved"),
+        "with_ref": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "ref": "commitment:x", "what": "Tidy the shelf"}}, "commitment.ref"),
+        "missing_what": (m_val, {"disposition": "saved", "commitment": {"action": "suggest"}}, "commitment.what is required"),
+        "quote_missing": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Tidy the shelf", "quote": "gamma delta"}}, "commitment.quote must be text"),
+        "due_invalid": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Tidy the shelf", "due": "not-a-date"}}, "commitment.due"),
+        "due_past": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Tidy the shelf", "due": "2026-10-27"}}, "commitment.due must be between"),
+        "due_future": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Tidy the shelf", "due": "2027-10-30"}}, "commitment.due must be between"),
+        "reminder_no_due": (m_val, {"disposition": "saved", "commitment": {"action": "suggest", "kind": "reminder", "what": "Tidy the shelf"}}, "commitment.due is required for a reminder"),
+    }
+    bad_suggest_out = {}
+    for name, (ref, result, want) in bad_suggest.items():
+        out = submit(k1, p0, ref, result)
+        bad_suggest_out[name] = (out, want, k1.store.query("signal", natural_key=ref)[0]["state"])
+    check("K9 intake suggest is saved-only and validates ref/what/quote/due/reminder; each failure names the field and leaves the signal new",
+          all(o.get("error") and want in o["error"] and state == "new" for o, want, state in bad_suggest_out.values())
+          and not k1.store.query("suggestion") and not k1.store.query("commitment"),
+          {n: o.get("error") for n, (o, _, _) in bad_suggest_out.items()})
+
+    due_rem = utc(2026, 11, 5, 9)
+    out_sug = submit(k1, p0, m_sug, {"disposition": "saved", "commitment": {
+        "action": "suggest", "kind": "reminder", "what": "  Draft the synthetic newsletter ",
+        "quote": "start the synthetic newsletter", "due": "2026-11-05"}})
+    rows = k1.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_sug))
+    s_sug = rows[0] if rows else None
+    check("K9 intake suggest creates exactly one pending suggestion (no commitment or goal) with exact payload, deadline and natural key; signal disposed",
+          out_sug.get("state") == "disposed" and s_sug is not None and s_sug["state"] == "pending"
+          and s_sug["payload"] == {"kind": "commitment", "title": "Draft the synthetic newsletter", "signal_ref": m_sug,
+                                   "created": T0, "notified_at": None, "what": "Draft the synthetic newsletter",
+                                   "quote": "start the synthetic newsletter", "due_at": due_rem, "due_kind": "reminder"}
+          and s_sug["deadline"] == T0 + 7 * D
+          and s_sug["natural_key"] == store_keys.suggestion_key("commitment", m_sug)
+          and k1.store.query("signal", natural_key=m_sug)[0]["state"] == "disposed"
+          and not k1.store.query("commitment") and not k1.store.query("goal"),
+          {"out": out_sug, "payload": s_sug and s_sug["payload"], "deadline": s_sug and s_sug["deadline"]})
+    ver, evs = s_sug["version"], len(k1.store.events(s_sug["id"]))
+    out_rep = submit(k1, p0, m_sug, {"disposition": "saved", "commitment": {
+        "action": "suggest", "kind": "reminder", "what": "  Draft the synthetic newsletter ",
+        "quote": "start the synthetic newsletter", "due": "2026-11-05"}})
+    out_second = submit(k1, p0, m_sug, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Another synthetic promise"}})
+    after = k1.store.get(s_sug["id"])
+    rows_after = k1.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_sug))
+    check("K9 suggest replay and a second suggest for the same signal return the existing suggestion with no version bump or duplicate",
+          out_rep.get("state") == "disposed" and out_second.get("state") == "disposed"
+          and after["version"] == ver and len(k1.store.events(s_sug["id"])) == evs
+          and len(rows_after) == 1 and after["payload"]["what"] == "Draft the synthetic newsletter"
+          and len(k1.store.query("suggestion")) == 1,
+          {"replay": out_rep, "second": out_second, "version": [ver, after["version"]]})
+
+    # -- C: explicit commitments never silently replaced by suggestions -----------------------------
+    out_add = submit(k1, p0, m_add, {"disposition": "saved", "commitment": {
+        "action": "add", "what": "Send the synthetic report", "quote": "Review the draft", "due": "2026-11-02"}})
+    c_add = k1.store.query("commitment", natural_key=store_keys.commitment_key(m_add, "Send the synthetic report"))
+    no_sug_add = k1.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_add))
+    skip_open = suggestions.add(k1, "commitment", m_add, fields={"what": "A second thing"}, now=T0 + 5)
+    c_add_id = c_add[0]["id"] if c_add else None
+    if c_add_id:
+        commitments.close(k1, c_add_id, "dropped", T0 + 6)
+    skip_closed = suggestions.add(k1, "commitment", m_add, fields={"what": "A second thing"}, now=T0 + 7)
+    check("K9 explicit add creates a commitment and no suggestion; suggestions.add skips a signal with an explicit commitment (open or dropped); suggest-only creates neither",
+          out_add.get("state") == "disposed" and len(c_add) == 1 and not no_sug_add
+          and skip_open is None and skip_closed is None
+          and not any(c["payload"].get("signal_ref") == m_sug for c in k1.store.query("commitment"))
+          and not k1.store.query("goal"),
+          {"add": out_add, "commitment": len(c_add), "skip": [skip_open, skip_closed]})
+
+    # -- D: project intake validation, defaults, redaction, combined suggest+project ----------------
+    kd, hd, clockd, homed = fresh("project-intake")
+    m_val_d = hd.add("chat", "user", "Maybe I will tidy the synthetic shelf. Keep alpha beta in mind.", T0 - 90)
+    m_proj = hd.add("chat", "user", "I run the synthetic bakery for local offices. We sell bread boxes.", T0 - 60)
+    kd.tick()
+    pd = seen(kd.build_packet("intake"))
+    bad_project = {
+        "non_object": ("not an object", "project must be an object"),
+        "extra_field": ({"name": "N", "summary": "S", "colour": "red"}, "project.colour is not a field"),
+        "missing_name": ({"summary": "S"}, "project.name is required"),
+        "missing_summary": ({"name": "N"}, "project.summary is required"),
+        "name_long": ({"name": "n" * 121, "summary": "S"}, "project.name must be at most 120"),
+        "summary_long": ({"name": "N", "summary": "s" * 1001}, "project.summary must be at most 1000"),
+        "questions_many": ({"name": "N", "summary": "S", "questions": ["q"] * 6}, "project.questions must be a list of at most 5"),
+        "question_long": ({"name": "N", "summary": "S", "questions": ["q" * 201]}, "project.questions[0] must be at most 200"),
+        "question_empty": ({"name": "N", "summary": "S", "questions": ["  "]}, "project.questions[0] must not be empty"),
+        "question_type": ({"name": "N", "summary": "S", "questions": [7]}, "project.questions[0] must be a string"),
+        "questions_not_list": ({"name": "N", "summary": "S", "questions": "q"}, "project.questions must be a list"),
+        "weekday_high": ({"name": "N", "summary": "S", "weekday": 7}, "project.weekday must be an integer 0-6"),
+        "weekday_low": ({"name": "N", "summary": "S", "weekday": -1}, "project.weekday must be an integer 0-6"),
+        "weekday_bool": ({"name": "N", "summary": "S", "weekday": True}, "project.weekday must be an integer 0-6"),
+        "weekday_str": ({"name": "N", "summary": "S", "weekday": "0"}, "project.weekday must be an integer 0-6"),
+        "hour_high": ({"name": "N", "summary": "S", "hour": 24}, "project.hour must be an integer 0-23"),
+        "hour_low": ({"name": "N", "summary": "S", "hour": -1}, "project.hour must be an integer 0-23"),
+        "hour_bool": ({"name": "N", "summary": "S", "hour": True}, "project.hour must be an integer 0-23"),
+        "hour_str": ({"name": "N", "summary": "S", "hour": "9"}, "project.hour must be an integer 0-23"),
+    }
+    bad_project_out = {}
+    for name, (value, want) in bad_project.items():
+        out = submit(kd, pd, m_val_d, {"disposition": "saved", "project": value})
+        bad_project_out[name] = (out, want, kd.store.query("signal", natural_key=m_val_d)[0]["state"])
+    out_ns_proj = submit(kd, pd, m_val_d, {"disposition": "context", "project": {"name": "N", "summary": "S"}})
+    check("K9 project validation rejects non-object, extra/missing fields, limits, types, weekday/hour ranges and non-saved disposition; each failure leaves the signal new",
+          all(o.get("error") and want in o["error"] and state == "new" for o, want, state in bad_project_out.values())
+          and out_ns_proj.get("error") and "disposition=saved" in out_ns_proj["error"]
+          and kd.store.query("signal", natural_key=m_val_d)[0]["state"] == "new"
+          and not kd.store.query("suggestion") and not kd.store.query("commitment"),
+          {**{n: o.get("error") for n, (o, _, _) in bad_project_out.items()}, "not_saved": out_ns_proj.get("error")})
+
+    multi = kd.submit(pd["id"], [
+        {"ref": m_val_d, "disposition": "saved", "project": {"name": "N", "summary": "S", "weekday": 7}},
+        {"ref": m_proj, "disposition": "saved", "project": {"name": "Synthetic Bakery", "summary": "Bakery boxes for local offices"}}])
+    p_row = kd.store.query("suggestion", natural_key=store_keys.suggestion_key("project", "Synthetic Bakery"))
+    p_sug = p_row[0] if p_row else None
+    check("K9 valid project with optional fields omitted stores defaults (questions [], weekday/hour None), disposes the signal, and a per-item error does not stop another item",
+          len(multi) == 2 and multi[0].get("error") and "project.weekday" in multi[0]["error"]
+          and multi[1].get("state") == "disposed"
+          and kd.store.query("signal", natural_key=m_val_d)[0]["state"] == "new"
+          and kd.store.query("signal", natural_key=m_proj)[0]["state"] == "disposed"
+          and p_sug is not None and p_sug["state"] == "pending"
+          and p_sug["payload"] == {"kind": "project", "title": "Synthetic Bakery", "name": "Synthetic Bakery",
+                                   "summary": "Bakery boxes for local offices", "questions": [], "weekday": None,
+                                   "hour": None, "signal_ref": m_proj, "created": T0, "notified_at": None}
+          and p_sug["deadline"] == T0 + 7 * D
+          and p_sug["natural_key"] == store_keys.suggestion_key("project", "Synthetic Bakery")
+          and not kd.store.query("commitment") and not kd.store.query("goal"),
+          {"multi": multi, "payload": p_sug and p_sug["payload"]})
+
+    kb, hb, clockb, homeb = fresh("both-intake")
+    m_both = hb.add("chat", "user", "Maybe I should build the synthetic app for dogs. I am building the synthetic app for dogs.", T0 - 50)
+    kb.tick()
+    pb = seen(kb.build_packet("intake"))
+    out_both = submit(kb, pb, m_both, {"disposition": "saved",
+        "commitment": {"action": "suggest", "what": "Build the synthetic app"},
+        "project": {"name": "Synthetic App", "summary": "An app for synthetic dogs", "questions": ["Which breed?"], "weekday": 2, "hour": 14}})
+    both_c = kb.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_both))
+    both_p = kb.store.query("suggestion", natural_key=store_keys.suggestion_key("project", "Synthetic App"))
+    check("K9 one saved signal with both commitment.action=suggest and project creates both pending suggestions in one disposal",
+          out_both.get("state") == "disposed" and len(both_c) == 1 and len(both_p) == 1
+          and both_c[0]["payload"]["kind"] == "commitment" and both_c[0]["payload"]["what"] == "Build the synthetic app"
+          and both_c[0]["payload"]["due_kind"] == "commitment" and both_c[0]["payload"]["due_at"] is None
+          and both_p[0]["payload"]["kind"] == "project" and both_p[0]["payload"]["name"] == "Synthetic App"
+          and both_p[0]["payload"]["questions"] == ["Which breed?"]
+          and both_p[0]["payload"]["weekday"] == 2 and both_p[0]["payload"]["hour"] == 14
+          and both_c[0]["payload"]["signal_ref"] == m_both and both_p[0]["payload"]["signal_ref"] == m_both
+          and kb.store.query("signal", natural_key=m_both)[0]["state"] == "disposed"
+          and not kb.store.query("commitment") and not kb.store.query("goal"),
+          {"commitment": both_c[0]["payload"] if both_c else None, "project": both_p[0]["payload"] if both_p else None})
+
+    kr, hr, clockr, homer = fresh("redact-intake")
+    m_red = hr.add("chat", "user", "My synthetic project uses password: hunter2xyz for the demo. The synthetic vault project is for testing.", T0 - 30)
+    kr.tick()
+    pr = seen(kr.build_packet("intake"))
+    out_red = submit(kr, pr, m_red, {"disposition": "saved", "project": {
+        "name": "Synthetic Vault password: hunter2xyz",
+        "summary": "Stores password: hunter2xyz safely",
+        "questions": ["Handle password: hunter2xyz?"]}})
+    red_rows = kr.store.query("suggestion", natural_key=store_keys.suggestion_key("project", "Synthetic Vault password: [REDACTED]"))
+    red_row = red_rows[0] if red_rows else None
+    red_json = json.dumps(red_row["payload"], ensure_ascii=False) if red_row else ""
+    check("K9 project name/summary/questions are stored redacted with no credential text; natural key uses the redacted name",
+          out_red.get("state") == "disposed" and red_row is not None
+          and "hunter2xyz" not in red_json and "[REDACTED]" in red_row["payload"]["name"]
+          and "[REDACTED]" in red_row["payload"]["summary"] and "[REDACTED]" in red_row["payload"]["questions"][0]
+          and red_row["natural_key"] == store_keys.suggestion_key("project", red_row["payload"]["name"]),
+          {"payload": red_row and red_row["payload"]})
+
+    # -- E: dedupe and silent skips ---------------------------------------------------------------
+    ke, he, clocke, homee = fresh("dedupe")
+    v1 = suggestions.add(ke, "project", "chat:e-1", fields={"name": "Synthetic  Venture ", "summary": "First summary"}, now=T0)
+    v2 = suggestions.add(ke, "project", "chat:e-2", fields={"name": "synthetic venture", "summary": "Second summary"}, now=T0 + 1)
+    pending_projects = ke.store.query("suggestion", state="pending")
+    check("K9 project repeat mention with different case/spacing returns the existing row with no second pending suggestion",
+          v1 is not None and v2 is not None and v1["id"] == v2["id"]
+          and v1["payload"]["name"] == "Synthetic  Venture" and v1["payload"]["summary"] == "First summary"
+          and len(pending_projects) == 1
+          and v1["natural_key"] == store_keys.suggestion_key("project", "synthetic venture"),
+          {"v1": v1["id"] if v1 else None, "v2": v2["id"] if v2 else None, "pending": len(pending_projects)})
+    d1 = suggestions.dismiss(ke, v1["id"], "not_useful", T0 + 2)
+    v3 = suggestions.add(ke, "project", "chat:e-3", fields={"name": "SYNTHETIC VENTURE", "summary": "Third"}, now=T0 + 3)
+    check("K9 a dismissed project is never re-asked: add returns the existing dismissed row and creates no pending row",
+          d1["state"] == "dismissed" and v3 is not None and v3["id"] == v1["id"] and v3["state"] == "dismissed"
+          and not ke.store.query("suggestion", state="pending"),
+          {"v3": v3 and (v3["id"], v3["state"])})
+    caps = [suggestions.add(ke, "commitment", f"chat:cap-{i}", fields={"what": f"Cap commitment {i}"}, now=T0 + 10 + i) for i in range(3)]
+    fourth = suggestions.add(ke, "commitment", "chat:cap-3", fields={"what": "Cap commitment three"}, now=T0 + 20)
+    check("K9 pending cap: three pending suggestions allowed, a fourth add returns None without error",
+          all(caps) and len(ke.store.query("suggestion", state="pending")) == 3 and fourth is None,
+          {"caps": [c and c["id"] for c in caps], "fourth": fourth})
+    suggestions.dismiss(ke, caps[0]["id"], "not_useful", T0 + 21)
+    fifth = suggestions.add(ke, "commitment", "chat:cap-3", fields={"what": "Cap commitment three"}, now=T0 + 22)
+    check("K9 after dismissing one pending suggestion a new add succeeds",
+          fifth is not None and fifth["state"] == "pending" and len(ke.store.query("suggestion", state="pending")) == 3,
+          {"fifth": fifth and fifth["id"]})
+    # skip conditions on fresh kernels with room under the pending cap (so None cannot come from the cap)
+    kst, hst, clockst, homest = fresh("skip-tombstone")
+    m_tomb = hst.add("chat", "user", "Maybe I should water the synthetic plants.", T0 - 10)
+    kst.tick()
+    sig_tomb = kst.store.query("signal", natural_key=m_tomb)[0]
+    fg_tomb = records.forget(kst, kst.store.get(sig_tomb["id"]), now=T0 + 1)
+    after_sig_tomb = suggestions.add(kst, "commitment", m_tomb, fields={"what": "Water the synthetic plants"}, now=T0 + 2)
+    sig_tomb2 = kst.store.create("signal", "signal:chat:tomb-2", {"session_id": "chat", "source": "cli", "created": T0,
+                                                                  "excerpt": "Synthetic prefixed", "chars": 18, "attachment": False, "pointer": {}}, now=T0)
+    records.forget(kst, kst.store.get(sig_tomb2["id"]), now=T0 + 3)
+    after_prefix_tomb = suggestions.add(kst, "commitment", "chat:tomb-2", fields={"what": "Prefix tombstone"}, now=T0 + 4)
+    check("K9 a forgotten signal blocks suggestion creation: real records.forget tombstone returns None with no pending suggestions (no cap masking)",
+          fg_tomb["result"] == "forgotten" and after_sig_tomb is None and after_prefix_tomb is None
+          and not kst.store.query("suggestion", state="pending")
+          and not kst.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_tomb))
+          and not kst.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", "chat:tomb-2")),
+          {"tomb": after_sig_tomb, "prefix": after_prefix_tomb})
+
+    ksg, hsg, clocksg, homesg = fresh("skip-suggestion-tombstone")
+    sdg_c = suggestions.add(ksg, "commitment", "chat:sg-1", fields={"what": "Forgotten synthetic promise"}, now=T0)
+    records.forget(ksg, ksg.store.get(sdg_c["id"]), now=T0 + 1)
+    after_sug_tomb = suggestions.add(ksg, "commitment", "chat:sg-1", fields={"what": "Recreate synthetic promise"}, now=T0 + 2)
+    sdg_p = suggestions.add(ksg, "project", "chat:sg-2", fields={"name": "Forgotten Synthetic Project", "summary": "Forgotten"}, now=T0 + 3)
+    records.forget(ksg, ksg.store.get(sdg_p["id"]), now=T0 + 4)
+    after_proj_tomb = suggestions.add(ksg, "project", "chat:sg-3", fields={"name": "forgotten synthetic project", "summary": "Recreate"}, now=T0 + 5)
+    check("K9 a forgotten suggestion blocks recreation for commitment and project names with no pending suggestions (no cap masking)",
+          after_sug_tomb is None and after_proj_tomb is None
+          and not ksg.store.query("suggestion", state="pending")
+          and len(ksg.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", "chat:sg-1"))) == 1
+          and len(ksg.store.query("suggestion", natural_key=store_keys.suggestion_key("project", "Forgotten Synthetic Project"))) == 1,
+          {"commitment": after_sug_tomb, "project": after_proj_tomb})
+
+    kg_skip, hg_skip, clockg_skip, homeg_skip = fresh("skip-goal")
+    kg_slug = goals.create(kg_skip, title="Synthetic Goal Venture", criteria="Synthetic", by="user", session_id="chat", now=T0)["goal_id"]
+    g1 = suggestions.add(kg_skip, "project", "chat:goal-1", fields={"name": "synthetic goal venture", "summary": "S"}, now=T0 + 1)
+    goals.update(kg_skip, kg_slug, {"status": "cancelled"}, by="user", now=T0 + 2)
+    g2 = suggestions.add(kg_skip, "project", "chat:goal-1", fields={"name": "synthetic goal venture", "summary": "S"}, now=T0 + 3)
+    check("K9 project add returns None when a goal with the same normalized title exists (active and cancelled), with no pending suggestions (no cap masking)",
+          g1 is None and g2 is None and not kg_skip.store.query("suggestion")
+          and not kg_skip.store.query("suggestion", natural_key=store_keys.suggestion_key("project", "synthetic goal venture")),
+          {"goal_skips": [g1, g2]})
+
+    kex, hex_, clockex, homeex = fresh("skip-explicit")
+    c_ex = commitments.add(kex, "chat:expl-1", what="Explicit promise", now=T0)
+    expl_open = suggestions.add(kex, "commitment", "chat:expl-1", fields={"what": "Maybe promise"}, now=T0 + 1)
+    commitments.close(kex, c_ex["id"], "dropped", T0 + 2)
+    expl_closed = suggestions.add(kex, "commitment", "chat:expl-1", fields={"what": "Maybe promise"}, now=T0 + 3)
+    check("K9 explicit commitment skip returns None for open and dropped commitments, with no pending suggestions (no cap masking)",
+          expl_open is None and expl_closed is None and not kex.store.query("suggestion")
+          and not kex.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", "chat:expl-1")),
+          {"explicit": [expl_open, expl_closed]})
+
+    kc, hc, clockc, homec = fresh("cap-intake")
+    for i in range(3):
+        suggestions.add(kc, "commitment", f"chat:precap-{i}", fields={"what": f"Pre cap {i}"}, now=T0)
+    m_cap = hc.add("chat", "user", "Maybe I should call the synthetic plumber.", T0 - 10)
+    kc.tick()
+    pc = seen(kc.build_packet("intake"))
+    out_cap = submit(kc, pc, m_cap, {"disposition": "saved", "commitment": {"action": "suggest", "what": "Call the synthetic plumber"}})
+    check("K9 pending cap via intake: the signal is disposed and no fourth suggestion is created",
+          out_cap.get("state") == "disposed" and kc.store.query("signal", natural_key=m_cap)[0]["state"] == "disposed"
+          and len(kc.store.query("suggestion", state="pending")) == 3
+          and not kc.store.query("suggestion", natural_key=store_keys.suggestion_key("commitment", m_cap)),
+          {"out": out_cap, "pending": len(kc.store.query("suggestion", state="pending"))})
+
+    # -- F: tick due notices, blocked topic, budget, quiet hours, invalid prefs, TTL ------------------
+    kf, hf, clockf, homef = fresh("due")
+    due_c1 = utc(2026, 11, 3, 14, 30)
+    s_c1 = suggestions.add(kf, "commitment", "chat:f-1", fields={"what": "Send the synthetic draft", "quote": "send the synthetic draft", "due_at": due_c1, "due_kind": "reminder"}, now=T0)
+    s_c2 = suggestions.add(kf, "commitment", "chat:f-2", fields={"what": "Archive the synthetic box"}, now=T0 + 1)
+    s_p1 = suggestions.add(kf, "project", "chat:f-3", fields={"name": "Synthetic Garden", "summary": "A community garden.", "questions": ["Which plot?"], "weekday": 3, "hour": 8}, now=T0 + 2)
+    live_before = suggestions.live_pending(kf)
+    first_tick = kf.tick(T0 + 10)
+    n1 = kf.store.query("notice", natural_key=store_keys.suggestion_notice_key(s_c1["id"]))
+    n2 = kf.store.query("notice", natural_key=store_keys.suggestion_notice_key(s_c2["id"]))
+    np = kf.store.query("notice", natural_key=store_keys.suggestion_notice_key(s_p1["id"]))
+    n1, n2, np = (x[0] if x else None for x in (n1, n2, np))
+    text1 = f'You mentioned: "send the synthetic draft". Want me to remind you about "Send the synthetic draft" on 2026-11-03 14:30? Reply yes or no.'
+    text2 = f'You mentioned: "Archive the synthetic box". Want me to remind you about "Archive the synthetic box"? Reply yes or no.'
+    check("K9 tick drafts exactly one ordinary tell notice per pending un-notified suggestion with key/topic/evidence/text and sets notified_at",
+          live_before == [] and first_tick.get("suggestions") == 3 and "errors" not in first_tick
+          and n1 and n2 and np and all(n["state"] == "scheduled" for n in (n1, n2, np))
+          and n1["natural_key"] == store_keys.suggestion_notice_key(s_c1["id"])
+          and n2["natural_key"] == store_keys.suggestion_notice_key(s_c2["id"])
+          and np["natural_key"] == store_keys.suggestion_notice_key(s_p1["id"])
+          and n1["payload"]["topic"] == notifier.COMMITMENT_SUGGESTION_TOPIC
+          and n2["payload"]["topic"] == notifier.COMMITMENT_SUGGESTION_TOPIC
+          and np["payload"]["topic"] == notifier.RESEARCH_TOPIC
+          and n1["payload"]["evidence"] == [f"suggestion:{s_c1['id']}"]
+          and np["payload"]["evidence"] == [f"suggestion:{s_p1['id']}"]
+          and all(n["payload"]["priority"] == "ordinary" and n["payload"]["kind"] == "tell" for n in (n1, n2, np))
+          and n1["payload"]["title"] == "Send the synthetic draft"
+          and n2["payload"]["title"] == "Archive the synthetic box"
+          and np["payload"]["title"] == "Synthetic Garden"
+          and n1["payload"]["text"] == text1
+          and n2["payload"]["text"] == text2 and " on " not in n2["payload"]["text"]
+          and "You mentioned Synthetic Garden: A community garden." in np["payload"]["text"]
+          and "weekly research brief every Thursday at 08:00" in np["payload"]["text"]
+          and "Reply yes or no." in np["payload"]["text"]
+          and all(kf.store.get(s["id"])["payload"]["notified_at"] == T0 + 10 for s in (s_c1, s_c2, s_p1)),
+          {"tick": first_tick.get("suggestions"), "texts": [n and n["payload"]["text"] for n in (n1, n2, np)]})
+    fv = {s["id"]: kf.store.get(s["id"])["version"] for s in (s_c1, s_c2, s_p1)}
+    second_tick = kf.tick(T0 + 20)
+    check("K9 second tick drafts nothing new and leaves suggestion versions unchanged",
+          second_tick.get("suggestions") == 0 and len(kf.store.query("notice")) == 3
+          and all(kf.store.get(i)["version"] == v for i, v in fv.items()),
+          {"second": second_tick.get("suggestions"), "notices": len(kf.store.query("notice"))})
+
+    kfb, hfb, clockfb, homefb = fresh("blocked", blocked_topics=["muse-commitment-suggestion"])
+    sb = suggestions.add(kfb, "commitment", "chat:fb-1", fields={"what": "Blocked synthetic promise"}, now=T0)
+    tickb = kfb.tick(T0 + 1)
+    nb = kfb.store.query("notice", natural_key=store_keys.suggestion_notice_key(sb["id"]))[0]
+    check("K9 blocked topic withdraws the suggestion notice with reason topic_blocked and still sets notified_at",
+          tickb.get("suggestions") == 1 and nb["state"] == "withdrawn"
+          and any(ev["reason"] == "topic_blocked" for ev in kfb.store.events(nb["id"]))
+          and kfb.store.get(sb["id"])["payload"]["notified_at"] == T0 + 1,
+          {"state": nb["state"], "reasons": [ev["reason"] for ev in kfb.store.events(nb["id"])]})
+
+    kfz, hfz, clockfz, homefz = fresh("budget-off", ordinary_per_day=0)
+    sz = suggestions.add(kfz, "commitment", "chat:fz-1", fields={"what": "No budget synthetic"}, now=T0)
+    kfz.tick(T0 + 1)
+    nz = kfz.store.query("notice", natural_key=store_keys.suggestion_notice_key(sz["id"]))[0]
+    check("K9 ordinary_per_day=0 withdraws the suggestion notice with reason priority_off and still sets notified_at",
+          nz["state"] == "withdrawn" and any(ev["reason"] == "priority_off" for ev in kfz.store.events(nz["id"]))
+          and kfz.store.get(sz["id"])["payload"]["notified_at"] == T0 + 1,
+          {"state": nz["state"], "reasons": [ev["reason"] for ev in kfz.store.events(nz["id"])]})
+
+    kq, hq, clockq, homeq = fresh("quiet", start_hour=9, end_hour=22)
+    late = utc(2026, 10, 29, 23, 0)
+    clockq[0] = late
+    sq = suggestions.add(kq, "commitment", "chat:q-1", fields={"what": "Quiet synthetic promise"}, now=late)
+    kq.tick(late + 1)
+    nq = kq.store.query("notice", natural_key=store_keys.suggestion_notice_key(sq["id"]))[0]
+    check("K9 quiet hours schedule the suggestion notice for the next waking hour",
+          nq["state"] == "scheduled" and nq["payload"]["next_eligible"] == utc(2026, 10, 30, 9)
+          and kq.store.get(sq["id"])["payload"]["notified_at"] == late + 1,
+          {"state": nq["state"], "next_eligible": nq["payload"].get("next_eligible")})
+
+    ki, hi, clocki, homei = fresh("invalid-prefs")
+    si = suggestions.add(ki, "commitment", "chat:i-1", fields={"what": "Invalid prefs synthetic"}, now=T0)
+    (homei / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse not-json -->\n# Preferences\n", encoding="utf-8")
+    bad_tick = ki.tick(T0 + 1)
+    after_bad = ki.store.get(si["id"])
+    notices_bad = ki.store.query("notice")
+    prefs_file(homei)
+    good_tick = ki.tick(T0 + 2)
+    after_good = ki.store.get(si["id"])
+    notice_good = ki.store.query("notice", natural_key=store_keys.suggestion_notice_key(si["id"]))
+    check("K9 invalid PROACTIVE_PREFERENCES.md fails the suggestions step leaving notified_at None and no notice; fixing prefs drafts it",
+          "suggestions" in (bad_tick.get("errors") or {}) and after_bad["payload"]["notified_at"] is None
+          and not notices_bad and "errors" not in good_tick and good_tick.get("suggestions") == 1
+          and after_good["payload"]["notified_at"] == T0 + 2 and len(notice_good) == 1 and notice_good[0]["state"] == "scheduled",
+          {"bad_errors": bad_tick.get("errors"), "good": good_tick.get("suggestions")})
+
+    kt2, ht2, clockt2, homet2 = fresh("ttl")
+    st = suggestions.add(kt2, "commitment", "chat:ttl-1", fields={"what": "Expire synthetic promise"}, now=T0)
+    clockt2[0] = T0 + 5 * D
+    kt2.tick()
+    nt = kt2.store.query("notice", natural_key=store_keys.suggestion_notice_key(st["id"]))[0]
+    clockt2[0] = T0 + 7 * D + 1
+    kt2.tick()
+    st_exp = kt2.store.get(st["id"])
+    nt_exp = kt2.store.get(nt["id"])
+    clockt2[0] = T0 + 7 * D + 2
+    kt2.tick()
+    check("K9 suggestion TTL at created+7d moves pending->expired, withdraws its unsent notice with reason suggestion_closed, and never re-drafts",
+          st["deadline"] == T0 + 7 * D and st_exp["state"] == "expired"
+          and nt_exp["state"] == "withdrawn"
+          and any(ev["reason"] == "suggestion_closed" for ev in kt2.store.events(nt["id"]))
+          and len(kt2.store.query("notice")) == 1,
+          {"state": st_exp["state"], "notice": nt_exp["state"],
+           "reasons": [ev["reason"] for ev in kt2.store.events(nt["id"])]})
+
+    # -- G: accept commitment suggestion ------------------------------------------------------------
+    kg, hg, clockg, homeg = fresh("accept-commitment")
+    due_g = utc(2026, 11, 2, 9)
+    sg = suggestions.add(kg, "commitment", "chat:g-1", fields={"what": "Send the synthetic report", "quote": "send the synthetic report", "due_at": due_g, "due_kind": "reminder"}, now=T0)
+    kg.tick(T0 + 1)
+    ng = kg.store.query("notice", natural_key=store_keys.suggestion_notice_key(sg["id"]))[0]
+    fb_g = records.feedback(kg, kg.store.get(sg["id"]), "useful", now=T0 + 10)
+    g_row = kg.store.get(sg["id"])
+    g_commits = [c for c in kg.store.query("commitment") if c["payload"].get("signal_ref") == "chat:g-1"]
+    g_c = g_commits[0] if g_commits else None
+    ng_after = kg.store.get(ng["id"])
+    check("K9 feedback useful on a commitment suggestion creates exactly one matching commitment, marks the suggestion accepted, withdraws its notice and records feedback",
+          fb_g == {"result": "recorded", "id": sg["id"], "state": "accepted"}
+          and g_row["state"] == "accepted" and g_row["payload"]["outcome"] == "accepted"
+          and g_c is not None and g_row["payload"]["commitment_id"] == g_c["id"]
+          and g_row["payload"]["feedback"] == {"value": "useful", "note": "", "at": T0 + 10}
+          and len(g_commits) == 1 and g_c["payload"]["what"] == "Send the synthetic report"
+          and g_c["payload"]["quote"] == "send the synthetic report" and g_c["payload"]["kind"] == "reminder"
+          and g_c["payload"]["due_at"] == due_g and g_c["payload"]["signal_ref"] == "chat:g-1"
+          and ng_after["state"] == "withdrawn"
+          and any(ev["reason"] == "suggestion:accepted" for ev in kg.store.events(ng["id"])),
+          {"fb": fb_g, "payload": g_row["payload"], "commitment": g_c and g_c["payload"]})
+    gv, ge = g_row["version"], len(kg.store.events(sg["id"]))
+    fb_g2 = records.feedback(kg, kg.store.get(sg["id"]), "useful", now=T0 + 11)
+    acc_g2 = suggestions.accept(kg, sg["id"], now=T0 + 12)
+    check("K9 accept replay (records.feedback and suggestions.accept) is idempotent: no new commitment, no version bump or event",
+          fb_g2 == {"result": "recorded", "id": sg["id"], "state": "accepted"} and acc_g2["id"] == sg["id"]
+          and acc_g2["state"] == "accepted" and kg.store.get(sg["id"])["version"] == gv
+          and len(kg.store.events(sg["id"])) == ge
+          and len([c for c in kg.store.query("commitment") if c["payload"].get("signal_ref") == "chat:g-1"]) == 1,
+          {"replay": fb_g2, "version": [gv, kg.store.get(sg["id"])["version"]]})
+    check("K9 accepted suggestion refuses not_useful/stop and dismiss with ValueError",
+          raises(ValueError, lambda: records.feedback(kg, kg.store.get(sg["id"]), "not_useful", now=T0 + 13))
+          and raises(ValueError, lambda: records.feedback(kg, kg.store.get(sg["id"]), "stop", now=T0 + 13))
+          and raises(ValueError, lambda: suggestions.dismiss(kg, sg["id"], "not_useful", T0 + 13))
+          and kg.store.get(sg["id"])["state"] == "accepted", {})
+    sg2 = suggestions.add(kg, "commitment", "chat:g-2", fields={"what": "Dismissed synthetic promise"}, now=T0 + 20)
+    kg.tick(T0 + 21)
+    fb_d = records.feedback(kg, kg.store.get(sg2["id"]), "not_useful", now=T0 + 22)
+    check("K9 dismissed suggestion refuses useful (feedback and accept) with ValueError",
+          fb_d["state"] == "dismissed"
+          and raises(ValueError, lambda: records.feedback(kg, kg.store.get(sg2["id"]), "useful", now=T0 + 23))
+          and raises(ValueError, lambda: suggestions.accept(kg, sg2["id"], now=T0 + 23)), {"dismiss": fb_d})
+    sg3 = suggestions.add(kg, "commitment", "chat:g-3", fields={"what": "Expired synthetic promise"}, now=T0 + 30)
+    patch(kg.store, sg3["id"], "expired", expect=("pending",), reason="test", now=T0 + 31)
+    check("K9 expired suggestion refuses useful and not_useful with ValueError",
+          raises(ValueError, lambda: records.feedback(kg, kg.store.get(sg3["id"]), "useful", now=T0 + 32))
+          and raises(ValueError, lambda: records.feedback(kg, kg.store.get(sg3["id"]), "not_useful", now=T0 + 32)), {})
+    check("K9 unknown suggestion id raises KeyError from accept/dismiss",
+          raises(KeyError, lambda: suggestions.accept(kg, "suggestion:missing", now=T0))
+          and raises(KeyError, lambda: suggestions.dismiss(kg, "suggestion:missing", "not_useful", T0)), {})
+
+    kdup, hdup, clockdup, homedup = fresh("accept-dup")
+    sd1 = suggestions.add(kdup, "commitment", "chat:dup-1", fields={"what": "Dup open promise"}, now=T0)
+    sd2 = suggestions.add(kdup, "commitment", "chat:dup-2", fields={"what": "Dup dropped promise"}, now=T0 + 1)
+    kdup.tick(T0 + 2)
+    nd1 = kdup.store.query("notice", natural_key=store_keys.suggestion_notice_key(sd1["id"]))[0]
+    nd2 = kdup.store.query("notice", natural_key=store_keys.suggestion_notice_key(sd2["id"]))[0]
+    cd1 = commitments.add(kdup, "chat:dup-1", what="Already promised one", now=T0 + 3)
+    cd2 = commitments.add(kdup, "chat:dup-2", what="Already promised two", now=T0 + 4)
+    commitments.close(kdup, cd2["id"], "dropped", T0 + 5)
+    fb_dup = records.feedback(kdup, kdup.store.get(sd1["id"]), "useful", now=T0 + 6)
+    d1_row = kdup.store.get(sd1["id"])
+    nd1_after = kdup.store.get(nd1["id"])
+    dv, de = d1_row["version"], len(kdup.store.events(sd1["id"]))
+    fb_dup_replay = records.feedback(kdup, kdup.store.get(sd1["id"]), "useful", now=T0 + 7)
+    fb_dup2 = records.feedback(kdup, kdup.store.get(sd2["id"]), "useful", now=T0 + 8)
+    d2_row = kdup.store.get(sd2["id"])
+    check("K9 accepting a suggestion when a commitment for the same signal exists (open or dropped) dismisses it as duplicate_commitment with duplicate_of and no second commitment",
+          fb_dup == {"result": "recorded", "id": sd1["id"], "state": "dismissed"}
+          and d1_row["state"] == "dismissed" and d1_row["payload"]["outcome"] == "dismissed"
+          and d1_row["payload"]["reason"] == "duplicate_commitment"
+          and d1_row["payload"]["duplicate_of"] == cd1["id"]
+          and nd1_after["state"] == "withdrawn"
+          and len([c for c in kdup.store.query("commitment") if c["payload"].get("signal_ref") == "chat:dup-1"]) == 1
+          and fb_dup_replay == {"result": "recorded", "id": sd1["id"], "state": "dismissed"}
+          and d1_row["version"] == dv and len(kdup.store.events(sd1["id"])) == de
+          and fb_dup2["state"] == "dismissed" and d2_row["payload"]["reason"] == "duplicate_commitment"
+          and d2_row["payload"]["duplicate_of"] == cd2["id"]
+          and kdup.store.get(nd2["id"])["state"] == "withdrawn"
+          and len([c for c in kdup.store.query("commitment") if c["payload"].get("signal_ref") == "chat:dup-2"]) == 1,
+          {"dup1": d1_row["payload"], "dup2": d2_row["payload"], "replay": fb_dup_replay})
+
+    # -- H: accept project suggestion ---------------------------------------------------------------
+    kh, hh, clockh, homeh = fresh("accept-project")
+    m_h1 = hh.add("chat", "user", "I run the Synthetic Orchard for the synthetic town.", T0 - 50)
+    m_h2 = hh.add("chat", "user", "I run the Synthetic Default Project for synthetic work.", T0 - 40)
+    kh.tick()
+    sh = suggestions.add(kh, "project", m_h1, fields={"name": "Synthetic Orchard", "summary": "Apples for the synthetic town",
+        "questions": ["Which apples?", "When to pick?"], "weekday": 2, "hour": 14}, now=T0)
+    kh.tick(T0 + 1)
+    nh = kh.store.query("notice", natural_key=store_keys.suggestion_notice_key(sh["id"]))[0]
+    fb_h = records.feedback(kh, kh.store.get(sh["id"]), "useful", now=T0 + 60)
+    slug_h = goals.slug_for("chat:" + " ".join("Synthetic Orchard".casefold().split()))
+    h_row = kh.store.get(sh["id"])
+    h_goal = goals.read(homeh, slug_h)
+    h_record = h_goal[0] if h_goal else {}
+    research = h_record.get("research") or {}
+    brief_path = homeh / "muse" / "workspace" / "goals" / slug_h / "files" / "BRIEF.md"
+    brief = brief_path.read_text(encoding="utf-8") if brief_path.exists() else ""
+    check("K9 feedback useful on a project suggestion creates a user goal keyed by session+normalized title with research metadata and BRIEF.md, marks accepted and withdraws its notice",
+          fb_h == {"result": "recorded", "id": sh["id"], "state": "accepted"}
+          and slug_h == goals.slug_for("chat:synthetic orchard")
+          and h_record.get("title") == "Synthetic Orchard" and h_record.get("created_by") == "user"
+          and h_record.get("source_signal") is None and h_record.get("session_id") == "chat"
+          and h_record.get("status") == "active"
+          and h_goal is not None and suggestions.RESEARCH_CRITERIA in h_goal[1]
+          and set(research) == {"weekday", "every_days", "hour", "next_at", "last_at", "last_due", "runs", "tried_at"}
+          and research["weekday"] == 2 and research["hour"] == 14 and research["next_at"] > T0
+          and research["last_at"] is None and research["runs"] == 0
+          and brief_path.exists() and brief.startswith("# Synthetic Orchard")
+          and "Apples for the synthetic town" in brief and "Proposed schedule" in brief
+          and "Wednesday at 14:00" in brief and "- Which apples?" in brief and "- When to pick?" in brief
+          and h_row["state"] == "accepted" and h_row["payload"]["outcome"] == "accepted"
+          and h_row["payload"]["goal_id"] == slug_h
+          and h_row["payload"]["feedback"]["value"] == "useful"
+          and kh.store.get(nh["id"])["state"] == "withdrawn",
+          {"slug": slug_h, "research": research, "brief": brief[:300], "payload": h_row["payload"]})
+    hv, hev = h_row["version"], len(kh.store.events(sh["id"]))
+    brief_bytes = brief_path.read_bytes()
+    fb_h2 = records.feedback(kh, kh.store.get(sh["id"]), "useful", now=T0 + 61)
+    acc_h2 = suggestions.accept(kh, sh["id"], now=T0 + 62)
+    check("K9 project accept replay is idempotent: no duplicate goal or BRIEF.md error, no version bump or event",
+          fb_h2 == {"result": "recorded", "id": sh["id"], "state": "accepted"} and acc_h2["id"] == sh["id"]
+          and kh.store.get(sh["id"])["version"] == hv and len(kh.store.events(sh["id"])) == hev
+          and len(kh.store.query("goal")) == 1 and brief_path.read_bytes() == brief_bytes,
+          {"replay": fb_h2, "goals": len(kh.store.query("goal"))})
+    h_goal_state = kh.store.get(f"goal:{slug_h}")
+    fade_hold = goals.exempt(kh, h_record, T0 + 30 * D, set())
+    fade_result = goals.fade(kh, T0 + 30 * D)
+    open_h = goals.open_list(kh)
+    check("K9 accepted project goal is exempt from fade (no fade question) and listed in goals.open_list",
+          fade_hold is True and fade_result["asked"] == 0
+          and not [n for n in kh.store.query("notice") if n["payload"].get("topic") == notifier.FADE_TOPIC]
+          and {"id": slug_h, "title": "Synthetic Orchard"} in open_h and h_goal_state["state"] == "active",
+          {"fade": fade_result, "open": open_h})
+    now2 = T0 + 100
+    sh2 = suggestions.add(kh, "project", m_h2, fields={"name": "Synthetic Default Project", "summary": "Defaults for synthetic work"}, now=now2)
+    kh.tick(now2 + 1)
+    fb_h2p = records.feedback(kh, kh.store.get(sh2["id"]), "useful", now=now2 + 2)
+    slug_h2 = goals.slug_for("chat:" + " ".join("Synthetic Default Project".casefold().split()))
+    h2_record = goals.read(homeh, slug_h2)[0]
+    r2 = h2_record.get("research") or {}
+    brief2_path = homeh / "muse" / "workspace" / "goals" / slug_h2 / "files" / "BRIEF.md"
+    brief2 = brief2_path.read_text(encoding="utf-8") if brief2_path.exists() else ""
+    check("K9 project suggestion without weekday/hour defaults to created local weekday at 09:00 and writes BRIEF.md without open questions",
+          fb_h2p["state"] == "accepted" and slug_h2 == goals.slug_for("chat:synthetic default project")
+          and h2_record.get("source_signal") is None and h2_record.get("session_id") == "chat"
+          and r2.get("weekday") == 3 and r2.get("hour") == 9
+          and r2.get("next_at") == utc(2026, 11, 5, 9)
+          and brief2.startswith("# Synthetic Default Project") and "Defaults for synthetic work" in brief2
+          and "Proposed schedule" in brief2 and "Thursday at 09:00" in brief2 and "Open questions" not in brief2,
+          {"research": r2, "brief": brief2})
+
+    kdg, hdg, clockdg, homedg = fresh("accept-dup-goal")
+    m_dg = hdg.add("chat", "user", "I run the Synthetic Existing Venture for the town.", T0 - 50)
+    m_rg = hdg.add("chat", "user", "I run the Synthetic Research Venture for the town.", T0 - 40)
+    kdg.tick()
+    name_dg = "Synthetic Existing Venture"
+    slug_dg = goals.slug_for("chat:" + " ".join(name_dg.casefold().split()))
+    sdg = suggestions.add(kdg, "project", m_dg, fields={"name": name_dg, "summary": "Duplicate synthetic summary", "questions": ["Q?"]}, now=T0 + 2)
+    kdg.tick(T0 + 3)
+    ndg = kdg.store.query("notice", natural_key=store_keys.suggestion_notice_key(sdg["id"]))[0]
+    existing_dg = goals.create(kdg, title=name_dg, criteria="Existing synthetic criteria", by="user", session_id="chat", now=T0 + 4)
+    existing_path = homedg / "muse" / "workspace" / "goals" / slug_dg / "GOAL.md"
+    existing_before = existing_path.read_bytes()
+    brief_dg_path = homedg / "muse" / "workspace" / "goals" / slug_dg / "files" / "BRIEF.md"
+    fb_dg = records.feedback(kdg, kdg.store.get(sdg["id"]), "useful", now=T0 + 5)
+    sdg_row = kdg.store.get(sdg["id"])
+    sdg_v, sdg_e = sdg_row["version"], len(kdg.store.events(sdg["id"]))
+    fb_dg_replay = records.feedback(kdg, kdg.store.get(sdg["id"]), "useful", now=T0 + 6)
+    acc_dg_replay = suggestions.accept(kdg, sdg["id"], now=T0 + 7)
+    check("K9 accepting a project suggestion when a non-research goal already has the same slug dismisses it as duplicate_goal without touching the goal or writing BRIEF.md",
+          existing_dg["result"] == "created" and existing_dg["goal_id"] == slug_dg
+          and fb_dg == {"result": "recorded", "id": sdg["id"], "state": "dismissed"}
+          and sdg_row["state"] == "dismissed" and sdg_row["payload"]["outcome"] == "dismissed"
+          and sdg_row["payload"]["reason"] == "duplicate_goal"
+          and sdg_row["payload"]["duplicate_of"] == slug_dg
+          and sdg_row["payload"]["feedback"]["value"] == "useful"
+          and kdg.store.get(ndg["id"])["state"] == "withdrawn"
+          and any(ev["reason"] == "suggestion:duplicate_goal" for ev in kdg.store.events(ndg["id"]))
+          and existing_path.read_bytes() == existing_before
+          and not (goals.read(homedg, slug_dg) or [{}])[0].get("research")
+          and not brief_dg_path.exists()
+          and len(kdg.store.query("goal")) == 1
+          and fb_dg_replay == {"result": "recorded", "id": sdg["id"], "state": "dismissed"}
+          and acc_dg_replay["id"] == sdg["id"] and acc_dg_replay["state"] == "dismissed"
+          and kdg.store.get(sdg["id"])["version"] == sdg_v and len(kdg.store.events(sdg["id"])) == sdg_e,
+          {"fb": fb_dg, "payload": sdg_row["payload"], "slug": slug_dg})
+    name_rg = "Synthetic Research Venture"
+    slug_rg = goals.slug_for("chat:" + " ".join(name_rg.casefold().split()))
+    srg = suggestions.add(kdg, "project", m_rg, fields={"name": name_rg, "summary": "Research synthetic summary", "weekday": 4, "hour": 11}, now=T0 + 8)
+    kdg.tick(T0 + 9)
+    nrg = kdg.store.query("notice", natural_key=store_keys.suggestion_notice_key(srg["id"]))[0]
+    seeded_research = {"weekday": 5, "every_days": None, "hour": 10, "next_at": T0 + 10 * D, "last_at": None, "last_due": None, "runs": 0, "tried_at": None}
+    existing_rg = goals.create(kdg, title=name_rg, criteria="Existing research criteria", by="user", session_id="chat", extra={"research": seeded_research}, now=T0 + 10)
+    fb_rg = records.feedback(kdg, kdg.store.get(srg["id"]), "useful", now=T0 + 11)
+    srg_row = kdg.store.get(srg["id"])
+    rg_record = goals.read(homedg, slug_rg)[0]
+    rg_brief = homedg / "muse" / "workspace" / "goals" / slug_rg / "files" / "BRIEF.md"
+    rg_brief_text = rg_brief.read_text(encoding="utf-8") if rg_brief.exists() else ""
+    check("K9 accepting a project suggestion whose existing goal already has research metadata proceeds to accepted and writes BRIEF.md",
+          existing_rg["goal_id"] == slug_rg and fb_rg == {"result": "recorded", "id": srg["id"], "state": "accepted"}
+          and srg_row["state"] == "accepted" and srg_row["payload"]["outcome"] == "accepted"
+          and srg_row["payload"]["goal_id"] == slug_rg
+          and rg_record.get("research") == seeded_research
+          and rg_brief.exists() and rg_brief_text.startswith(f"# {name_rg}")
+          and "Friday at 11:00" in rg_brief_text
+          and kdg.store.get(nrg["id"])["state"] == "withdrawn"
+          and len(kdg.store.query("goal")) == 2,
+          {"fb": fb_rg, "research": rg_record.get("research"), "payload": srg_row["payload"]})
+
+    # -- I: dismiss suggestion ----------------------------------------------------------------------
+    kid, hid, clockid, homeid = fresh("dismiss")
+    si1 = suggestions.add(kid, "commitment", "chat:i-1", fields={"what": "Dismiss one"}, now=T0)
+    si2 = suggestions.add(kid, "commitment", "chat:i-2", fields={"what": "Dismiss two"}, now=T0 + 1)
+    kid.tick(T0 + 2)
+    ni1 = kid.store.query("notice", natural_key=store_keys.suggestion_notice_key(si1["id"]))[0]
+    ni2 = kid.store.query("notice", natural_key=store_keys.suggestion_notice_key(si2["id"]))[0]
+    fb_i1 = records.feedback(kid, kid.store.get(si1["id"]), "not_useful", now=T0 + 5)
+    i1_row = kid.store.get(si1["id"])
+    iv, ie = i1_row["version"], len(kid.store.events(si1["id"]))
+    fb_i1_replay = records.feedback(kid, kid.store.get(si1["id"]), "not_useful", now=T0 + 6)
+    fb_i2 = records.feedback(kid, kid.store.get(si2["id"]), "stop", now=T0 + 7)
+    i2_row = kid.store.get(si2["id"])
+    check("K9 feedback not_useful and stop dismiss a suggestion with reason, feedback mark, withdrawn notice; same-value replay is a no-op",
+          fb_i1 == {"result": "recorded", "id": si1["id"], "state": "dismissed"}
+          and i1_row["state"] == "dismissed" and i1_row["payload"]["outcome"] == "dismissed"
+          and i1_row["payload"]["reason"] == "not_useful"
+          and i1_row["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 5}
+          and kid.store.get(ni1["id"])["state"] == "withdrawn"
+          and fb_i1_replay == {"result": "recorded", "id": si1["id"], "state": "dismissed"}
+          and kid.store.get(si1["id"])["version"] == iv and len(kid.store.events(si1["id"])) == ie
+          and fb_i2 == {"result": "recorded", "id": si2["id"], "state": "dismissed"}
+          and i2_row["state"] == "dismissed" and i2_row["payload"]["reason"] == "stop"
+          and i2_row["payload"]["feedback"] == {"value": "stop", "note": "", "at": T0 + 7}
+          and kid.store.get(ni2["id"])["state"] == "withdrawn"
+          and not kid.store.query("commitment") and not kid.store.query("goal"),
+          {"i1": i1_row["payload"], "i2": i2_row["payload"]})
+
+    # -- J: records.feedback edge cases and no notice_feedback pollution ---------------------------
+    kj, hj, clockj, homej = fresh("feedback-edges")
+    sj = suggestions.add(kj, "commitment", "chat:j-1", fields={"what": "Edge synthetic promise"}, now=T0)
+    meta_before = kj.store.meta("notice_feedback", "missing")
+    errs = {
+        "answered": raises(ValueError, lambda: records.feedback(kj, kj.store.get(sj["id"]), "answered", note="x", now=T0 + 1)),
+        "choice": raises(ValueError, lambda: records.feedback(kj, kj.store.get(sj["id"]), "useful", choice="x", now=T0 + 1)),
+        "other": raises(ValueError, lambda: records.feedback(kj, kj.store.get(sj["id"]), "other", now=T0 + 1)),
+    }
+    row_j = kj.store.get(sj["id"])
+    check("K9 records.feedback on a suggestion refuses answered, choice with useful and unknown values with ValueError; meta.notice_feedback stays untouched",
+          all(errs.values()) and row_j["state"] == "pending" and kj.store.meta("notice_feedback", "missing") == meta_before
+          and not kj.store.query("commitment") and not kj.store.query("goal"),
+          {"errors": errs})
+    fb_j = records.feedback(kj, kj.store.get(sj["id"]), "useful", now=T0 + 2)
+    check("K9 suggestion feedback does not append to meta.notice_feedback",
+          fb_j["state"] == "accepted" and kj.store.meta("notice_feedback", "missing") == "missing"
+          and len(kj.store.query("commitment")) == 1, {"meta": kj.store.meta("notice_feedback", "missing")})
+
+    # -- K: forget and tombstones -------------------------------------------------------------------
+    kk, hk, clockk, homek = fresh("forget")
+    sk1 = suggestions.add(kk, "commitment", "chat:k-1", fields={"what": "Send the synthetic note", "quote": "send the synthetic note", "due_at": utc(2026, 11, 2, 9), "due_kind": "reminder"}, now=T0)
+    kk.tick(T0 + 1)
+    nk1 = kk.store.query("notice", natural_key=store_keys.suggestion_notice_key(sk1["id"]))[0]
+    fg1 = records.forget(kk, kk.store.get(sk1["id"]), now=T0 + 5)
+    k1_row = kk.store.get(sk1["id"])
+    k1_tombs = kk.store.query("tombstone", natural_key=sk1["natural_key"])
+    kv, kev = k1_row["version"], len(kk.store.events(sk1["id"]))
+    fg1_again = records.forget(kk, kk.store.get(sk1["id"]), now=T0 + 6)
+    check("K9 forget on a pending suggestion scrubs text, sets forgotten, dismisses, withdraws its notice and writes one tombstone; a second forget is a no-op",
+          fg1 == {"result": "forgotten", "id": sk1["id"]} and k1_row["state"] == "dismissed"
+          and k1_row["payload"]["title"] == "" and k1_row["payload"]["what"] == ""
+          and k1_row["payload"]["quote"] == "" and k1_row["payload"]["name"] == ""
+          and k1_row["payload"]["summary"] == "" and k1_row["payload"]["questions"] == []
+          and k1_row["payload"]["forgotten"] is True
+          and len(k1_tombs) == 1 and k1_tombs[0]["payload"] == {"kind": "suggestion", "at": T0 + 5}
+          and kk.store.get(nk1["id"])["state"] == "withdrawn"
+          and any(ev["reason"] == "forget" for ev in kk.store.events(nk1["id"]))
+          and fg1_again == {"result": "forgotten", "id": sk1["id"]}
+          and kk.store.get(sk1["id"])["version"] == kv and len(kk.store.events(sk1["id"])) == kev
+          and len(kk.store.query("tombstone", natural_key=sk1["natural_key"])) == 1,
+          {"forget": fg1, "payload": k1_row["payload"], "tombstones": len(k1_tombs)})
+    after_tomb = suggestions.add(kk, "commitment", "chat:k-1", fields={"what": "Recreate synthetic note"}, now=T0 + 7)
+    check("K9 add after a suggestion tombstone returns None", after_tomb is None, {})
+    sk2 = suggestions.add(kk, "commitment", "chat:k-2", fields={"what": "Accepted synthetic promise"}, now=T0 + 10)
+    kk.tick(T0 + 11)
+    records.feedback(kk, kk.store.get(sk2["id"]), "useful", now=T0 + 12)
+    fg2 = records.forget(kk, kk.store.get(sk2["id"]), now=T0 + 13)
+    k2_row = kk.store.get(sk2["id"])
+    check("K9 forget on an accepted suggestion keeps state accepted but scrubs text and feedback and writes a tombstone",
+          fg2["result"] == "forgotten" and k2_row["state"] == "accepted"
+          and k2_row["payload"]["title"] == "" and k2_row["payload"]["what"] == ""
+          and k2_row["payload"].get("feedback") is None and k2_row["payload"]["forgotten"] is True
+          and len(kk.store.query("tombstone", natural_key=sk2["natural_key"])) == 1, {"payload": k2_row["payload"]})
+    sk_fb = suggestions.add(kk, "commitment", "chat:k-fb", fields={"what": "Rated synthetic promise"}, now=T0 + 14)
+    kk.tick(T0 + 15)
+    records.feedback(kk, kk.store.get(sk_fb["id"]), "not_useful", now=T0 + 16)
+    before_fb_forget = kk.store.get(sk_fb["id"])
+    fg_fb = records.forget(kk, kk.store.get(sk_fb["id"]), now=T0 + 17)
+    fb_row = kk.store.get(sk_fb["id"])
+    check("K9 forget clears a recorded feedback mark (None) and scrubs text on a dismissed suggestion",
+          before_fb_forget["payload"]["feedback"]["value"] == "not_useful"
+          and fg_fb == {"result": "forgotten", "id": sk_fb["id"]} and fb_row["state"] == "dismissed"
+          and fb_row["payload"].get("feedback") is None
+          and fb_row["payload"]["title"] == "" and fb_row["payload"]["what"] == "" and fb_row["payload"]["forgotten"] is True
+          and len(kk.store.query("tombstone", natural_key=sk_fb["natural_key"])) == 1,
+          {"before": before_fb_forget["payload"].get("feedback"), "after": fb_row["payload"]})
+    sig_entity = kk.store.create("signal", "chat:sig-1", {"session_id": "chat", "source": "cli", "created": T0, "excerpt": "Maybe synthetic project", "chars": 20, "attachment": False, "pointer": {}}, now=T0)
+    sk3 = suggestions.add(kk, "commitment", "chat:sig-1", fields={"what": "Derived synthetic promise"}, now=T0 + 20)
+    sk4 = suggestions.add(kk, "project", "chat:sig-1", fields={"name": "Derived Synthetic Project", "summary": "Derived project"}, now=T0 + 21)
+    kk.tick(T0 + 22)
+    nk3 = kk.store.query("notice", natural_key=store_keys.suggestion_notice_key(sk3["id"]))[0]
+    nk4 = kk.store.query("notice", natural_key=store_keys.suggestion_notice_key(sk4["id"]))[0]
+    fg_sig = records.forget(kk, kk.store.get(sig_entity["id"]), now=T0 + 23)
+    d3, d4 = kk.store.get(sk3["id"]), kk.store.get(sk4["id"])
+    check("K9 forgetting a source signal scrubs and tombstones derived suggestions of both kinds and withdraws their notices",
+          fg_sig["result"] == "forgotten" and d3["state"] == "dismissed" and d3["payload"]["forgotten"] is True
+          and d3["payload"]["title"] == "" and d3["payload"]["what"] == ""
+          and d4["state"] == "dismissed" and d4["payload"]["forgotten"] is True
+          and d4["payload"]["name"] == "" and d4["payload"]["summary"] == "" and d4["payload"]["questions"] == []
+          and len(kk.store.query("tombstone", natural_key=sk3["natural_key"])) == 1
+          and len(kk.store.query("tombstone", natural_key=sk4["natural_key"])) == 1
+          and kk.store.get(nk3["id"])["state"] == "withdrawn" and kk.store.get(nk4["id"])["state"] == "withdrawn"
+          and kk.store.get(sig_entity["id"])["payload"]["forgotten"] is True,
+          {"d3": d3["payload"], "d4": d4["payload"]})
+
+    # -- L: live_pending ----------------------------------------------------------------------------
+    kl, hl, clockl, homel = fresh("live")
+    empty_live = suggestions.live_pending(kl)
+    sl1 = suggestions.add(kl, "commitment", "chat:l-1", fields={"what": "Live synthetic one", "quote": "live synthetic one", "due_at": utc(2026, 11, 2, 9), "due_kind": "reminder"}, now=T0)
+    before_tick = suggestions.live_pending(kl)
+    check("K9 live_pending is empty before notices exist (no tick/due yet)",
+          empty_live == [] and before_tick == [], {"before": before_tick})
+    old_cap = suggestions.PENDING_MAX
+    suggestions.PENDING_MAX = 4
+    try:
+        sl2 = suggestions.add(kl, "project", "chat:l-2", fields={"name": "Live Project", "summary": "Live summary", "questions": ["Q?"], "weekday": 1, "hour": 10}, now=T0 + 1)
+        sl3 = suggestions.add(kl, "commitment", "chat:l-3", fields={"what": "Live synthetic three"}, now=T0 + 2)
+        sl4 = suggestions.add(kl, "commitment", "chat:l-4", fields={"what": "Live synthetic four"}, now=T0 + 3)
+    finally:
+        suggestions.PENDING_MAX = old_cap
+    kl.tick(T0 + 10)
+    live = suggestions.live_pending(kl)
+    check("K9 live_pending returns up to three pending rows oldest first with commitment/project fields after tick",
+          [r["id"] for r in live] == [sl1["id"], sl2["id"], sl3["id"]]
+          and live[0] == {"id": sl1["id"], "kind": "commitment", "title": "Live synthetic one", "created": T0,
+                          "what": "Live synthetic one", "quote": "live synthetic one", "due_at": utc(2026, 11, 2, 9), "due_kind": "reminder"}
+          and live[1] == {"id": sl2["id"], "kind": "project", "title": "Live Project", "created": T0 + 1,
+                          "name": "Live Project", "summary": "Live summary", "questions": ["Q?"], "weekday": 1, "hour": 10},
+          {"live": live})
+    snap = {e["id"]: (e["version"], len(kl.store.events(e["id"]))) for e in [*kl.store.query("suggestion"), *kl.store.query("notice")]}
+    _ = suggestions.live_pending(kl)
+    snap_after = {e["id"]: (e["version"], len(kl.store.events(e["id"]))) for e in [*kl.store.query("suggestion"), *kl.store.query("notice")]}
+    check("K9 live_pending is read-only: suggestion and notice versions and events unchanged",
+          snap == snap_after, {"changed": [i for i in snap if snap[i] != snap_after.get(i)]})
+    records.feedback(kl, kl.store.get(sl1["id"]), "useful", now=T0 + 11)
+    records.feedback(kl, kl.store.get(sl2["id"]), "not_useful", now=T0 + 12)
+    patch(kl.store, sl3["id"], "expired", expect=("pending",), reason="test", now=T0 + 13)
+    live_after = suggestions.live_pending(kl)
+    check("K9 live_pending excludes accepted, dismissed and expired suggestions and drops them after resolution",
+          [r["id"] for r in live_after] == [sl4["id"]] and live_after[0]["title"] == "Live synthetic four",
+          {"after": live_after})
+    klb, hlb, clocklb, homelb = fresh("live-blocked", blocked_topics=["muse-research"])
+    suggestions.add(klb, "project", "chat:lb-1", fields={"name": "Blocked Project", "summary": "Blocked"}, now=T0)
+    klb.tick(T0 + 1)
+    check("K9 live_pending excludes a suggestion whose notice was withdrawn by a blocked topic",
+          suggestions.live_pending(klb) == [], {"notice": klb.store.query("notice")})
+
+    # -- M: no Store schema migration (old state-v2.db works unchanged) -----------------------------
+    legacy_ddl = """
+CREATE TABLE entity(id TEXT PRIMARY KEY, kind TEXT NOT NULL, natural_key TEXT NOT NULL, state TEXT NOT NULL,
+  state_since REAL NOT NULL, deadline REAL, attempts INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
+  payload_json TEXT NOT NULL, updated REAL NOT NULL);
+CREATE INDEX entity_due ON entity(kind, state, deadline);
+CREATE INDEX entity_key ON entity(kind, natural_key);
+CREATE TABLE event(entity_id TEXT NOT NULL, at REAL NOT NULL, from_state TEXT, to_state TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX event_entity ON event(entity_id, at);
+CREATE INDEX event_at ON event(at);
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+    legacy_home = base / "legacy-home"
+    (legacy_home / "muse").mkdir(parents=True)
+    legacy_path = legacy_home / "muse" / "state-v2.db"
+    with sqlite3.connect(legacy_path) as db:
+        db.executescript(legacy_ddl)
+        db.execute("PRAGMA user_version=1")
+        db.execute("INSERT INTO entity VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   ("signal:legacy1", "signal", "chat:legacy", "new", T0, T0 + 72 * H, 0, 1,
+                    json.dumps({"session_id": "chat", "source": "cli", "created": T0, "excerpt": "Synthetic legacy",
+                                "chars": 16, "attachment": False, "pointer": {}}), T0))
+        db.commit()
+    legacy_store = StoreClass(legacy_path, clock=lambda: T0)
+    seeded = legacy_store.get("signal:legacy1")
+    kleg = Kernel(legacy_home, adapter=FakeHost(lambda: T0), store=legacy_store, clock=lambda: T0)
+    leg_sug = suggestions.add(kleg, "commitment", "chat:legacy-new", fields={"what": "Legacy synthetic promise"}, now=T0)
+    reopened = StoreClass(legacy_path, clock=lambda: T0)
+    with sqlite3.connect(legacy_path) as db:
+        tables = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'"))
+        entity_cols = [r[1] for r in db.execute("PRAGMA table_info(entity)")]
+        event_cols = [r[1] for r in db.execute("PRAGMA table_info(event)")]
+        meta_cols = [r[1] for r in db.execute("PRAGMA table_info(meta)")]
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+    check("K9 no Store schema migration: SCHEMA stays 1 with unchanged entity/event/meta columns; a pre-existing DB opens, keeps seeded rows and stores suggestions",
+          store_module.SCHEMA == 1
+          and "suggestion" not in store_module.DDL
+          and entity_cols == ["id", "kind", "natural_key", "state", "state_since", "deadline", "attempts", "version", "payload_json", "updated"]
+          and event_cols == ["entity_id", "at", "from_state", "to_state", "reason"]
+          and meta_cols == ["key", "value"] and tables == ["entity", "event", "meta"] and version == 1
+          and seeded is not None and seeded["payload"]["excerpt"] == "Synthetic legacy"
+          and leg_sug is not None and leg_sug["state"] == "pending"
+          and reopened.get("signal:legacy1") is not None and reopened.get(leg_sug["id"]) is not None
+          and reopened.get(leg_sug["id"])["payload"]["what"] == "Legacy synthetic promise",
+          {"tables": tables, "entity_cols": entity_cols, "version": version})
+
+    # -- N: why trace on a suggestion -----------------------------------------------------------------
+    trace_row = why.trace(kl.store, T0 + 30, entity_id=sl4["id"])
+    check("K9 why.trace resolves a suggestion entity: shell kind suggestion with events and no error",
+          trace_row["shell"]["id"] == sl4["id"] and trace_row["shell"]["kind"] == "suggestion"
+          and isinstance(trace_row["events"], list) and len(trace_row["events"]) >= 1
+          and trace_row["shell"]["natural_key"] == sl4["natural_key"], {"shell": trace_row["shell"]})
+    return kl
+
+
 def part_commitment(base):
     """K1: explicit commitments/reminders from saved intake messages, validation, updates, due notices and forget."""
     from hermes_muse.kernel import commitments
@@ -3750,7 +4622,7 @@ def part_commitment(base):
     check("K1 commitment schema declares exact fields, enums and length limits",
           set(cschema["properties"]) == {"action", "ref", "kind", "what", "quote", "due"}
           and cschema["required"] == [] and cschema["additionalProperties"] is False
-          and cschema["properties"]["action"]["enum"] == ["add", "update", "done", "drop"]
+          and cschema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
           and cschema["properties"]["kind"]["enum"] == ["commitment", "reminder"]
           and cschema["properties"]["what"]["maxLength"] == 300
           and cschema["properties"]["quote"]["maxLength"] == 500
@@ -5574,7 +6446,8 @@ def part_quieting(base):
     full = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
             "urgent_per_day": 50, "blocked_topics": []}
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
-                 "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC}
+                 "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
+                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -5612,6 +6485,8 @@ def part_quieting(base):
         ({"topic": notifier.BRIEF_TOPIC}, "brief"),
         ({"topic": notifier.DATES_TOPIC}, "dates"),
         ({"topic": notifier.COMMITMENT_TOPIC}, "commitment"),
+        ({"topic": notifier.COMMITMENT_SUGGESTION_TOPIC}, "commitment_suggestion"),
+        ({"topic": notifier.RESEARCH_TOPIC}, "research"),
         ({"assignment_id": "assignment:a", "goal_id": "g"}, "assignment"),
         ({"goal_id": "g", "interest_id": "interest:i"}, "goal"),
         ({"interest_id": "interest:i"}, "feed"),
@@ -5621,7 +6496,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
@@ -5847,7 +6722,7 @@ def main():
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
-                           ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
+                           ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities)):
             (base / name).mkdir()
             result = part(base / name)

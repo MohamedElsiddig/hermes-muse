@@ -1,8 +1,9 @@
 """Main-session hooks (design 2.1, 2.7): what a private user turn sees and what it starts.
 
-pre_llm_call injects at most three things: the Health line while a high finding is open, a one-line Muse
-summary only when it changed for this session, and failed/staged memory-write receipts once (a staged one
-again a day later). post_llm_call runs one kernel tick in the background (captures the turn as a signal,
+pre_llm_call injects the Health line while a high finding is open, a one-line Muse summary only when it changed
+for this session, failed/staged memory-write receipts once (a staged one again a day later), and one read-only
+line per pending suggestion whose notice is live (repeated each turn until the user accepts or dismisses it).
+post_llm_call runs one kernel tick in the background (captures the turn as a signal,
 reads delivery receipts; only the muse-deliver job sends) and arms the quiet wake: 5 minutes of silence may wake the intake job early.
 post_tool_call records failed/staged results of native memory writes. Saved and unconfirmed writes stay
 silent. Only `user` callers count; cron runs, delegated children, turns Hermes injected into the conversation (cron
@@ -14,17 +15,61 @@ import json
 import logging
 import threading
 import time
+from datetime import datetime
 
 from . import health
 from .host.sessions import memory_result, run_of
 from .install import migrating, owned
-from .kernel import intake, receipts, upkeep
+from .kernel import intake, receipts, suggestions, upkeep
 from .kernel.common import clip
 
 log = logging.getLogger(__name__)
 MEMORY_TOOLS = frozenset({"memory", "skill_manage", "hindsight_retain"})
 READ_ACTIONS = frozenset({"list", "view", "read", "search", "get"})
 SHOWN_TITLES = 3
+
+
+def _one_line(value, limit):
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _suggestion_instruction(sid, target):
+    return (f'If the user\'s message already answers it, record it now with muse_manage feedback kind="suggestion" '
+            f'id="{sid}" value="useful" (yes) or "not_useful" (no); never create the {target} directly. '
+            f'Otherwise ask once in this reply with native clarify choices ["Yes","No"] and record the answer the '
+            f"same way at once. If clarify is unavailable or cancelled, ask one plain-text question and record the "
+            f"user's reply the same way. Do not ask twice and do not mention the id to the user; ask and record "
+            f"without mentioning the id to the user.")
+
+
+def suggestion_line(row, tz):
+    """One injected line for a pending suggestion whose ask notice is live (single line, payload values are redacted)."""
+    kind, sid = row.get("kind"), row["id"]
+    if kind == "commitment":
+        what = _one_line(row.get("what") or row.get("title"), suggestions.WHAT_MAX)
+        quote = _one_line(row.get("quote"), suggestions.QUOTE_MAX)
+        head = [f'[Muse suggestion {sid}] Commitment: "{what}"']
+        due = row.get("due_at")
+        if type(due) in (int, float):
+            head.append(f"due {datetime.fromtimestamp(due, tz).strftime('%Y-%m-%d %H:%M')} profile time")
+        if quote:
+            head.append(f'quote: "{quote}"')
+        return f"{'; '.join(head)}. " + _suggestion_instruction(sid, "commitment or reminder")
+    name = _one_line(row.get("name") or row.get("title"), suggestions.NAME_MAX)
+    summary = _one_line(row.get("summary"), suggestions.SUMMARY_MAX)
+    weekday = row.get("weekday")
+    if type(weekday) is not int or not 0 <= weekday <= 6:
+        created = row.get("created")
+        weekday = datetime.fromtimestamp(created if type(created) in (int, float) else 0, tz).weekday()
+    hour = row.get("hour")
+    if type(hour) is not int or not 0 <= hour <= 23:
+        hour = suggestions.DEFAULT_HOUR
+    head = [f'[Muse suggestion {sid}] Project: "{name}" — {summary}',
+            f"proposed schedule: weekly {suggestions.WEEKDAYS[weekday]} at {hour:02d}:00 profile time"]
+    questions = [q for q in (row.get("questions") or []) if isinstance(q, str) and q.strip()]
+    if questions:
+        head.append("open questions: " + "; ".join(_one_line(q, suggestions.QUESTION_MAX) for q in questions[:suggestions.QUESTIONS_MAX]))
+    return f"{'; '.join(head)}. " + _suggestion_instruction(sid, "goal")
 
 
 def receipt_of(tool, args, result):
@@ -55,7 +100,7 @@ class Hooks:
         self._cancel(session_id)
         now = self.clock()
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
-                 self.receipts(session_id, now)]
+                 self.receipts(session_id, now), self.suggestion_hint()]
         lines = [line for line in lines if line]
         return {"context": "\n".join(lines)} if lines else None
 
@@ -90,6 +135,14 @@ class Hooks:
         if not hits:
             return None
         return receipts.explain(hits)
+
+    def suggestion_hint(self):
+        """One line per pending suggestion whose ask notice is live; read-only, repeated each turn until resolved."""
+        rows = suggestions.live_pending(self.k)
+        if not rows:
+            return None
+        tz = self.k.tz()
+        return "\n".join(suggestion_line(r, tz) for r in rows) or None
 
     # -- pre_tool_call / post_tool_call ---------------------------------------------------------------
     def intake_run(self, task_id):

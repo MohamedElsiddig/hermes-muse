@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, review, sources, upkeep
+from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, review, sources, suggestions, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -60,7 +60,14 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                   label={"type": "string", "maxLength": 120, "description": "the occasion or deadline label in your words"},
                                   month_day={"type": "string", "maxLength": 5, "description": "MM-DD"},
                                   kind=enum(*dates.KINDS),
-                                  quote={"type": "string", "maxLength": 500, "description": "the user's own words from the excerpt"})),
+                                  quote={"type": "string", "maxLength": 500, "description": "the user's own words from the excerpt"}),
+                  project=obj(["name", "summary"],
+                              name={"type": "string", "maxLength": suggestions.NAME_MAX, "description": "the venture, business or product name"},
+                              summary={"type": "string", "maxLength": suggestions.SUMMARY_MAX, "description": "what it is, its customer, problem and goal"},
+                              questions={"type": "array", "items": {"type": "string", "maxLength": suggestions.QUESTION_MAX},
+                                         "maxItems": suggestions.QUESTIONS_MAX, "description": "open questions to research"},
+                              weekday={"type": "integer", "minimum": 0, "maximum": 6, "description": "weekly brief day, 0-6 with Monday 0"},
+                              hour={"type": "integer", "minimum": 0, "maximum": 23, "description": "weekly brief hour, 0-23 profile local time"})),
     "patrol": obj(["candidate_ref", "verdict"], candidate_ref=REF, verdict=enum(*notifier.VERDICTS, *ASSIGNED),
                   text={"type": "string", "maxLength": notifier.TEXT_MAX}, priority=enum(*notifier.PRIORITIES),
                   topic={"type": "string", "maxLength": 100,
@@ -459,7 +466,8 @@ HANDLERS = {
     "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"),
                                                           r.get("goal_hint"), now, commitment=r.get("commitment"),
                                                           allowed=i.get("allowed_commitments"),
-                                                          annual_date=r.get("annual_date"))["state"]},
+                                                          annual_date=r.get("annual_date"),
+                                                          project=r.get("project"))["state"]},
     "observed": observed_result,
     "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
                                                    options=r.get("options"), recommendation=r.get("recommendation"), now=now),

@@ -6,6 +6,9 @@
 - **Commitment / reminder**: an explicit promise or "remind me" from a saved private message, captured by intake
   (reminders respect quiet hours and daily budgets and may arrive after the exact due time; end one with feedback
   `stop`, or scrub it with `forget`).
+- **Soft intention or project**: a hedged intention ("I should…", "maybe…") or a venture/business/product the user
+  runs or is building is not a commitment or goal yet. Muse stores it as a suggestion and asks once; record the
+  user's yes or no with `feedback(kind=suggestion)`.
 - **Interest**: something the user cares about for now (Feed and patrol use it). It lasts 14 days, or until
   `expires`. Only a new mention from the user renews it; an article Muse wrote does not.
 - **Idea**: a suggestion for later. It authorizes nothing until the user accepts it.

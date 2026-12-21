@@ -362,6 +362,71 @@ def part_hooks(home, ids):
     quiet.post_turn(session_id="chat", platform="cli")
     quiet.close()
     check("unload: timers cancelled", not quiet.timers and quiet.closed)
+
+    # K9/T29: a pending suggestion with a live notice adds a repeated read-only ask line for user turns only.
+    from datetime import datetime
+    from hermes_muse.kernel import records as hook_records, suggestions as hook_suggestions
+    from hermes_muse.kernel.store import keys as hook_keys
+    prefs_path = home / "muse" / "PROACTIVE_PREFERENCES.md"
+    saved_prefs = prefs_path.read_bytes()
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps({
+        "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+        "urgent_per_day": 50, "blocked_topics": []}) + " -->\n# Preferences\n", encoding="utf-8")
+    hk = hooks.k
+    now_s = time.time()
+    due_s = now_s + 3600
+    sug = hook_suggestions.add(hk, "commitment", "chat:seed-suggestion",
+                               fields={"what": "Send the synthetic proposal", "quote": "send the synthetic proposal",
+                                       "due_at": due_s, "due_kind": "reminder"}, now=now_s)
+    drafted = hook_suggestions.due(hk, now_s)
+    notices_s = hk.store.query("notice", natural_key=hook_keys.suggestion_notice_key(sug["id"]))
+    notice_s = notices_s[0] if notices_s else None
+    local_due = datetime.fromtimestamp(due_s, hk.tz()).strftime("%Y-%m-%d %H:%M")
+    before_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])),
+                       notice_s["version"] if notice_s else None, len(hk.store.events(notice_s["id"])) if notice_s else None)
+    first_s = hooks.pre_turn(session_id="s1", platform="cli")
+    s_text = (first_s or {}).get("context", "")
+    second_s = hooks.pre_turn(session_id="s1", platform="cli")
+    second_text = (second_s or {}).get("context", "")
+    after_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])),
+                      hk.store.get(notice_s["id"])["version"] if notice_s else None,
+                      len(hk.store.events(notice_s["id"])) if notice_s else None)
+    check("K9 hooks: a pending suggestion with a live notice adds a repeated read-only ask line for user turns (no /muse, no asked_at)",
+          drafted == 1 and notice_s is not None and notice_s["state"] == "scheduled"
+          and f"[Muse suggestion {sug['id']}]" in s_text
+          and "Send the synthetic proposal" in s_text and "send the synthetic proposal" in s_text
+          and local_due in s_text and "muse_manage feedback" in s_text and 'kind="suggestion"' in s_text
+          and "useful" in s_text and "not_useful" in s_text and "clarify" in s_text
+          and '["Yes","No"]' in s_text and "never create" in s_text and "Do not ask twice" in s_text
+          and "/muse" not in s_text and "asked_at" not in hk.store.get(sug["id"])["payload"]
+          and after_versions == before_versions
+          and f"[Muse suggestion {sug['id']}]" in second_text,
+          {"line": s_text, "drafted": drafted, "versions": [before_versions, after_versions]})
+    os.environ["HERMES_SESSION_CHAT_TYPE"] = "group"
+    sug_others = [hooks.pre_turn(session_id="s2", platform="telegram")]
+    del os.environ["HERMES_SESSION_CHAT_TYPE"]
+    sug_others += [hooks.pre_turn(session_id="s2", platform="cron"),
+                   hooks.pre_turn(session_id="s2", platform="cli", parent_session_id="p"),
+                   hooks.pre_turn(session_id="s2", platform="local"),
+                   hooks.pre_turn(session_id="s2", platform="webhook")]
+    orig_caller = hk.adapter.caller
+    try:
+        hk.adapter.caller = lambda session_id="", **kwargs: "automation"
+        auto_res = hooks.pre_turn(session_id="s1", platform="cli")
+        hk.adapter.caller = lambda session_id="", **kwargs: "child"
+        child_res = hooks.pre_turn(session_id="s1", platform="cli")
+    finally:
+        hk.adapter.caller = orig_caller
+    check("K9 hooks: suggestion line is absent for group, cron, child, delegated, local and webhook callers",
+          sug_others == [None] * 5 and auto_res is None and child_res is None,
+          {"others": sug_others, "automation": auto_res, "child": child_res})
+    dismissed = hook_records.feedback(hk, hk.store.get(sug["id"]), "not_useful", now=now_s + 1)
+    after_dismiss = hooks.pre_turn(session_id="s1", platform="cli")
+    prefs_path.write_bytes(saved_prefs)
+    check("K9 hooks: after the suggestion is dismissed the next user turn no longer shows its line",
+          dismissed["state"] == "dismissed"
+          and (after_dismiss is None or f"[Muse suggestion {sug['id']}]" not in after_dismiss.get("context", "")),
+          {"after": after_dismiss, "dismissed": dismissed})
     hooks.close()
 
 

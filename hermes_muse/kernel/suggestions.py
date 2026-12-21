@@ -1,0 +1,306 @@
+"""Suggestions: soft commitments and described projects the user mentioned, confirmed before anything is created.
+
+A suggestion payload is {kind, title, signal_ref, created, notified_at, outcome?, ...}: `kind` is commitment
+(adds what, quote, due_at, due_kind) or project (adds name, summary, questions, weekday, hour); every stored text
+is redacted and clipped. Natural keys are `suggest:commitment:<sha256(signal_ref)[:24]>` (one per signal) and
+`suggest:project:<sha256(normalized name)[:24]>` (one per name forever; a tombstone blocks recreation), deduped
+permanently. `add` never creates a commitment or goal; it returns None when the signal was forgotten, an explicit
+commitment for the signal exists, a goal with the same normalized title exists (project), or PENDING_MAX pending
+suggestions are waiting. The tick step `due` drafts one gated ordinary tell notice per pending un-notified
+suggestion (key suggestion:<id>, evidence suggestion:<id>, topic muse-commitment-suggestion or muse-research,
+deterministic redacted text) and marks notified_at even when the notice is withdrawn by preferences or
+blocked_topics (invalid preferences fail the step first); non-pending suggestions have their unsent notices
+withdrawn. `accept` (the user said yes) creates the commitment or goal + research metadata + files/BRIEF.md in
+one transaction (duplicate commitment: dismissed with duplicate_of); `dismiss` (no) is permanent.
+"""
+from datetime import datetime, timedelta
+
+from ..content_io import DomainError, Files
+from ..locks import file_lock
+from . import commitments, goals, notifier
+from .common import one, patch, preferences
+from .store import keys
+
+KINDS = ("commitment", "project")
+PENDING_MAX = 3
+WHAT_MAX, QUOTE_MAX = 300, 500
+NAME_MAX, SUMMARY_MAX = 120, 1000
+QUESTION_MAX, QUESTIONS_MAX = 200, 5
+TITLE_MAX = 200
+DEFAULT_HOUR = 9
+RESEARCH_CRITERIA = "A research brief with cited sources, a summary and one concrete next step, saved in this goal's files."
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+COMMITMENT_FIELDS = ("what", "quote", "due_at", "due_kind")
+PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
+
+
+def text(value, field, limit, *, required=False):
+    """Validated redacted text: stripped 1–limit characters (required) or None when empty."""
+    return commitments.text(value, field, limit, required=required)
+
+
+def _due(value):
+    if value is None:
+        return None
+    if type(value) not in (int, float) or value != value or value in (float("inf"), float("-inf")):
+        raise ValueError("due_at must be epoch seconds or None")
+    return float(value)
+
+
+def _one_line(value, limit):
+    return " ".join(str(value or "").split())[:limit]
+
+
+def _normalized(name):
+    return " ".join(str(name or "").casefold().split())
+
+
+def _fields(kind, fields):
+    """Validate one suggestion's fields before any write; returns its payload."""
+    if not isinstance(fields, dict):
+        raise ValueError("fields must be an object")
+    if kind == "commitment":
+        extra = sorted(set(fields) - set(COMMITMENT_FIELDS))
+        if extra:
+            raise ValueError(f"commitment.{extra[0]} is not a field; fields: {', '.join(COMMITMENT_FIELDS)}")
+        if "what" not in fields:
+            raise ValueError("commitment.what is required")
+        what = text(fields["what"], "commitment.what", WHAT_MAX, required=True)
+        quote = text(fields["quote"], "commitment.quote", QUOTE_MAX) if fields.get("quote") is not None else None
+        due = _due(fields.get("due_at"))
+        due_kind = fields.get("due_kind", "commitment")
+        if due_kind not in commitments.KINDS:
+            raise ValueError(f"commitment.due_kind must be one of {', '.join(commitments.KINDS)}")
+        if due_kind == "reminder" and due is None:
+            raise ValueError("a reminder needs due_at")
+        return {"kind": "commitment", "title": what, "what": what, "quote": quote, "due_at": due, "due_kind": due_kind}
+    extra = sorted(set(fields) - set(PROJECT_FIELDS))
+    if extra:
+        raise ValueError(f"project.{extra[0]} is not a field; fields: {', '.join(PROJECT_FIELDS)}")
+    if "name" not in fields:
+        raise ValueError("project.name is required")
+    name = text(fields["name"], "project.name", NAME_MAX, required=True)
+    if "summary" not in fields:
+        raise ValueError("project.summary is required")
+    summary = text(fields["summary"], "project.summary", SUMMARY_MAX, required=True)
+    raw_questions = fields.get("questions", [])
+    if not isinstance(raw_questions, list) or len(raw_questions) > QUESTIONS_MAX:
+        raise ValueError(f"project.questions must be a list of at most {QUESTIONS_MAX} strings")
+    questions = [text(q, f"project.questions[{i}]", QUESTION_MAX, required=True) for i, q in enumerate(raw_questions)]
+    weekday = fields.get("weekday")
+    if weekday is not None and (type(weekday) is not int or not 0 <= weekday <= 6):
+        raise ValueError("project.weekday must be an integer 0-6 (Monday is 0)")
+    hour = fields.get("hour")
+    if hour is not None and (type(hour) is not int or not 0 <= hour <= 23):
+        raise ValueError("project.hour must be an integer 0-23")
+    return {"kind": "project", "title": name, "name": name, "summary": summary, "questions": questions,
+            "weekday": weekday, "hour": hour}
+
+
+def add(k, kind, signal_ref, *, fields, now):
+    """Record one pending suggestion for a saved signal; None skips (forgotten, duplicate, cap) without error."""
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    signal_ref = str(signal_ref)
+    payload = {**_fields(kind, fields), "signal_ref": signal_ref, "created": now, "notified_at": None}
+    key = keys.suggestion_key(kind, signal_ref if kind == "commitment" else payload["name"])
+    with k.store.atomic():
+        store = k.store
+        if one(store, "tombstone", key):
+            return None
+        existing = one(store, "suggestion", key)
+        if existing:
+            return existing
+        if one(store, "tombstone", signal_ref) or one(store, "tombstone", "signal:" + signal_ref):
+            return None
+        if kind == "commitment" and any(c["payload"].get("signal_ref") == signal_ref for c in store.query("commitment")):
+            return None
+        if kind == "project" and any(_normalized(g["payload"].get("title")) == _normalized(payload["name"])
+                                     for g in store.query("goal")):
+            return None
+        if len(store.query("suggestion", state="pending")) >= PENDING_MAX:
+            return None
+        return store.create("suggestion", key, payload, now=now, reason="suggestion:add")
+
+
+def notice_text(k, e):
+    """Deterministic redacted notice text for one suggestion, clipped to notifier.TEXT_MAX."""
+    p = e["payload"]
+    if p.get("kind") == "commitment":
+        what = _one_line(p.get("what"), WHAT_MAX)
+        quote = _one_line(p.get("quote"), QUOTE_MAX) or what
+        when = (f" on {datetime.fromtimestamp(p['due_at'], k.tz()).strftime('%Y-%m-%d %H:%M')}"
+                if p.get("due_at") is not None else "")
+        return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}? Reply yes or no.'[:notifier.TEXT_MAX]
+    name = _one_line(p.get("name"), NAME_MAX)
+    summary = _one_line(p.get("summary"), SUMMARY_MAX)
+    weekday = p.get("weekday")
+    if weekday is None:
+        created = p.get("created")
+        weekday = datetime.fromtimestamp(created if created is not None else e["state_since"], k.tz()).weekday()
+    hour = p.get("hour")
+    if hour is None:
+        hour = DEFAULT_HOUR
+    body = f"You mentioned {name}: {summary}"
+    if summary and not summary.endswith((".", "!", "?")):
+        body += "."
+    return (body + f" Want a weekly research brief every {WEEKDAYS[weekday]} at {hour:02d}:00 with cited sources and "
+                   f"one next step? Reply yes or no.")[:notifier.TEXT_MAX]
+
+
+def withdraw_notices(k, entity_id, reason, now):
+    """Withdraw unsent notices naming a suggestion (evidence suggestion:<id>); returns how many withdrew."""
+    evidence = f"suggestion:{entity_id}"
+    removed = 0
+    for n in k.store.query("notice", state=notifier.UNSENT):
+        if evidence in (n["payload"].get("evidence") or ()):
+            if notifier.withdraw(k, n["id"], reason=reason, now=now):
+                removed += 1
+    return removed
+
+
+def _next_at(weekday, hour, now, tz):
+    local = datetime.fromtimestamp(now, tz)
+    candidate = local.replace(hour=hour, minute=0, second=0, microsecond=0) + timedelta(
+        days=(weekday - local.weekday()) % 7)
+    if candidate <= local:
+        candidate += timedelta(days=7)
+    return candidate.timestamp()
+
+
+def _brief(payload, weekday, hour):
+    text = (f"# {payload.get('name') or ''}\n\n{payload.get('summary') or ''}\n\n## Proposed schedule\n"
+            f"Weekly on {WEEKDAYS[weekday]} at {hour:02d}:00 (profile time)\n")
+    questions = payload.get("questions") or []
+    if questions:
+        text += "\n## Open questions\n" + "".join(f"- {q}\n" for q in questions)
+    return text
+
+
+def accept(k, id, *, now, mark=None):
+    """Accept one pending suggestion: create its commitment or project goal (+ research metadata and BRIEF.md),
+    or dismiss a duplicate commitment; replays and unknown/expired states behave like the records feedback path."""
+    with file_lock(k.home / "muse" / "mutations.lock"):
+        with k.store.atomic():
+            e = k.store.get(id)
+            if e is None or e["kind"] != "suggestion":
+                raise KeyError(f"unknown suggestion {id!r}")
+            if e["state"] == "accepted":
+                return e
+            if e["state"] == "dismissed" and e["payload"].get("reason") in ("duplicate_commitment", "duplicate_goal"):
+                return e
+            if e["state"] != "pending":
+                raise ValueError(f"suggestion is {e['state']}, not pending")
+            p, extra = e["payload"], dict(mark or {})
+            if p.get("kind") == "commitment":
+                existing = next((c for c in k.store.query("commitment")
+                                 if c["payload"].get("signal_ref") == p.get("signal_ref")), None)
+                if existing:
+                    moved = patch(k.store, id, "dismissed", expect=("pending",), reason="suggestion:duplicate_commitment",
+                                  payload={"outcome": "dismissed", "reason": "duplicate_commitment",
+                                           "duplicate_of": existing["id"], **extra}, now=now)
+                    withdraw_notices(k, id, "suggestion:duplicate_commitment", now)
+                    return moved
+                c = commitments.add(k, p["signal_ref"], kind=p.get("due_kind") or "commitment", what=p.get("what"),
+                                    quote=p.get("quote"), due_at=p.get("due_at"), now=now)
+                moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
+                              payload={"outcome": "accepted", "commitment_id": c["id"], **extra}, now=now)
+                withdraw_notices(k, id, "suggestion:accepted", now)
+                return moved
+            weekday = p.get("weekday")
+            if weekday is None:
+                created = p.get("created")
+                weekday = datetime.fromtimestamp(created if created is not None else now, k.tz()).weekday()
+            hour = p.get("hour")
+            if hour is None:
+                hour = DEFAULT_HOUR
+            meta = {"weekday": weekday, "every_days": None, "hour": hour, "next_at": _next_at(weekday, hour, now, k.tz()),
+                    "last_at": None, "last_due": None, "runs": 0, "tried_at": None}
+            signal = one(k.store, "signal", p.get("signal_ref"))
+            session_id = ((signal or {}).get("payload") or {}).get("session_id")
+            result = goals.create(k, title=p.get("name"), criteria=RESEARCH_CRITERIA, by="user",
+                                  session_id=session_id, extra={"research": meta}, now=now)
+            slug = result["goal_id"]
+            if result["result"] == "existing":
+                found = goals.read(k.home, slug)
+                if not found or not found[0].get("research"):
+                    moved = patch(k.store, id, "dismissed", expect=("pending",), reason="suggestion:duplicate_goal",
+                                  payload={"outcome": "dismissed", "reason": "duplicate_goal",
+                                           "duplicate_of": slug, **extra}, now=now)
+                    withdraw_notices(k, id, "suggestion:duplicate_goal", now)
+                    return moved
+            rel = f"{goals.ROOT}/{slug}/files/BRIEF.md"
+            raw = _brief(p, weekday, hour).encode("utf-8")
+            try:
+                Files(k.home).replace(rel, raw, "absent")
+            except DomainError as exc:
+                if exc.code != "revision_conflict":
+                    raise
+            moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
+                          payload={"outcome": "accepted", "goal_id": slug, **extra}, now=now)
+            withdraw_notices(k, id, "suggestion:accepted", now)
+            return moved
+
+
+def dismiss(k, id, reason, now, *, mark=None):
+    """Dismiss one pending suggestion permanently; a replay of an already dismissed suggestion is a no-op."""
+    with k.store.atomic():
+        e = k.store.get(id)
+        if e is None or e["kind"] != "suggestion":
+            raise KeyError(f"unknown suggestion {id!r}")
+        if e["state"] == "dismissed":
+            return e
+        if e["state"] != "pending":
+            raise ValueError(f"suggestion is {e['state']}, not pending")
+        moved = patch(k.store, id, "dismissed", expect=("pending",), reason=f"suggestion:{reason}",
+                      payload={"outcome": "dismissed", "reason": str(reason)[:100], **dict(mark or {})}, now=now)
+        withdraw_notices(k, id, f"suggestion:{reason}", now)
+        return moved
+
+
+def live_pending(k):
+    """Pending suggestions whose notice is live (drafted/scheduled/sending/sent), oldest first, at most PENDING_MAX.
+    Read-only: hooks show these lines each user turn without changing any state."""
+    rows = sorted(k.store.query("suggestion", state="pending"),
+                  key=lambda e: (e["payload"].get("created") or 0, e["id"]))
+    out = []
+    for e in rows:
+        notice = one(k.store, "notice", keys.suggestion_notice_key(e["id"]))
+        if notice is None or notice["state"] not in notifier.LIVE:
+            continue
+        p = e["payload"]
+        row = {"id": e["id"], "kind": p.get("kind"), "title": p.get("title") or "", "created": p.get("created")}
+        if p.get("kind") == "commitment":
+            row.update({f: p.get(f) for f in ("what", "quote", "due_at", "due_kind")})
+        else:
+            row.update({f: p.get(f) for f in ("name", "summary", "questions", "weekday", "hour")})
+        out.append(row)
+        if len(out) >= PENDING_MAX:
+            break
+    return out
+
+
+def due(k, now):
+    """Tick step: draft one gated notice per pending un-notified suggestion and mark notified_at; withdraw the
+    unsent notices of suggestions that are no longer pending. Invalid preferences raise before anything is marked."""
+    pending = [e for e in k.store.query("suggestion", state="pending") if e["payload"].get("notified_at") is None]
+    if pending:
+        preferences(k.home)  # invalid metadata fails the step and leaves every suggestion unmarked
+    handled = 0
+    for candidate in pending:
+        with k.store.atomic():
+            e = k.store.get(candidate["id"])
+            p = e["payload"]
+            if e["state"] != "pending" or p.get("notified_at") is not None:
+                continue
+            topic = (notifier.COMMITMENT_SUGGESTION_TOPIC if p.get("kind") == "commitment"
+                     else notifier.RESEARCH_TOPIC)
+            notifier.draft(k, text=notice_text(k, e), priority="ordinary", title=(p.get("title") or "Suggestion")[:TITLE_MAX],
+                           notice_key=keys.suggestion_notice_key(e["id"]), topic=topic, kind="tell",
+                           evidence=[f"suggestion:{e['id']}"], now=now)
+            patch(k.store, e["id"], reason="suggestion:notified", payload={"notified_at": now}, now=now)
+            handled += 1
+    for e in k.store.query("suggestion"):
+        if e["state"] != "pending":
+            withdraw_notices(k, e["id"], "suggestion_closed", now)
+    return handled

@@ -59,6 +59,8 @@ MACHINES = {
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
     "annual_date": Machine("active", {}, edges({"active": "removed"})),
+    # A soft commitment or described project awaiting the user's yes/no; one notice, 7 days, then expired.
+    "suggestion": Machine("pending", {"pending": (7 * D, "expired")}, edges({"pending": "accepted dismissed expired"})),
     # A code-mined workflow improvement suggestion judged in nightly; expires after 30 days if left open.
     "opportunity": Machine("open", {"open": (30 * D, "expired")}, edges({"open": "accepted dismissed expired"})),
     "memory_receipt": Machine("pending_notice", {"pending_notice": (24 * H, "noticed")},

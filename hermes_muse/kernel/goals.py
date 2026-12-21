@@ -210,7 +210,7 @@ def create(k, *, title, criteria, signal_ref=None, now, by="nightly", session_id
                   "deadline": None, "external_ref": None, "research_review_at": now + 30 * D, "source_signal": signal_ref,
                   "session_id": signal["payload"].get("session_id") if signal else session_id, "progress": [], "owner": None,
                   "next_check_at": now + CHECK_EVERY, "waiting_user": False, "blocked": None, "created_by": by,
-                  "no_fade": False, "activity_at": now, "rule": rule, "thread_key": thread, **{f: v for f, v in (extra or {}).items() if f in ("deadline", "parent_id", "no_fade")}}
+                  "no_fade": False, "activity_at": now, "rule": rule, "thread_key": thread, **{f: v for f, v in (extra or {}).items() if f in ("deadline", "parent_id", "no_fade", "research")}}
         return record, f"# {title}\n\n## Completion criteria\n{criteria}\n"
     write(k, slug, mutate, reason=f"create:{by}", now=now, create=True)
     return {"result": "created", "goal_id": slug}
@@ -276,6 +276,8 @@ def owner_handle(owner):
 def exempt(k, record, now, held):
     """A future deadline, an active watch, a live assignment, a running native owner or `no_fade` hold a goal; each of
     those has its own clock (a waiting assignment stalls in 3 days and stops holding it)."""
+    if record.get("research"):
+        return True
     if record.get("no_fade") or (record.get("deadline") or 0) > now or record["id"] in held:
         return True
     handle = owner_handle(record.get("owner"))

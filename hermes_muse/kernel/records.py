@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import commitments, dates, notifier
+from . import commitments, dates, notifier, suggestions
 from .common import D, patch
 from .store import title_key
 
@@ -28,8 +28,9 @@ def remember(k, kind, title, *, rationale="", expires=None, extra=None, now):
 
 def feedback(k, e, value, note="", *, now, choice=None):
     """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea, drops a commitment or
-    removes an annual date and withdraws an unsent notice, useful accepts and not_useful/stop dismiss an opportunity.
-    `answered` records the user's answer to a sent question notice (choice and/or note) without changing its state."""
+    removes an annual date and withdraws an unsent notice, useful accepts and not_useful/stop dismiss an opportunity
+    or suggestion, `answered` records the user's answer to a sent question notice (choice and/or note) without
+    changing its state."""
     if value == "answered":
         note = str(note or "").strip()
         choice = str(choice or "").strip()
@@ -48,6 +49,12 @@ def feedback(k, e, value, note="", *, now, choice=None):
     if choice:
         raise ValueError("choice applies only to value=answered")
     mark = {"feedback": {"value": value, "note": note, "at": now}}
+    if e["kind"] == "suggestion":
+        if value not in ("useful", "not_useful", "stop"):
+            raise ValueError("value must be useful, not_useful or stop for a suggestion")
+        row = (suggestions.accept(k, e["id"], now=now, mark=mark) if value == "useful"
+               else suggestions.dismiss(k, e["id"], value, now, mark=mark))
+        return {"result": "recorded", "id": e["id"], "state": row["state"]}
     if e["kind"] == "opportunity":
         if value not in ("useful", "not_useful", "stop"):
             raise ValueError("value must be useful, not_useful or stop for an opportunity")
@@ -117,6 +124,18 @@ def _forget_annual_date(k, e, now):
     dates.withdraw_notices(k, e["id"], "forget", now)
 
 
+def _forget_suggestion(k, e, now):
+    """Scrub one suggestion (pending -> dismissed, terminal rows patched in place), leave its tombstone and withdraw
+    any unsent notice naming it. Caller holds the Store transaction."""
+    store = k.store
+    store.create("tombstone", e["natural_key"], {"kind": "suggestion", "at": now}, now=now)
+    scrub = {"title": "", "what": "", "quote": "", "name": "", "summary": "", "questions": [], "feedback": None, "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "dismissed", expect=("pending",), reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    suggestions.withdraw_notices(k, e["id"], "forget", now)
+
+
 def _forget_opportunity(k, e, now):
     """Scrub one workflow opportunity (open -> dismissed, terminal rows patched in place) and leave its tombstone;
     nothing was ever sent for it. Caller holds the Store transaction."""
@@ -129,9 +148,9 @@ def _forget_opportunity(k, e, now):
 
 
 def forget(k, e, *, now):
-    """Scrub a signal, interest, idea, commitment, annual date or opportunity and leave a tombstone so old evidence
-    cannot recreate it; forgetting a signal also scrubs the commitments, annual dates and opportunities derived from
-    it; a Feed item is deleted."""
+    """Scrub a signal, interest, idea, commitment, annual date, opportunity or suggestion and leave a tombstone so
+    old evidence cannot recreate it; forgetting a signal also scrubs the commitments, annual dates, opportunities
+    and suggestions derived from it; a Feed item is deleted."""
     if e["kind"] == "feed":
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
@@ -145,6 +164,9 @@ def forget(k, e, *, now):
             return {"result": "forgotten", "id": e["id"]}
         if kind == "opportunity":
             _forget_opportunity(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
+        if kind == "suggestion":
+            _forget_suggestion(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
         store.create("tombstone", e["natural_key"], {"kind": kind, "at": now}, now=now)
         scrub = {"excerpt": "", "facts": [], "pointer": {}} if kind == "signal" else {"title": "", "rationale": "", "sources": []}
@@ -163,6 +185,9 @@ def forget(k, e, *, now):
             for derived in store.query("opportunity"):
                 if f"review:{e['natural_key']}" in (derived["payload"].get("evidence") or ()):
                     _forget_opportunity(k, derived, now)
+            for derived in store.query("suggestion"):
+                if derived["payload"].get("signal_ref") == e["natural_key"]:
+                    _forget_suggestion(k, derived, now)
     return {"result": "forgotten", "id": e["id"]}
 
 

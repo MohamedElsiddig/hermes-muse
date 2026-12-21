@@ -105,3 +105,16 @@ def opportunity_key(trigger, subject):
     """Workflow opportunity natural key: permanent per trigger and normalized subject (casefold, collapsed spaces)."""
     norm = " ".join(str(subject).casefold().split())
     return "opp:" + hashlib.sha256(f"{trigger}|{norm}".encode()).hexdigest()[:24]
+
+
+def suggestion_key(kind, subject):
+    """Suggestion natural key: one per signal (commitment) or per normalized project name (casefold, collapsed spaces)."""
+    if kind not in ("commitment", "project"):
+        raise ValueError(f"unknown suggestion kind {kind!r}")
+    value = str(subject) if kind == "commitment" else " ".join(str(subject).casefold().split())
+    return f"suggest:{kind}:" + hashlib.sha256(value.encode()).hexdigest()[:24]
+
+
+def suggestion_notice_key(entity_id):
+    """The one notice key of a suggestion."""
+    return f"suggestion:{entity_id}"

@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py · command.py → command.register
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · brief · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
+kernel/             intake · notifier · brief · commitments · dates · suggestions · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -74,6 +74,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
 | annual_date | active → removed | — |
 | opportunity | open → accepted / dismissed / expired | 30 days → expired |
+| suggestion | pending → accepted / dismissed / expired | 7 days → expired |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -251,6 +252,47 @@ removes one with `feedback(value=stop)` (active → removed, unsent notices with
 `label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
 annual dates derived from it.
 
+Suggestions (kind `suggestion`, keys `suggest:commitment:<sha256(signal_ref)[:24]>` one per signal and
+`suggest:project:<sha256(normalized name)[:24]>` one per project name forever, payload `{kind, title, signal_ref,
+created, notified_at, outcome?, …}` with `{what, quote, due_at, due_kind}` for commitment and `{name, summary,
+questions, weekday, hour}` for project, `pending → accepted / dismissed / expired`, 7-day expiry): soft intentions
+("I should…", "maybe…") and ventures/businesses/products the user runs or is building, captured from one saved
+intake message by `kernel/suggestions.py`. A hedged intention uses commitment `action="suggest"` (never `add`); a
+project is an optional `project` object with name, summary (what it is, customer, problem, goal), optional up to 5
+research questions and optional weekly brief weekday (0–6, Monday 0) and hour (0–23). Passing mentions, hobbies,
+employers and other people's projects are not projects. Validation mirrors commitments; fields are validated before
+any write and applied in the same transaction as the signal disposal, so a per-item error leaves the signal `new`.
+`suggestions.add` never creates a commitment or goal and silently skips (returns None, not an error) when the signal
+is forgotten, an explicit commitment for the signal exists, a goal with the same normalized title exists (project),
+a suggestion tombstone exists, or 3 suggestions are already pending (`PENDING_MAX`); replaying the same key returns
+the existing row. The tick step `suggestions.due` (after `expired`, before `commitments`) reads preferences first
+(invalid metadata fails the step before marking anything) and drafts one ordinary `tell` notice per pending
+un-notified suggestion: notice key `suggestion:<id>`, evidence `[suggestion:<id>]`, topic
+`muse-commitment-suggestion` (commitment) or `muse-research` (project), deterministic redacted text clipped to
+`TEXT_MAX` (commitment: `You mentioned: "<quote or what>". Want me to remind you about "<what>"[ on <local day
+time>]? Reply yes or no.`; project: `You mentioned <name>: <summary>. Want a weekly research brief every <Weekday>
+at <HH:00> with cited sources and one next step? Reply yes or no.`). It then sets `notified_at` even when the notice
+is blocked or withdrawn, and withdraws unsent notices of non-pending rows (reason `suggestion_closed`). The main
+session accepts with `feedback(kind=suggestion, value=useful)` (`suggestions.accept`, one transaction, pending only,
+idempotent replay for accepted or duplicate-dismissed rows): a commitment whose signal already has a commitment in
+any state is dismissed as duplicate (`duplicate_of`) with no second commitment, else `commitments.add` uses the
+proposed what/quote/kind/due; a project calls `goals.create(by="user", title=name, criteria=RESEARCH_CRITERIA,
+session_id=<signal session_id>, extra={"research": meta})` with no `signal_ref` (the slug follows the user
+`goal_create` convention of session plus normalized title). If `goals.create` returns an existing goal whose GOAL.md
+record has no `research` metadata, accept dismisses the suggestion with reason `duplicate_goal` and
+`duplicate_of=<goal slug>` (`outcome` `dismissed`, unsent notice withdrawn, idempotent replay) without modifying the
+goal or writing `BRIEF.md`; an existing research goal is accepted normally and `workspace/goals/<slug>/files/BRIEF.md`
+(name, summary, proposed schedule, open questions) is written under `mutations.lock` with a revision-absent CAS. Accepted payloads record `outcome` and
+`commitment_id`/`goal_id`, and unsent notices are withdrawn. `not_useful`/`stop` call `suggestions.dismiss`;
+`answered` or other values are refused. `read(kind="suggestion")`, `status` pending counts, `why.trace` and
+`forget(kind="suggestion")` (scrubs title/what/name/summary/questions/quote and clears a stored `feedback` mark/note
+to None, dismisses, withdraws unsent notices and writes a tombstone; accepted rows stay accepted but are scrubbed; forgetting a signal also scrubs and tombstones
+suggestions derived from it) are additive. `muse-commitment-suggestion` and `muse-research` are code topics
+(`CODE_TOPICS`, `TOPIC_CATEGORIES` as `commitment_suggestion` and `research`, and Health's `deliver_stalled` topic
+tuple); code categories never learn quieting, patrol neither re-checks nor reuses them, and quiet hours, budgets and
+`blocked_topics` apply normally. Project goals stay fade-exempt through their `research` metadata until K12's
+research job exists.
+
 Workflow opportunities (kind `opportunity`, key `opp:<sha256(trigger|normalized subject)[:24]>`, payload `{trigger,
 subject, title, suggestion, area, benefit, effort, confidence, evidence, count, window_days, created, origin}`) are
 bounded, redacted suggestions mined by `kernel/opportunities.py` from Store rows over the last 30 days: recurring
@@ -299,7 +341,12 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    disposal, so a per-item error leaves the signal `new`. Reminders are drafted by the kernel from the due time,
    not by a job prompt. A `saved` submission may also carry one `annual_date` (`label`, `month_day` `MM-DD`,
    `kind`, optional `quote`), validated and applied in the same transaction; the kernel drafts its lead
-   reminders (`muse-dates`) on exact lead days.
+   reminders (`muse-dates`) on exact lead days. A saved `commitment` with `action="suggest"` (hedged intentions, never
+   `add`) or a saved optional `project` object (`name`, `summary`, optional `questions`, `weekday`, `hour`) for a
+   venture/business/product the user runs or is building goes to `suggestions.add` in the same transaction, never
+   creating a commitment or goal; the tick step `suggestions.due` (after `expired`, before `commitments`) drafts one
+   gated notice (`muse-commitment-suggestion` or `muse-research`) asking once, and a live turn asks via `clarify`
+   (plain-text fallback) and records the answer with `feedback(kind=suggestion)`.
 2. **Patrol → Notice → delivery.** Patrol wakes every period because only the model can read external sources;
    the packet lists sources past their minimum interval and due notices. The model observes sources, then submits a
    verdict, text, priority and topic (and, on `skip`, a short `why` recorded in the candidate journal). The notifier derives the notice key (`src:<upstream id>` or a weak title+day
@@ -317,7 +364,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Muse owns no connectors and cannot tell a provider id, a comment URL and a news id apart; topic grouping was
    rejected because topics are free text that drifts. The gates are quiet hours and per-priority daily budgets; urgent may pass
    quiet hours only within `urgent_per_day` (default 2) and is gated as time-sensitive past it; blocked topics are
-   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, `muse-brief` for the daily brief, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
+   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, `muse-brief` for the daily brief, `muse-commitment-suggestion` for soft-commitment confirmations, `muse-research` for project research suggestions, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
    never due and never counted. Only `sources.record` (through observe) writes source rows; legacy history is not
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
@@ -343,7 +390,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    that no notice waits for are removed by install and by each deliver run.
    **Ratings-driven quieting.** Notice feedback values `useful`, `not_useful` and `stop` are recorded per notice
    category in meta `notice_feedback` (a 30-day window, at most 100 entries per category). Code-owned topics
-   (`health`, `fade`, `brief`, `dates`, `commitment`) form code categories and never learn; model notices fall into
+   (`health`, `fade`, `brief`, `dates`, `commitment`, `commitment_suggestion`, `research`) form code categories and never learn; model notices fall into
    `assignment`, `goal`, `feed` or `patrol` by their payload ids. A rating's feedback mark, its meta entry and a
    `stop` withdrawal share one transaction; re-rating a notice with the same value is a no-op (a changed value
    replaces the mark and appends one entry). For model categories, one `stop` or two `not_useful` ratings in the
@@ -410,8 +457,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Code cancels the goal `goal_fade_days` (default 3) after the question's `dispatched_at`, only once it is really
    sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a future deadline, an active watch, a live
    assignment, a running owner or `no_fade` hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
-8. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` injects at most three things: a high Health line, a
-   one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). A receipt names its cause (waiting for
+8. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
+   one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No` and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. A receipt names its cause (waiting for
    approval, store full, wrong arguments, turned off) and for a staged write how to approve it and whether a memory
    cleanup invalidates it: an add applies if it still fits; a patch or remove is pinned to the entry it matched.
    `post_tool_call` records those receipts. `post_llm_call` runs a background tick and, after 5 quiet minutes, may
@@ -555,9 +602,9 @@ head/tail excerpts. There is one gate (`host.sessions.clean`) on both ways Muse 
 Script Output, and every Muse read (files, entities, lists) pages at 12k with `next_offset`. A labelled credential is
 redacted only when its value looks like one (6+ characters with a digit), so prose and code are not mangled. Only private user surfaces are read; groups and unlisted sources are neither read nor
 authorizing. Forget clears the payload, writes a tombstone so later evidence cannot rebuild it, and says what remains.
-Forgetting a signal also scrubs its derived commitments and annual dates and their unsent reminders; commitment
-`what`/`quote`, annual-date `label`/`quote` and the optional excerpt-quote check keep the same redaction as every
-store path. The candidate journal stores only
+Forgetting a signal also scrubs its derived commitments, annual dates and suggestions and their unsent reminders;
+commitment `what`/`quote`, annual-date `label`/`quote`, suggestion title/what/name/summary/questions/quote and the
+optional excerpt-quote check keep the same redaction as every store path. The candidate journal stores only
 clipped, redacted identifiers and the optional short skip reason, never an excerpt or body, and scrubs expired rows.
 The recent-outcomes look-first context reads only private user sessions and Muse-owned cron sessions, returns only
 clipped, redacted identifiers (URLs without query or fragment) from a bounded head/tail scan and never raw output,

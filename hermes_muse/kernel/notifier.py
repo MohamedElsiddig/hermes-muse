@@ -43,11 +43,14 @@ HEALTH_TOPIC = "muse-health"
 COMMITMENT_TOPIC = "muse-commitment"
 DATES_TOPIC = "muse-dates"
 BRIEF_TOPIC = "muse-brief"
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+COMMITMENT_SUGGESTION_TOPIC = "muse-commitment-suggestion"
+RESEARCH_TOPIC = "muse-research"
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
-TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment"}
+TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment",
+                    COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "patrol")
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
