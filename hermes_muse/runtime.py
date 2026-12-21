@@ -1,4 +1,4 @@
-"""Plugin registration: the model surface, the Skill and system prompt section, the hooks, then install/upgrade.
+"""Plugin registration: the model surface, the Skill and system prompt section, the hooks, the /muse command, then install/upgrade.
 
 register() only builds objects and registers: Hermes abandons a load that passes its deadline (import +
 register), and install waits on profile locks, SQLite writers and the host's cron lock. Install therefore runs
@@ -10,7 +10,7 @@ their caller with the same HostAdapter.caller() from host kwargs, never from too
 import threading
 from pathlib import Path
 
-from . import surface
+from . import command, surface
 from .hooks import Hooks
 from .host import HostAdapter
 from .install import upgrade
@@ -32,6 +32,7 @@ def register(ctx, *, plugin_root):
                        description="Goals, interests, proactive reminders, reflection, Feed and the Muse tool")
     ctx.register_system_prompt_section("hermes-muse.companion", prompt, position="after_memory", max_chars=4000)
     surface.register(ctx, kernel)
+    command.register(ctx, kernel)
     ctx.register_hook("pre_llm_call", hooks.pre_turn)
     ctx.register_hook("post_llm_call", hooks.post_turn)
     ctx.register_hook("pre_tool_call", hooks.pre_tool)

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from kernel_acceptance import D, T0, FakeHost, make_home  # noqa: E402
-from hermes_muse import entry, install, surface as s  # noqa: E402
+from hermes_muse import command, entry, install, surface as s  # noqa: E402
 from hermes_muse.content_io import DomainError  # noqa: E402
 from hermes_muse.kernel import Kernel, notifier, packets, records  # noqa: E402
 
@@ -128,6 +128,9 @@ class Host(FakeHost):
         self.jobs["j-" + key] = {"name": "muse-" + key, "enabled": True}
         return {"id": "j-" + key}
 
+    def command_caller(self, session_id="", **kwargs):
+        return "user"
+
 
 def job_output(k, key):
     """Script Output of one launcher run (cron_entry -> entry.output): the packet JSON, '' when silent."""
@@ -136,9 +139,9 @@ def job_output(k, key):
 
 
 def writes_only_in_kernel():
-    hits = {f: n for f in ("surface.py", "hooks.py", "entry.py", "install.py", "views.py")
+    hits = {f: n for f in ("surface.py", "hooks.py", "entry.py", "install.py", "views.py", "command.py")
             if (n := len(re.findall(r"store\.(?:create|transition|attempt)\(|\bpatch\(", (ROOT / "hermes_muse" / f).read_text(encoding="utf-8"))))}
-    check("S11 entity state is written only in kernel/: surface, hooks, entry, install and views call kernel functions",
+    check("S11 entity state is written only in kernel/: surface, hooks, entry, install, views and command call kernel functions",
           not hits, hits)
 
 
@@ -785,6 +788,61 @@ def dynamic(base):
           combined["ok"] and combined["result"] == {"result": "saved", "changed": ["start_hour"], "learning_reset": True}
           and header_combined.get("start_hour") == 7 and "reset_learning" not in header_combined,
           {"combined": combined, "header": header_combined})
+
+    # T8/K6: the /muse command rates a recent sent notice through the same kernel writer
+    k6_clock[0] = T0 + 30
+    p4 = k6_sent("k6-cmd-4")
+
+    class CommandCtx:
+        def __init__(self, picks):
+            self.picks, self.asked = list(picks), []
+
+        def ask_choice(self, question, choices):
+            self.asked.append((question, choices))
+            return self.picks.pop(0) if self.picks else None
+
+    def run_command(picks):
+        c = CommandCtx(picks)
+        return command.make_handler(k6, c)("", platform="cli"), c
+
+    out1, c1 = run_command([p4["id"], "useful"])
+    meta1 = k6.store.meta("notice_feedback")
+    payload1 = k6.store.get(p4["id"])["payload"]["feedback"]
+    version1 = k6.store.get(p4["id"])["version"]
+    events1 = len(k6.store.events(p4["id"]))
+    k6_clock[0] = T0 + 31
+    out2, c2 = run_command([p4["id"], "useful"])
+    same_meta, same_version, same_events = k6.store.meta("notice_feedback"), k6.store.get(p4["id"])["version"], len(k6.store.events(p4["id"]))
+    k6_clock[0] = T0 + 32
+    out3, c3 = run_command([p4["id"], "not_useful"])
+    meta3 = k6.store.meta("notice_feedback")
+    check("T8 /muse command rates a recent sent notice through records.feedback: same value is a no-op, changed value appends one meta entry; 16 actions and 6 schema names unchanged",
+          "Recorded useful" in out1 and "Synthetic k6-cmd-4" in out1
+          and payload1 == {"value": "useful", "note": "", "at": T0 + 30}
+          and meta1 == {"patrol": [{"at": T0 + 30, "value": "useful"}]}
+          and len(c1.asked) == 2 and [o["value"] for o in c1.asked[1][1]] == ["useful", "not_useful", "stop"]
+          and "Recorded useful" in out2 and (same_meta, same_version, same_events) == (meta1, version1, events1)
+          and "Recorded not useful" in out3
+          and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
+          and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
+          and len(s.MAIN) == 16 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment"],
+          {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
+
+    k6_clock[0] = T0 + 33
+    long_title = "token: abc12345 " + "x" * 80
+    sec = notifier.draft(k6, text="Synthetic secret body", priority="ordinary", title=long_title,
+                         notice_key="src:k6-cmd-secret", now=k6_clock[0])
+    claimed_sec = notifier.claim(k6, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-k6-cmd-secret", k6_clock[0])
+    notifier.apply(k6, next(c for c in claimed_sec if c["id"] == sec["id"]),
+                   {"status": "sent", "outcome": "delivered"}, k6_clock[0])
+    out4, c4 = run_command([sec["id"], "useful"])
+    labels = {o["value"]: o["label"] for o in c4.asked[0][1]} if c4.asked else {}
+    sec_label = labels.get(sec["id"], "")
+    title_part = sec_label.rsplit(" (", 1)[0] if sec_label else ""
+    check("T8 /muse command label: credential-like long title is redacted and clipped to 60 chars in offered choices",
+          "Recorded useful" in out4 and "[REDACTED]" in sec_label and "abc12345" not in sec_label
+          and len(title_part) <= 60 and sec_label.endswith("(patrol)"),
+          {"label": sec_label, "title_len": len(title_part)})
 
 
 def native(base):

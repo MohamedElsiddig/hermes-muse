@@ -102,3 +102,6 @@ Notice ratings (`useful`, `not_useful`, `stop`) are kept for 30 days per notice 
 two `not_useful` cap that category's notices at ordinary priority; two `stop` or three `not_useful` quiet it so
 new notices are withdrawn; `useful` never raises a ceiling. `preferences` with `reset_learning` clears the
 learned history.
+
+On Hermes 0.22.5+, the user can rate a recent sent notice with `/muse` (`useful`, `not_useful` or `stop`)
+through the command's choice prompt; passive notices stay plain text.

@@ -130,6 +130,43 @@ def caller(platform="", task_id="", parent_session_id="", conversation_history=N
     return "automation" if message and machinery(message.get("display_kind"), message.get("content")) else "user"
 
 
+def command_caller(platform="", source=None, session_id="", session_key="",
+                   stored_source=None, stored_transport=None, **_):
+    """user | group | cron | other for a `/muse` slash-command call: the same private-user rules as caller(),
+    judged from the host's source object and named platform, never from command arguments. Shared/group chats
+    (including `shared_session` and non-`dm` chat types), bots, malformed sources and cron runs are refused; a
+    stored session row must resolve to a private user producer; without a row only an explicit non-`local` user
+    platform counts (never env alone). Missing or unknown fails closed as `other`. Deliberate divergence from
+    caller(): a stored private user row allows the literal transport `local` for local gateway sessions."""
+    from gateway.session_context import get_session_env
+    if source is not None and not (hasattr(source, "chat_type") and hasattr(source, "platform")):
+        return "other"
+    source_chat = str(getattr(source, "chat_type", "") or "").lower()
+    if (getattr(source, "shared_session", False)
+            or source_chat not in ("", "dm")
+            or get_session_env("HERMES_SESSION_CHAT_TYPE", "").lower() in GROUP_CHATS):
+        return "group"
+    if getattr(source, "is_bot", False):
+        return "other"
+    source_platform = ""
+    if source is not None:
+        raw = getattr(source, "platform", "")
+        source_platform = str(getattr(raw, "value", raw) or "").lower()
+    explicit = str(platform or source_platform).lower()
+    named = explicit or str(surface()).lower()
+    stored = str((stored_source() if stored_source else "") or "").lower()
+    transport = str((stored_transport() if stored_transport else "") or "").lower()
+    if get_session_env("HERMES_CRON_SESSION", "") in ("1", "cron") or "cron" in (named, stored, transport):
+        return "cron"
+    if stored:
+        if classify(stored) != "user":
+            return "other"
+        if named and named != "local" and classify(named) != "user":
+            return "other"
+        return "user" if named == "local" or classify(named or stored) == "user" else "other"
+    return "user" if explicit and explicit != "local" and classify(explicit) == "user" else "other"
+
+
 def run_of(task_id, job_id) -> bool:
     """True when a hook's task_id belongs to a run of cron job `job_id` (Hermes: `cron:<job_id>:<execution_id>`)."""
     return bool(job_id) and str(task_id or "").startswith(f"cron:{job_id}:")

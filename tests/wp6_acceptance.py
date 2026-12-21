@@ -661,6 +661,198 @@ def part_f4(base):
            "ans": ans, "denied": denied, "released": [e["id"] for e in released]})
 
 
+def part_command(base):
+    """K6/T8: the `/muse` slash command registers only when the host has ask_choice, rates a recent sent
+    model-category notice through the kernel feedback writer, and refuses non-user callers."""
+    from types import SimpleNamespace
+    from hermes_muse import command, runtime
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, notifier
+    from hermes_state import SessionDB
+
+    class CommandCtx(Ctx):
+        def __init__(self):
+            super().__init__()
+            self.commands, self.picks, self.asked = [], [], []
+
+        def register_command(self, name, handler, description="", **kwargs):
+            self.calls.append(("register_command", (name, handler, description), kwargs))
+            self.commands.append((name, handler))
+
+        def ask_choice(self, question, choices):
+            self.asked.append((question, choices))
+            return self.picks.pop(0) if self.picks else None
+
+    class NoChoiceCtx(Ctx):
+        def __init__(self):
+            super().__init__()
+            self.commands = []
+
+        def register_command(self, name, handler, description="", **kwargs):
+            self.calls.append(("register_command", (name, handler, description), kwargs))
+            self.commands.append((name, handler))
+
+    home = base / "command-profile"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    saved_home = os.environ.get("HERMES_HOME")
+    saved_env = {name: os.environ.pop(name) for name in list(os.environ)
+                 if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    os.environ["HERMES_HOME"] = str(home)
+    try:
+        ctx = CommandCtx()
+        runtime.register(ctx, plugin_root=ROOT)
+        [t.join() for t in threading.enumerate() if t.name == "hermes-muse-install"]
+        plain = NoChoiceCtx()
+        runtime.register(plain, plugin_root=ROOT)
+        [t.join() for t in threading.enumerate() if t.name == "hermes-muse-install"]
+        check("T8 command: /muse registers when register_command and ask_choice exist; skipped silently without ask_choice",
+              [name for name, _ in ctx.commands] == ["muse"] and callable(ctx.commands[0][1])
+              and plain.commands == [] and not any(c[0] == "register_command" for c in plain.calls),
+              {"registered": [name for name, _ in ctx.commands], "plain": plain.commands})
+
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"start_hour": 0, "end_hour": 24, "ordinary_per_day": None,
+                                              "time_sensitive_per_day": None, "urgent_per_day": 50}) + " -->\n# Preferences\n")
+        k = Kernel(home, adapter=HostAdapter(home))
+        now = time.time()
+
+        def sent(key, at, title=None, **extra):
+            e = notifier.draft(k, text=f"Synthetic {key} body", priority="ordinary", title=title or f"Synthetic {key}",
+                               notice_key=f"src:{key}", now=at, **extra)
+            claimed = notifier.claim(k, {"id": "cmd-deliver", "deliver": "bot-chat"}, f"exec-{key}", at)
+            target = next(c for c in claimed if c["id"] == e["id"])
+            notifier.apply(k, target, {"status": "sent", "outcome": "delivered"}, at)
+            return e
+
+        n1 = sent("cmd-1", now - 5)
+        n2 = sent("cmd-2", now - 4)
+        health = sent("cmd-health", now - 3, topic=notifier.HEALTH_TOPIC)
+        secret = sent("cmd-secret", now - 2, title="token: abc12345 " + "x" * 80)
+        old = sent("cmd-old", now - 8 * D)
+        handler = ctx.commands[0][1]
+
+        ctx.picks = [n1["id"], "useful"]
+        out = handler("ignored raw args", platform="cli")
+        meta = k.store.meta("notice_feedback")
+        offered = [o["value"] for o in ctx.asked[0][1]] if ctx.asked else []
+        ratings = [o["value"] for o in ctx.asked[1][1]] if len(ctx.asked) > 1 else []
+        stored = k.store.get(n1["id"])
+        check("T8 command flow: private CLI picks a recent sent model notice, rates useful, writes one meta entry through records.feedback",
+              "Synthetic cmd-1" in out and "useful" in out
+              and set(offered) == {n1["id"], n2["id"], secret["id"]} and health["id"] not in offered and old["id"] not in offered
+              and ratings == ["useful", "not_useful", "stop"]
+              and stored["payload"]["feedback"]["value"] == "useful"
+              and meta.get("patrol") == [{"at": stored["payload"]["feedback"]["at"], "value": "useful"}]
+              and "health" not in meta,
+              {"out": out, "offered": offered, "ratings": ratings, "meta": meta})
+        labels = {o["value"]: o["label"] for o in ctx.asked[0][1]} if ctx.asked else {}
+        secret_label = labels.get(secret["id"], "")
+        secret_title = secret_label.rsplit(" (", 1)[0] if secret_label else ""
+        check("T8 command label: credential-like long title is redacted and clipped to 60 chars in offered choices",
+              "[REDACTED]" in secret_label and "abc12345" not in secret_label and len(secret_title) <= 60
+              and secret_label.endswith("(patrol)"),
+              {"label": secret_label, "title_len": len(secret_title)})
+
+        version = stored["version"]
+        events = len(k.store.events(n1["id"]))
+        ctx.picks = [None]
+        cancelled = handler("", platform="cli")
+        ctx.picks = [n1["id"], None]
+        cancelled2 = handler("", platform="cli")
+        check("T8 command cancel: ask_choice None at either step makes no write and no meta change",
+              "cancel" in cancelled.lower() and "cancel" in cancelled2.lower()
+              and k.store.get(n1["id"])["version"] == version and len(k.store.events(n1["id"])) == events
+              and k.store.meta("notice_feedback") == meta
+              and k.store.get(n1["id"])["payload"]["feedback"]["value"] == "useful",
+              {"cancelled": [cancelled, cancelled2], "meta": k.store.meta("notice_feedback")})
+
+        asked_before = len(ctx.asked)
+        group_source = SimpleNamespace(platform=SimpleNamespace(value="telegram"), chat_type="group")
+        denied = [handler("", source=group_source, session_id="grp", platform="telegram"),
+                  handler("", platform="cron"),
+                  handler("", source=SimpleNamespace(platform="telegram", chat_type="dm", is_bot=True),
+                          session_id="tele", platform="telegram")]
+        check("T8 command refuses group, bot and cron callers with no Store/meta write and no prompt",
+              all(d == command.DENIED for d in denied) and len(ctx.asked) == asked_before
+              and k.store.meta("notice_feedback") == meta, {"denied": denied})
+
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                           [("tele", "telegram", "dm", "Chat"), ("grp", "telegram", "group", "Group"),
+                            ("cronrow", "cron", "dm", "Cron")])
+            db.execute("INSERT INTO sessions (id, source, created_source, chat_type, title, started_at) "
+                       "VALUES (?,?,?,?,?,0)", ("localcli", "local", "cli", "dm", "Local Chat"))
+        adapter = k.adapter
+        dm = SimpleNamespace(platform=SimpleNamespace(value="telegram"), chat_type="dm")
+        group = SimpleNamespace(platform="telegram", chat_type="group")
+        local = SimpleNamespace(platform="local", chat_type="dm")
+
+        def with_env(name, value, fn):
+            old_value = os.environ.get(name)
+            os.environ[name] = value
+            try:
+                return fn()
+            finally:
+                if old_value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = old_value
+
+        env_cron = with_env("HERMES_CRON_SESSION", "1",
+                            lambda: adapter.command_caller(source=dm, session_id="tele", platform="telegram"))
+        env_only = with_env("HERMES_SESSION_SOURCE", "cli", lambda: adapter.command_caller(session_id="missing"))
+        env_group = with_env("HERMES_SESSION_CHAT_TYPE", "group",
+                             lambda: adapter.command_caller(source=dm, session_id="tele", platform="telegram"))
+        kinds = {"gateway_dm": adapter.command_caller(source=dm, session_id="tele", platform="telegram"),
+                 "local_user": adapter.command_caller(source=local, session_id="localcli", platform="local"),
+                 "classic_cli": adapter.command_caller(source=None, session_id="", platform="cli"),
+                 "group": adapter.command_caller(source=group, session_id="grp", platform="telegram"),
+                 "shared_dm": adapter.command_caller(source=SimpleNamespace(platform="slack", chat_type="dm", shared_session=True),
+                                                     session_id="tele", platform="slack"),
+                 "thread": adapter.command_caller(source=SimpleNamespace(platform="discord", chat_type="thread"),
+                                                  session_id="tele", platform="discord"),
+                 "malformed_dict": adapter.command_caller(source={"platform": "telegram"}, platform="telegram"),
+                 "malformed_ns": adapter.command_caller(source=SimpleNamespace(platform="telegram"), platform="telegram"),
+                 "bot": adapter.command_caller(source=SimpleNamespace(platform="telegram", chat_type="dm", is_bot=True),
+                                               session_id="tele", platform="telegram"),
+                 "cron_row": adapter.command_caller(session_id="cronrow", platform="cron"),
+                 "local_no_row": adapter.command_caller(source=local, session_id="missing", platform="local"),
+                 "unknown": adapter.command_caller(session_id="missing", platform="webhook"),
+                 "env_cron": env_cron, "env_only": env_only, "env_group": env_group}
+        check("T8 command_caller: accepts private gateway, local user row and classic CLI; refuses group/shared/thread/bot/cron/malformed, local without row and env-only",
+              kinds == {"gateway_dm": "user", "local_user": "user", "classic_cli": "user", "group": "group",
+                        "shared_dm": "group", "thread": "group", "malformed_dict": "other", "malformed_ns": "other",
+                        "bot": "other", "cron_row": "cron", "local_no_row": "other", "unknown": "other",
+                        "env_cron": "cron", "env_only": "other", "env_group": "group"}, kinds)
+
+        from hermes_muse.locks import file_lock
+        fresh = base / "command-migrating"
+        (fresh / "muse").mkdir(parents=True)
+        (fresh / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+        marker_path = fresh / "muse" / "migrating.json"
+        marker_path.write_text(json.dumps({"at": 1}))
+        gate = CommandCtx()
+        fresh_kernel = Kernel(fresh, adapter=HostAdapter(fresh))
+        fresh_handler = command.make_handler(fresh_kernel, gate)
+        with file_lock(fresh / "muse" / "install.lock"):
+            during = fresh_handler("", platform="cli")
+            db_during = (fresh / "muse" / "state-v2.db").exists()
+        marker_path.unlink()
+        check("T8 command guard: an active install/migration marker returns the upgrading message without opening the Store",
+              during == "Muse is installing or upgrading; try again in a minute."
+              and not db_during and not (fresh / "muse" / "state-v2.db").exists()
+              and gate.asked == [] and fresh_kernel._store is None,
+              {"out": during, "db": db_during, "asked": len(gate.asked)})
+    finally:
+        os.environ.update(saved_env)
+        if saved_home is not None:
+            os.environ["HERMES_HOME"] = saved_home
+        else:
+            os.environ.pop("HERMES_HOME", None)
+
+
 def part_checks(base):
     repo = base / "fake-repo"
     for relative, body in (("hermes_muse/host/ok.py", "from cron.jobs import list_jobs\n"),
@@ -714,6 +906,7 @@ def main():
         part_ponder(home)
         part_entry(home, ids)
         part_f4(base)
+        part_command(base)
         part_hooks(home, ids)
         part_marker(home, ids)
         part_views(home)

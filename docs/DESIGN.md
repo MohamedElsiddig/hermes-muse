@@ -29,7 +29,7 @@ self-assessment, cross-profile access, telemetry and self-update.
 Hermes host
   ▼ plugin API, hook kwargs, launcher env, dashboard requests
 inbound entries     __init__.py → runtime.register · cron_entry.py → entry.run · health_entry.py → health.run
-                    · dashboard/plugin_api.py
+                    · dashboard/plugin_api.py · command.py → command.register
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
 kernel/             intake · notifier · brief · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · Kernel.tick
@@ -49,7 +49,8 @@ Install waits on profile locks, SQLite writers and the host's cron lock, so it m
 marker keeps jobs, the background tick and the tools quiet until it finishes. Each process records whether its load
 counted (`muse/loaded/<pid>`, `HostAdapter.loaded`); a job whose launcher's parent (the process running the job)
 abandoned the load stays silent instead of waking a model without Muse's tools, and Health raises `plugin_load`. Entries translate
-host arguments into Muse calls and classify the caller through `HostAdapter.caller()`, never from tool arguments.
+host arguments into Muse calls and classify the caller through `HostAdapter.caller()` (the `/muse` command through
+`HostAdapter.command_caller()`), never from tool or command arguments.
 Health depends only on `host/` and a read-only Store, so a kernel bug cannot hide itself.
 
 ## Store v2 and state machines
@@ -121,6 +122,12 @@ excluded from authorization, intake and reads; the canonical Bot Chat, born hidd
 is the main session and is not excluded. Schemas without provenance retain their legacy source rules.
 Stored `parent_session_id` is not delegation: compression on every surface and `/branch` retain user
 authority. Delegated sessions use machine source `subagent`; explicit delegated caller context remains `child`.
+The `/muse` slash command uses `HostAdapter.command_caller()` (`host.sessions.command_caller`) with the same
+private-user rules: shared/group chats (including `shared_session` and non-`dm` chat types), malformed sources,
+bots, cron runs, unknown platforms and a `local` session without a private user row are refused; a stored row
+must resolve to a private user producer, and without a row only an explicit non-`local` user platform counts
+(never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user
+row allows the literal transport `local` for local gateway sessions.
 
 - `user` (the private main session) may use all 16 `muse_manage` actions; only it changes goal status or settings. A
   rule in `muse/RULES.md` is the user's own authority: a matching event may make a goal, and that goal closes by code when
@@ -326,6 +333,14 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    adds a `learned` summary (30-day counts, `ceiling` and `quiet` per category), and `muse_manage preferences` with
    `reset_learning` clears the learned history without writing it to the preferences file. No model, statistics or
    new preference is involved.
+   **`/muse` command.** On Hermes 0.22.5+, where both `ctx.register_command` and `ctx.ask_choice` exist (older
+   Hermes skips it silently), the plugin registers a sync `/muse` slash command (`command.py`). It classifies
+   the caller with `HostAdapter.command_caller()` and lists up to 5 recent `sent` notices from the last 7 days
+   whose category is a model category (redacted, clipped title plus category; code categories are not offered),
+   asks the user to pick one and then `useful`, `not_useful` or `stop` via `ctx.ask_choice`, validates the
+   returned id and value, and calls the same kernel writer `records.feedback` (same-value no-op, `stop`
+   withdrawal). A cancelled or invalid choice writes nothing. No model turn, tool call or raw-args use is
+   involved. Passive `muse-deliver` notices stay plain text; buttons appear only in the command's choice prompt.
 3. **Assignments.** `muse/RULES.md` holds `executors` (command templates) and `rules` (`when` regexes, `thread`, `do`,
    `executor`, `ask`, `authority`, `tell`, `expect`, `goal`) in its first line. Code matches each observed item
    (`rules.match`) and answers `observe` with what the rule requires; the model does not weigh it. For `dispatch` the

@@ -220,6 +220,17 @@ class HostAdapter:
             self.fault("adapter.caller", exc)
             return "other"
 
+    def command_caller(self, session_id="", **kwargs):
+        """user | group | cron | other for a `/muse` slash-command call (host kwargs, never command arguments);
+        the same private-user rules as caller(), failing closed as `other`."""
+        from .sessions import command_caller
+        try:
+            return command_caller(stored_source=lambda: self.sessions.user_source_of(session_id),
+                                  stored_transport=lambda: self.sessions.source_of(session_id), **kwargs)
+        except Exception as exc:
+            self.fault("adapter.command_caller", exc)
+            return "other"
+
     def probe(self, **kwargs):
         from .probe import run
         return run(self, **kwargs)

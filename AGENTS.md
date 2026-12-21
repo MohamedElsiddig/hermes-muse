@@ -80,6 +80,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
    - 隐藏会话是 `other`，只有 Hermes 的规范 Bot Chat 例外（`sessions.BOT_CHAT`：生来隐藏，靠确切标题识别，它就是主会话）；
    - 只有 `user` 构成授权，也只有 `user` 的轮次会收到注入。CLI/TUI 靠存储的 `sessions.source`（`cli`、`tui`）识别。
    - 拒绝 `other` 时报错为 `sessions.UNRECOGNIZED`，Health 的 `main_session` 在主会话的工具结果里找它。
+   - `/muse` 斜杠命令用同一套私聊用户规则：`HostAdapter.command_caller()`（`host.sessions.command_caller`）按宿主传入的 source/platform 与会话行分类；共享/群聊会话（含 `shared_session` 和非 `dm` 的 chat_type）、bot、畸形 source、cron、未知平台和没有会话行的 `local` 一律拒绝，只有 `user` 可以评分，失败关闭。
 2. **`user`（私聊主会话）**：可以使用 `muse_manage` 的全部 16 个动作。Goal 的状态只能在这里修改；UI 可编辑的偏好字段（`surface.PREFERENCES_UI`）也可经 Dashboard 带宿主令牌的 `PUT /preferences` 修改（chat-only 字段仍只能在主会话改）；例外只有规则建的目标（`goals.create(by="rule")`）：用户写的规则构成授权，分派 `done` 带证据后由代码置 `done`。`status=done` 必须带 `evidence`（链接、提交、文件路径或一句可核对的观测），由代码校验。`feedback` 的 `value=answered`（记录用户对已送达询问的回答，`choice` 和/或 `note`）也只能由 `user` 记录；`feedback(value=stop)` 可停止 interest/idea、丢弃 commitment 或移除 annual_date 并撤回其未投递通知；`preferences` 的 `reset_learning=true`（清空 `meta.notice_feedback`，chat-only，不进 `PREFERENCES_UI`）也只有 `user` 能用；`cron`、`child`、`automation`、`group`、`other` 一律拒绝。
 3. **`cron`（job run）** 只能做这些：
    - `muse_job` 的 read/observe/submit，ref 必须属于本 run 拿到的 packet（`packets.packet_of` 校验，packet ID 不可猜）；
@@ -157,6 +158,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
      - `muse-brief` 的 Notice 不受 `ordinary_per_day` 约束（含 0，`notifier.topic_prefs` 在 `schedule` 和 `claim` 两处应用），静默时段、`blocked_topics` 和其他门控照常生效，已投递的简报仍计入其他 ordinary 通知的当日花费；
      - supersede 产生的更新距同事件上次发出不足 `COOLDOWN`（6h）时等待（urgent 和 kind=ask 除外）；等待期间的新更新直接替换它。
      - 评分降噪（确定性）：`feedback` 的 `useful`/`not_useful`/`stop` 按 notice category（代码 topic `health`/`fade`/`brief`/`dates`/`commitment`；模型 category `assignment`/`goal`/`feed`/`patrol`，按 payload 的 `assignment_id`/`goal_id`/`interest_id` 优先）记入 `meta.notice_feedback`（30 天窗口，每类最多 100 条）。代码 category 永不受影响；模型 category 在 30 天内 `stop>=1` 或 `not_useful>=2` 时把请求优先级上限降为 `ordinary`（`schedule` 在 `effective`/`gate` 前计算，仍写 `requested_priority`，reason 用 `schedule`，只有 `effective()` 的 urgent 超限继续用 `schedule:urgent_cap`），`stop>=2` 或 `not_useful>=3` 时新 Notice 直接撤回（reason `learned_quiet`）；`useful` 只记录、不抬高上限。`claim()` 认领前复查：capped 的非 ordinary 已排期 Notice 调 `schedule()` 后跳过本轮（之后按 ordinary 认领），quiet 的已排期 Notice 以 `learned_quiet` 撤回。同一条 Notice 用相同 value 再次反馈是 no-op（不写 payload/事件/meta），换 value 则在同一事务替换 `payload.feedback` 并追加一条 meta，`stop` 仍在同一事务撤回未发送 Notice。`read(kind=status)` 带 `learned` 汇总（各类 30 天计数、`ceiling`、`quiet`）；`muse_manage preferences` 的 `reset_learning=true` 清空 `meta.notice_feedback`（不写入偏好文件，仅此字段时不改文件，返回 `changed: []` 与 `learning_reset: true`）。
+     - `/muse` 斜杠命令（`command.py`）：只在宿主同时提供 `ctx.register_command` 与 `ctx.ask_choice` 时注册（Hermes 0.22.5+；旧版静默跳过），处理函数同步、不读或改 raw_args，经 `HostAdapter.command_caller` 确认私聊 `user` 后才读 Store。列出最近 7 天内最多 5 条 `sent` 的模型 category Notice（标题脱敏并截断，附 category；代码 category 不列），先用 `ask_choice` 选 Notice，再用 `ask_choice` 选 `useful`/`not_useful`/`stop`，校验返回的 id 与值后调用同一个内核写入方 `records.feedback`（同值 no-op，`stop` 撤回未发送 Notice）；`None`/取消/非法值不写入。不唤醒模型、不调用工具；被动 `muse-deliver` 通知仍是纯文本，按钮只出现在该命令的 clarify/choice 提示里。
    - `tick` 和主会话 hooks 都不投递。只有 owned no_agent job `muse-deliver`（每 10 分钟）投递：它的 run 先 tick，再由 `entry.deliver` 读到本次宿主 execution（claimed/running；读不到就静默，不认领），`notifier.claim()` 在一个事务里按 `gate()` 复查静默时段、预算、`urgent_per_day` 和 blocked_topics，把到期 Notice 按优先级、同级积压最久（`state_since`）的先认领为 `sending`（写入 `delivery_key`、`job_id`、`execution_id`），每轮最多 `PER_MESSAGE`（5）条，且一条消息里最多一条 `kind=ask`；`notifier.claim()` 在同一个事务里先算 `open_model_ask(store, now)`：模型询问（`kind=ask` 且无 `goal_id`/`assignment_id`、无 `payload.answer`）在另一条模型询问处于 `sending`/`unknown`（不论多久）或 `sent` 且 `(payload.sent_at or state_since) >= now - OPEN_ASK_AGE`（3 天）时等待，被跳过的询问保持 `scheduled` 原样（不调 `schedule()`，不改状态、`next_eligible`、版本或 `state_since`）；带 `goal_id`/`assignment_id` 的代码询问不受 3 天门控限制，但仍计入每消息一条询问。`notifier.message()` 用分隔线拼成一条消息（助手本人在说话，不加署名；只有末行可能被解析成 Hermes 的 `{"wakeAgent": false}` 门时才补一行分隔，任何通知正文都不能让自己的投递静默），作为 stdout 由 Hermes 投到该 job 的路由；
    - 主会话收到的是 Bot Chat 内部轮次：Hermes 把 stdout 存成 `role=user`、`display_kind=internal_notification` 的一行，content 以固定前缀开头（`[Cronjob "muse-deliver" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]`，`cron/scheduler_delivery.py` 的 `bot_chat_message`），Desktop 把它渲染成普通气泡，所有客户端都看得到。插件侧换不掉它：bot-chat 通道没有配置项（`cron.wrap_response` 只管平台路由的 "Cronjob Response" 包装），agent job 同样被包装，`pre_gateway_dispatch` 不处理内部轮次且该行在 admission 时就已入库，`inject_message` 排入 user 轮次，`post_message` 在会话轮次之外拒绝、在本地会话里只是不入库的通知，平台路由离开这段对话（镜像也只是 user 行）。去掉气泡需要 Hermes 在 bot-chat 通道支持 cron 结果的 producer card（渲染为通知行而非 user 气泡），Muse 不改宿主。所以保留 `bot-chat`，助手的声音就是主会话对该轮的回复，由 `prompts/system.md` 和 `communication.md` 规定：`muse-*` 投递是助手刚得知的事；通知、watch 结果、周报用一两句第一人称接上对话说出要点，再给需要的决定或动作；health 告警说清影响和下一步由谁做什么；只有对用户没有新信息时才答 `[SILENT]`（Hermes 在内部轮次上丢弃单独的静默标记），即用户没听说过的问题的恢复、patrol 自身的输出、本对话已说过的事；不评审投递、不提核对与否、不点名 job、发送方或 Muse；
    - 偏好 `deliver` 有值且与 job 路由不同时，deliver run 先用 `cron.set_route` 改 job 的路由，本轮静默（Hermes 按本轮开始时的路由投递），下一轮起走新路由；`null` 保留 job 现有路由；
@@ -214,7 +216,7 @@ Hermes 宿主
    │       launcher 注入的 MUSE_HOME/MUSE_JOB、dashboard 的 fastapi 请求）
    ▼
 入站入口（只接线）：__init__.py → runtime.register · cron_entry.py → entry.run · health_entry.py → health.run
-                    · dashboard/plugin_api.py（fastapi router）
+                    · dashboard/plugin_api.py（fastapi router）· command.py → command.register（/muse）
    ▼
 应用层：surface.py（模型工具，register）· hooks.py（主会话）· entry.py（job 输出）· install.py（安装/升级/迁移/ensure_watch）
         · views.py（Dashboard 只读）· health/（独立只读）
@@ -238,13 +240,13 @@ Hermes 宿主
   - 只有它可以依赖 Hermes 的路径、命名、session 前缀或 outcome 值。
   - `scripts/check_boundaries.py` 用 AST 检查：host 之外只能 import stdlib、`hermes_muse` 和 `fastapi`（仅 dashboard），而且不能重新出现 0.3.x 模块。
 - **入站只在入口文件**：
-  - Hermes 插件 API 的对象和参数语义只能出现在入站入口和 `surface.register`、`Hooks` 的方法签名里；
-  - 入口把这些参数翻译成 Muse 调用：调用方由 `HostAdapter.caller()` 根据宿主 kwargs 分类，**从不读工具参数**；
+  - Hermes 插件 API 的对象和参数语义只能出现在入站入口（含 `command.py` 的 `register` 与命令 handler 签名）和 `surface.register`、`Hooks` 的方法签名里；
+  - 入口把这些参数翻译成 Muse 调用：调用方由 `HostAdapter.caller()`（`/muse` 命令用 `HostAdapter.command_caller()`）根据宿主 kwargs 分类，**从不读工具或命令参数**；
   - ctx 不往下层传；入口文件不写业务规则；
   - `dashboard/plugin_api.py` 的读路由用 `views`/`health` 只读接口（`selected_profile` 选 profile）；唯一写路由 `PUT /preferences` 只做请求校验（`_host.require_token`、`?profile=` 的 `home_for(None)`、拒绝 `selected_profile`、32 KiB 请求体上限、JSON 对象字段），再调用 `surface` 的字段表/校验（`PREFERENCES_UI`、`preferences_fields`、`check_preferences_changes`）和 `kernel.preferences.update`；`GET /settings` 调用 `kernel.preferences.snapshot`。写响应和错误带 `Cache-Control: no-store`，不直接读写文件或 Store，也不初始化 `state-v2.db`。
 - **实体状态写入只在 `kernel/`**：
   - `Store.create/transition/attempt/tick`、`common.patch` 只能在 `kernel/` 内调用（含 `kernel/store` 的 migrate 和 bridge）；
-  - surface、hooks、entry、install 只把参数映射成 kernel 函数调用（`surface_acceptance` S11 会检查）；
+  - surface、hooks、entry、install、command 只把参数映射成 kernel 函数调用（`surface_acceptance` S11 会检查）；
   - views、health 只用 `Store(..., readonly=True)` 读；dashboard 的读路由同样只读，唯一写路由 `PUT /preferences` 不碰 Store。
   - 所有 natural_key 都在 `kernel/store/keys.py` 中派生，goal slug、watch 槽位和淡出询问键由 `goals` 派生。
 - `kernel/store/` 只依赖 stdlib。
@@ -276,7 +278,7 @@ Hermes 宿主
 - `memory.stores()`：用 Hermes 自己的 `load_on_disk_store` 读已启用的内置记忆 store，返回 `{target: {entries, chars, limit}}`；读失败时为 `{status: host_error}`。只读。
 - `config.get()`：先读 `plugins.entries.hermes-muse.settings/config`，再回退旧的 `plugins.hermes-muse`；`config.enabled()`：读失败时视为未启用。
 - `loaded(ok)` 记录本进程是否加载了 Muse；`load_failed()` 判断 launcher 的父进程（运行该 job 的 Hermes 进程）是否放弃了 Muse 的加载。
-- `caller(session_id, **kwargs)`、`cwd()`、`now()`、`probe()`，以及 `faults`（最近 50 条宿主故障）；模块级函数 `resolve_home`、`profile_scope`、`interrupted`。
+- `caller(session_id, **kwargs)`、`command_caller(session_id, **kwargs)`（`/muse` 命令的私聊用户判定）、`cwd()`、`now()`、`probe()`，以及 `faults`（最近 50 条宿主故障）；模块级函数 `resolve_home`、`profile_scope`、`interrupted`。
 - `host/dashboard.py`：Dashboard 侧的 profile 解析、列表、选择和请求令牌，只读。
 - 7 个 probe：`symbols`、`cron_sessions`、`delivery_semantics`、`delivery_target`、`signal_purity`、`config_location`、`home`。每个返回 `{name, status: ok|degraded|missing, detail, fix}`，**按能力和语义判断，不看版本区间**。
 
