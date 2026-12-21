@@ -471,7 +471,9 @@ def part_views(home):
     api = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(api)
     api.home = lambda selected_profile=None: home
-    allowed_writes = {("/preferences", "PUT")}
+    allowed_writes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
+                      ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
+                      ("/learning/reset", "POST")}
 
     def route_methods_ok():
         return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes
@@ -533,7 +535,7 @@ def part_views(home):
           and "why" in features and {"/why", "/why/{object_id}"} <= paths and route_methods_ok(),
           {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
            "missing": missing})
-    check("dashboard: route allowlist is GET/HEAD plus PUT /preferences; /settings and /preferences exist and /preferences has no GET",
+    check("dashboard: route allowlist is GET/HEAD plus the 5 write routes (PUT /preferences, 4 POSTs); /settings and /preferences exist and /preferences has no GET",
           route_methods_ok() and {"/settings", "/preferences", "/health", "/profiles"} <= paths
           and "settings" in features and caps.get("writes") == ["preferences"] and "read_only" not in caps
           and not any(r.path == "/preferences" and (r.methods & {"GET", "HEAD"}) for r in api.router.routes),

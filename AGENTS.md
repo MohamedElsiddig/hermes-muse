@@ -243,11 +243,11 @@ Hermes 宿主
   - Hermes 插件 API 的对象和参数语义只能出现在入站入口（含 `command.py` 的 `register` 与命令 handler 签名）和 `surface.register`、`Hooks` 的方法签名里；
   - 入口把这些参数翻译成 Muse 调用：调用方由 `HostAdapter.caller()`（`/muse` 命令用 `HostAdapter.command_caller()`）根据宿主 kwargs 分类，**从不读工具或命令参数**；
   - ctx 不往下层传；入口文件不写业务规则；
-  - `dashboard/plugin_api.py` 的读路由用 `views`/`health` 只读接口（`selected_profile` 选 profile）；唯一写路由 `PUT /preferences` 只做请求校验（`_host.require_token`、`?profile=` 的 `home_for(None)`、拒绝 `selected_profile`、32 KiB 请求体上限、JSON 对象字段），再调用 `surface` 的字段表/校验（`PREFERENCES_UI`、`preferences_fields`、`check_preferences_changes`）和 `kernel.preferences.update`；`GET /settings` 调用 `kernel.preferences.snapshot`。写响应和错误带 `Cache-Control: no-store`，不直接读写文件或 Store，也不初始化 `state-v2.db`。
+  - `dashboard/plugin_api.py` 的读路由用 `views`/`health` 只读接口（`selected_profile` 选 profile，含 `GET /notices`、`GET /commitments`）；写路由（`PUT /preferences`、`POST /notices/{id}/feedback`、`POST /commitments/{id}/close`、`POST /commitments/{id}/forget`、`POST /learning/reset`）只做请求校验（`_host.require_token`、`?profile=` 的 `home_for(None)`、拒绝 `selected_profile`、32 KiB 请求体上限、JSON 对象字段），再调用 kernel 函数（`kernel.preferences.update`、`records.feedback`/`forget`/`reset_learning`、`commitments.close`），`PUT /preferences` 还调用 `surface` 的字段表/校验（`PREFERENCES_UI`、`preferences_fields`、`check_preferences_changes`）；`GET /settings` 调用 `kernel.preferences.snapshot`。写响应和错误带 `Cache-Control: no-store`，不直接读写文件或 Store，也不初始化 `state-v2.db`；实体与学习路由在 `state-v2.db` 不存在时返回 404。
 - **实体状态写入只在 `kernel/`**：
   - `Store.create/transition/attempt/tick`、`common.patch` 只能在 `kernel/` 内调用（含 `kernel/store` 的 migrate 和 bridge）；
   - surface、hooks、entry、install、command 只把参数映射成 kernel 函数调用（`surface_acceptance` S11 会检查）；
-  - views、health 只用 `Store(..., readonly=True)` 读；dashboard 的读路由同样只读，唯一写路由 `PUT /preferences` 不碰 Store。
+  - views、health 只用 `Store(..., readonly=True)` 读；dashboard 的读路由同样只读，写路由只调用 kernel 函数（不直接写 Store），不碰文件。
   - 所有 natural_key 都在 `kernel/store/keys.py` 中派生，goal slug、watch 槽位和淡出询问键由 `goals` 派生。
 - `kernel/store/` 只依赖 stdlib。
 - `kernel/` 依赖 store、共享基础和 host：
@@ -536,8 +536,8 @@ Hermes 宿主
 **新增 Dashboard 写路由**：
 1. 写在 `dashboard/plugin_api.py`，只调用 kernel/surface 的公开函数，不直接读写文件或 Store，也不初始化 `state-v2.db`；
 2. 写方法先 `_host.require_token(request)`（401）；profile 只用 `home_for(None)` 读 `?profile=`，写请求带 `selected_profile` 时 400；
-3. 请求体限 32 KiB（含分块传输）：400 带 `field`、409 `revision_conflict`（含 `current_revision`）/`invalid_metadata`、503 迁移中、404 profile 不可用；
-4. 写响应和错误带 `Cache-Control: no-store`；
+3. 请求体限 32 KiB（含分块传输）：400 带 `field`、409 `revision_conflict`（含 `current_revision`）/`invalid_metadata`、503 迁移中、404 profile 不可用；实体与学习路由（notice feedback、commitment close/forget、learning reset）还要求 `state-v2.db` 已存在（否则 404，绝不初始化），并把 DomainError/ValueError/KeyError/OSError 映射为对应状态（409/404/503）；
+4. 写响应和错误带 `Cache-Control: no-store`（含 500 包装）；同一套约束适用于 `POST /notices/{id}/feedback`、`POST /commitments/{id}/close`、`POST /commitments/{id}/forget`、`POST /learning/reset`；
 5. 补 `tests/management_acceptance.py`（缺 fastapi/starlette/httpx 时 SKIP）、`wp6_acceptance.py` 的允许方法表和 UI 的 node 测试。
 
 **新增 health invariant**：在 `health/invariants.py` 写一个函数并加入 `STORE_CHECKS`；每条 health item 都要给出 `fix`。
@@ -560,7 +560,7 @@ Hermes 宿主
 | 内核（A3/A5/A10） | `PYTHONPATH=<hermes-agent> <py> tests/kernel_acceptance.py` |
 | 模型面（S1–S11，含“只在 kernel 写入”） | `PYTHONPATH=<hermes-agent> <py> tests/surface_acceptance.py` |
 | Health（A3/A4/A7–A10） | `PYTHONPATH=<hermes-agent> <py> tests/health_acceptance.py` |
-| 安装、hooks、views、切换与回滚（A11；含路由方法允许表：只读路由 GET/HEAD，另允许 `PUT /preferences`） | `PYTHONPATH=<hermes-agent> <py> tests/wp6_acceptance.py` |
+| 安装、hooks、views、切换与回滚（A11；含路由方法允许表：只读路由 GET/HEAD，另允许 `PUT /preferences` 与 4 个 POST 写路由） | `PYTHONPATH=<hermes-agent> <py> tests/wp6_acceptance.py` |
 | Dashboard 设置/偏好写路由（FastAPI TestClient；缺 fastapi/starlette/httpx 时 SKIP） | `PYTHONPATH=<hermes-agent> <py> tests/management_acceptance.py` |
 | 宿主契约（A4/A13；宿主升级后必跑） | `HERMES_SOURCE=<hermes-agent> <py> tests/native_host_contract.py` |
 | 生成物是否最新 | `python -m hermes_muse.surface && git diff --exit-code skills/companion/references/interface.md` |

@@ -1,7 +1,9 @@
-"""K7/T6 management acceptance: shared GET /settings and PUT /preferences on the Dashboard router.
+"""K7/T6/T10b management acceptance: shared GET /settings and PUT /preferences plus GET /notices,
+GET /commitments and the notice-feedback, commitment close/forget and learning-reset writes on the Dashboard router.
 
 Uses FastAPI TestClient against dashboard/plugin_api.py with the route module's host calls replaced by temporary
-homes and a token stub. No real Hermes data, no live server, no state-v2.db is ever opened or created.
+homes and a token stub. Synthetic Store v2 rows are created through the package's own kernel functions. No real
+Hermes data, no live server.
 Usage: PYTHONPATH=<hermes-agent> <venv python> tests/management_acceptance.py
 """
 import asyncio
@@ -9,7 +11,9 @@ import importlib.util
 import json
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,21 +81,61 @@ def header_of(home):
     return json.loads((home / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
 
 
+class StubHost:
+    """Minimal HostAdapter surface for seeding Store v2 rows through kernel functions."""
+    def __init__(self, clock):
+        self.clock = clock
+        self.cron = SimpleNamespace(
+            job=lambda key: {"id": "job-deliver", "deliver": "bot-chat", "enabled": True} if key == "deliver" else None,
+            wake=lambda job_id: True)
+        self.deliver = SimpleNamespace(
+            receipt=lambda job_id, execution_id=None: {"status": "sent", "outcome": "delivered", "job_id": job_id})
+
+    def now(self):
+        return datetime.fromtimestamp(self.clock(), timezone.utc)
+
+
+def seed_home(root, name, now):
+    home = make_home(root, name, {"start_hour": 0, "end_hour": 24})
+    return home, api._kernel_mod.Kernel(home, adapter=StubHost(lambda: now), clock=lambda: now)
+
+
+def make_sent(k, now, key, *, text="Body", title="Title", priority="ordinary", topic="", **extra):
+    e = api._notifier.draft(k, text=text, priority=priority, title=title, notice_key=key, topic=topic, now=now, **extra)
+    claimed = api._notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{key}", now)
+    target = next((n for n in claimed if n["id"] == e["id"]), None)
+    if target is None:
+        return k.store.get(e["id"])
+    return api._notifier.apply(k, target, {"status": "sent", "outcome": "delivered", "job_id": "job-deliver"}, now)
+
+
+def read_store(home):
+    return api._views.Views(home).store()
+
+
 def main(base):
+    common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
     routes = [(r.path, sorted(r.methods)) for r in api.router.routes]
+    write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
+                    ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
+                    ("/learning/reset", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
+    declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
+    write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except PUT /preferences; GET /settings exists; capabilities report settings and writes without read_only",
-          non_read == [("/preferences", ["PUT"])] and pref_methods == ["PUT"] and settings_methods == ["GET"]
-          and "/preferences" not in {p for p, m in routes if set(m) & {"GET", "HEAD"}}
+    check("M0 route allowlist: every route GET/HEAD except the five write routes; GET /settings exists; capabilities report settings and writes without read_only",
+          declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
+          and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and api_caps.get("writes") == ["preferences"] and "read_only" not in api_caps
           and "settings" in api_caps.get("features", []),
           {"non_read": non_read, "settings_methods": settings_methods, "caps": api_caps})
-    check("M0 clients cannot GET /preferences or PUT /settings",
-          client.get("/preferences").status_code == 405 and client.put("/settings", json={}).status_code == 405,
-          {"get_prefs": client.get("/preferences").status_code, "put_settings": client.put("/settings", json={}).status_code})
+    method_codes = {"get_prefs": client.get("/preferences").status_code, "put_settings": client.put("/settings", json={}).status_code,
+                    "get_feedback": client.get("/notices/x/feedback").status_code, "get_close": client.get("/commitments/x/close").status_code,
+                    "get_forget": client.get("/commitments/x/forget").status_code, "get_reset": client.get("/learning/reset").status_code}
+    check("M0 clients cannot GET /preferences, PUT /settings or use GET on any write route (405)",
+          all(code == 405 for code in method_codes.values()), method_codes)
 
     # -- GET /settings -------------------------------------------------------------------------
     home_a = make_home(base, "profile-a")
@@ -440,6 +484,481 @@ def main(base):
           and oserr_get.status_code == 503 and detail(oserr_get).get("code") == "host_unavailable"
           and detail(oserr_get).get("message") == "Stored Muse data unavailable; no repair performed",
           {"denied": detail(denied_get), "invalid": detail(invalid_get), "os": detail(oserr_get)})
+
+    # -- T10b: GET /notices and POST /notices/{id}/feedback ------------------------------
+    now = time.time()
+    notice_keys = {"id", "state", "kind", "priority", "topic", "category", "rateable", "rating", "sent_at", "title", "text"}
+    home_n, kn = seed_home(base, "profile-notices", now)
+    n_old = make_sent(kn, now - 20 * 86400, "src:old", text="old body", title="Old")
+    n_forgot = make_sent(kn, now - 4 * 86400, "src:forgot", text="forgot body", title="Forgot")
+    # notices have no forget writer; this covers the view's defensive omission only
+    common.patch(kn.store, n_forgot["id"], reason="test", payload={"forgotten": True}, now=now)
+    n_model = make_sent(kn, now - 3 * 86400, "src:model", text="B" * 500, title="T" * 200)
+    n_code = make_sent(kn, now - 2 * 86400, "health:test", text="health body", title="Health", topic=api._notifier.HEALTH_TOPIC)
+    n_new = make_sent(kn, now - 1 * 86400, "src:new", text="new body", title="New")
+    n_unsent = api._notifier.draft(kn, text="draft body", priority="ordinary", title="Draft", notice_key="src:unsent", now=now)
+    n_commit = api._commitments.add(kn, "sig:notices", what="Pay rent", now=now)
+
+    with patched(home=lambda selected_profile=None: home_n):
+        listed = client.get("/notices")
+        page1 = client.get("/notices", params={"limit": "2"})
+        page2 = client.get("/notices", params={"cursor": "2", "limit": "2"})
+    body = listed.json() if listed.status_code == 200 else {}
+    items = body.get("items", [])
+    by_id = {item.get("id"): item for item in items}
+    model_item, code_item = by_id.get(n_model["id"], {}), by_id.get(n_code["id"], {})
+    raw_listed = json.dumps(body, ensure_ascii=False)
+    forbidden = ('"quote"', '"signal_ref"', '"pointer"', '"evidence"', '"upstream_id"', '"source_id"', '"origin"',
+                 '"options"', '"recommendation"', '"delivery_key"')
+    check("M22 GET /notices lists sent notices of the last 14 days newest first, clipped, rateable only for model categories, no private fields",
+          listed.status_code == 200 and listed.headers.get("cache-control") is None
+          and body.get("total") == 3 and body.get("complete") is True and body.get("next_cursor") is None
+          and [item.get("id") for item in items] == [n_new["id"], n_code["id"], n_model["id"]]
+          and all(set(item) == notice_keys for item in items)
+          and n_old["id"] not in by_id and n_unsent["id"] not in by_id and n_forgot["id"] not in by_id
+          and model_item.get("state") == "sent" and model_item.get("kind") == "tell"
+          and model_item.get("priority") == "ordinary" and model_item.get("topic") == ""
+          and model_item.get("category") == "patrol" and model_item.get("rateable") is True
+          and model_item.get("rating") is None and model_item.get("sent_at") == now - 3 * 86400
+          and "chars omitted" in model_item.get("title", "") and model_item.get("title", "").startswith("TTT")
+          and "chars omitted" in model_item.get("text", "") and model_item.get("text", "").startswith("BBB")
+          and code_item.get("category") == "health" and code_item.get("rateable") is False
+          and code_item.get("topic") == "muse-health" and all(f not in raw_listed for f in forbidden),
+          {"body": body, "ids": [n_new["id"], n_code["id"], n_model["id"]]})
+    check("M23 GET /notices pages by limit and cursor",
+          page1.status_code == 200 and [i["id"] for i in page1.json()["items"]] == [n_new["id"], n_code["id"]]
+          and page1.json().get("next_cursor") == "2" and page1.json().get("complete") is False
+          and page1.json().get("total") == 3
+          and page2.status_code == 200 and [i["id"] for i in page2.json()["items"]] == [n_model["id"]]
+          and page2.json().get("next_cursor") is None and page2.json().get("complete") is True,
+          {"p1": page1.json(), "p2": page2.json()})
+    huge = "9" * 5000
+    with patched(home=lambda selected_profile=None: home_n):
+        bad_limits = [client.get("/notices", params={"limit": v}) for v in ("0", "101", "abc", huge)]
+        bad_cursors = [client.get("/notices", params={"cursor": v}) for v in ("-1", "abc", huge)]
+        bad_commit_limits = [client.get("/commitments", params={"limit": v}) for v in ("0", "101", "abc", huge)]
+        bad_commit_cursors = [client.get("/commitments", params={"cursor": v}) for v in ("-1", "abc", huge)]
+    check("M24 GET /notices and /commitments invalid or oversized-digit limit/cursor is 400 invalid_argument naming the field with no-store",
+          all(r.status_code == 400 and r.headers.get("cache-control") == "no-store"
+              and detail(r).get("code") == "invalid_argument" and detail(r).get("field") == "limit"
+              for r in bad_limits + bad_commit_limits)
+          and all(r.status_code == 400 and r.headers.get("cache-control") == "no-store"
+                  and detail(r).get("code") == "invalid_argument" and detail(r).get("field") == "cursor"
+                  for r in bad_cursors + bad_commit_cursors),
+          {"limits": [detail(r) for r in bad_limits], "cursors": [detail(r) for r in bad_cursors],
+           "commit_limits": [detail(r) for r in bad_commit_limits], "commit_cursors": [detail(r) for r in bad_commit_cursors]})
+
+    # missing state-v2.db: reads return empty pages and never create the db
+    home_abs = make_home(base, "profile-views-absent")
+    with patched(home=lambda selected_profile=None: home_abs):
+        empty_notices = client.get("/notices")
+        empty_commitments = client.get("/commitments")
+    check("M25 GET /notices and GET /commitments without state-v2.db return 200 empty pages and never create the db",
+          empty_notices.status_code == 200 and empty_notices.json().get("items") == []
+          and empty_notices.json().get("total") == 0 and empty_notices.json().get("next_cursor") is None
+          and empty_commitments.status_code == 200 and empty_commitments.json().get("items") == []
+          and empty_commitments.json().get("total") == 0
+          and not (home_abs / "muse" / "state-v2.db").exists(),
+          {"notices": empty_notices.json(), "commitments": empty_commitments.json()})
+
+    # POST /notices/{id}/feedback happy path, change and same-value no-op
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        fb1 = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+    st = read_store(home_n)
+    ent = st.get(n_model["id"])
+    meta = st.meta("notice_feedback") or {}
+    check("M26 POST notice feedback records useful through kernel feedback, updates payload and meta, returns recorded with no-store",
+          fb1.status_code == 200 and fb1.headers.get("cache-control") == "no-store"
+          and fb1.json() == {"result": "recorded", "id": n_model["id"], "value": "useful"}
+          and ent["payload"].get("feedback", {}).get("value") == "useful"
+          and [e.get("value") for e in meta.get("patrol", [])] == ["useful"],
+          {"response": fb1.json(), "feedback": ent["payload"].get("feedback"), "meta": meta})
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        fb2 = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "not_useful"})
+    st = read_store(home_n)
+    ent = st.get(n_model["id"])
+    meta = st.meta("notice_feedback") or {}
+    check("M27 changed notice feedback replaces payload.feedback and appends one more meta entry",
+          fb2.status_code == 200 and fb2.headers.get("cache-control") == "no-store"
+          and fb2.json() == {"result": "recorded", "id": n_model["id"], "value": "not_useful"}
+          and ent["payload"].get("feedback", {}).get("value") == "not_useful"
+          and [e.get("value") for e in meta.get("patrol", [])] == ["useful", "not_useful"],
+          {"feedback": ent["payload"].get("feedback"), "meta": meta})
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        before_version, before_events, before_meta = ent["version"], st.events(n_model["id"]), meta
+        same = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "not_useful"})
+    st = read_store(home_n)
+    ent_after = st.get(n_model["id"])
+    check("M28 same-value notice feedback returns unchanged with no-store and makes no write, event or meta change",
+          same.status_code == 200 and same.headers.get("cache-control") == "no-store"
+          and same.json() == {"result": "unchanged", "id": n_model["id"], "value": "not_useful"}
+          and ent_after["version"] == before_version and st.events(n_model["id"]) == before_events
+          and (st.meta("notice_feedback") or {}) == before_meta,
+          {"response": same.json(), "version": ent_after["version"]})
+    with patched(home=lambda selected_profile=None: home_n):
+        rated = client.get("/notices")
+    check("M29 GET /notices reports the recorded rating",
+          rated.status_code == 200
+          and next(i for i in rated.json()["items"] if i["id"] == n_model["id"])["rating"] == "not_useful",
+          {"item": next(i for i in rated.json()["items"] if i["id"] == n_model["id"])})
+
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        missing = client.post("/notices/notice:missing/feedback", json={"value": "useful"})
+        non_notice = client.post(f"/notices/{n_commit['id']}/feedback", json={"value": "useful"})
+        unsent = client.post(f"/notices/{n_unsent['id']}/feedback", json={"value": "useful"})
+        code = client.post(f"/notices/{n_code['id']}/feedback", json={"value": "useful"})
+        bad_value = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "great"})
+        bad_type = client.post(f"/notices/{n_model['id']}/feedback", json={"value": 5})
+        extra = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful", "extra": 1})
+        non_object = client.post(f"/notices/{n_model['id']}/feedback", content=b"[]", headers={"Content-Type": "application/json"})
+        bad_json = client.post(f"/notices/{n_model['id']}/feedback", content=b"{", headers={"Content-Type": "application/json"})
+        no_value = client.post(f"/notices/{n_model['id']}/feedback", json={})
+        selected = client.post(f"/notices/{n_model['id']}/feedback", params={"selected_profile": "x"}, json={"value": "useful"})
+    check("M30 POST notice feedback guards: 404 missing/non-notice, 409 unsent/code category, 400 bad value/field/body/selected_profile, all no-store",
+          missing.status_code == 404 and detail(missing).get("code") == "not_found"
+          and non_notice.status_code == 404 and detail(non_notice).get("code") == "not_found"
+          and unsent.status_code == 409 and detail(unsent).get("code") == "conflict"
+          and "scheduled, not sent" in detail(unsent).get("message", "")
+          and code.status_code == 409 and detail(code).get("code") == "conflict"
+          and "cannot be rated" in detail(code).get("message", "")
+          and bad_value.status_code == 400 and detail(bad_value).get("field") == "value"
+          and bad_type.status_code == 400 and detail(bad_type).get("field") == "value"
+          and extra.status_code == 400 and detail(extra).get("field") == "extra"
+          and non_object.status_code == 400 and detail(non_object).get("field") == "body"
+          and bad_json.status_code == 400 and detail(bad_json).get("field") == "body"
+          and no_value.status_code == 400 and detail(no_value).get("field") == "value"
+          and selected.status_code == 400 and detail(selected).get("field") == "selected_profile"
+          and all(r.headers.get("cache-control") == "no-store" for r in
+                  (missing, non_notice, unsent, code, bad_value, bad_type, extra, non_object, bad_json, no_value, selected)),
+          {"missing": missing.status_code, "unsent": detail(unsent), "code": detail(code),
+           "bad_value": detail(bad_value), "extra": detail(extra), "selected": detail(selected)})
+
+    def require_bad_token(request):
+        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Muse"})
+
+    with patched(write_home=lambda: home_n):
+        old_require = api._host.require_token
+        api._host.require_token = require_bad_token
+        try:
+            fb_unauth = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+        finally:
+            api._host.require_token = old_require
+    home_mig = make_home(base, "profile-t10b-migrating", {"start_hour": 0, "end_hour": 24})
+    (home_mig / "muse" / "migrating.json").write_text(json.dumps({"at": 1, "error": "failed"}), encoding="utf-8")
+    with patched(write_home=lambda: home_mig, authorize=lambda request: None):
+        fb_mig = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+    home_nodb = make_home(base, "profile-t10b-nodb", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_nodb, authorize=lambda request: None):
+        fb_nodb = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+    check("M31 notice feedback auth 401, migrating 503 and absent state-v2.db 404 all carry no-store and never create the db",
+          fb_unauth.status_code == 401 and fb_unauth.headers.get("cache-control") == "no-store"
+          and fb_unauth.headers.get("www-authenticate") == "Muse"
+          and fb_mig.status_code == 503 and detail(fb_mig).get("code") == "host_unavailable"
+          and fb_mig.headers.get("cache-control") == "no-store"
+          and fb_nodb.status_code == 404 and detail(fb_nodb).get("code") == "not_found"
+          and fb_nodb.headers.get("cache-control") == "no-store"
+          and not (home_mig / "muse" / "state-v2.db").exists()
+          and not (home_nodb / "muse" / "state-v2.db").exists(),
+          {"auth": fb_unauth.status_code, "migrating": detail(fb_mig), "nodb": detail(fb_nodb)})
+
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        big = client.post(f"/notices/{n_model['id']}/feedback",
+                          content=b'{"value":"useful","pad":"' + b"a" * 33000 + b'"}',
+                          headers={"Content-Type": "application/json"})
+
+        def big_chunks():
+            yield b'{"value":"useful","pad":"'
+            yield b"a" * 33000
+            yield b'"}'
+        big_chunked = client.post(f"/notices/{n_model['id']}/feedback", content=big_chunks(),
+                                  headers={"Content-Type": "application/json"})
+    check("M32 notice feedback body over 32 KiB (Content-Length and chunked) is 413 size_limit field body with no-store",
+          big.status_code == 413 and big.headers.get("cache-control") == "no-store"
+          and detail(big).get("code") == "size_limit" and detail(big).get("field") == "body"
+          and big_chunked.status_code == 413 and big_chunked.headers.get("cache-control") == "no-store"
+          and detail(big_chunked).get("code") == "size_limit" and detail(big_chunked).get("field") == "body",
+          {"big": detail(big), "chunked": detail(big_chunked)})
+
+    with patched(write_home=lambda: home_n, authorize=lambda request: None):
+        old_feedback = api._records.feedback
+        try:
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(ValueError("state moved"))
+            map_value = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(KeyError("gone"))
+            map_key = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(OSError("disk gone"))
+            map_os = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(api._content.DomainError("permission_denied", "denied"))
+            map_perm = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+            map_runtime = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+        finally:
+            api._records.feedback = old_feedback
+    check("M33 notice feedback maps kernel ValueError 409, KeyError 404, OSError 503, DomainError 403 and unexpected 500, all no-store",
+          map_value.status_code == 409 and detail(map_value).get("code") == "conflict"
+          and map_key.status_code == 404 and detail(map_key).get("code") == "not_found"
+          and map_os.status_code == 503 and detail(map_os).get("code") == "host_unavailable"
+          and map_perm.status_code == 403 and detail(map_perm).get("code") == "permission_denied"
+          and map_runtime.status_code == 500 and detail(map_runtime).get("code") == "server_error"
+          and all(r.headers.get("cache-control") == "no-store" for r in
+                  (map_value, map_key, map_os, map_perm, map_runtime)),
+          {"value": detail(map_value), "key": detail(map_key), "os": detail(map_os),
+           "perm": detail(map_perm), "runtime": detail(map_runtime)})
+
+    # -- T10b: GET /commitments and POST /commitments/{id}/close ---------------------------
+    commitment_keys = {"id", "what", "kind", "state", "due_at", "created", "reminded_at"}
+    home_c, kc = seed_home(base, "profile-commitments", now)
+    c1 = api._commitments.add(kc, "sig:1", what="Alpha", due_at=now + 100, now=now - 40)
+    c4 = api._commitments.add(kc, "sig:4", what="Delta", due_at=now + 100, now=now - 30)
+    c2 = api._commitments.add(kc, "sig:2", what="Beta", due_at=now + 200, now=now - 50)
+    c5 = api._commitments.add(kc, "sig:5", what="Epsilon", quote="private quote", due_at=now + 300, now=now - 10)
+    c_long = api._commitments.add(kc, "sig:6", what="W" * 300, due_at=None, now=now - 200)
+    c3 = api._commitments.add(kc, "sig:3", what="Gamma", due_at=None, now=now - 100)
+    with patched(home=lambda selected_profile=None: home_c):
+        listed_c = client.get("/commitments")
+        paged_c = client.get("/commitments", params={"limit": "2"})
+        paged_c2 = client.get("/commitments", params={"cursor": "4", "limit": "2"})
+        all_c = client.get("/commitments", params={"state": "all"})
+    body_c = listed_c.json() if listed_c.status_code == 200 else {}
+    items_c = body_c.get("items", [])
+    raw_c = json.dumps(body_c, ensure_ascii=False)
+    long_row = next((r for r in items_c if r.get("id") == c_long["id"]), {})
+    check("M34 GET /commitments default open lists open rows by due/created, 300-char what unchanged, exact fields, no quote/signal_ref",
+          listed_c.status_code == 200 and listed_c.headers.get("cache-control") is None
+          and [r.get("id") for r in items_c] == [c1["id"], c4["id"], c2["id"], c5["id"], c_long["id"], c3["id"]]
+          and body_c.get("total") == 6 and all(set(r) == commitment_keys for r in items_c)
+          and all(r.get("state") == "open" and r.get("kind") == "commitment" for r in items_c)
+          and next(r for r in items_c if r["id"] == c1["id"]).get("due_at") == now + 100
+          and long_row.get("due_at") is None and long_row.get("what") == "W" * 300
+          and '"quote"' not in raw_c and '"signal_ref"' not in raw_c,
+          {"order": [r.get("id") for r in items_c], "body": body_c})
+    check("M35 GET /commitments pages by limit/cursor and state=all with no terminal rows matches open",
+          paged_c.status_code == 200 and [r["id"] for r in paged_c.json()["items"]] == [c1["id"], c4["id"]]
+          and paged_c.json().get("next_cursor") == "2" and paged_c.json().get("complete") is False
+          and paged_c2.status_code == 200 and [r["id"] for r in paged_c2.json()["items"]] == [c_long["id"], c3["id"]]
+          and paged_c2.json().get("next_cursor") is None and paged_c2.json().get("complete") is True
+          and all_c.status_code == 200 and all_c.json().get("total") == 6,
+          {"p1": paged_c.json(), "p2": paged_c2.json(), "all_total": all_c.json().get("total")})
+
+    home_all, ka = seed_home(base, "profile-commitments-all", now)
+    o1 = api._commitments.add(ka, "sig:o1", what="Open one", due_at=now + 50, now=now - 20)
+    o2 = api._commitments.add(ka, "sig:o2", what="Open two", due_at=None, now=now - 10)
+    d_done = api._commitments.add(ka, "sig:done", what="Done one", due_at=now + 60, now=now - 30)
+    d_drop = api._commitments.add(ka, "sig:drop", what="Dropped one", due_at=now + 70, now=now - 40)
+    d_exp = api._commitments.add(ka, "sig:exp", what="Expired one", due_at=now - 8 * 86400, now=now - 50)
+    api._commitments.close(ka, d_done["id"], "done", now - 5)
+    api._commitments.close(ka, d_drop["id"], "dropped", now - 3)
+    api._commitments.expire(ka, now - 1)
+    with patched(home=lambda selected_profile=None: home_all):
+        all_rows = client.get("/commitments", params={"state": "all"})
+        open_rows = client.get("/commitments")
+        bad_state = client.get("/commitments", params={"state": "bad"})
+        bad_lim = client.get("/commitments", params={"limit": "0"})
+        bad_cur = client.get("/commitments", params={"cursor": "x"})
+    all_items = all_rows.json().get("items", [])
+    check("M36 GET /commitments state=all appends terminal rows (expired/done/dropped) newest first after open; bad args are 400 with no-store",
+          all_rows.status_code == 200
+          and [r.get("id") for r in all_items] == [o1["id"], o2["id"], d_exp["id"], d_drop["id"], d_done["id"]]
+          and [r.get("state") for r in all_items] == ["open", "open", "expired", "dropped", "done"]
+          and [r.get("id") for r in open_rows.json().get("items", [])] == [o1["id"], o2["id"]]
+          and bad_state.status_code == 400 and detail(bad_state).get("code") == "invalid_argument"
+          and detail(bad_state).get("field") == "state" and bad_state.headers.get("cache-control") == "no-store"
+          and bad_lim.status_code == 400 and detail(bad_lim).get("field") == "limit"
+          and bad_cur.status_code == 400 and detail(bad_cur).get("field") == "cursor",
+          {"all": [(r.get("id"), r.get("state")) for r in all_items], "bad_state": detail(bad_state)})
+
+    home_close, kcl = seed_home(base, "profile-commitments-close", now)
+    cc = api._commitments.add(kcl, "sig:cc", what="Call mom", quote="call on sunday", due_at=now - 100, now=now - 200)
+    api._commitments.due(kcl, now)
+    reminder = next(n for n in kcl.store.query("notice")
+                    if f"commitment:{cc['id']}" in (n["payload"].get("evidence") or ()))
+    with patched(write_home=lambda: home_close, authorize=lambda request: None):
+        events_before_close = kcl.store.events(cc["id"])
+        closed = client.post(f"/commitments/{cc['id']}/close", json={"state": "done"})
+        ent_closed = kcl.store.get(cc["id"])
+        events_after_close = kcl.store.events(cc["id"])
+        reminder_after = kcl.store.get(reminder["id"])
+    check("M37 POST commitment close done moves open -> done, withdraws unsent reminder, adds one event, returns closed with no-store",
+          closed.status_code == 200 and closed.headers.get("cache-control") == "no-store"
+          and closed.json() == {"result": "closed", "id": cc["id"], "state": "done"}
+          and ent_closed["state"] == "done" and reminder["state"] == "scheduled"
+          and reminder_after["state"] == "withdrawn"
+          and len(events_after_close) == len(events_before_close) + 1,
+          {"response": closed.json(), "reminder": reminder_after["state"], "events": len(events_after_close)})
+    with patched(write_home=lambda: home_close, authorize=lambda request: None):
+        again = client.post(f"/commitments/{cc['id']}/close", json={"state": "done"})
+        other = client.post(f"/commitments/{cc['id']}/close", json={"state": "dropped"})
+    check("M38 POST commitment close same terminal returns unchanged with no event/version bump; other terminal is 409, both no-store",
+          again.status_code == 200 and again.headers.get("cache-control") == "no-store"
+          and again.json() == {"result": "unchanged", "id": cc["id"], "state": "done"}
+          and kcl.store.get(cc["id"])["version"] == ent_closed["version"]
+          and len(kcl.store.events(cc["id"])) == len(events_after_close)
+          and other.status_code == 409 and detail(other).get("code") == "conflict"
+          and other.headers.get("cache-control") == "no-store",
+          {"again": again.json(), "other": detail(other)})
+    cd = api._commitments.add(kcl, "sig:cd", what="Drop me", now=now - 50)
+    ce = api._commitments.add(kcl, "sig:ce", what="Expire me", due_at=now - 8 * 86400, now=now - 100)
+    api._commitments.expire(kcl, now)
+    cf = api._commitments.add(kcl, "sig:cf", what="Forget me", now=now - 10)
+    api._records.forget(kcl, cf, now=now)
+    with patched(write_home=lambda: home_close, authorize=lambda request: None):
+        dropped = client.post(f"/commitments/{cd['id']}/close", json={"state": "dropped"})
+        expired = client.post(f"/commitments/{ce['id']}/close", json={"state": "done"})
+        missing_c = client.post("/commitments/commitment:missing/close", json={"state": "done"})
+        non_c = client.post(f"/commitments/{reminder['id']}/close", json={"state": "done"})
+        forgotten_c = client.post(f"/commitments/{cf['id']}/close", json={"state": "done"})
+        bad_state_c = client.post(f"/commitments/{cd['id']}/close", json={"state": "open"})
+        extra_c = client.post(f"/commitments/{cd['id']}/close", json={"state": "done", "extra": 1})
+        non_obj_c = client.post(f"/commitments/{cd['id']}/close", content=b"[]", headers={"Content-Type": "application/json"})
+        no_state_c = client.post(f"/commitments/{cd['id']}/close", json={})
+        selected_c = client.post(f"/commitments/{cd['id']}/close", params={"selected_profile": "x"}, json={"state": "done"})
+    check("M39 POST commitment close dropped path, 409 expired, 404 missing/non-commitment/forgotten, 400 bad state/field/body/selected_profile, all no-store",
+          dropped.status_code == 200 and dropped.headers.get("cache-control") == "no-store"
+          and dropped.json() == {"result": "closed", "id": cd["id"], "state": "dropped"}
+          and kcl.store.get(cd["id"])["state"] == "dropped"
+          and expired.status_code == 409 and detail(expired).get("code") == "conflict"
+          and "expired, not open" in detail(expired).get("message", "")
+          and missing_c.status_code == 404 and non_c.status_code == 404 and forgotten_c.status_code == 404
+          and bad_state_c.status_code == 400 and detail(bad_state_c).get("field") == "state"
+          and extra_c.status_code == 400 and detail(extra_c).get("field") == "extra"
+          and non_obj_c.status_code == 400 and detail(non_obj_c).get("field") == "body"
+          and no_state_c.status_code == 400 and detail(no_state_c).get("field") == "state"
+          and selected_c.status_code == 400 and detail(selected_c).get("field") == "selected_profile"
+          and all(r.headers.get("cache-control") == "no-store" for r in
+                  (dropped, expired, missing_c, non_c, forgotten_c, bad_state_c, extra_c, non_obj_c, no_state_c, selected_c)),
+          {"dropped": dropped.json(), "expired": detail(expired), "missing": missing_c.status_code,
+           "non_c": non_c.status_code, "forgotten": forgotten_c.status_code, "bad_state": detail(bad_state_c)})
+
+    # -- T10b: POST /commitments/{id}/forget -----------------------------------------------
+    home_f, kf = seed_home(base, "profile-commitments-forget", now)
+    fc = api._commitments.add(kf, "sig:fc", what="Secret task", quote="very secret quote", due_at=now - 50, now=now - 100)
+    api._commitments.due(kf, now)
+    f_notice = next(n for n in kf.store.query("notice")
+                    if f"commitment:{fc['id']}" in (n["payload"].get("evidence") or ()))
+    with patched(write_home=lambda: home_f, authorize=lambda request: None):
+        forgot = client.post(f"/commitments/{fc['id']}/forget")
+        ent_f = kf.store.get(fc["id"])
+        tombstones = kf.store.query("tombstone", natural_key=fc["natural_key"])
+        f_notice_after = kf.store.get(f_notice["id"])
+    check("M40 POST commitment forget scrubs what/quote, sets forgotten, drops state, writes one tombstone, withdraws reminder, no-store",
+          forgot.status_code == 200 and forgot.headers.get("cache-control") == "no-store"
+          and forgot.json() == {"result": "forgotten", "id": fc["id"]}
+          and ent_f["state"] == "dropped" and ent_f["payload"].get("what") == ""
+          and ent_f["payload"].get("quote") == "" and ent_f["payload"].get("forgotten") is True
+          and len(tombstones) == 1 and f_notice_after["state"] == "withdrawn",
+          {"response": forgot.json(), "payload": ent_f["payload"], "tombstones": len(tombstones)})
+    with patched(home=lambda selected_profile=None: home_f, write_home=lambda: home_f, authorize=lambda request: None):
+        hidden_open = client.get("/commitments")
+        hidden_all = client.get("/commitments", params={"state": "all"})
+        before_replay = (ent_f["version"], len(kf.store.events(fc["id"])), len(tombstones))
+        replay = client.post(f"/commitments/{fc['id']}/forget")
+        after_replay = (kf.store.get(fc["id"])["version"], len(kf.store.events(fc["id"])),
+                        len(kf.store.query("tombstone", natural_key=fc["natural_key"])))
+        f_missing = client.post("/commitments/commitment:missing/forget")
+        f_non = client.post(f"/commitments/{f_notice['id']}/forget")
+        f_body = client.post(f"/commitments/{fc['id']}/forget", content=b"{}")
+        f_selected = client.post(f"/commitments/{fc['id']}/forget", params={"selected_profile": "x"})
+    check("M41 forgotten commitment is hidden from both lists; forget replay is idempotent (no version/event/tombstone change) and errors carry no-store",
+          hidden_open.status_code == 200 and hidden_open.json().get("items") == []
+          and hidden_all.status_code == 200 and hidden_all.json().get("items") == []
+          and replay.status_code == 200 and replay.headers.get("cache-control") == "no-store"
+          and replay.json() == {"result": "forgotten", "id": fc["id"]}
+          and after_replay == before_replay
+          and f_missing.status_code == 404 and f_non.status_code == 404
+          and f_body.status_code == 400 and detail(f_body).get("field") == "body"
+          and f_body.headers.get("cache-control") == "no-store"
+          and f_selected.status_code == 400 and detail(f_selected).get("field") == "selected_profile"
+          and f_selected.headers.get("cache-control") == "no-store",
+          {"open": hidden_open.json().get("items"), "all": hidden_all.json().get("items"),
+           "replay": replay.json(), "before": before_replay, "after": after_replay,
+           "missing": f_missing.status_code, "non": f_non.status_code, "body": detail(f_body)})
+
+    # -- T10b: POST /learning/reset --------------------------------------------------------
+    home_l, kl = seed_home(base, "profile-learning", now)
+    ln = make_sent(kl, now - 60, "src:learn", text="learn body", title="Learn")
+    api._notifier.record_feedback(kl.store, ln["payload"], "not_useful", now - 30)
+    api._notifier.record_feedback(kl.store, ln["payload"], "not_useful", now - 20)
+    api._notifier.record_feedback(kl.store, ln["payload"], "stop", now - 10)
+    learned_before = api._notifier.learned(kl.store, now, "patrol")
+    meta_before_reset = kl.store.meta("notice_feedback")
+    with patched(write_home=lambda: home_l, authorize=lambda request: None):
+        reset = client.post("/learning/reset")
+        meta_after = kl.store.meta("notice_feedback")
+        learned_after = api._notifier.learned(kl.store, now, "patrol")
+        reset_again = client.post("/learning/reset")
+    check("M42 POST /learning/reset clears meta.notice_feedback and learned quiet/cap through the kernel, idempotent, no-store",
+          reset.status_code == 200 and reset.headers.get("cache-control") == "no-store"
+          and reset.json() == {"ok": True, "result": "reset"}
+          and bool(meta_before_reset) and learned_before in ("cap", "quiet")
+          and meta_after == {} and learned_after is None
+          and reset_again.status_code == 200 and reset_again.headers.get("cache-control") == "no-store"
+          and reset_again.json() == {"ok": True, "result": "reset"}
+          and kl.store.meta("notice_feedback") == {},
+          {"before": meta_before_reset, "learned": [learned_before, learned_after], "after": meta_after})
+    with patched(write_home=lambda: home_l, authorize=lambda request: None):
+        r_body = client.post("/learning/reset", content=b"{}")
+        r_selected = client.post("/learning/reset", params={"selected_profile": "x"})
+        r_big = client.post("/learning/reset", content=b"a" * 33000)
+
+        def reset_chunks():
+            yield b"a" * 33000
+        r_chunked = client.post("/learning/reset", content=reset_chunks())
+    check("M43 POST /learning/reset rejects non-empty body 400, selected_profile 400, over-cap 413 (Content-Length and chunked), all no-store",
+          r_body.status_code == 400 and detail(r_body).get("field") == "body" and r_body.headers.get("cache-control") == "no-store"
+          and r_selected.status_code == 400 and detail(r_selected).get("field") == "selected_profile"
+          and r_selected.headers.get("cache-control") == "no-store"
+          and r_big.status_code == 413 and detail(r_big).get("code") == "size_limit"
+          and r_big.headers.get("cache-control") == "no-store"
+          and r_chunked.status_code == 413 and detail(r_chunked).get("code") == "size_limit"
+          and r_chunked.headers.get("cache-control") == "no-store",
+          {"body": detail(r_body), "selected": detail(r_selected), "big": detail(r_big), "chunked": detail(r_chunked)})
+    home_l_nodb = make_home(base, "profile-learning-nodb", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_l_nodb, authorize=lambda request: None):
+        r_nodb = client.post("/learning/reset")
+    with patched(write_home=lambda: home_l):
+        old_require = api._host.require_token
+        api._host.require_token = require_bad_token
+        try:
+            r_unauth = client.post("/learning/reset")
+        finally:
+            api._host.require_token = old_require
+    with patched(write_home=lambda: home_mig, authorize=lambda request: None):
+        r_mig = client.post("/learning/reset")
+    check("M44 learning reset missing db 404 (no db created), auth 401 no-store, migrating 503 no-store",
+          r_nodb.status_code == 404 and detail(r_nodb).get("code") == "not_found"
+          and r_nodb.headers.get("cache-control") == "no-store"
+          and not (home_l_nodb / "muse" / "state-v2.db").exists()
+          and r_unauth.status_code == 401 and r_unauth.headers.get("cache-control") == "no-store"
+          and r_mig.status_code == 503 and detail(r_mig).get("code") == "host_unavailable"
+          and r_mig.headers.get("cache-control") == "no-store",
+          {"nodb": detail(r_nodb), "auth": r_unauth.status_code, "mig": detail(r_mig)})
+
+    # -- T10b: profile isolation A/B -------------------------------------------------------
+    home_ia, kia = seed_home(base, "profile-t10b-iso-a", now)
+    home_ib, kib = seed_home(base, "profile-t10b-iso-b", now)
+    na = make_sent(kia, now - 10, "src:iso-a", text="A body", title="A")
+    nb = make_sent(kib, now - 10, "src:iso-b", text="B body", title="B")
+    api._notifier.record_feedback(kia.store, na["payload"], "useful", now - 5)
+    api._notifier.record_feedback(kib.store, nb["payload"], "useful", now - 5)
+    meta_a_before = kia.store.meta("notice_feedback")
+    version_a_before = kia.store.get(na["id"])["version"]
+    with patched(home=lambda selected_profile=None: home_ia, write_home=lambda: home_ib, authorize=lambda request: None):
+        iso_read = client.get("/notices", params={"selected_profile": "a"})
+        iso_touch_b = client.post(f"/notices/{nb['id']}/feedback", json={"value": "stop"})
+        iso_wrong_a = client.post(f"/notices/{na['id']}/feedback", json={"value": "useful"})
+        iso_reset = client.post("/learning/reset")
+    check("M45 profile isolation: GET /notices reads A, writes touch only B; A's id is 404 in B; reset clears B meta and leaves A meta unchanged",
+          iso_read.status_code == 200 and [i["id"] for i in iso_read.json()["items"]] == [na["id"]]
+          and iso_touch_b.status_code == 200 and iso_touch_b.headers.get("cache-control") == "no-store"
+          and kib.store.get(nb["id"])["payload"].get("feedback", {}).get("value") == "stop"
+          and iso_wrong_a.status_code == 404 and detail(iso_wrong_a).get("code") == "not_found"
+          and kia.store.get(na["id"])["version"] == version_a_before
+          and kia.store.get(na["id"])["payload"].get("feedback") is None
+          and iso_reset.status_code == 200 and iso_reset.headers.get("cache-control") == "no-store"
+          and kib.store.meta("notice_feedback") == {}
+          and kia.store.meta("notice_feedback") == meta_a_before,
+          {"read": [i["id"] for i in iso_read.json()["items"]], "b_feedback": kib.store.get(nb["id"])["payload"].get("feedback"),
+           "wrong_a": iso_wrong_a.status_code, "a_meta": kia.store.meta("notice_feedback"), "b_meta": kib.store.meta("notice_feedback")})
 
 
 if HAVE_FASTAPI:

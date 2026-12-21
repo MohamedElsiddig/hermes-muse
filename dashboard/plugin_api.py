@@ -1,10 +1,12 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
-shared preferences settings (GET /settings) and one narrow preference write (PUT /preferences)."""
+shared preferences settings (GET /settings), sent notices, commitments and narrow writes (PUT /preferences,
+notice feedback, commitment close/forget, learning reset)."""
 
 import importlib.util
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -26,6 +28,10 @@ _content = __import__(_package + ".content_io", fromlist=["DomainError"])
 _surface = __import__(_package + ".surface", fromlist=["PREFERENCES_UI", "check_preferences_changes", "preferences_fields"])
 _prefs = __import__(_package + ".kernel.preferences", fromlist=["snapshot", "update"])
 _install = __import__(_package + ".install", fromlist=["migrating"])
+_records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
+_commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
+_notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
+_kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
 router = APIRouter()
 log = logging.getLogger(__name__)
 NO_STORE = {"Cache-Control": "no-store"}
@@ -125,6 +131,153 @@ async def _read_body(request):
     return b"".join(chunks)
 
 
+def _kernel_for(home_dir):
+    return _kernel_mod.Kernel(home_dir)
+
+
+def _kernel_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except _content.DomainError as exc:
+        map_domain(exc)
+    except ValueError as exc:
+        fail(409, "conflict", str(exc))
+    except KeyError as exc:
+        fail(404, "not_found", str(exc.args[0] if exc.args else exc))
+    except OSError:
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+
+
+def _query_limit(value):
+    if value is None:
+        return 25
+    if not isinstance(value, str) or len(value) > 10 or not value.isascii() or not value.isdigit():
+        fail(400, "invalid_argument", "limit must be an integer from 1 to 100", field="limit")
+    try:
+        number = int(value)
+    except ValueError:
+        fail(400, "invalid_argument", "limit must be an integer from 1 to 100", field="limit")
+    if not 1 <= number <= 100:
+        fail(400, "invalid_argument", "limit must be an integer from 1 to 100", field="limit")
+    return number
+
+
+def _query_cursor(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 10 or not value.isascii() or not value.isdigit():
+        fail(400, "invalid_argument", "cursor must be a non-negative integer offset", field="cursor")
+    try:
+        int(value)
+    except ValueError:
+        fail(400, "invalid_argument", "cursor must be a non-negative integer offset", field="cursor")
+    return value
+
+
+def _json_object(raw):
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        fail(400, "invalid_argument", "body must be a JSON object", field="body")
+    if not isinstance(body, dict):
+        fail(400, "invalid_argument", "body must be a JSON object", field="body")
+    return body
+
+
+def _one_field(raw, name, allowed):
+    body = _json_object(raw)
+    for key in body:
+        if key != name:
+            fail(400, "invalid_argument", f"{key} is not accepted here; only {name}", field=key)
+    if name not in body:
+        fail(400, "invalid_argument", f"{name} is required", field=name)
+    value = body[name]
+    if not isinstance(value, str) or value not in allowed:
+        fail(400, "invalid_argument", f"{name} must be one of {', '.join(allowed)}", field=name)
+    return value
+
+
+def _require_empty(raw):
+    if raw.strip():
+        fail(400, "invalid_argument", "body must be empty", field="body")
+
+
+def _write_prelude(request):
+    """Auth, ?profile= scope, migration marker and existing state-v2.db; never creates the Store."""
+    authorize(request)
+    if "selected_profile" in request.query_params:
+        fail(400, "invalid_argument", "writes address one profile with ?profile=; selected_profile is not accepted",
+             field="selected_profile")
+    home_dir = write_home()
+    try:
+        migrating = _install.migrating(home_dir)
+    except OSError:
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    if migrating:
+        fail(503, "host_unavailable", "Muse is installing or upgrading; try again in a minute")
+    if not (Path(home_dir) / "muse" / "state-v2.db").is_file():
+        fail(404, "not_found", "Muse data not available")
+    return home_dir
+
+
+def _notice_feedback_action(home_dir, entity_id, value):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(k.store.get, entity_id)
+    if e is None or e["kind"] != "notice":
+        fail(404, "not_found", f"unknown notice {entity_id!r}")
+    if e["state"] != "sent":
+        fail(409, "conflict", f"notice is {e['state']}, not sent")
+    if _notifier.category(e["payload"]) in _notifier.CODE_CATEGORIES:
+        fail(409, "conflict", "this notice cannot be rated")
+    old = e["payload"].get("feedback")
+    if isinstance(old, dict) and old.get("value") == value:
+        return JSONResponse({"result": "unchanged", "id": entity_id, "value": value}, headers=NO_STORE)
+    _kernel_call(_records.feedback, k, e, value, now=time.time())
+    return JSONResponse({"result": "recorded", "id": entity_id, "value": value}, headers=NO_STORE)
+
+
+def _commitment_close_action(home_dir, entity_id, state):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(k.store.get, entity_id)
+    if e is None or e["kind"] != "commitment" or e["payload"].get("forgotten"):
+        fail(404, "not_found", f"unknown commitment {entity_id!r}")
+    unchanged = JSONResponse({"result": "unchanged", "id": entity_id, "state": state}, headers=NO_STORE)
+    if e["state"] == state:
+        return unchanged
+    if e["state"] != "open":
+        fail(409, "conflict", f"commitment is {e['state']}, not open")
+    try:
+        moved = _commitments.close(k, entity_id, state, time.time())
+    except (ValueError, KeyError) as exc:
+        current = _kernel_call(k.store.get, entity_id)
+        if current is not None and current["state"] == state:
+            return unchanged
+        fail(409, "conflict", str(exc.args[0] if exc.args else exc))
+    except OSError:
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    if not moved:
+        current = _kernel_call(k.store.get, entity_id)
+        if current is not None and current["state"] == state:
+            return unchanged
+        fail(409, "conflict", f"commitment is {current['state'] if current else 'missing'}, not open")
+    return JSONResponse({"result": "closed", "id": entity_id, "state": state}, headers=NO_STORE)
+
+
+def _commitment_forget_action(home_dir, entity_id):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(k.store.get, entity_id)
+    if e is None or e["kind"] != "commitment":
+        fail(404, "not_found", f"unknown commitment {entity_id!r}")
+    _kernel_call(_records.forget, k, e, now=time.time())
+    return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
+
+
+def _learning_reset_action(home_dir):
+    k = _kernel_for(home_dir)
+    _kernel_call(_records.reset_learning, k)
+    return JSONResponse({"ok": True, "result": "reset"}, headers=NO_STORE)
+
+
 @router.get("/capabilities")
 def capabilities(selected_profile: str | None = None):
     return {"profile": selected_profile or home().name,
@@ -197,6 +350,92 @@ async def _put_preferences(request: Request):
     except OSError:
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return JSONResponse({"preferences": _project(snap)}, headers=NO_STORE)
+
+
+@router.get("/notices")
+def notices(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).notices, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/commitments")
+def commitments(selected_profile: str | None = None, state: str | None = None, cursor: str | None = None,
+                limit: str | None = None):
+    home_dir = home(selected_profile)
+    state_v = "open" if state is None else state
+    if state_v not in ("open", "all"):
+        fail(400, "invalid_argument", "state must be open or all", field="state")
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).commitments, state=state_v, cursor=cursor_v, limit=limit_n)
+
+
+@router.post("/notices/{id}/feedback")
+async def notice_feedback(id: str, request: Request):
+    try:
+        return await _notice_feedback(request, id)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse notice feedback write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the notice feedback")
+
+
+async def _notice_feedback(request: Request, entity_id):
+    home_dir = _write_prelude(request)
+    value = _one_field(await _read_body(request), "value", _notifier.FEEDBACK_VALUES)
+    return await run_in_threadpool(_notice_feedback_action, home_dir, entity_id, value)
+
+
+@router.post("/commitments/{id}/close")
+async def commitment_close(id: str, request: Request):
+    try:
+        return await _commitment_close(request, id)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse commitment close write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the commitment close")
+
+
+async def _commitment_close(request: Request, entity_id):
+    home_dir = _write_prelude(request)
+    state = _one_field(await _read_body(request), "state", ("done", "dropped"))
+    return await run_in_threadpool(_commitment_close_action, home_dir, entity_id, state)
+
+
+@router.post("/commitments/{id}/forget")
+async def commitment_forget(id: str, request: Request):
+    try:
+        return await _commitment_forget(request, id)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse commitment forget write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the commitment forget")
+
+
+async def _commitment_forget(request: Request, entity_id):
+    home_dir = _write_prelude(request)
+    _require_empty(await _read_body(request))
+    return await run_in_threadpool(_commitment_forget_action, home_dir, entity_id)
+
+
+@router.post("/learning/reset")
+async def learning_reset(request: Request):
+    try:
+        return await _learning_reset(request)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse learning reset write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the learning reset")
+
+
+async def _learning_reset(request: Request):
+    home_dir = _write_prelude(request)
+    _require_empty(await _read_body(request))
+    return await run_in_threadpool(_learning_reset_action, home_dir)
 
 
 @router.get("/feed")

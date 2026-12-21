@@ -480,6 +480,23 @@ the Store or files directly and never initializes `state-v2.db`. `/capabilities`
 the `settings` feature instead of a read-only flag. Rollback to older code ignores the additive `brief` header key
 and preserves unknown keys and body.
 
+The router also serves read-only `GET /notices` and `GET /commitments` through read-only Store views. `GET /notices`
+lists sent notices of the last 14 days, newest first, paged, with clipped title and text and only `id`, `state`,
+`kind`, `priority`, `topic`, `category`, `rateable`, `rating` and `sent_at` (never `quote`, `signal_ref`, `pointer`,
+excerpts or secrets; forgotten rows omitted; `rateable` is true only for sent model-category notices). `GET
+/commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
+terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
+with no `quote` or `signal_ref`, and forgotten rows are omitted. Four host-token POST routes share the write prelude
+above (401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
+migrating marker 503, `state-v2.db` absent 404 and never initialized, `Cache-Control: no-store` on every response and
+error): `POST /notices/{id}/feedback` accepts `{"value": useful|not_useful|stop}` only for sent model-category
+notices (404 missing or non-notice, 409 unsent or code category, same value returns `unchanged` without a write);
+`POST /commitments/{id}/close` accepts `{"state": done|dropped}` (404 missing, non-commitment or forgotten, same
+terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST
+/commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
+`POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`. The router only validates
+requests and calls kernel functions; it never writes the Store or files directly.
+
 ## Privacy
 
 Everything handed to the model is redacted first, read at most 12k at a time and 24k per item; long texts are

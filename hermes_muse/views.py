@@ -9,13 +9,16 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
-from .kernel import goals, why as kernel_why
+from .kernel import goals, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
 
 BODY_MAX = 24000
 RUN_DAYS = 7  # runs listed: those that started or ended in this window
+NOTICE_DAYS = 14  # sent notices listed: those sent in this window
+NOTICE_TITLE_MAX, NOTICE_TEXT_MAX = 160, 400
+COMMITMENT_WHAT_MAX = 300
 FOUND = 5  # observed source items named per run
 SUMMARY = ("title", "status", "created", "updated", "goal_id", "interest_id", "why", "rationale", "deadline",
            "next_check_at", "waiting_user", "blocked", "no_fade")
@@ -122,6 +125,56 @@ class Views:
         now = time.time() if now is None else now
         listed = page(store.query("run", since=now - RUN_DAYS * D), cursor, limit)
         return {**listed, "days": RUN_DAYS, "items": [run_summary(store, e) for e in listed["items"]]}
+
+    def notices(self, cursor=None, limit=25, now=None):
+        """Sent notices of the last NOTICE_DAYS, newest first: rating metadata and clipped title/text only."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        now = time.time() if now is None else now
+        items = []
+        for e in store.query("notice", state="sent"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            sent_at = p.get("sent_at") or e["state_since"]
+            if sent_at is None or sent_at < now - NOTICE_DAYS * D:
+                continue
+            cat = notifier.category(p)
+            feedback = p.get("feedback")
+            rating = feedback.get("value") if isinstance(feedback, dict) and feedback.get("value") in notifier.FEEDBACK_VALUES else None
+            items.append({"id": e["id"], "state": e["state"], "kind": p.get("kind"), "priority": p.get("priority"),
+                          "topic": p.get("topic") or "", "category": cat,
+                          "rateable": bool(e["state"] == "sent" and cat not in notifier.CODE_CATEGORIES),
+                          "rating": rating, "sent_at": sent_at,
+                          "title": clip(p.get("title") or "", NOTICE_TITLE_MAX),
+                          "text": clip(p.get("text") or "", NOTICE_TEXT_MAX)})
+        items.sort(key=lambda r: (-(r["sent_at"] or 0), r["id"]))
+        return page(items, cursor, limit)
+
+    def commitments(self, state="open", cursor=None, limit=25):
+        """Commitments: open first by due/created, `all` appends terminal rows newest first; forgotten omitted."""
+        if state not in ("open", "all"):
+            raise ValueError("state must be open or all")
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+
+        def row(e):
+            p = e["payload"]
+            return {"id": e["id"], "what": clip(p.get("what") or "", COMMITMENT_WHAT_MAX), "kind": p.get("kind"),
+                    "state": e["state"], "due_at": p.get("due_at"), "created": p.get("created"),
+                    "reminded_at": p.get("reminded_at")}
+        rows = [e for e in store.query("commitment") if not e["payload"].get("forgotten")]
+        opened = sorted((e for e in rows if e["state"] == "open"),
+                        key=lambda e: (e["payload"].get("due_at") is None, e["payload"].get("due_at") or 0,
+                                       e["payload"].get("created") or 0, e["id"]))
+        items = [row(e) for e in opened]
+        if state == "all":
+            terminal = sorted((e for e in rows if e["state"] != "open"),
+                              key=lambda e: (e["state_since"], e["id"]), reverse=True)
+            items += [row(e) for e in terminal]
+        return page(items, cursor, limit)
 
     def findings(self, cursor=None, limit=25):
         """Open conversation-review findings, newest first; the user resolves or dismisses one in chat (feedback)."""
