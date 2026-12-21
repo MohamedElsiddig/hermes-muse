@@ -54,15 +54,20 @@ def _blocked(store, key):
                 or store.query("tombstone", natural_key=key, limit=1))
 
 
+def _norm(subject):
+    return " ".join(str(subject).casefold().split())
+
+
 def _finding_created(store, e):
-    """A finding's creation time: its payload `created`, else its first event, else state_since."""
+    """A finding's creation time: its payload `created`, else its create event (from_state None); None when the
+    create event was purged (>30 days) so freshness cannot be proven."""
     created = e["payload"].get("created")
     if type(created) in (int, float):
         return created
     events = store.events(e["id"])
-    if events and type(events[0].get("at")) in (int, float):
+    if events and events[0].get("from_state") is None and type(events[0].get("at")) in (int, float):
         return events[0]["at"]
-    return e["state_since"]
+    return None
 
 
 def _append_ref(refs, ref):
@@ -80,7 +85,8 @@ def _item(trigger, subject, rows, threshold, evidence, samples):
 def _mine_findings(store, now):
     groups = {}
     for e in store.query("finding", since=now - WINDOW):
-        if _finding_created(store, e) < now - WINDOW:
+        created = _finding_created(store, e)
+        if created is None or created < now - WINDOW:
             continue
         p = e["payload"]
         verdict = p.get("verdict")
@@ -88,19 +94,18 @@ def _mine_findings(store, now):
             continue
         evidence = p.get("evidence") or ()
         rule = next((r for r in evidence if isinstance(r, str) and r.startswith("rule:")), "")
-        groups.setdefault((verdict, rule), []).append(e)
+        groups.setdefault(_norm(f"{verdict}:{rule}"), []).append(e)
     out = []
-    for (verdict, rule), rows in groups.items():
+    for subject, rows in groups.items():
         if len(rows) < FINDING_MIN:
             continue
-        subject = f"{verdict}:{rule}"
         reviews, hidden, samples = [], [], []
         for e in rows:
             turn = e["payload"].get("turn")
             if turn and f"review:{turn}" not in reviews:
                 reviews.append(f"review:{turn}")
-            if f"finding:{e['id']}" not in hidden:
-                hidden.append(f"finding:{e['id']}")
+            if e["id"] not in hidden:
+                hidden.append(e["id"])
             sample = _sample(e["payload"].get("reason"))
             if sample and len(samples) < SAMPLES_MAX:
                 samples.append(sample)
@@ -119,8 +124,8 @@ def _mine_candidates(store, now):
         p = e["payload"]
         if p.get("verdict") not in ("skip", "duplicate") or not _in_window(e, now, "at"):
             continue
-        subject = (str(p.get("rule") or "").strip() or str(p.get("source_id") or "").strip()
-                   or str(p.get("notice_key") or "").strip())
+        subject = _norm(str(p.get("rule") or "").strip() or str(p.get("source_id") or "").strip()
+                        or str(p.get("notice_key") or "").strip())
         if not subject:
             continue
         groups.setdefault(subject, []).append(e)
@@ -130,7 +135,7 @@ def _mine_candidates(store, now):
             continue
         refs, samples = [], []
         for e in rows:
-            _append_ref(refs, f"candidate:{e['id']}")
+            _append_ref(refs, e["id"])
             sample = _sample(e["payload"].get("why"))
             if sample and len(samples) < SAMPLES_MAX:
                 samples.append(sample)
@@ -143,7 +148,7 @@ def _mine_assignments(store, now):
     for e in store.query("assignment", since=now - WINDOW):
         if e["state"] not in ("failed", "stalled", "lost") or not _in_window(e, now):
             continue
-        subject = str(e["payload"].get("executor") or "").strip()
+        subject = _norm(str(e["payload"].get("executor") or "").strip())
         if not subject:
             continue
         groups.setdefault(subject, []).append(e)
@@ -153,7 +158,7 @@ def _mine_assignments(store, now):
             continue
         refs, samples = [], []
         for e in rows:
-            _append_ref(refs, f"assignment:{e['id']}")
+            _append_ref(refs, e["id"])
             p = e["payload"]
             sample = _sample(p.get("conclusion") or p.get("question"))
             if sample and len(samples) < SAMPLES_MAX:

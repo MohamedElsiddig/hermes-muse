@@ -141,7 +141,7 @@ def _forget_opportunity(k, e, now):
     nothing was ever sent for it. Caller holds the Store transaction."""
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "opportunity", "at": now}, now=now)
-    scrub = {"title": "", "suggestion": "", "reason": "", "evidence": [], "forgotten": True}
+    scrub = {"title": "", "suggestion": "", "reason": "", "evidence": [], "feedback": None, "forgotten": True}
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dismissed", expect=("open",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)

@@ -926,7 +926,8 @@ def dynamic(base):
           {"list": [i["id"] for i in k8_list.get("result", {}).get("items", [])], "page": k8_page.get("result"),
            "status": k8_status.get("result", {}).get("open", {}).get("opportunity")})
 
-    fb_use = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op1, "value": "useful"})
+    fb_use = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op1, "value": "useful",
+                                                 "note": "Synthetic surface note"})
     fb_not = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op2, "value": "not_useful"})
     fb_stop = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op4, "value": "stop"})
     fb_cron = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op3, "value": "useful"}, CRON_CALL)
@@ -941,6 +942,7 @@ def dynamic(base):
           and fb_not["ok"] and fb_not["result"]["state"] == "dismissed"
           and fb_stop["ok"] and fb_stop["result"]["state"] == "dismissed"
           and s1["state"] == "accepted" and s1["payload"]["feedback"]["value"] == "useful"
+          and s1["payload"]["feedback"]["note"] == "Synthetic surface note"
           and s2["state"] == "dismissed" and s2["payload"]["feedback"]["value"] == "not_useful"
           and s4["state"] == "dismissed" and s4["payload"]["feedback"]["value"] == "stop"
           and not fb_cron["ok"] and fb_cron["code"] == "permission_denied"
@@ -951,6 +953,18 @@ def dynamic(base):
           {"use": fb_use, "not": fb_not, "stop": fb_stop, "cron": fb_cron, "non_owner": fb_non_owner,
            "ans": fb_ans, "choice": fb_choice})
 
+    fg_non_owner = [k8_call("muse_manage", "forget", {"kind": "opportunity", "id": op2}, caller)
+                    for caller in ({"kind": "automation", "session_id": "auto"}, {"kind": "child", "session_id": "child"},
+                                   {"kind": "group", "session_id": "group"}, {"kind": "other", "session_id": "other"})]
+    fg_cron = k8_call("muse_manage", "forget", {"kind": "opportunity", "id": op2}, CRON_CALL)
+    op2_after = k8.store.get(op2)
+    check("K8 forget non-owner denied: cron/automation/child/group/other cannot forget an opportunity; row, payload and tombstones unchanged",
+          not fg_cron["ok"] and fg_cron["code"] == "permission_denied"
+          and all(not r["ok"] and r["code"] == "permission_denied" for r in fg_non_owner)
+          and op2_after["state"] == s2["state"] and op2_after["version"] == s2["version"]
+          and op2_after["payload"]["title"] == "Surface two"
+          and not k8.store.query("tombstone", natural_key=k8_keys.opportunity_key("finding", "surface two")),
+          {"cron": fg_cron, "non_owner": fg_non_owner})
     k8_fg = k8_call("muse_manage", "forget", {"kind": "opportunity", "id": op1})
     fg_row = k8.store.get(op1)
     k8_tomb = k8.store.query("tombstone", natural_key=k8_keys.opportunity_key("finding", "surface one"))
@@ -961,7 +975,9 @@ def dynamic(base):
           k8_fg["ok"] and k8_fg["result"]["result"] == "forgotten"
           and fg_row["state"] == "accepted" and fg_row["payload"]["title"] == ""
           and fg_row["payload"]["suggestion"] == "" and fg_row["payload"]["reason"] == ""
-          and fg_row["payload"]["evidence"] == [] and fg_row["payload"]["forgotten"] is True
+          and fg_row["payload"]["evidence"] == [] and fg_row["payload"]["feedback"] is None
+          and fg_row["payload"]["forgotten"] is True
+          and "Synthetic surface note" not in json.dumps(fg_row["payload"])
           and len(k8_tomb) == 1 and k8_tomb[0]["payload"]["kind"] == "opportunity"
           and k8_fg3["ok"] and k8_fg3["result"]["result"] == "forgotten"
           and fg3_row["state"] == "dismissed" and fg3_row["payload"]["title"] == ""
