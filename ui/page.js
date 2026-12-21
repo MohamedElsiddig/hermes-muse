@@ -130,6 +130,20 @@ const MUSE_CSS = `
 .muse-topic-add .muse-input{flex:1 1 12rem;min-width:0;width:auto}
 .muse-manage-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--muse-border)}
 .muse-delivery{margin-top:20px;padding-top:4px;border-top:1px solid var(--muse-border)}
+.muse-panel .muse-card-head{margin:12px 0 4px}
+.muse-panel .muse-empty{margin:12px 0;padding:16px}
+.muse-item{padding:12px 8px}
+.muse-item-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:4px 12px}
+.muse-item-main{display:block;min-width:0;flex:1 1 16rem}
+.muse-item-side{display:block;color:var(--muse-muted);font-size:.8rem;white-space:nowrap}
+.muse-item-text{margin-top:4px;color:var(--muse-soft);font-size:.9rem}
+.muse-item-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.muse-item-actions .muse-btn{height:32px;padding:0 10px}
+.muse-confirm{margin-top:8px;padding:10px 12px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);font-size:.9rem}
+.muse-confirm p{margin:0 0 8px}
+.muse-confirm-actions{display:flex;flex-wrap:wrap;gap:8px}
+.muse-btn.danger{border-color:var(--muse-danger);color:var(--muse-danger)}
+.muse-btn[aria-pressed=true]{border-color:var(--muse-accent);background:var(--muse-tint);color:var(--muse-accent)}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -193,6 +207,9 @@ function museInvalidMetadata(error) {
 }
 function museConflict(error) {
   return museStatus(error) === 409 && !museInvalidMetadata(error);
+}
+function museCanWrite(writes, token) {
+  return Array.isArray(writes) && (writes.includes(token) || writes.includes('preferences'));
 }
 
 // Inline Markdown to React nodes. Raw HTML is never interpreted: React escapes every string.
@@ -451,6 +468,23 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [settings, setSettings] = React.useState(null);
     const settingsToken = React.useRef(0);
     const savingSettings = React.useRef(false);
+    const [capabilitiesWrites, setCapabilitiesWrites] = React.useState(null);
+    const capabilitiesToken = React.useRef(0);
+    const [notices, setNotices] = React.useState(null);
+    const noticesToken = React.useRef(0);
+    const noticesPending = React.useRef(false);
+    const [commitments, setCommitments] = React.useState(null);
+    const commitmentsToken = React.useRef(0);
+    const commitmentsPending = React.useRef(false);
+    const [learning, setLearning] = React.useState(null);
+    const learningToken = React.useRef(0);
+    const learningPending = React.useRef(false);
+    const focusCallbacks = React.useRef({});
+    const focusRef = key => {
+      const cache = focusCallbacks.current;
+      if (!cache[key]) cache[key] = node => { if (node && typeof node.focus === 'function') node.focus(); };
+      return cache[key];
+    };
     const identity = scope.key + ':' + tab + ':' + query + ':' + topic;
     const active = React.useRef(identity);
     active.current = identity;
@@ -509,10 +543,25 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         setWhy({id, identity: captured, status: notFound ? 'empty' : 'error', error: String((e && e.message) || e)});
       }
     }
+    async function loadCapabilities() {
+      if (tab !== 'manage' || !ready) return;
+      const token = ++capabilitiesToken.current, captured = manageIdentity;
+      setCapabilitiesWrites(prev => prev && prev.identity === captured ? prev : {identity: captured, writes: []});
+      try {
+        const value = await request('/capabilities', scope);
+        if (capabilitiesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const writes = value && Array.isArray(value.writes) ? value.writes.filter(item => typeof item === 'string') : [];
+        setCapabilitiesWrites({identity: captured, writes});
+      } catch (e) {
+        if (capabilitiesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCapabilitiesWrites({identity: captured, writes: []});
+      }
+    }
     async function loadSettings() {
       if (tab !== 'manage' || !ready) return;
       const token = ++settingsToken.current, captured = manageIdentity;
       savingSettings.current = false;
+      loadCapabilities();
       setSettings({identity: captured, status: 'loading', data: null, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null, drafts: null});
       try {
         const value = await request('/settings', scope);
@@ -589,6 +638,155 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         return {...s, drafts: museInitialDrafts(s.data.preferences), ...cleared};
       });
     }
+    async function loadNotices(cursor) {
+      const captured = manageIdentity, token = ++noticesToken.current;
+      setNotices(prev => {
+        if (cursor && prev && prev.identity === captured && prev.status === 'ready')
+          return {...prev, loadingMore: true, error: '', retryCursor: undefined};
+        return {identity: captured, status: 'loading', items: [], next_cursor: null, total: 0, error: '',
+          loadingMore: false, pendingId: '', actionError: '', actionRetry: null, stopConfirm: '', retryCursor: undefined};
+      });
+      try {
+        const value = await fetchList('/notices', {}, cursor);
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setNotices(prev => {
+          if (!prev || prev.identity !== captured) return prev;
+          const prevItems = prev.items || [], incoming = value.items || [];
+          let items = incoming;
+          if (cursor) {
+            const seen = new Set(prevItems.map(item => item.id)), appended = [];
+            for (const item of incoming) { if (!seen.has(item.id)) { seen.add(item.id); appended.push(item); } }
+            items = [...prevItems, ...appended];
+          }
+          return {...prev, status: 'ready', items, next_cursor: value.next_cursor ?? null, total: value.total ?? items.length,
+            error: '', loadingMore: false, retryCursor: undefined};
+        });
+      } catch (e) {
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setNotices(prev => {
+          if (cursor && prev && prev.identity === captured && prev.status === 'ready')
+            return {...prev, loadingMore: false, error: museErrorText(e), retryCursor: cursor};
+          return {identity: captured, status: 'error', items: [], next_cursor: null, total: 0, error: museErrorText(e),
+            loadingMore: false, pendingId: '', actionError: '', actionRetry: null, stopConfirm: '', retryCursor: undefined};
+        });
+      }
+    }
+    async function sendFeedback(id, value) {
+      if (noticesPending.current) return;
+      const captured = manageIdentity, token = noticesToken.current;
+      noticesPending.current = true;
+      setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, stopConfirm: '', error: '', retryCursor: undefined} : prev);
+      try {
+        const value_ = await request('/notices/' + encodeURIComponent(id) + '/feedback', scope, {method: 'POST', body: {value}});
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const rating = value_ && typeof value_.value === 'string' ? value_.value : value;
+        setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: '', actionRetry: null, stopConfirm: '',
+          items: prev.items.map(item => item.id === id ? {...item, rating} : item)} : prev);
+      } catch (e) {
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'feedback', id, value}} : prev);
+      } finally {
+        if (manageActive.current === captured) noticesPending.current = false;
+      }
+    }
+    async function loadCommitments(all, cursor) {
+      const captured = manageIdentity, token = ++commitmentsToken.current, mode = all ? 'all' : 'open';
+      setCommitments(prev => {
+        if (cursor && prev && prev.identity === captured && prev.status === 'ready' && prev.showAll === Boolean(all))
+          return {...prev, loadingMore: true, error: '', retryCursor: undefined};
+        return {identity: captured, status: 'loading', mode, showAll: Boolean(all), items: [], next_cursor: null, total: 0,
+          error: '', loadingMore: false, pendingId: '', actionError: '', actionRetry: null, forgetConfirm: '', retryCursor: undefined};
+      });
+      try {
+        const value = await fetchList('/commitments', {state: mode}, cursor);
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => {
+          if (!prev || prev.identity !== captured || prev.showAll !== Boolean(all)) return prev;
+          const prevItems = prev.items || [], incoming = value.items || [];
+          let items = incoming;
+          if (cursor) {
+            const seen = new Set(prevItems.map(item => item.id)), appended = [];
+            for (const item of incoming) { if (!seen.has(item.id)) { seen.add(item.id); appended.push(item); } }
+            items = [...prevItems, ...appended];
+          }
+          return {...prev, status: 'ready', items, next_cursor: value.next_cursor ?? null, total: value.total ?? items.length,
+            error: '', loadingMore: false, retryCursor: undefined};
+        });
+      } catch (e) {
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => {
+          if (cursor && prev && prev.identity === captured && prev.status === 'ready' && prev.showAll === Boolean(all))
+            return {...prev, loadingMore: false, error: museErrorText(e), retryCursor: cursor};
+          return {identity: captured, status: 'error', mode, showAll: Boolean(all), items: [], next_cursor: null, total: 0,
+            error: museErrorText(e), loadingMore: false, pendingId: '', actionError: '', actionRetry: null, forgetConfirm: '', retryCursor: undefined};
+        });
+      }
+    }
+    async function closeCommitment(id, state) {
+      if (commitmentsPending.current) return;
+      const captured = manageIdentity, token = commitmentsToken.current;
+      const list = commitments && commitments.identity === captured ? commitments : null;
+      const resync = Boolean(list && list.next_cursor), viewAll = Boolean(list && list.showAll);
+      commitmentsPending.current = true;
+      setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, forgetConfirm: '', error: '', retryCursor: undefined} : prev);
+      try {
+        const value = await request('/commitments/' + encodeURIComponent(id) + '/close', scope, {method: 'POST', body: {state}});
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const next = value && typeof value.state === 'string' ? value.state : state;
+        setCommitments(prev => {
+          if (!prev || prev.identity !== captured) return prev;
+          if (!prev.showAll) return {...prev, pendingId: '', actionError: '', actionRetry: null,
+            items: prev.items.filter(item => item.id !== id), total: Math.max(0, (prev.total ?? prev.items.length) - 1)};
+          return {...prev, pendingId: '', actionError: '', actionRetry: null,
+            items: prev.items.map(item => item.id === id ? {...item, state: next} : item)};
+        });
+        if (resync) loadCommitments(viewAll);
+      } catch (e) {
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'close', id, state}} : prev);
+      } finally {
+        if (manageActive.current === captured) commitmentsPending.current = false;
+      }
+    }
+    async function forgetCommitment(id) {
+      if (commitmentsPending.current) return;
+      const captured = manageIdentity, token = commitmentsToken.current;
+      const list = commitments && commitments.identity === captured ? commitments : null;
+      const resync = Boolean(list && list.next_cursor), viewAll = Boolean(list && list.showAll);
+      commitmentsPending.current = true;
+      setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, forgetConfirm: '', error: '', retryCursor: undefined} : prev);
+      try {
+        await request('/commitments/' + encodeURIComponent(id) + '/forget', scope, {method: 'POST'});
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: '', actionRetry: null,
+          items: prev.items.filter(item => item.id !== id), total: Math.max(0, (prev.total ?? prev.items.length) - 1)} : prev);
+        if (resync) loadCommitments(viewAll);
+      } catch (e) {
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'forget', id}} : prev);
+      } finally {
+        if (manageActive.current === captured) commitmentsPending.current = false;
+      }
+    }
+    async function resetLearning() {
+      if (learningPending.current) return;
+      const captured = manageIdentity, token = ++learningToken.current;
+      learningPending.current = true;
+      setLearning(prev => {
+        const base = prev && prev.identity === captured ? prev : {identity: captured, confirm: false, pending: false, message: '', error: ''};
+        return {...base, pending: true, message: '', error: ''};
+      });
+      try {
+        await request('/learning/reset', scope, {method: 'POST'});
+        if (learningToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setLearning({identity: captured, confirm: false, pending: false, message: 'Learned quieting reset.', error: ''});
+      } catch (e) {
+        if (learningToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setLearning({identity: captured, confirm: false, pending: false, message: '', error: museErrorText(e)});
+      } finally {
+        if (learningToken.current === token && manageActive.current === captured) learningPending.current = false;
+      }
+    }
     React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; whyToken.current++; }; }, [identity, ready]);
     React.useEffect(() => {
       if (!ready) return;
@@ -610,10 +808,28 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         settingsToken.current++;
         savingSettings.current = false;
         setSettings(null);
+        capabilitiesToken.current++;
+        setCapabilitiesWrites(null);
         return;
       }
       loadSettings();
-      return () => { settingsToken.current++; savingSettings.current = false; };
+      return () => { settingsToken.current++; savingSettings.current = false; capabilitiesToken.current++; };
+    }, [tab, scope.key, ready]);
+    React.useEffect(() => {
+      if (tab !== 'manage' || !ready) {
+        noticesToken.current++; noticesPending.current = false; setNotices(null);
+        commitmentsToken.current++; commitmentsPending.current = false; setCommitments(null);
+        learningToken.current++; learningPending.current = false; setLearning(null);
+        return;
+      }
+      setLearning({identity: manageIdentity, confirm: false, pending: false, message: '', error: ''});
+      loadNotices();
+      loadCommitments(false);
+      return () => {
+        noticesToken.current++; noticesPending.current = false;
+        commitmentsToken.current++; commitmentsPending.current = false;
+        learningToken.current++; learningPending.current = false;
+      };
     }, [tab, scope.key, ready]);
     async function open(item, continuation) {
       clearWhy();
@@ -764,116 +980,255 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       return row(g, i, badge(label, tone), text, meta, ()=>open(g), {one:true, dim:!isOpen, faint:!g.blocked && !g.latest_progress});
     };
 
+    const cardAlert = (key, title, message, onRetry, retryDisabled) => h('div', {key, className:'muse-empty muse-alert', role:'alert'},
+      h('strong', null, title), message, onRetry && button('Retry', onRetry, Boolean(retryDisabled)));
+    const noticesCard = writes => {
+      const n = notices && notices.identity === manageIdentity ? notices : null;
+      const canWrite = museCanWrite(writes, 'notices');
+      const loading = !n || n.status === 'loading';
+      const pending = Boolean(n && n.pendingId);
+      const busy = loading || Boolean(n && n.loadingMore) || pending;
+      const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Recent notices')];
+      if (loading) {
+        kids.push(h('p', {key:'load', role:'status', className:'muse-sub'}, 'Loading recent notices…'));
+      } else if (n.status === 'error') {
+        kids.push(cardAlert('error', 'Could not load recent notices.', n.error || 'The request failed.', () => loadNotices()));
+      } else {
+        if (n.actionError) kids.push(cardAlert('action', 'Could not record your rating.', n.actionError,
+          n.actionRetry ? () => sendFeedback(n.actionRetry.id, n.actionRetry.value) : null, pending));
+        if (n.error) kids.push(cardAlert('more-error', 'Could not load more notices.', n.error,
+          n.retryCursor ? () => loadNotices(n.retryCursor) : null, pending));
+        if (n.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, empty('No recent notices', 'Sent notices from the last 14 days appear here.')));
+        else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Recent notices'}, ...n.items.map(item => {
+          const confirming = n.stopConfirm === item.id;
+          const meta = [item.category, item.state, item.kind, item.priority].filter(Boolean).join(' · ');
+          const rowKids = [
+            h('div', {key:'head', className:'muse-item-head'},
+              h('span', {className:'muse-item-main'},
+                h('span', {className:'muse-row-title'}, item.title || item.id),
+                item.text && h('span', {className:'muse-item-text'}, item.text),
+                h('span', {className:'muse-row-meta'}, meta)),
+              h('span', {className:'muse-item-side'}, museTime(item.sent_at, true))),
+          ];
+          if (canWrite && item.rateable) {
+            if (confirming) {
+              rowKids.push(h('div', {key:'confirm', className:'muse-confirm', role:'group', 'aria-label':'Confirm stopping similar notices'},
+                h('p', null, 'Stop quiets similar new notices from Muse. It cannot recall a notice that was already sent.'),
+                h('div', {className:'muse-confirm-actions'},
+                  h('button', {type:'button', className:'muse-btn danger', disabled: pending, ref: focusRef('stop:' + item.id), onClick: () => sendFeedback(item.id, 'stop')}, 'Confirm stop'),
+                  button('Cancel', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: ''} : prev), pending, 'secondary', {'aria-label':'Cancel stopping notice'}))));
+            } else {
+              rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
+                button('Useful', () => sendFeedback(item.id, 'useful'), pending, 'secondary', {'aria-pressed': item.rating === 'useful', 'aria-label':'Useful for ' + (item.title || item.id)}),
+                button('Not useful', () => sendFeedback(item.id, 'not_useful'), pending, 'secondary', {'aria-pressed': item.rating === 'not_useful', 'aria-label':'Not useful for ' + (item.title || item.id)}),
+                button('Stop', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-pressed': item.rating === 'stop', 'aria-label':'Stop notices like ' + (item.title || item.id)})));
+            }
+          }
+          return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));
+        })));
+        if (n.next_cursor) kids.push(h('div', {key:'more', className:'muse-manage-actions'},
+          button('Load more', () => loadNotices(n.next_cursor), pending || n.loadingMore, 'secondary', {'aria-label':'Load more notices'})));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Recent notices', 'aria-busy': busy ? true : undefined}, ...kids);
+    };
+    const commitmentsCard = writes => {
+      const c = commitments && commitments.identity === manageIdentity ? commitments : null;
+      const canWrite = museCanWrite(writes, 'commitments');
+      const loading = !c || c.status === 'loading';
+      const pending = Boolean(c && c.pendingId);
+      const busy = loading || Boolean(c && c.loadingMore) || pending;
+      const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Commitments')];
+      if (loading) {
+        kids.push(h('p', {key:'load', role:'status', className:'muse-sub'}, 'Loading commitments…'));
+      } else if (c.status === 'error') {
+        kids.push(cardAlert('error', 'Could not load commitments.', c.error || 'The request failed.', () => loadCommitments(c.showAll)));
+      } else {
+        kids.push(h('div', {key:'fold', className:'muse-item-actions'},
+          h('button', {type:'button', className:'muse-btn secondary', 'aria-expanded': c.showAll, disabled: pending || c.loadingMore,
+            onClick: () => { if (!pending && !c.loadingMore) loadCommitments(!c.showAll); }}, c.showAll ? 'Hide finished' : 'Show finished')));
+        if (c.actionError) kids.push(cardAlert('action', 'Could not update the commitment.', c.actionError,
+          c.actionRetry ? () => (c.actionRetry.kind === 'forget' ? forgetCommitment(c.actionRetry.id) : closeCommitment(c.actionRetry.id, c.actionRetry.state)) : null, pending));
+        if (c.error) kids.push(cardAlert('more-error', 'Could not load more commitments.', c.error,
+          c.retryCursor ? () => loadCommitments(c.showAll, c.retryCursor) : null, pending));
+        if (c.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, c.showAll
+          ? empty('No commitments yet', 'Commitments Muse catches from your messages appear here.')
+          : empty('No open commitments', 'Commitments Muse catches from your messages appear here until they are done, dropped or expired.')));
+        else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Commitments'}, ...c.items.map(item => {
+          const confirming = c.forgetConfirm === item.id;
+          const dueText = item.due_at === null || item.due_at === undefined ? 'No due date' : 'Due ' + museTime(item.due_at, true);
+          const meta = [item.kind, dueText].filter(Boolean).join(' · ');
+          const rowKids = [
+            h('div', {key:'head', className:'muse-item-head'},
+              h('span', {className:'muse-item-main'},
+                h('span', {className:'muse-row-title'}, item.what || item.id),
+                h('span', {className:'muse-row-meta'}, meta)),
+              h('span', {className:'muse-item-side'}, badge(item.state || 'open', item.state === 'done' ? 'ok' : ''))),
+          ];
+          if (canWrite) {
+            if (confirming) {
+              rowKids.push(h('div', {key:'confirm', className:'muse-confirm', role:'group', 'aria-label':'Confirm forgetting this commitment'},
+                h('p', null, 'Forget scrubs this commitment and its reminder text from Muse and leaves a tombstone. Sent reminders stay in your chat.'),
+                h('div', {className:'muse-confirm-actions'},
+                  h('button', {type:'button', className:'muse-btn danger', disabled: pending, ref: focusRef('forget:' + item.id), onClick: () => forgetCommitment(item.id)}, 'Confirm forget'),
+                  button('Cancel', () => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, forgetConfirm: ''} : prev), pending, 'secondary', {'aria-label':'Cancel forgetting commitment'}))));
+            } else {
+              const actions = [];
+              if (item.state === 'open') {
+                actions.push(button('Done', () => closeCommitment(item.id, 'done'), pending, 'secondary', {'aria-label':'Done: ' + (item.what || item.id)}));
+                actions.push(button('Drop', () => closeCommitment(item.id, 'dropped'), pending, 'secondary', {'aria-label':'Drop: ' + (item.what || item.id)}));
+              }
+              actions.push(button('Forget', () => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, forgetConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-label':'Forget: ' + (item.what || item.id)}));
+              rowKids.push(h('div', {key:'actions', className:'muse-item-actions'}, ...actions));
+            }
+          }
+          return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));
+        })));
+        if (c.next_cursor) kids.push(h('div', {key:'more', className:'muse-manage-actions'},
+          button('Load more', () => loadCommitments(c.showAll, c.next_cursor), pending || c.loadingMore, 'secondary', {'aria-label':'Load more commitments'})));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Commitments', 'aria-busy': busy ? true : undefined}, ...kids);
+    };
+    const learningCard = writes => {
+      if (!museCanWrite(writes, 'learning')) return null;
+      const l = learning && learning.identity === manageIdentity ? learning : {confirm: false, pending: false, message: '', error: ''};
+      const kids = [
+        h('h3', {key:'head', className:'muse-card-head'}, 'Learned quieting'),
+        h('p', {key:'text', className:'muse-sub'}, 'Muse quiets notice categories you rated as not useful or stopped. Reset clears that ratings-driven quieting so those categories can notify you normally again.'),
+      ];
+      if (l.error) kids.push(cardAlert('error', 'Could not reset learned quieting.', l.error, resetLearning, l.pending));
+      if (l.message) kids.push(h('p', {key:'ok', role:'status', className:'muse-sub'}, l.message));
+      if (l.confirm) kids.push(h('div', {key:'confirm', className:'muse-confirm', role:'group', 'aria-label':'Confirm resetting learned quieting'},
+        h('p', null, 'Reset learned quieting? Muse will forget the ratings-driven quieting it learned from your notice feedback.'),
+        h('div', {className:'muse-confirm-actions'},
+          h('button', {type:'button', className:'muse-btn danger', disabled: l.pending, ref: focusRef('learning:reset'), onClick: resetLearning}, 'Confirm reset'),
+          button('Cancel', () => setLearning(prev => prev && prev.identity === manageIdentity ? {...prev, confirm: false} : prev), l.pending, 'secondary', {'aria-label':'Cancel learning reset'}))));
+      else kids.push(h('div', {key:'action', className:'muse-item-actions'},
+        button('Reset learning', () => setLearning({identity: manageIdentity, confirm: true, pending: false, message: '', error: ''}), l.pending)));
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Learned quieting', 'aria-busy': l.pending ? true : undefined}, ...kids);
+    };
     const managePanel = () => {
-      if (!settings || settings.identity !== manageIdentity) return null;
-      if (settings.status === 'loading') return h('p', {role:'status', className:'muse-sub'}, 'Loading settings…');
-      if (settings.status === 'error') return empty('Could not load settings.', settings.error || 'The settings request failed.', button('Retry', () => loadSettings()), true);
-      const data = settings.data || {}, prefs = data.preferences;
-      if (!prefs || !prefs.parseable || !prefs.valid) return empty('Muse preferences are invalid or unreadable',
-        (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + (prefs && prefs.error ? ' ' + prefs.error : ''),
-        button('Retry', () => loadSettings()), true);
-      const writes = data.capabilities && Array.isArray(data.capabilities.writes) ? data.capabilities.writes : [];
-      const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
-      const showBrief = writes.includes('brief');
-      const deliveryFields = Object.keys(fieldSchemas).filter(name => name !== 'brief' && writes.includes(name));
-      const showDelivery = deliveryFields.length > 0;
-      if (!showBrief && !showDelivery) return null;
-      const brief = !!(prefs.values && prefs.values.brief === true);
-      const disabled = Boolean(settings.saving || settings.stale);
-      const descId = 'muse-brief-desc';
-      const alerts = [];
-      if (settings.stale) alerts.push(h('div', {key:'stale', className:'muse-empty muse-alert', role:'alert'},
-        h('strong', null, 'Changed elsewhere — Reload'),
-        'These preferences changed in another tab or chat. Reload to see the current values.',
-        button('Reload', () => loadSettings())));
-      else if (settings.saveError) alerts.push(h('div', {key:'save', className:'muse-empty muse-alert', role:'alert'},
-        h('strong', null, 'Could not save settings.'),
-        settings.saveError,
-        settings.saveReload ? button('Reload', () => loadSettings()) : button('Retry', () => { if (settings.desired) saveSettings(settings.desired); })));
-      const drafts = settings.drafts || museInitialDrafts(prefs);
-      const draftValues = drafts.values && typeof drafts.values === 'object' ? drafts.values : {};
-      const savedTopics = museSavedTopics(prefs);
-      const draftTopics = Array.isArray(drafts.topics) ? drafts.topics : savedTopics;
-      const fieldInfo = {}, deliveryChanges = {};
-      let deliveryInvalid = false, deliveryDirty = false;
-      for (const name of deliveryFields) {
-        const schema = fieldSchemas[name];
-        if (museIsTopicField(schema)) {
-          const dirty = !museSameTopics(draftTopics, savedTopics);
-          if (dirty) { deliveryDirty = true; deliveryChanges[name] = draftTopics.slice(); }
-          fieldInfo[name] = {kind: 'topics', schema};
+      const settingsCurrent = settings && settings.identity === manageIdentity ? settings : null;
+      const readySettings = settingsCurrent && settingsCurrent.status === 'ready' && settingsCurrent.data ? settingsCurrent.data : null;
+      const settingsWrites = readySettings && readySettings.capabilities && Array.isArray(readySettings.capabilities.writes) ? readySettings.capabilities.writes : [];
+      const capabilityWrites = capabilitiesWrites && capabilitiesWrites.identity === manageIdentity && Array.isArray(capabilitiesWrites.writes) ? capabilitiesWrites.writes : [];
+      const writes = [...new Set([...settingsWrites, ...capabilityWrites])];
+      let settingsNode = null;
+      if (settingsCurrent && settingsCurrent.status === 'loading') {
+        settingsNode = h('p', {role:'status', className:'muse-sub'}, 'Loading settings…');
+      } else if (settingsCurrent && settingsCurrent.status === 'error') {
+        settingsNode = empty('Could not load settings.', settingsCurrent.error || 'The settings request failed.', button('Retry', () => loadSettings()), true);
+      } else if (settingsCurrent && settingsCurrent.status === 'ready') {
+        const data = settingsCurrent.data || {}, prefs = data.preferences;
+        if (!prefs || !prefs.parseable || !prefs.valid) {
+          settingsNode = empty('Muse preferences are invalid or unreadable',
+            (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + (prefs && prefs.error ? ' ' + prefs.error : ''),
+            button('Retry', () => loadSettings()), true);
         } else {
-          const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
-          const parsed = museParseNumber(name, schema, raw);
-          const saved = museSavedValue(prefs, name);
-          const savedNorm = saved === undefined ? (museIsNullable(schema) ? null : undefined) : saved;
-          const rawText = raw === null || raw === undefined ? '' : String(raw);
-          const changed = parsed.ok ? parsed.value !== savedNorm
-            : rawText.trim() !== (savedNorm === null || savedNorm === undefined ? '' : String(savedNorm));
-          if (!parsed.ok) deliveryInvalid = true;
-          if (changed) deliveryDirty = true;
-          if (parsed.ok && changed) deliveryChanges[name] = parsed.value;
-          fieldInfo[name] = {kind: 'number', schema, raw: rawText, parsed, dirty: changed};
+          const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
+          const showBrief = writes.includes('brief');
+          const deliveryFields = Object.keys(fieldSchemas).filter(name => name !== 'brief' && writes.includes(name));
+          const showDelivery = deliveryFields.length > 0;
+          if (showBrief || showDelivery) {
+            const brief = !!(prefs.values && prefs.values.brief === true);
+            const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
+            const descId = 'muse-brief-desc';
+            const alerts = [];
+            if (settingsCurrent.stale) alerts.push(h('div', {key:'stale', className:'muse-empty muse-alert', role:'alert'},
+              h('strong', null, 'Changed elsewhere — Reload'),
+              'These preferences changed in another tab or chat. Reload to see the current values.',
+              button('Reload', () => loadSettings())));
+            else if (settingsCurrent.saveError) alerts.push(h('div', {key:'save', className:'muse-empty muse-alert', role:'alert'},
+              h('strong', null, 'Could not save settings.'),
+              settingsCurrent.saveError,
+              settingsCurrent.saveReload ? button('Reload', () => loadSettings()) : button('Retry', () => { if (settingsCurrent.desired) saveSettings(settingsCurrent.desired); })));
+            const drafts = settingsCurrent.drafts || museInitialDrafts(prefs);
+            const draftValues = drafts.values && typeof drafts.values === 'object' ? drafts.values : {};
+            const savedTopics = museSavedTopics(prefs);
+            const draftTopics = Array.isArray(drafts.topics) ? drafts.topics : savedTopics;
+            const fieldInfo = {}, deliveryChanges = {};
+            let deliveryInvalid = false, deliveryDirty = false;
+            for (const name of deliveryFields) {
+              const schema = fieldSchemas[name];
+              if (museIsTopicField(schema)) {
+                const dirty = !museSameTopics(draftTopics, savedTopics);
+                if (dirty) { deliveryDirty = true; deliveryChanges[name] = draftTopics.slice(); }
+                fieldInfo[name] = {kind: 'topics', schema};
+              } else {
+                const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
+                const parsed = museParseNumber(name, schema, raw);
+                const saved = museSavedValue(prefs, name);
+                const savedNorm = saved === undefined ? (museIsNullable(schema) ? null : undefined) : saved;
+                const rawText = raw === null || raw === undefined ? '' : String(raw);
+                const changed = parsed.ok ? parsed.value !== savedNorm
+                  : rawText.trim() !== (savedNorm === null || savedNorm === undefined ? '' : String(savedNorm));
+                if (!parsed.ok) deliveryInvalid = true;
+                if (changed) deliveryDirty = true;
+                if (parsed.ok && changed) deliveryChanges[name] = parsed.value;
+                fieldInfo[name] = {kind: 'number', schema, raw: rawText, parsed, dirty: changed};
+              }
+            }
+            const renderDeliveryField = name => {
+              const info = fieldInfo[name], schema = info.schema, label = museFieldLabel(name);
+              const hintId = 'muse-pref-' + name + '-hint';
+              if (info.kind === 'topics') {
+                const maxItems = typeof schema.maxItems === 'number' ? schema.maxItems : null;
+                const maxLength = schema.items && typeof schema.items.maxLength === 'number' ? schema.items.maxLength : null;
+                const full = maxItems !== null && draftTopics.length >= maxItems;
+                const listLabelId = 'muse-pref-' + name + '-label';
+                const inputId = 'muse-pref-' + name + '-input';
+                return h('div', {key: name, className:'muse-field'},
+                  h('span', {id: listLabelId, className:'muse-field-label'}, label),
+                  draftTopics.length > 0
+                    ? h('ul', {className:'muse-chips', 'aria-labelledby': listLabelId},
+                        ...draftTopics.map((topic, i) => h('li', {key: i + ':' + topic, className:'muse-chip'},
+                          h('span', null, topic),
+                          h('button', {type:'button', className:'muse-btn text', disabled, 'aria-label':'Remove topic ' + topic,
+                            onClick: () => removeBlockedTopic(topic)}, '✕'))))
+                    : h('p', {className:'muse-sub'}, 'No blocked topics.'),
+                  h('div', {className:'muse-topic-add'},
+                    h('label', {htmlFor: inputId, className:'muse-field-label'}, 'Add blocked topic'),
+                    h('input', {id: inputId, className:'muse-input', type:'text', value: drafts.topicInput || '',
+                      maxLength: maxLength !== null ? maxLength : undefined, disabled, 'aria-describedby': hintId,
+                      placeholder: 'Topic to keep quiet',
+                      onChange: e => updateTopicInput(e.target.value),
+                      onKeyDown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBlockedTopic(); } }}),
+                    h('button', {type:'button', className:'muse-btn secondary', disabled: disabled || full, onClick: addBlockedTopic}, 'Add')),
+                  h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
+                  full && h('p', {className:'muse-sub'}, 'Limit reached: remove a topic to add another.'));
+              }
+              const inputId = 'muse-pref-' + name;
+              const errorId = inputId + '-error';
+              return h('div', {key: name, className:'muse-field'},
+                h('label', {htmlFor: inputId, className:'muse-field-label'}, label),
+                h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: schema.minimum, max: schema.maximum,
+                  step: 1, inputMode:'numeric', disabled, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + errorId,
+                  'aria-invalid': info.parsed.ok ? undefined : true,
+                  onChange: e => updateNumberDraft(name, e.target.value)}),
+                h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
+                !info.parsed.ok && h('p', {id: errorId, role:'alert', className:'muse-field-error'}, info.parsed.error));
+            };
+            const briefCard = showBrief && h(React.Fragment, null,
+              h('h3', {className:'muse-card-head'}, 'Daily brief'),
+              h('div', {className:'muse-switch'},
+                h('label', null,
+                  h('input', {id:'muse-brief', type:'checkbox', role:'switch', checked: brief, disabled,
+                    'aria-describedby': descId, onChange: e => saveSettings({brief: Boolean(e.target.checked)})}),
+                  h('span', null, 'Daily brief'),
+                  h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
+              h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'));
+            const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
+              h('h3', {className:'muse-card-head'}, 'Proactive delivery'),
+              ...deliveryFields.map(renderDeliveryField),
+              h('div', {className:'muse-manage-actions'},
+                button('Save', () => { saveSettings(deliveryChanges); }, disabled || deliveryInvalid || !deliveryDirty, 'primary'),
+                button('Discard', () => discardDeliveryDrafts(), disabled || !deliveryDirty),
+                deliveryDirty && h('span', {className:'muse-badge warn', role:'status'}, 'Unsaved changes')));
+            settingsNode = h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settingsCurrent.saving ? true : undefined},
+              briefCard, deliveryCard, ...alerts);
+          }
         }
       }
-      const renderDeliveryField = name => {
-        const info = fieldInfo[name], schema = info.schema, label = museFieldLabel(name);
-        const hintId = 'muse-pref-' + name + '-hint';
-        if (info.kind === 'topics') {
-          const maxItems = typeof schema.maxItems === 'number' ? schema.maxItems : null;
-          const maxLength = schema.items && typeof schema.items.maxLength === 'number' ? schema.items.maxLength : null;
-          const full = maxItems !== null && draftTopics.length >= maxItems;
-          const listLabelId = 'muse-pref-' + name + '-label';
-          const inputId = 'muse-pref-' + name + '-input';
-          return h('div', {key: name, className:'muse-field'},
-            h('span', {id: listLabelId, className:'muse-field-label'}, label),
-            draftTopics.length > 0
-              ? h('ul', {className:'muse-chips', 'aria-labelledby': listLabelId},
-                  ...draftTopics.map((topic, i) => h('li', {key: i + ':' + topic, className:'muse-chip'},
-                    h('span', null, topic),
-                    h('button', {type:'button', className:'muse-btn text', disabled, 'aria-label':'Remove topic ' + topic,
-                      onClick: () => removeBlockedTopic(topic)}, '✕'))))
-              : h('p', {className:'muse-sub'}, 'No blocked topics.'),
-            h('div', {className:'muse-topic-add'},
-              h('label', {htmlFor: inputId, className:'muse-field-label'}, 'Add blocked topic'),
-              h('input', {id: inputId, className:'muse-input', type:'text', value: drafts.topicInput || '',
-                maxLength: maxLength !== null ? maxLength : undefined, disabled, 'aria-describedby': hintId,
-                placeholder: 'Topic to keep quiet',
-                onChange: e => updateTopicInput(e.target.value),
-                onKeyDown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBlockedTopic(); } }}),
-              h('button', {type:'button', className:'muse-btn secondary', disabled: disabled || full, onClick: addBlockedTopic}, 'Add')),
-            h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
-            full && h('p', {className:'muse-sub'}, 'Limit reached: remove a topic to add another.'));
-        }
-        const inputId = 'muse-pref-' + name;
-        const errorId = inputId + '-error';
-        return h('div', {key: name, className:'muse-field'},
-          h('label', {htmlFor: inputId, className:'muse-field-label'}, label),
-          h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: schema.minimum, max: schema.maximum,
-            step: 1, inputMode:'numeric', disabled, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + errorId,
-            'aria-invalid': info.parsed.ok ? undefined : true,
-            onChange: e => updateNumberDraft(name, e.target.value)}),
-          h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
-          !info.parsed.ok && h('p', {id: errorId, role:'alert', className:'muse-field-error'}, info.parsed.error));
-      };
-      const briefCard = showBrief && h(React.Fragment, null,
-        h('h3', {className:'muse-card-head'}, 'Daily brief'),
-        h('div', {className:'muse-switch'},
-          h('label', null,
-            h('input', {id:'muse-brief', type:'checkbox', role:'switch', checked: brief, disabled,
-              'aria-describedby': descId, onChange: e => saveSettings({brief: Boolean(e.target.checked)})}),
-            h('span', null, 'Daily brief'),
-            h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
-        h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'));
-      const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
-        h('h3', {className:'muse-card-head'}, 'Proactive delivery'),
-        ...deliveryFields.map(renderDeliveryField),
-        h('div', {className:'muse-manage-actions'},
-          button('Save', () => { saveSettings(deliveryChanges); }, disabled || deliveryInvalid || !deliveryDirty, 'primary'),
-          button('Discard', () => discardDeliveryDrafts(), disabled || !deliveryDirty),
-          deliveryDirty && h('span', {className:'muse-badge warn', role:'status'}, 'Unsaved changes')));
-      return h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settings.saving ? true : undefined},
-        briefCard, deliveryCard, ...alerts);
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes));
     };
     let content;
     if (tab === 'manage') {

@@ -95,6 +95,17 @@ const changeInput = (node, value) => node.props.onChange({target: {value}});
 const topicChips = tree => nodes(tree).filter(n => n.props.className === 'muse-chip')
   .map(n => text(n).replace(/✕$/, '').trim());
 const unsavedBadge = tree => nodes(tree).find(n => n.props.role === 'status' && text(n) === 'Unsaved changes');
+const manageCardByLabel = (tree, label) => nodes(tree).find(n => n.tag === 'section' && n.props['aria-label'] === label);
+const rowsIn = (tree, label) => nodes(manageCardByLabel(tree, label)).filter(n => n.tag === 'li');
+const rowWith = (tree, label, needle) => rowsIn(tree, label).find(n => text(n).includes(needle));
+const buttonIn = (scope, name) => buttons(scope).find(n => n.props['aria-label'] === name || text(n) === name);
+const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return {promise, resolve, reject}; };
+const settingsWrites = writes => settingsData({brief: false}, {capabilities: {writes}});
+const cardChildKeys = card => card.children.filter(c => c && typeof c === 'object').map(c => c.props.key).filter(k => k !== undefined);
+const assertUniqueKeys = (card, message) => {
+  const keys = cardChildKeys(card);
+  assert.equal(new Set(keys).size, keys.length, message + ' has duplicate keys: ' + keys.join(', '));
+};
 
 const IDEA = {id: 'idea-1', title: 'Try a standing desk', rationale: 'Long sitting', created: 1};
 const FINDING = {id: 'finding-1', kind: 'finding', title: 'Claimed it was sent without sending', tag: null,
@@ -1290,4 +1301,867 @@ test('both hosts are built from this page: Dashboard passes no draft, Desktop dr
     'desktop writes forward options to ctx.rest');
   assert.ok(desktop.includes("return ctx.rest(path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile));"),
     'desktop reads are unchanged');
+});
+
+test('Recent notices list rows with category/state/kind/priority/time, rateable buttons with aria-pressed rating, and read-only code rows', async () => {
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: 'useful', sent_at: 1700000000, title: 'Server disk is almost full', text: 'The disk on prod-1 is at 92%.'};
+  const code = {id: 'notice-2', state: 'sent', kind: 'tell', priority: 'urgent', topic: 'muse-health', category: 'health',
+    rateable: false, rating: null, sent_at: 1699990000, title: 'Health check', text: 'A health item needs attention.'};
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [model, code], total: 2, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = manageCardByLabel(tree, 'Recent notices');
+  assert.ok(card);
+  assert.equal(card.props['aria-busy'], undefined);
+  const shown = text(card);
+  for (const part of ['Server disk is almost full', 'The disk on prod-1 is at 92%.', 'patrol', 'sent', 'tell',
+    'ordinary', 'Health check', 'A health item needs attention.', 'health', 'urgent']) assert.ok(shown.includes(part), part);
+  assert.match(shown, /[A-Z][a-z]{2} \d+ \d\d:\d\d/, 'sent time is formatted');
+  const modelRow = rowWith(tree, 'Recent notices', 'Server disk is almost full');
+  assert.ok(modelRow && !text(modelRow).includes('Health check'));
+  const mButtons = buttons(modelRow);
+  assert.deepEqual(mButtons.map(text), ['Useful', 'Not useful', 'Stop']);
+  assert.equal(mButtons[0].props['aria-pressed'], true, 'current useful rating marked');
+  assert.equal(mButtons[1].props['aria-pressed'], false);
+  assert.equal(mButtons[2].props['aria-pressed'], false);
+  const codeRow = rowWith(tree, 'Recent notices', 'Health check');
+  assert.ok(codeRow);
+  assert.equal(buttons(codeRow).length, 0, 'code-category rows are read-only');
+  page.unmount();
+});
+
+test('Notice feedback POSTs the value, disables the row while pending, updates the rating, and Stop is an inline two-step confirm with focus', async () => {
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Server disk is almost full', text: 'The disk on prod-1 is at 92%.'};
+  const calls = [];
+  const held = deferred();
+  let hold = true;
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices') && path.includes('feedback')) {
+      if (hold) { hold = false; return held.promise; }
+      return {result: 'recorded', id: model.id, value: options.body.value};
+    }
+    if (path.startsWith('/notices')) return {items: [model], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const row = () => rowWith(tree, 'Recent notices', 'Server disk is almost full');
+  assert.equal(buttonIn(row(), 'Useful').props['aria-pressed'], false);
+  const useful = buttonIn(row(), 'Useful');
+  useful.props.onClick({});
+  useful.props.onClick({});
+  tree = await page.settle();
+  let posts = calls.filter(c => c.path.includes('/feedback'));
+  assert.equal(posts.length, 1, 'double click while pending issues one POST');
+  assert.equal(posts[0].path, '/notices/notice-1/feedback');
+  assert.deepEqual(posts[0].options, {method: 'POST', body: {value: 'useful'}});
+  assert.equal(buttonIn(row(), 'Useful').props.disabled, true, 'pending row buttons disabled');
+  assert.equal(buttonIn(row(), 'Stop').props.disabled, true);
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], true);
+  held.resolve({result: 'recorded', id: model.id, value: 'useful'});
+  await flush();
+  tree = await page.settle();
+  assert.equal(buttonIn(row(), 'Useful').props['aria-pressed'], true);
+  assert.equal(buttonIn(row(), 'Useful').props.disabled, false);
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], undefined);
+
+  const before = calls.filter(c => c.path.includes('/feedback')).length;
+  await click(row(), 'Stop');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.includes('/feedback')).length, before, 'Stop opens a confirm without POSTing');
+  const confirmOf = () => nodes(manageCardByLabel(tree, 'Recent notices')).find(n => n.props['aria-label'] === 'Confirm stopping similar notices');
+  let confirm = confirmOf();
+  assert.ok(confirm);
+  assert.match(text(confirm), /Stop quiets similar new notices.*cannot recall a notice that was already sent/);
+  let focused = false;
+  buttonIn(confirm, 'Confirm stop').props.ref({focus: () => { focused = true; }});
+  assert.equal(focused, true, 'focus moves to the inline confirm');
+  await click(confirm, 'Cancel');
+  tree = await page.settle();
+  confirm = confirmOf();
+  assert.equal(confirm, undefined, 'Cancel closes the confirm');
+  assert.equal(calls.filter(c => c.path.includes('/feedback')).length, before, 'Cancel sends nothing');
+  await click(row(), 'Stop');
+  tree = await page.settle();
+  confirm = confirmOf();
+  await click(confirm, 'Confirm stop');
+  tree = await page.settle();
+  posts = calls.filter(c => c.path.includes('/feedback'));
+  assert.equal(posts.length, before + 1);
+  assert.deepEqual(posts.at(-1).options, {method: 'POST', body: {value: 'stop'}});
+  assert.equal(confirmOf(), undefined);
+  assert.equal(buttonIn(row(), 'Stop').props['aria-pressed'], true);
+  page.unmount();
+});
+
+test('Commitments show what/kind/due/state; Done and Drop POST close with pending disable and leave the open list; finished toggle uses state=all', async () => {
+  const open1 = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: 1700003600, created: 1699900000, reminded_at: null};
+  const open2 = {id: 'commit-2', what: 'Follow up with Sam', kind: 'commitment', state: 'open', due_at: null, created: 1699900100, reminded_at: null};
+  const done = {id: 'commit-3', what: 'Send the invoice', kind: 'commitment', state: 'done', due_at: 1699990000, created: 1699800000, reminded_at: null};
+  const calls = [];
+  let pendingClose = null;
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments') && options) {
+      if (pendingClose) return pendingClose.promise;
+      return {result: 'closed', id: decodeURIComponent(path.split('/')[2]), state: options.body.state};
+    }
+    if (path.startsWith('/commitments')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      return params.get('state') === 'all'
+        ? {items: [open1, open2, done], total: 3, next_cursor: null, complete: true}
+        : {items: [open1, open2], total: 2, next_cursor: null, complete: true};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Commitments');
+  assert.ok(card());
+  const firstText = text(rowWith(tree, 'Commitments', 'Pay the rent'));
+  for (const part of ['Pay the rent', 'reminder', 'Due', 'open']) assert.ok(firstText.includes(part), part);
+  assert.match(firstText, /Due [A-Z][a-z]{2} \d+ \d\d:\d\d/);
+  assert.ok(text(rowWith(tree, 'Commitments', 'Follow up with Sam')).includes('No due date'));
+
+  pendingClose = deferred();
+  const doneBtn = buttonIn(rowWith(tree, 'Commitments', 'Pay the rent'), 'Done');
+  doneBtn.props.onClick({});
+  doneBtn.props.onClick({});
+  tree = await page.settle();
+  let posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.equal(posts.length, 1, 'double click while pending issues one POST');
+  assert.equal(posts[0].path, '/commitments/commit-1/close');
+  assert.deepEqual(posts[0].options, {method: 'POST', body: {state: 'done'}});
+  assert.equal(buttonIn(rowWith(tree, 'Commitments', 'Pay the rent'), 'Drop').props.disabled, true, 'pending row buttons disabled');
+  assert.equal(buttonIn(rowWith(tree, 'Commitments', 'Follow up with Sam'), 'Done').props.disabled, true, 'card action buttons disabled while pending');
+  assert.equal(card().props['aria-busy'], true);
+  pendingClose.resolve({result: 'closed', id: 'commit-1', state: 'done'});
+  pendingClose = null;
+  await flush();
+  tree = await page.settle();
+  assert.equal(rowWith(tree, 'Commitments', 'Pay the rent'), undefined, 'closed row leaves the open list');
+  assert.equal(card().props['aria-busy'], undefined);
+
+  await click(rowWith(tree, 'Commitments', 'Follow up with Sam'), 'Drop');
+  tree = await page.settle();
+  posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].path, '/commitments/commit-2/close');
+  assert.deepEqual(posts[1].options.body, {state: 'dropped'});
+  assert.equal(rowWith(tree, 'Commitments', 'Follow up with Sam'), undefined);
+
+  await click(card(), 'Show finished');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.startsWith('/commitments') && !c.options).at(-1).path,
+    '/commitments?limit=25&state=all');
+  const doneRow = rowWith(tree, 'Commitments', 'Send the invoice');
+  assert.ok(doneRow);
+  assert.ok(text(doneRow).includes('done'));
+  assert.equal(buttonIn(doneRow, 'Done'), undefined, 'terminal rows have no Done/Drop');
+  assert.equal(buttonIn(doneRow, 'Drop'), undefined);
+  assert.ok(buttonIn(doneRow, 'Forget'));
+  const openRowAll = rowWith(tree, 'Commitments', 'Pay the rent');
+  await click(openRowAll, 'Done');
+  tree = await page.settle();
+  const closedRowAll = rowWith(tree, 'Commitments', 'Pay the rent');
+  assert.ok(closedRowAll, 'finished view keeps the row and updates its state');
+  assert.ok(text(closedRowAll).includes('done'));
+  assert.equal(buttonIn(closedRowAll, 'Done'), undefined);
+  assert.ok(buttonIn(closedRowAll, 'Forget'));
+  page.unmount();
+});
+
+test('Commitment Forget is an inline two-step confirm with focus/cancel and POSTs with no body', async () => {
+  const open = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: 1700003600, created: 1699900000, reminded_at: null};
+  const calls = [];
+  let pendingForget = null, hold = false;
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) {
+      if (options) {
+        if (hold) { hold = false; return pendingForget.promise; }
+        return {result: 'forgotten', id: 'commit-1'};
+      }
+      return {items: [open], total: 1, next_cursor: null, complete: true};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Commitments');
+  const confirmOf = () => nodes(card()).find(n => n.props['aria-label'] === 'Confirm forgetting this commitment');
+  await click(rowWith(tree, 'Commitments', 'Pay the rent'), 'Forget');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.options && c.options.method === 'POST').length, 0, 'Forget opens a confirm without POSTing');
+  let confirm = confirmOf();
+  assert.ok(confirm);
+  assert.match(text(confirm), /Forget scrubs this commitment.*tombstone.*Sent reminders stay in your chat/);
+  let focused = false;
+  buttonIn(confirm, 'Confirm forget').props.ref({focus: () => { focused = true; }});
+  assert.equal(focused, true, 'focus moves to the inline confirm');
+  await click(confirm, 'Cancel');
+  tree = await page.settle();
+  assert.equal(confirmOf(), undefined);
+  assert.equal(calls.filter(c => c.options && c.options.method === 'POST').length, 0);
+  await click(rowWith(tree, 'Commitments', 'Pay the rent'), 'Forget');
+  tree = await page.settle();
+  confirm = confirmOf();
+  pendingForget = deferred(); hold = true;
+  click(confirm, 'Confirm forget');
+  tree = await page.settle();
+  const posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/commitments/commit-1/forget');
+  assert.deepEqual(posts[0].options, {method: 'POST'}, 'forget sends an empty body, not {}');
+  assert.equal(posts[0].options.body, undefined);
+  assert.equal(card().props['aria-busy'], true);
+  pendingForget.resolve({result: 'forgotten', id: 'commit-1'});
+  await flush();
+  tree = await page.settle();
+  assert.equal(rowWith(tree, 'Commitments', 'Pay the rent'), undefined);
+  assert.equal(card().props['aria-busy'], undefined);
+  page.unmount();
+});
+
+test('Reset learning asks inline confirm with focus/cancel, POSTs an empty body, disables while pending and reports the result', async () => {
+  const held = deferred();
+  let hold = true, posts = 0, lastOptions;
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path === '/learning/reset') {
+      posts++; lastOptions = options;
+      if (hold) { hold = false; return held.promise; }
+      return {ok: true, result: 'reset'};
+    }
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Learned quieting');
+  assert.ok(card());
+  assert.match(text(card()), /ratings-driven quieting/i);
+  const confirmOf = () => nodes(card()).find(n => n.props['aria-label'] === 'Confirm resetting learned quieting');
+  await click(card(), 'Reset learning');
+  tree = await page.settle();
+  let confirm = confirmOf();
+  assert.ok(confirm);
+  let focused = false;
+  buttonIn(confirm, 'Confirm reset').props.ref({focus: () => { focused = true; }});
+  assert.equal(focused, true, 'focus moves to the inline confirm');
+  await click(confirm, 'Cancel');
+  tree = await page.settle();
+  assert.equal(confirmOf(), undefined);
+  assert.equal(posts, 0, 'Cancel sends nothing');
+  await click(card(), 'Reset learning');
+  tree = await page.settle();
+  confirm = confirmOf();
+  click(confirm, 'Confirm reset');
+  tree = await page.settle();
+  assert.equal(posts, 1);
+  assert.deepEqual(lastOptions, {method: 'POST'}, 'reset sends an empty body, not {}');
+  assert.equal(lastOptions.body, undefined);
+  assert.equal(card().props['aria-busy'], true);
+  assert.equal(buttonIn(confirmOf(), 'Confirm reset').props.disabled, true);
+  held.resolve({ok: true, result: 'reset'});
+  await flush();
+  tree = await page.settle();
+  assert.equal(card().props['aria-busy'], undefined);
+  assert.ok(nodes(card()).some(n => n.props.role === 'status' && text(n) === 'Learned quieting reset.'));
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Notices and commitments Load more append by cursor; finished commitments load more with state=all', async () => {
+  const notice = (id, title) => ({id, state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title, text: 'Body'});
+  const commitment = (id, what, state = 'open') => ({id, what, kind: 'reminder', state, due_at: 1700003600, created: 1699900000, reminded_at: null});
+  const n1 = notice('n1', 'First notice'), n2 = notice('n2', 'Second notice');
+  const c1 = commitment('c1', 'First commitment'), c2 = commitment('c2', 'Second commitment'), c3 = commitment('c3', 'Finished commitment', 'done');
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    const params = new URLSearchParams(path.split('?')[1] || '');
+    if (path.startsWith('/notices')) {
+      return params.get('cursor') === '1'
+        ? {items: [n2], total: 2, next_cursor: null, complete: true}
+        : {items: [n1], total: 2, next_cursor: '1', complete: false};
+    }
+    if (path.startsWith('/commitments')) {
+      if (params.get('state') === 'all')
+        return params.get('cursor') === '1'
+          ? {items: [c3], total: 2, next_cursor: null, complete: true}
+          : {items: [c1], total: 2, next_cursor: '1', complete: false};
+      return params.get('cursor') === '1'
+        ? {items: [c2], total: 2, next_cursor: null, complete: true}
+        : {items: [c1], total: 2, next_cursor: '1', complete: false};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'First notice'));
+  assert.equal(rowWith(tree, 'Recent notices', 'Second notice'), undefined);
+  await click(manageCardByLabel(tree, 'Recent notices'), 'Load more');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.startsWith('/notices')).at(-1).path, '/notices?limit=25&cursor=1');
+  assert.ok(rowWith(tree, 'Recent notices', 'First notice'));
+  assert.ok(rowWith(tree, 'Recent notices', 'Second notice'), 'Load more appends');
+  assert.equal(buttonIn(manageCardByLabel(tree, 'Recent notices'), 'Load more notices'), undefined);
+  assert.ok(rowWith(tree, 'Commitments', 'First commitment'));
+  await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.startsWith('/commitments')).at(-1).path, '/commitments?limit=25&state=open&cursor=1');
+  assert.ok(rowWith(tree, 'Commitments', 'Second commitment'), 'Load more appends commitments');
+  await click(manageCardByLabel(tree, 'Commitments'), 'Show finished');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.startsWith('/commitments')).at(-1).path, '/commitments?limit=25&state=all');
+  assert.ok(rowWith(tree, 'Commitments', 'First commitment'));
+  assert.equal(rowWith(tree, 'Commitments', 'Finished commitment'), undefined);
+  await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.startsWith('/commitments')).at(-1).path, '/commitments?limit=25&state=all&cursor=1');
+  assert.ok(rowWith(tree, 'Commitments', 'Finished commitment'));
+  assert.ok(buttonIn(manageCardByLabel(tree, 'Commitments'), 'Hide finished'));
+  page.unmount();
+});
+
+test('Notices and commitments cards show their own loading status while requests are pending', async () => {
+  const nGet = deferred(), cGet = deferred();
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return nGet.promise;
+    if (path.startsWith('/commitments')) return cGet.promise;
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(nodes(manageCardByLabel(tree, 'Recent notices')).some(n => n.props.role === 'status' && text(n) === 'Loading recent notices…'));
+  assert.ok(nodes(manageCardByLabel(tree, 'Commitments')).some(n => n.props.role === 'status' && text(n) === 'Loading commitments…'));
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], true);
+  assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], true);
+  nGet.resolve({items: [], total: 0, next_cursor: null, complete: true});
+  cGet.resolve({items: [], total: 0, next_cursor: null, complete: true});
+  await flush();
+  tree = await page.settle();
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], undefined);
+  assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], undefined);
+  assert.match(text(manageCardByLabel(tree, 'Recent notices')), /No recent notices/);
+  assert.match(text(manageCardByLabel(tree, 'Commitments')), /No open commitments/);
+  page.unmount();
+});
+
+test('Per-card load and action errors show role=alert with Retry that retries the failed request', async () => {
+  let noticesFail = true, commitsFail = true, feedbackFail = true, resetFail = true;
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Server disk is almost full', text: 'Disk at 92%.'};
+  const open = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: 1700003600, created: 1699900000, reminded_at: null};
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices') && path.includes('feedback')) {
+      if (feedbackFail) { feedbackFail = false; throw Object.assign(new Error('Forbidden'), {status: 403, detail: {code: 'permission_denied', message: 'this notice cannot be rated'}}); }
+      return {result: 'recorded', id: model.id, value: options.body.value};
+    }
+    if (path.startsWith('/notices')) {
+      if (noticesFail) { noticesFail = false; throw Object.assign(new Error('Not Found'), {status: 404, detail: {code: 'not_found', message: 'notice data unavailable'}}); }
+      return {items: [model], total: 1, next_cursor: null, complete: true};
+    }
+    if (path.startsWith('/commitments')) {
+      if (commitsFail) { commitsFail = false; throw Object.assign(new Error('Down'), {status: 503, detail: {code: 'host_unavailable', message: 'commitments unavailable now'}}); }
+      return {items: [open], total: 1, next_cursor: null, complete: true};
+    }
+    if (path === '/learning/reset') {
+      if (resetFail) { resetFail = false; throw Object.assign(new Error('Busy'), {status: 503, detail: {code: 'host_unavailable', message: 'Muse is installing or upgrading; try again in a minute'}}); }
+      return {ok: true, result: 'reset'};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const noticeCard = () => manageCardByLabel(tree, 'Recent notices');
+  const commitCard = () => manageCardByLabel(tree, 'Commitments');
+  const learningCard = () => manageCardByLabel(tree, 'Learned quieting');
+  assert.match(text(alerts(noticeCard()).at(-1) || ''), /Could not load recent notices\..*notice data unavailable/);
+  assert.match(text(alerts(commitCard()).at(-1) || ''), /Could not load commitments\..*commitments unavailable now/);
+  await click(noticeCard(), 'Retry');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Server disk is almost full'));
+  assert.equal(alerts(noticeCard()).length, 0);
+  assert.match(text(alerts(commitCard())[0] || ''), /commitments unavailable now/, 'the other card keeps its own error');
+  await click(commitCard(), 'Retry');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
+  assert.equal(alerts(commitCard()).length, 0);
+
+  await click(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful');
+  tree = await page.settle();
+  let alert = alerts(noticeCard()).at(-1);
+  assert.ok(alert, 'action error shown in the notices card');
+  assert.match(text(alert), /Could not record your rating\..*this notice cannot be rated/);
+  await click(alert, 'Retry');
+  tree = await page.settle();
+  assert.equal(alerts(noticeCard()).length, 0);
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful').props['aria-pressed'], true);
+
+  await click(learningCard(), 'Reset learning');
+  tree = await page.settle();
+  let confirm = nodes(learningCard()).find(n => n.props['aria-label'] === 'Confirm resetting learned quieting');
+  await click(confirm, 'Confirm reset');
+  tree = await page.settle();
+  alert = alerts(learningCard()).at(-1);
+  assert.ok(alert);
+  assert.match(text(alert), /Could not reset learned quieting\..*Muse is installing or upgrading/);
+  await click(alert, 'Retry');
+  tree = await page.settle();
+  assert.equal(alerts(learningCard()).length, 0);
+  assert.ok(nodes(learningCard()).some(n => n.props.role === 'status' && text(n) === 'Learned quieting reset.'));
+  page.unmount();
+});
+
+test('Capability gating shows write controls for the card token or preferences, keeps read-only cards, and hides reset when absent', async () => {
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Server disk is almost full', text: 'Body'};
+  const open = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: 1700003600, created: 1699900000, reminded_at: null};
+  const cases = [
+    {writes: ['preferences'], notices: true, commits: true, reset: true},
+    {writes: ['notices', 'commitments'], notices: true, commits: true, reset: false},
+    {writes: ['notices'], notices: true, commits: false, reset: false},
+    {writes: ['commitments'], notices: false, commits: true, reset: false},
+    {writes: ['learning'], notices: false, commits: false, reset: true},
+    {writes: ['brief'], notices: false, commits: false, reset: false},
+    {writes: [], notices: false, commits: false, reset: false},
+  ];
+  for (const c of cases) {
+    const request = async path => {
+      if (path === '/settings') return settingsWrites(c.writes);
+      if (path.startsWith('/notices')) return {items: [model], total: 1, next_cursor: null, complete: true};
+      if (path.startsWith('/commitments')) return {items: [open], total: 1, next_cursor: null, complete: true};
+      return api()(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    const noticeCard = manageCardByLabel(tree, 'Recent notices');
+    const commitCard = manageCardByLabel(tree, 'Commitments');
+    assert.ok(noticeCard && commitCard, 'read-only cards render for ' + JSON.stringify(c.writes));
+    assert.ok(text(noticeCard).includes('Server disk is almost full'));
+    assert.ok(text(commitCard).includes('Pay the rent'));
+    assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text),
+      c.notices ? ['Useful', 'Not useful', 'Stop'] : [], 'notice write controls for ' + JSON.stringify(c.writes));
+    assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text),
+      c.commits ? ['Done', 'Drop', 'Forget'] : [], 'commitment write controls for ' + JSON.stringify(c.writes));
+    assert.equal(Boolean(manageCardByLabel(tree, 'Learned quieting')), c.reset, 'reset card for ' + JSON.stringify(c.writes));
+    page.unmount();
+  }
+});
+
+test('Empty notices and commitments cards explain themselves in both open and finished views', async () => {
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.match(text(manageCardByLabel(tree, 'Recent notices')), /No recent notices/);
+  assert.match(text(manageCardByLabel(tree, 'Commitments')), /No open commitments/);
+  await click(manageCardByLabel(tree, 'Commitments'), 'Show finished');
+  tree = await page.settle();
+  assert.match(text(manageCardByLabel(tree, 'Commitments')), /No commitments yet/);
+  page.unmount();
+});
+
+test('Changing profile clears open confirms and ignores a late action response from the old profile', async () => {
+  const model = (id, title) => ({id, state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title, text: 'Body'});
+  const pModel = model('notice-p', 'P notice'), qModel = model('notice-q', 'Q notice');
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  const request = async (path, s, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [s.profile === 'q' ? qModel : pModel], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  let page = mount(request, null, scope);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  await click(rowWith(tree, 'Recent notices', 'P notice'), 'Stop');
+  tree = await page.settle();
+  assert.ok(nodes(manageCardByLabel(tree, 'Recent notices')).find(n => n.props['aria-label'] === 'Confirm stopping similar notices'));
+  scope.key = 'host:q'; scope.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Q notice'));
+  assert.equal(rowWith(tree, 'Recent notices', 'P notice'), undefined);
+  assert.equal(nodes(manageCardByLabel(tree, 'Recent notices')).find(n => n.props['aria-label'] === 'Confirm stopping similar notices'),
+    undefined, 'open confirms clear on profile change');
+  page.unmount();
+
+  const scope2 = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  let resolveFeedback;
+  const request2 = async (path, s, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices') && path.includes('feedback')) {
+      if (s.profile === 'p') return new Promise(resolve => { resolveFeedback = resolve; });
+      return {result: 'recorded', id: qModel.id, value: options.body.value};
+    }
+    if (path.startsWith('/notices')) return {items: [s.profile === 'q' ? qModel : pModel], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  page = mount(request2, null, scope2);
+  tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  click(rowWith(tree, 'Recent notices', 'P notice'), 'Useful');
+  tree = await page.settle();
+  scope2.key = 'host:q'; scope2.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Q notice'));
+  resolveFeedback({result: 'recorded', id: pModel.id, value: 'useful'});
+  await flush();
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Q notice'), 'new profile row remains');
+  assert.equal(rowWith(tree, 'Recent notices', 'P notice'), undefined, 'late response from the old profile is ignored');
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Q notice'), 'Useful').props['aria-pressed'], false);
+  page.unmount();
+});
+
+test('Manage merges GET /capabilities writes with settings so live field-name settings writes still enable T10b controls', async () => {
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Server disk is almost full', text: 'Disk at 92%.'};
+  const open = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: 1700003600, created: 1699900000, reminded_at: null};
+  const calls = [];
+  let holdCaps = true;
+  const heldCaps = deferred();
+  const request = async (path, scope, options) => {
+    calls.push({path, scope, options});
+    if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: ['brief', 'start_hour']}});
+    if (path === '/capabilities') {
+      if (holdCaps) { holdCaps = false; return heldCaps.promise; }
+      return {profile: 'p', features: ['feed', 'settings'], writes: ['preferences']};
+    }
+    if (path.startsWith('/notices')) return {items: [model], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [open], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const capCalls = calls.filter(c => c.path === '/capabilities');
+  assert.equal(capCalls.length, 1);
+  assert.equal(capCalls[0].options, undefined, 'capabilities is a plain read');
+  assert.equal(capCalls[0].scope.profile, 'p');
+  assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), [],
+    'field-name settings writes alone do not enable T10b controls');
+  assert.equal(manageCardByLabel(tree, 'Learned quieting'), undefined);
+  heldCaps.resolve({profile: 'p', features: ['feed', 'settings'], writes: ['preferences']});
+  await flush();
+  tree = await page.settle();
+  assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), ['Useful', 'Not useful', 'Stop']);
+  assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text), ['Done', 'Drop', 'Forget']);
+  assert.ok(manageCardByLabel(tree, 'Learned quieting'));
+  page.unmount();
+
+  let failSettings = true, failCaps = true;
+  const request2 = async (path, scope, options) => {
+    calls.push({path, scope, options});
+    if (path === '/settings') {
+      if (failSettings) { failSettings = false; throw Object.assign(new Error('Down'), {status: 500}); }
+      return settingsData({brief: false}, {capabilities: {writes: ['brief', 'start_hour']}});
+    }
+    if (path === '/capabilities') {
+      if (failCaps) { failCaps = false; throw new Error('capabilities down'); }
+      return {profile: 'p', features: ['settings'], writes: ['preferences']};
+    }
+    if (path.startsWith('/notices')) return {items: [model], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [open], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const before = calls.length;
+  const page2 = mount(request2, null);
+  tree = await page2.settle();
+  await click(tree, 'Manage');
+  tree = await page2.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'a capabilities failure does not break Manage');
+  assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), []);
+  assert.match(text(alerts(tree).find(n => text(n).includes('Could not load settings')) || ''), /Could not load settings\./);
+  await click(tree, 'Retry');
+  tree = await page2.settle();
+  assert.ok(calls.slice(before).filter(c => c.path === '/capabilities').length >= 2, 'settings Retry re-attempts capabilities');
+  assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), ['Useful', 'Not useful', 'Stop']);
+  assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text), ['Done', 'Drop', 'Forget']);
+  assert.ok(manageCardByLabel(tree, 'Learned quieting'));
+  page2.unmount();
+});
+
+test('Load-more Retry is disabled while an action is pending, and the card unlocks after the action resolves', async () => {
+  const model = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Server disk is almost full', text: 'Disk at 92%.'};
+  const second = {id: 'notice-2', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1699990000, title: 'Second notice', text: 'More.'};
+  const calls = [];
+  let holdMore = true, holdAction = true;
+  const more = deferred(), action = deferred();
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: ['preferences']};
+    if (path.startsWith('/notices') && path.includes('feedback')) {
+      if (holdAction) { holdAction = false; return action.promise; }
+      return {result: 'recorded', id: model.id, value: options.body.value};
+    }
+    if (path.startsWith('/notices')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      if (params.get('cursor') === '1') {
+        if (holdMore) { holdMore = false; return more.promise; }
+        return {items: [second], total: 2, next_cursor: null, complete: true};
+      }
+      return {items: [model], total: 2, next_cursor: '1', complete: false};
+    }
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  click(manageCardByLabel(tree, 'Recent notices'), 'Load more');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/notices?limit=25&cursor=1').length, 1);
+  click(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path.includes('/feedback')).length, 1);
+  more.reject(Object.assign(new Error('Down'), {status: 503, detail: {code: 'host_unavailable', message: 'more pages down'}}));
+  await flush();
+  tree = await page.settle();
+  let alert = alerts(manageCardByLabel(tree, 'Recent notices')).at(-1);
+  assert.ok(alert);
+  assert.match(text(alert), /Could not load more notices\..*more pages down/);
+  assert.equal(alert.props.key, 'more-error');
+  assert.equal(buttonIn(alert, 'Retry').props.disabled, true, 'load-more Retry disabled while an action is pending');
+  assert.equal(buttonIn(manageCardByLabel(tree, 'Recent notices'), 'Load more notices').props.disabled, true);
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful').props.disabled, true);
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], true);
+  assertUniqueKeys(manageCardByLabel(tree, 'Recent notices'), 'notices card children');
+  action.resolve({result: 'recorded', id: model.id, value: 'useful'});
+  await flush();
+  tree = await page.settle();
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], undefined, 'card unlocks after the action resolves');
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful').props.disabled, false);
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful').props['aria-pressed'], true);
+  alert = alerts(manageCardByLabel(tree, 'Recent notices')).at(-1);
+  assert.equal(buttonIn(alert, 'Retry').props.disabled, false, 'Retry re-enables once the action is done');
+  assertUniqueKeys(manageCardByLabel(tree, 'Recent notices'), 'notices card children');
+  await click(alert, 'Retry');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Recent notices', 'Second notice'));
+  assert.equal(alerts(manageCardByLabel(tree, 'Recent notices')).length, 0);
+  page.unmount();
+});
+
+test('Starting a commitment action clears a stale load-more error; commitments alerts use unique keys and unlock after the action', async () => {
+  const make = (id, what, state = 'open') => ({id, what, kind: 'reminder', state, due_at: 1700003600, created: 1, reminded_at: null});
+  let openItems = [make('c-1', 'Pay rent'), make('c-2', 'Call bank')];
+  const close = deferred();
+  let holdClose = true;
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: ['preferences']};
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments') && options) {
+      const id = decodeURIComponent(path.split('/')[2]);
+      openItems = openItems.filter(item => item.id !== id);
+      if (holdClose) { holdClose = false; return close.promise; }
+      return {result: 'closed', id, state: options.body.state};
+    }
+    if (path.startsWith('/commitments')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      if (params.get('cursor') === '1') throw Object.assign(new Error('Down'), {status: 503, detail: {code: 'host_unavailable', message: 'more commitments down'}});
+      return {items: openItems.slice(0, 1), total: openItems.length, next_cursor: openItems.length > 1 ? '1' : null, complete: openItems.length <= 1};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
+  tree = await page.settle();
+  let alert = alerts(manageCardByLabel(tree, 'Commitments')).at(-1);
+  assert.ok(alert);
+  assert.match(text(alert), /Could not load more commitments\..*more commitments down/);
+  assert.equal(alert.props.key, 'more-error');
+  assert.equal(buttonIn(alert, 'Retry').props.disabled, false);
+  assertUniqueKeys(manageCardByLabel(tree, 'Commitments'), 'commitments card children');
+  click(rowWith(tree, 'Commitments', 'Pay rent'), 'Done');
+  tree = await page.settle();
+  assert.equal(alerts(manageCardByLabel(tree, 'Commitments')).length, 0, 'starting an action clears a stale load-more error');
+  assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], true);
+  close.resolve({result: 'closed', id: 'c-1', state: 'done'});
+  await flush();
+  tree = await page.settle();
+  assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], undefined, 'card unlocks after the action resolves');
+  assert.equal(rowWith(tree, 'Commitments', 'Pay rent'), undefined);
+  assert.ok(rowWith(tree, 'Commitments', 'Call bank'), 'resynced first page reflects server state');
+  assert.equal(alerts(manageCardByLabel(tree, 'Commitments')).length, 0);
+  page.unmount();
+});
+
+test('Close and forget resync commitments from the first page when next_cursor is non-null, in open and finished views', async () => {
+  const make = (id, what, state = 'open') => ({id, what, kind: 'reminder', state, due_at: 1700003600, created: 1, reminded_at: null});
+  let openItems = [make('c-a', 'Pay rent'), make('c-b', 'Call bank'), make('c-c', 'Book flight'), make('c-d', 'Send form')];
+  const doneItem = make('c-done', 'Old task', 'done');
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: ['preferences']};
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments') && options) {
+      const parts = path.split('/');
+      const id = decodeURIComponent(parts[2]), action = parts[3];
+      openItems = openItems.filter(item => item.id !== id);
+      if (action === 'close') return {result: 'closed', id, state: options.body.state};
+      return {result: 'forgotten', id};
+    }
+    if (path.startsWith('/commitments')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      const items = params.get('state') === 'all' ? [...openItems, doneItem] : openItems;
+      const offset = Number(params.get('cursor') || 0), end = offset + 2;
+      const slice = items.slice(offset, end);
+      const next = end < items.length ? String(end) : null;
+      return {items: slice, total: items.length, next_cursor: next, complete: next === null};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const commitCard = () => manageCardByLabel(tree, 'Commitments');
+  const commitGets = () => calls.filter(c => c.path.startsWith('/commitments?') && !c.options).map(c => c.path);
+  assert.deepEqual(commitGets(), ['/commitments?limit=25&state=open']);
+  assert.ok(rowWith(tree, 'Commitments', 'Pay rent'));
+  assert.ok(rowWith(tree, 'Commitments', 'Call bank'));
+  assert.equal(rowWith(tree, 'Commitments', 'Book flight'), undefined);
+
+  await click(rowWith(tree, 'Commitments', 'Pay rent'), 'Done');
+  await flush();
+  tree = await page.settle();
+  assert.deepEqual(commitGets(), ['/commitments?limit=25&state=open', '/commitments?limit=25&state=open'],
+    'close with next_cursor refreshes from the first page instead of using the stale cursor');
+  assert.equal(rowWith(tree, 'Commitments', 'Pay rent'), undefined);
+  assert.ok(rowWith(tree, 'Commitments', 'Call bank'));
+  assert.ok(rowWith(tree, 'Commitments', 'Book flight'), 'server first page reflects the mutation');
+  assert.equal(buttonIn(commitCard(), 'Load more commitments') !== undefined, true, 'fresh page still has next_cursor');
+  await click(rowWith(tree, 'Commitments', 'Call bank'), 'Forget');
+  tree = await page.settle();
+  const confirm = nodes(commitCard()).find(n => n.props['aria-label'] === 'Confirm forgetting this commitment');
+  await click(confirm, 'Confirm forget');
+  await flush();
+  tree = await page.settle();
+  assert.deepEqual(commitGets(), ['/commitments?limit=25&state=open', '/commitments?limit=25&state=open', '/commitments?limit=25&state=open']);
+  assert.equal(rowWith(tree, 'Commitments', 'Call bank'), undefined);
+  assert.ok(rowWith(tree, 'Commitments', 'Book flight'));
+  assert.ok(rowWith(tree, 'Commitments', 'Send form'));
+  assert.equal(buttonIn(commitCard(), 'Load more commitments'), undefined, 'next_cursor is now null');
+
+  await click(commitCard(), 'Show finished');
+  await flush();
+  tree = await page.settle();
+  assert.equal(commitGets().at(-1), '/commitments?limit=25&state=all');
+  assert.ok(rowWith(tree, 'Commitments', 'Book flight'));
+  assert.ok(rowWith(tree, 'Commitments', 'Send form'));
+  assert.equal(rowWith(tree, 'Commitments', 'Old task'), undefined);
+  await click(rowWith(tree, 'Commitments', 'Book flight'), 'Forget');
+  tree = await page.settle();
+  const confirmAll = nodes(commitCard()).find(n => n.props['aria-label'] === 'Confirm forgetting this commitment');
+  await click(confirmAll, 'Confirm forget');
+  await flush();
+  tree = await page.settle();
+  assert.equal(commitGets().at(-1), '/commitments?limit=25&state=all', 'forget in finished view refreshes state=all without a cursor');
+  assert.equal(rowWith(tree, 'Commitments', 'Book flight'), undefined);
+  assert.ok(rowWith(tree, 'Commitments', 'Send form'));
+  assert.ok(rowWith(tree, 'Commitments', 'Old task'));
+  assert.ok(commitGets().every(path => !path.includes('cursor=')), 'no stale cursor was ever requested');
+  assert.equal(commitCard().props['aria-busy'], undefined);
+  page.unmount();
+});
+
+test('Load more dedupes appended rows by id for notices and commitments', async () => {
+  const notice = id => ({id, state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, rating: null, sent_at: 1700000000, title: 'Notice ' + id, text: 'Body'});
+  const commitment = id => ({id, what: 'Commit ' + id, kind: 'reminder', state: 'open', due_at: 1700003600, created: 1, reminded_at: null});
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: ['preferences']};
+    const params = new URLSearchParams(path.split('?')[1] || '');
+    if (path.startsWith('/notices')) {
+      return params.get('cursor') === '1'
+        ? {items: [notice('n1'), notice('n2'), notice('n2')], total: 2, next_cursor: null, complete: true}
+        : {items: [notice('n1')], total: 2, next_cursor: '1', complete: false};
+    }
+    if (path.startsWith('/commitments')) {
+      return params.get('cursor') === '1'
+        ? {items: [commitment('c1'), commitment('c2'), commitment('c2')], total: 2, next_cursor: null, complete: true}
+        : {items: [commitment('c1')], total: 2, next_cursor: '1', complete: false};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  await click(manageCardByLabel(tree, 'Recent notices'), 'Load more');
+  tree = await page.settle();
+  const noticeRows = rowsIn(tree, 'Recent notices');
+  assert.equal(noticeRows.length, 2, 'duplicate notice id is not rendered twice');
+  assert.deepEqual(noticeRows.map(n => n.props.key), ['n1', 'n2']);
+  await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
+  tree = await page.settle();
+  const commitRows = rowsIn(tree, 'Commitments');
+  assert.equal(commitRows.length, 2, 'duplicate commitment id is not rendered twice');
+  assert.deepEqual(commitRows.map(n => n.props.key), ['c1', 'c2']);
+  page.unmount();
 });
