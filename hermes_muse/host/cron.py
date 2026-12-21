@@ -157,6 +157,16 @@ class Cron(Part):
                 return create_job(prompt=prompt, schedule=schedule, name=f"muse-{key}", deliver=deliver,
                                   skills=skills, script=script, no_agent=no_agent, **extra)
 
+    @tolerant(lambda: None)
+    def enable_health_agent(self, job_id):
+        """Migrate only the owned health job from raw output to agent wording."""
+        job = self.job("health")
+        if not job or job["id"] != job_id:
+            return None
+        from cron.jobs import update_job
+        with self.scope():
+            return update_job(job_id, {"no_agent": False})
+
     @tolerant(False)
     def pause(self, job_id, reason):
         """Pause an owned job; a finished one-shot has nothing left to pause."""
@@ -240,6 +250,15 @@ class Cron(Part):
         with self.scope():
             row = get_execution(execution_id) if execution_id else latest_execution(job_id)
         return shape(row) if row and row["job_id"] == job_id else None
+
+    @tolerant(lambda: None)
+    def script_execution(self, job_id):
+        """Identify the parent scheduler's sole running execution for this job, if unambiguous."""
+        from cron.executions import list_executions
+        with self.scope():
+            rows = list_executions(job_id=job_id, limit=500)
+        matches = [row for row in rows if row["status"] == "running" and row["pid"] == os.getppid()]
+        return shape(matches[0]) if len(matches) == 1 else None
 
     @tolerant(list)
     def executions(self, since):

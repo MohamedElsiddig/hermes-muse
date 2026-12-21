@@ -1,12 +1,12 @@
 """Health: an independent, read-only check of one profile (design 2.8).
 
-Runs as a no_agent cron (`health_entry.py`, every 30 minutes). It opens Store v2 read-only, runs the
+Runs as a cron pre-run gate (`health_entry.py`, every 30 minutes). It opens Store v2 read-only, runs the
 HostAdapter probes and the invariants, and writes `<home>/muse/health.json`. Alert exits, none of them
 through the Muse Notifier:
   1. main-session injection: `injection(home)` returns one line while any high health item is open;
   2. Dashboard: `load(home)` behind the plugin's `/health` route;
-  3. cron stdout: `run()` returns a message only when the alert set changes (empty stdout is silent);
-  4. optional `health_deliver` setting: a second route on the health job, so Hermes delivers that stdout to both.
+  3. cron gate: `run()` returns evidence only when the alert set changes; an agent phrases it for the user;
+  4. optional `health_deliver` setting: a second route on the health job for the same phrased message.
 Who takes over: an item still open a day later is picked up from health.json by the kernel as one notice for the main
 session (`notifier.health_followup`), and the weekly digest lists every open item. Health itself still writes only this file.
 """
@@ -123,8 +123,26 @@ def write(home, report):
     os.replace(temporary, target)
 
 
-def run(home=None, *, now=None, adapter=None):
-    """One health pass: write health.json; return the alert message (empty when nothing changed)."""
+def followup_state(adapter, old, now):
+    """Reconcile the exact wording run before starting another follow-up."""
+    at, pending = old.get("followup_at", 0), old.get("followup_pending")
+    if not pending:
+        return at, None
+    run = (adapter.cron.outcome(pending["job_id"], pending["execution_id"])
+           if pending.get("job_id") and pending.get("execution_id") else None)
+    outcome = (run or {}).get("delivery_outcome")
+    if outcome in ("failed", "not_configured") or (run and run["status"] == "failed"):
+        return at, None
+    if run and run["status"] == "completed" and outcome == "delivered":
+        return pending["at"], None
+    if now - pending["at"] >= 86400:
+        return pending["at"], None  # unknown outcome: retain the normal daily reminder cadence
+    return at, pending
+
+
+def run(home=None, *, now=None, adapter=None, cron_run=False):
+    """One health pass: write health.json and record followup_at/followup_pending; return evidence when alerts
+    changed or an aged follow-up is due (empty otherwise)."""
     from ..host import HostAdapter
     adapter = adapter or HostAdapter(home)
     now = time.time() if now is None else now
@@ -137,7 +155,18 @@ def run(home=None, *, now=None, adapter=None):
               "level": inv.worst(*(f["level"] for f in items)), "alert_fingerprint": fingerprint(items),
               "invariants": items, "faults": list(adapter.faults)}
     changed = report["alert_fingerprint"] != old.get("alert_fingerprint", fingerprint([]))
-    text = message(report) if changed else ""
+    followup_at, pending = followup_state(adapter, old, now)
+    overdue = any(f["level"] in ALERT and datetime.fromisoformat(f["first_seen"]).timestamp() <= now - 86400 for f in items)
+    followup = cron_run and overdue and not pending and now - followup_at >= 86400
+    if followup:
+        job = adapter.cron.job("health")
+        run = adapter.cron.script_execution(job["id"]) if job else None
+        pending = {"job_id": job["id"], "execution_id": run["execution_id"], "at": now} if (
+            run and run["status"] in ("claimed", "running")) else {"job_id": "", "execution_id": "", "at": now}
+    report["followup_at"] = followup_at
+    if pending:
+        report["followup_pending"] = pending
+    text = message(report) if changed or followup else ""
     write(adapter.home, report)
     return text
 
@@ -157,10 +186,16 @@ def injection(home, now=None):
 
 
 def ensure_cron(adapter, deliver):
-    """Create or refresh the health no_agent job on `deliver` (the profile's main route), plus the optional
+    """Create or refresh the health wording job on `deliver` (the profile's main route), plus the optional
     `health_deliver` backup route."""
-    entry = Path(__file__).resolve().parents[2] / "health_entry.py"
-    job = adapter.cron.ensure("health", schedule="every 30m", entry=entry, deliver=deliver, no_agent=True)
+    root = Path(__file__).resolve().parents[2]
+    entry = root / "health_entry.py"
+    prompt = (root / "prompts" / "jobs" / "health.md").read_text(encoding="utf-8")
+    job = adapter.cron.ensure("health", schedule="every 30m", entry=entry, deliver=deliver,
+                              prompt=prompt, skills=["hermes-muse:companion"], no_agent=False)
+    if job and job.get("no_agent"):
+        migrated = adapter.cron.enable_health_agent(job["id"])
+        job = migrated or job
     backup = adapter.config.get().get("health_deliver")
     if job and backup and adapter.cron.add_route(job["id"], str(backup)):
         return adapter.cron.jobs().get(job["id"])

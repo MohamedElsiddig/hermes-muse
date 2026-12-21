@@ -517,10 +517,19 @@ def health_followup(k, now):
         return 0
     items = {(f["id"], f["first_seen"]): f for f in report.get("invariants", ())
              if f.get("level") in ("medium", "high") and f.get("first_seen")}
+    job = k.adapter.cron.job("health")
+    wording = job and job.get("enabled") and not job.get("no_agent")
+    returned = set()
     for e in k.store.query("notice", state=UNSENT):
         p = e["payload"]
-        if p.get("topic") == HEALTH_TOPIC and not all(tuple(pair) in items for pair in p.get("health_items", ())):
-            withdraw(k, e["id"], reason="health_cleared", now=now, by_code=True)
+        if p.get("topic") == HEALTH_TOPIC and (wording or not all(tuple(pair) in items for pair in p.get("health_items", ()))):
+            if withdraw(k, e["id"], reason="health_wording" if wording else "health_cleared", now=now, by_code=True) and wording:
+                returned.update(tuple(pair) for pair in p.get("health_items", ()))
+    if wording:
+        if returned:
+            with k.store.atomic():
+                k.store.set_meta("health_followed", sorted({tuple(pair) for pair in k.store.meta("health_followed", [])} - returned))
+        return 0
     told = {tuple(pair) for pair in k.store.meta("health_followed", [])} & set(items)
     fresh = [(key, f) for key, f in sorted(items.items()) if key not in told
              and datetime.fromisoformat(key[1]).timestamp() <= now - HEALTH_AFTER]

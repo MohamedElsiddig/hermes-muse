@@ -1,7 +1,7 @@
 """WP3 Health acceptance and contract check on synthetic temporary homes (design 2.8, 7.3 A3/A4/A7–A10).
 
 Reproduces the audited failures on a native Hermes + Store v2 home, re-checks a migrated 0.3.16 store,
-and verifies health.json, the four alert exits, read-only Store access and the no_agent entrypoint.
+and verifies health.json, the four alert exits, read-only Store access and the agent wake gate.
 Run with a Hermes interpreter: PYTHONPATH=/path/to/hermes-agent python tests/health_acceptance.py
 """
 import hashlib
@@ -316,21 +316,107 @@ def main():
         check("dashboard exit: /health serves health.json", served == health.load(home)
               and any(r.path.endswith("/health") for r in api.router.routes), {"level": served.get("level")})
 
-        # -- the no_agent cron entrypoint ----------------------------------------------------------
+        # Health must wake a wording agent, including an upgrade from the old raw-output job.
+        legacy = host.cron.ensure("health", schedule="every 30m", entry=PROJECT / "health_entry.py",
+                                  deliver="bot-chat", no_agent=True)
+        from cron.jobs import pause_job, update_job
+        from hermes_muse.host import profile_scope
+        with profile_scope(home):
+            update_job(legacy["id"], {"model": "custom-model", "provider": "custom-provider", "reasoning": {"effort": "low"}})
+            pause_job(legacy["id"], reason="user pause")
+        legacy = host.cron.job("health")
         cron_job = health.ensure_cron(host, "bot-chat")
+        check("health refresh removes raw-output mode and loads companion wording",
+              cron_job["id"] == legacy["id"] and not cron_job["no_agent"]
+              and "hermes-muse:companion" in cron_job["skills"]
+              and cron_job["prompt"] == (PROJECT / "prompts" / "jobs" / "health.md").read_text(encoding="utf-8"),
+              cron_job["id"])
+        check("health migration preserves job settings",
+              all(cron_job.get(field) == legacy.get(field) for field in
+                  ("id", "schedule", "enabled", "model", "provider", "reasoning"))
+              and legacy.get("deliver") == "bot-chat" and cron_job.get("deliver") == "bot-chat,telegram",
+              {field: [legacy.get(field), cron_job.get(field)] for field in
+               ("id", "schedule", "deliver", "enabled", "model", "provider", "reasoning")})
         launcher = home / "scripts" / "hermes-muse" / "hermes-muse-health.py"
         ran = subprocess.run([sys.executable, str(launcher)], cwd=base, capture_output=True, text=True,
                              env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
         report3 = health.load(home)
-        check("no_agent entry runs the check and rewrites health.json",
-              cron_job["no_agent"] and cron_job["schedule_display"] == "every 30m" and ran.returncode == 0
+        check("health entry runs the check and rewrites health.json",
+              not cron_job["no_agent"] and cron_job["schedule_display"] == "every 30m" and ran.returncode == 0
               and report3["generated_ts"] > now + 60 - 120 and report3["generated_ts"] != report2["generated_ts"],
               {"rc": ran.returncode, "stderr": ran.stderr[-300:]})
+        unchanged = subprocess.run([sys.executable, str(launcher)], cwd=base, capture_output=True, text=True,
+                                   env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)})
+        check("unchanged health explicitly suppresses agent wake (empty stdout would wake it)",
+              unchanged.returncode == 0 and json.loads(unchanged.stdout)["wakeAgent"] is False, unchanged.stdout)
         again = health.ensure_cron(host, "bot-chat")
         check("backup exit: health_deliver is a second route of the health job (Hermes delivers its stdout to both); "
               "no job per alert", cron_job["deliver"] == again["deliver"] == "bot-chat,telegram"
               and not [j for j in host.cron.jobs().values() if "-deliver-" in j["script"]],
               {"deliver": [cron_job["deliver"], again["deliver"]]})
+
+        keep = base / "keep-id"
+        keep.mkdir()
+        (keep / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
+        kadapter = HostAdapter(keep)
+        klegacy = kadapter.cron.ensure("health", schedule="every 30m", entry=PROJECT / "health_entry.py",
+                                       deliver="bot-chat", no_agent=True)
+        original_enable = kadapter.cron.enable_health_agent
+        kadapter.cron.enable_health_agent = lambda job_id: None
+        try:
+            kept_job = health.ensure_cron(kadapter, "bot-chat")
+        finally:
+            kadapter.cron.enable_health_agent = original_enable
+        check("T19 failed health migration keeps the existing job and its route",
+              kept_job and kept_job["id"] == klegacy["id"] and kept_job["deliver"] == "bot-chat",
+              {"legacy": klegacy["id"], "kept": kept_job and kept_job["id"]})
+
+        from cron.executions import create_execution, finish_execution, mark_execution_running
+        from cron.jobs import create_job
+        guard = base / "guard"
+        guard.mkdir()
+        (guard / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
+        g = HostAdapter(guard)
+        gh = g.cron.ensure("health", schedule="every 30m", entry=PROJECT / "health_entry.py",
+                           deliver="bot-chat", no_agent=True)
+        gd = g.cron.ensure("deliver", schedule="*/10 * * * *", entry=PROJECT / "cron_entry.py",
+                           deliver="bot-chat", no_agent=True)
+        with profile_scope(guard):
+            other = create_job(prompt="User", schedule="every 1h", name="user-job")
+            run = create_execution(gh["id"], source="tick")
+            mark_execution_running(run["id"])
+        wrong = g.cron.enable_health_agent(gd["id"])
+        foreign = g.cron.enable_health_agent(other["id"])
+        child_code = ("import json, sys; sys.path.insert(0, sys.argv[1]); "
+                      "from hermes_muse.host import HostAdapter; a = HostAdapter(sys.argv[2]); "
+                      "print(json.dumps(a.cron.script_execution(sys.argv[3])))")
+        child_env = {**os.environ, "HERMES_HOME": str(guard),
+                     "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+
+        def child_exec():
+            done = subprocess.run([sys.executable, "-c", child_code, str(PROJECT), str(guard), gh["id"]],
+                                  capture_output=True, text=True, env=child_env, cwd=str(guard))
+            return json.loads(done.stdout) if done.returncode == 0 else done.stderr[-200:]
+
+        sole = child_exec()
+        with profile_scope(guard):
+            run2 = create_execution(gh["id"], source="tick")
+            mark_execution_running(run2["id"])
+        ambiguous = child_exec()
+        with profile_scope(guard):
+            finish_execution(run2["id"], success=True)
+        restored = child_exec()
+        migrated = g.cron.enable_health_agent(gh["id"])
+        check("T19 enable_health_agent migrates only the owned health job and refuses other jobs",
+              wrong is None and foreign is None and g.cron.job("deliver").get("no_agent")
+              and not [j for j in g.cron.jobs().values() if j["id"] == other["id"]]
+              and bool(migrated) and migrated["id"] == gh["id"] and not migrated.get("no_agent"),
+              {"wrong": wrong, "foreign": foreign, "deliver_no_agent": g.cron.job("deliver").get("no_agent")})
+        check("T19 script_execution matches only the parent process's sole running execution; ambiguity is None",
+              isinstance(sole, dict) and sole.get("execution_id") == run["id"]
+              and ambiguous is None and isinstance(restored, dict) and restored.get("execution_id") == run["id"],
+              {"sole": sole and sole.get("execution_id"), "ambiguous": ambiguous,
+               "restored": restored and restored.get("execution_id")})
 
         # -- a healthy profile is silent; recovery is announced --------------------------------------
         clean = base / "clean"
@@ -370,6 +456,120 @@ def main():
         none.mkdir()
         check("missing Store v2 is high, never a crash", invariants.worst(
             *(f["level"] for f in health.check(HostAdapter(none)) if f["id"] == "store")) == "high", {})
+
+        # -- T19: wording-run gating and delivery-result-aware follow-ups ----------------------------
+        from types import SimpleNamespace
+        from hermes_muse.kernel import notifier as ntf
+        fh = base / "followup"
+        fh.mkdir()
+        clear_at = datetime(2026, 12, 3, 23, 30, tzinfo=timezone.utc).timestamp()
+        original_check = health.check
+        health.check = lambda adapter, now: [invariants.item("retry", "high", 1, 0, "broken", fix="fix it")]
+        try:
+            runs = {"current": {"execution_id": "one", "status": "running", "delivery_outcome": None}}
+            cron = SimpleNamespace(job=lambda key: {"id": "health"},
+                                   outcome=lambda job, execution_id=None: runs.get(execution_id or "current"),
+                                   script_execution=lambda job: runs.get("current"))
+            fadapter = SimpleNamespace(home=fh, faults=[], cron=cron)
+            health.write(fh, {"invariants": [], "alert_fingerprint": health.fingerprint([])})
+            first = health.run(adapter=fadapter, now=clear_at)
+            early = health.run(adapter=fadapter, now=clear_at + D - 1)
+            retry = health.run(adapter=fadapter, now=clear_at + D, cron_run=True)
+            runs["one"] = {"execution_id": "one", "status": "completed", "delivery_outcome": "queued"}
+            queued = health.run(adapter=fadapter, now=clear_at + D + 1)
+            runs["one"]["delivery_outcome"] = "failed"
+            runs["current"] = {"execution_id": "two", "status": "running", "delivery_outcome": None}
+            failed_retry = health.run(adapter=fadapter, now=clear_at + D + 2, cron_run=True)
+            runs["two"] = {"execution_id": "two", "status": "completed", "delivery_outcome": "suppressed"}
+            silent = health.run(adapter=fadapter, now=clear_at + D + 3)
+            check("T19 health wording waits for delivery, retries failure, and keeps uncertain results quiet",
+                  bool(first) and not early and bool(retry) and not queued and bool(failed_retry) and not silent
+                  and health.load(fh)["followup_pending"]["execution_id"] == "two",
+                  {"first": bool(first), "early": bool(early), "retry": bool(retry), "queued": bool(queued),
+                   "failed_retry": bool(failed_retry), "silent": bool(silent), "pending": health.load(fh).get("followup_pending")})
+            manual = health.run(adapter=fadapter, now=clear_at + 2 * D + 2)
+            runs["current"] = {"execution_id": "three", "status": "running", "delivery_outcome": None}
+            daily = health.run(adapter=fadapter, now=clear_at + 2 * D + 3, cron_run=True)
+            runs["three"] = {"execution_id": "three", "status": "completed", "delivery_outcome": "delivered"}
+            delivered = health.run(adapter=fadapter, now=clear_at + 2 * D + 4)
+            check("T19 manual health does not send a follow-up; uncertain outcomes expire and delivered starts cooldown",
+                  not manual and bool(daily) and not delivered and health.load(fh)["followup_at"] == clear_at + 2 * D + 3,
+                  {"manual": bool(manual), "daily": bool(daily), "delivered": bool(delivered),
+                   "followup_at": health.load(fh).get("followup_at")})
+            health.write(fh, {**health.load(fh), "followup_at": 0,
+                              "followup_pending": {"job_id": "health", "execution_id": "missing", "at": clear_at}})
+            missing = health.run(adapter=fadapter, now=clear_at + D, cron_run=True)
+            check("T19 missing execution returns to daily reminders", bool(missing), {"missing": bool(missing)})
+            runs["three"] = {"execution_id": "three", "status": "failed", "delivery_outcome": "delivered"}
+            error_notice = health.run(adapter=fadapter, now=clear_at + D + 1, cron_run=True)
+            check("T19 delivered failure notice does not count as a delivered health report", bool(error_notice),
+                  {"error_notice": bool(error_notice)})
+        finally:
+            health.check = original_check
+
+        def fstate(run, now):
+            fake = SimpleNamespace(cron=SimpleNamespace(outcome=lambda job, execution_id=None: run))
+            return health.followup_state(fake, {"followup_at": 10, "followup_pending": {
+                "job_id": "j", "execution_id": "e", "at": now}}, now)
+        not_configured = fstate({"execution_id": "e", "status": "completed", "delivery_outcome": "not_configured"}, clear_at)
+        host_error = fstate({"execution_id": None, "status": "host_error"}, clear_at)
+        missing_run = fstate(None, clear_at)
+        check("T19 followup_state retries not_configured and keeps host_error or missing-run results pending",
+              not_configured == (10, None)
+              and host_error == (10, {"job_id": "j", "execution_id": "e", "at": clear_at})
+              and missing_run == (10, {"job_id": "j", "execution_id": "e", "at": clear_at}),
+              {"not_configured": not_configured, "host_error": host_error, "none": missing_run})
+
+        word_home = base / "wording"
+        (word_home / "muse").mkdir(parents=True)
+        (word_home / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
+        wnow = time.time()
+        wstore = Store.for_home(word_home, clock=lambda: wnow)
+        wadapter = HostAdapter(word_home)
+        wkernel = Kernel(word_home, adapter=wadapter, store=wstore, clock=lambda: wnow)
+        original_job = wadapter.cron.job
+
+        def wreport(item_id):
+            health.write(word_home, {"generated_ts": wnow, "invariants": [
+                {**invariants.item(item_id, "high", 1, 0, f"{item_id} is broken", fix=f"fix {item_id}"),
+                 "first_seen": datetime.fromtimestamp(wnow - 2 * D, timezone.utc).isoformat()}]})
+
+        def wpending():
+            return [n for n in wstore.query("notice", state=ntf.UNSENT)
+                    if n["payload"].get("topic") == ntf.HEALTH_TOPIC]
+        try:
+            wadapter.cron.job = lambda key: None if key == "health" else original_job(key)
+            wreport("wording.one")
+            drafted = ntf.health_followup(wkernel, wnow)
+            pending = wpending()
+            agent_job = {"id": "health", "enabled": True, "no_agent": False}
+            wadapter.cron.job = lambda key: agent_job if key == "health" else original_job(key)
+            result = ntf.health_followup(wkernel, wnow + 1)
+            check("T19 agent-enabled health job withdraws a pending raw follow-up with reason health_wording",
+                  drafted == 1 and len(pending) == 1 and result == 0
+                  and wstore.get(pending[0]["id"])["state"] == "withdrawn"
+                  and any(e.get("reason") == "health_wording" for e in wstore.events(pending[0]["id"]))
+                  and wstore.meta("health_followed", []) == [],
+                  {"drafted": drafted, "result": result, "followed": wstore.meta("health_followed", [])})
+            fallbacks = {}
+            for label, job in (("missing", None), ("disabled", {"id": "health", "enabled": False, "no_agent": False}),
+                               ("no_agent", {"id": "health", "enabled": True, "no_agent": True})):
+                wadapter.cron.job = lambda key, job=job: job if key == "health" else original_job(key)
+                wreport(f"wording.{label}")
+                made = ntf.health_followup(wkernel, wnow + 2)
+                live = [n for n in wpending() if f"wording.{label} is broken" in n["payload"].get("text", "")]
+                fallbacks[label] = made == 1 and len(live) == 1
+            check("T19 raw follow-up falls back when the health job is missing, disabled or no_agent",
+                  all(fallbacks.values()), fallbacks)
+            wadapter.cron.job = lambda key: agent_job if key == "health" else original_job(key)
+            ntf.health_followup(wkernel, wnow + 3)
+            wreport("wording.fresh")
+            fresh_result = ntf.health_followup(wkernel, wnow + 4)
+            fresh_live = [n for n in wpending() if "wording.fresh is broken" in n["payload"].get("text", "")]
+            check("T19 agent-enabled health job drafts no raw follow-up when nothing is pending",
+                  fresh_result == 0 and not fresh_live, {"result": fresh_result, "live": len(fresh_live)})
+        finally:
+            wadapter.cron.job = original_job
 
         # -- the main session: its turns against the intake signals, read past private_user ------------
         from hermes_muse.kernel import Kernel, intake

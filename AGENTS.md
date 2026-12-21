@@ -126,7 +126,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
 其他 owned job：
 - `ponder-1` 和 `ponder-2` 是每天两次的 ponder job（`failure_deliver` 为 `local`）；tick 步骤 `ponder_times`（`kernel/ponder.py`）每天为它们随机安排一对时间并写入 `meta.ponder_times`：两个 job 都必须存在；从 `PROACTIVE_PREFERENCES.md` 的觉醒窗口 `[start_hour, end_hour)`（可跨午夜）选两个至少相隔 180 分钟的时间，窗口不足 360 分钟则跳过；当天已应用时，host 两个调度都等于生成表达式则跳过，若 meta 已应用而 host 仍等于 `from` 则只补写缺失的 key；某个 `set_schedule` 失败时该 key 记为 `pending`，同一天的下次 tick 用同一对时间重试；新的一天只接受当前调度等于默认值、上一条记录生成的表达式或它的 `from`，任一 job 被用户改过调度则两个都不动；只经 `host/cron.py` 的 `set_schedule` 改调度，不动路由、暂停状态或 prompt；
 - `monthly-system-audit` 被暂停，已并入 weekly；
-- `muse-health` 每 30m 运行一次，是 no_agent cron；
+- `muse-health` 每 30m 检查一次，告警集合变化或问题开放超过一天时唤醒模型整理用户可读的消息；
 - 每个 watch 是一个 owned job，由 `install.ensure_watch` 创建或刷新；
 - 0.4.1 遗留的 one-shot `muse-deliver-<delivery_key>` 只读回执，结清后删除（流程 2）。
 
@@ -191,9 +191,9 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
 7. **Health**：`health_entry.py` 调 `health.run()`，写出 `muse/health.json`（`model_input`/`tool_errors` 只统计 Muse 自己的工具 `muse_manage`、`muse_job` 的结果；`plugin_load` 报告运行 job 的 Hermes 进程放弃了 Muse 的加载；`main_session` 绕过授权谓词读 Bot Chat 的用户轮次（`sessions.main_sessions`），近 6 小时有轮次而会话行不是用户的、窗口内有 Muse 工具调用以 `UNRECOGNIZED` 被拒，或超过 1 小时的轮次一条 signal 都没捕获时报 high）。告警有 4 个出口，**都不经过 Notifier**（内核坏了也能被发现）：
    - 主会话注入；
    - Dashboard 的 `/health`；
-   - cron stdout，只在告警集合变化时输出；
+   - cron 在告警集合变化或问题开放超过一天时把诊断交给模型整理，未变化时不唤醒；
    - 可选的 `health_deliver` 备用路由：安装时追加为 health job 的第二个路由（`cron.add_route`，逗号分隔，Hermes 投递到每一个），不为告警单独建 job。
-   - **接手通路**：Health 仍只写 `health.json`。medium/high item 开放超过 1 天，tick 里的 `notifier.health_followup` 读这个文件，把它们合成一条通知交给主对话（topic `muse-health`，每个 incident（`id`+`first_seen`）一次；发出前恢复就由代码撤回；patrol 不复核也不能重用这个 topic）；周报列出全部开放 item。
+   - **接手通路**：Health 仍只写 `health.json`。medium/high item 开放超过 1 天，tick 里的 `notifier.health_followup` 读这个文件，把它们合成一条通知交给主对话（topic `muse-health`，每个 incident（`id`+`first_seen`）一次；发出前恢复就由代码撤回；patrol 不复核也不能重用这个 topic）；health job 启用模型整理时，代码撤回这条原始通知（reason `health_wording`），改由该 job 最多每天重发一次，并按投递结果重试（failed 下次检查重试；queued/suppressed/unknown 等到次日）；不可用时保留原始通路；周报列出全部开放 item。
 8. **主会话 hooks**（`hooks.Hooks`，只对 `user` 调用方生效）：
    - `pre_llm_call`（`hooks.pre_turn`）最多注入 3 项：Health 的 high 告警；只在有变化时出现的一行摘要；`receipts.due` 给出的 memory_receipt，每条只提示一次；另外为每条 `suggestions.live_pending`（最多 3 条）追加一行（含 suggestion id、kind、标题/what、due/schedule 和 commitment 的 quote，不缓存、每轮重复直到处理）：若用户本轮消息已回答，用 `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)` 记录；否则在本轮回复里用原生 `clarify`（选项 `Yes`/`No`）问一次并同样记录，`clarify` 不可用或被取消时改问一句纯文本问题、收到回复后同样记录；从不直接建承诺或目标，不向用户提内部 id，不依赖 `/muse`；
    - `post_tool_call` 把原生 memory 写入的 failed/staged 结果交给 `receipts.record`：`host.sessions.memory_result` 区分待批（staged，含 `pending_id` 和审批命令）、容量已满（capacity）、参数错误（invalid）、配置关闭（disabled）和其他；`receipts.explain` 说清原因和下一步，staged 要说明怎么批准、整理后是否仍有效（add 有空间就能批准；patch/remove 钉在匹配时的条目上，条目变了就被拒绝）；
@@ -454,7 +454,7 @@ Hermes 宿主
 6. **prompt 只写行为**，每个 job 不超过 15 行，不写字段表。字段只存在于 action table 和 `packets.SCHEMAS` 中，`skills/companion/references/interface.md` 由代码生成。
 
 ### 5.5 日志与可观测
-- 用 `logging.getLogger(__name__)`；宿主故障记 `warning`；不要用 `print` 输出调试信息。**launcher 的 stdout 就是 Script Output 或投递内容**：`cron_entry.py` 只能打印一行 JSON，唯一例外是 deliver run 打印消息纯文本（非空即投递）；`health_entry.py` 非空即投递。
+- 用 `logging.getLogger(__name__)`；宿主故障记 `warning`；不要用 `print` 输出调试信息。**launcher 的 stdout 就是 Script Output 或投递内容**：`cron_entry.py` 只能打印一行 JSON，唯一例外是 deliver run 打印消息纯文本（非空即投递）；`health_entry.py` 输出诊断或不唤醒的 JSON。
 - 每次状态迁移的 `reason` 用短代码，例如 `ttl`、`receipt:sent:`、`intake:saved`、`update:user`，供 event 日志和 Health 追溯。
 - 可观测性只来自 `event` 表、`health.json` 和 `HostAdapter.faults`。发现新的失败模式时补一条 invariant，不要加遥测。
 
