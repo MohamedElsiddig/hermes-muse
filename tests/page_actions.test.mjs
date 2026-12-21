@@ -156,7 +156,7 @@ test('Dashboard (no composer): every in-chat button shows the message to copy', 
   let tree = await page.settle();
   click(tree, 'Ideas');
   tree = await page.settle();
-  for (const label of ['Discuss idea in chat', 'Accept idea in chat']) assert.ok(buttons(tree).some(b => text(b) === label));
+  for (const label of ['Discuss idea in chat', 'Accept idea in chat', 'Dismiss idea in chat']) assert.ok(buttons(tree).some(b => text(b) === label));
   await click(tree, 'Accept idea in chat');
   tree = await page.settle();
   const box = panel(tree);
@@ -165,6 +165,12 @@ test('Dashboard (no composer): every in-chat button shows the message to copy', 
   assert.equal(nodes(box).find(n => n.tag === 'textarea').props.value,
     'I accept Muse idea idea-1 "Try a standing desk"; please take it on. Read its current state before changing anything.');
   assert.ok(buttons(box).some(b => text(b) === 'Copy message'));
+  await click(tree, 'Dismiss idea in chat');
+  tree = await page.settle();
+  const dismissed = panel(tree);
+  assert.ok(dismissed, 'a click always shows a result');
+  assert.equal(nodes(dismissed).find(n => n.tag === 'textarea').props.value,
+    'Please dismiss Muse idea idea-1 "Try a standing desk" as not useful. Read its current state before changing anything.');
   page.unmount();
 });
 
