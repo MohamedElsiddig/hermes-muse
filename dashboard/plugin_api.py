@@ -5,6 +5,7 @@ notice feedback, commitment close/forget, learning reset)."""
 import importlib.util
 import json
 import logging
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -76,7 +77,7 @@ def read(fn, *args, **kwargs):
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
-    except OSError as exc:
+    except (OSError, sqlite3.Error) as exc:
         raise HTTPException(503, "Stored Muse data unavailable; no repair performed") from exc
 
 
@@ -144,7 +145,7 @@ def _kernel_call(fn, *args, **kwargs):
         fail(409, "conflict", str(exc))
     except KeyError as exc:
         fail(404, "not_found", str(exc.args[0] if exc.args else exc))
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
 
 
@@ -211,7 +212,7 @@ def _write_prelude(request):
     home_dir = write_home()
     try:
         migrating = _install.migrating(home_dir)
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     if migrating:
         fail(503, "host_unavailable", "Muse is installing or upgrading; try again in a minute")
@@ -253,7 +254,7 @@ def _commitment_close_action(home_dir, entity_id, state):
         if current is not None and current["state"] == state:
             return unchanged
         fail(409, "conflict", str(exc.args[0] if exc.args else exc))
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     if not moved:
         current = _kernel_call(k.store.get, entity_id)
@@ -293,7 +294,7 @@ def settings(selected_profile: str | None = None):
         snap = _prefs.snapshot(home_dir)
     except _content.DomainError as exc:
         map_domain(exc)
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return {"profile": selected_profile or Path(home_dir).name,
             "capabilities": {"writes": list(_surface.PREFERENCES_UI)},
@@ -320,7 +321,7 @@ async def _put_preferences(request: Request):
     home_dir = write_home()
     try:
         migrating = _install.migrating(home_dir)
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     if migrating:
         fail(503, "host_unavailable", "Muse is installing or upgrading; try again in a minute")
@@ -347,7 +348,7 @@ async def _put_preferences(request: Request):
         fail(409, "invalid_metadata", str(exc))
     except KeyError as exc:
         fail(404, "not_found", str(exc.args[0] if exc.args else exc))
-    except OSError:
+    except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return JSONResponse({"preferences": _project(snap)}, headers=NO_STORE)
 

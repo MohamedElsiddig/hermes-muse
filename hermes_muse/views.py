@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
-from .kernel import goals, notifier, why as kernel_why
+from .kernel import commitments, goals, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -18,7 +18,6 @@ BODY_MAX = 24000
 RUN_DAYS = 7  # runs listed: those that started or ended in this window
 NOTICE_DAYS = 14  # sent notices listed: those sent in this window
 NOTICE_TITLE_MAX, NOTICE_TEXT_MAX = 160, 400
-COMMITMENT_WHAT_MAX = 300
 FOUND = 5  # observed source items named per run
 SUMMARY = ("title", "status", "created", "updated", "goal_id", "interest_id", "why", "rationale", "deadline",
            "next_check_at", "waiting_user", "blocked", "no_fade")
@@ -137,7 +136,9 @@ class Views:
             p = e["payload"]
             if p.get("forgotten"):
                 continue
-            sent_at = p.get("sent_at") or e["state_since"]
+            sent_at = p.get("sent_at")
+            if not isinstance(sent_at, (int, float)) or isinstance(sent_at, bool):
+                sent_at = e["state_since"]
             if sent_at is None or sent_at < now - NOTICE_DAYS * D:
                 continue
             cat = notifier.category(p)
@@ -162,7 +163,7 @@ class Views:
 
         def row(e):
             p = e["payload"]
-            return {"id": e["id"], "what": clip(p.get("what") or "", COMMITMENT_WHAT_MAX), "kind": p.get("kind"),
+            return {"id": e["id"], "what": clip(p.get("what") or "", commitments.WHAT_MAX), "kind": p.get("kind"),
                     "state": e["state"], "due_at": p.get("due_at"), "created": p.get("created"),
                     "reminded_at": p.get("reminded_at")}
         rows = [e for e in store.query("commitment") if not e["payload"].get("forgotten")]

@@ -455,8 +455,10 @@ into the 0.3.x database so the old version neither resends nor reprocesses them.
 ## Dashboard and settings
 
 The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/feed`,
-`/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`) and one write route,
-`PUT /preferences`. Reads pick a profile with `selected_profile` and keep the views read-only (`Store(...)`,
+`/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`)
+and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
+`POST /commitments/{id}/forget`, `POST /learning/reset`). Reads pick a profile with `selected_profile` and keep the
+views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences}` where preferences holds
 only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
@@ -481,13 +483,13 @@ the `settings` feature instead of a read-only flag. Rollback to older code ignor
 and preserves unknown keys and body.
 
 The router also serves read-only `GET /notices` and `GET /commitments` through read-only Store views. `GET /notices`
-lists sent notices of the last 14 days, newest first, paged, with clipped title and text and only `id`, `state`,
-`kind`, `priority`, `topic`, `category`, `rateable`, `rating` and `sent_at` (never `quote`, `signal_ref`, `pointer`,
+lists sent notices of the last 14 days, newest first, paged, with only `id`, `state`, `kind`, `priority`, `topic`,
+`category`, `rateable`, `rating`, `sent_at` and clipped `title` and `text` (never `quote`, `signal_ref`, `pointer`,
 excerpts or secrets; forgotten rows omitted; `rateable` is true only for sent model-category notices). `GET
 /commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
 terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
-with no `quote` or `signal_ref`, and forgotten rows are omitted. Four host-token POST routes share the write prelude
-above (401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
+with no `quote` or `signal_ref`, and forgotten rows are omitted. Four host-token POST routes share a write prelude
+(401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
 migrating marker 503, `state-v2.db` absent 404 and never initialized, `Cache-Control: no-store` on every response and
 error): `POST /notices/{id}/feedback` accepts `{"value": useful|not_useful|stop}` only for sent model-category
 notices (404 missing or non-notice, 409 unsent or code category, same value returns `unchanged` without a write);

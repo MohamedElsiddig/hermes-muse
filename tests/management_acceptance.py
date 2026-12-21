@@ -9,6 +9,7 @@ Usage: PYTHONPATH=<hermes-agent> <venv python> tests/management_acceptance.py
 import asyncio
 import importlib.util
 import json
+import sqlite3
 import sys
 import tempfile
 import time
@@ -690,20 +691,24 @@ def main(base):
             map_os = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
             api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(api._content.DomainError("permission_denied", "denied"))
             map_perm = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(sqlite3.Error("database is locked"))
+            map_sqlite = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
             api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
             map_runtime = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
         finally:
             api._records.feedback = old_feedback
-    check("M33 notice feedback maps kernel ValueError 409, KeyError 404, OSError 503, DomainError 403 and unexpected 500, all no-store",
+    check("M33 notice feedback maps kernel ValueError 409, KeyError 404, OSError/sqlite3 503, DomainError 403 and unexpected 500, all no-store",
           map_value.status_code == 409 and detail(map_value).get("code") == "conflict"
           and map_key.status_code == 404 and detail(map_key).get("code") == "not_found"
           and map_os.status_code == 503 and detail(map_os).get("code") == "host_unavailable"
+          and map_sqlite.status_code == 503 and detail(map_sqlite).get("code") == "host_unavailable"
+          and detail(map_sqlite).get("message") == "Stored Muse data unavailable; no repair performed"
           and map_perm.status_code == 403 and detail(map_perm).get("code") == "permission_denied"
           and map_runtime.status_code == 500 and detail(map_runtime).get("code") == "server_error"
           and all(r.headers.get("cache-control") == "no-store" for r in
-                  (map_value, map_key, map_os, map_perm, map_runtime)),
+                  (map_value, map_key, map_os, map_sqlite, map_perm, map_runtime)),
           {"value": detail(map_value), "key": detail(map_key), "os": detail(map_os),
-           "perm": detail(map_perm), "runtime": detail(map_runtime)})
+           "sqlite": detail(map_sqlite), "perm": detail(map_perm), "runtime": detail(map_runtime)})
 
     # -- T10b: GET /commitments and POST /commitments/{id}/close ---------------------------
     commitment_keys = {"id", "what", "kind", "state", "due_at", "created", "reminded_at"}
@@ -959,6 +964,84 @@ def main(base):
           and kia.store.meta("notice_feedback") == meta_a_before,
           {"read": [i["id"] for i in iso_read.json()["items"]], "b_feedback": kib.store.get(nb["id"])["payload"].get("feedback"),
            "wrong_a": iso_wrong_a.status_code, "a_meta": kia.store.meta("notice_feedback"), "b_meta": kib.store.meta("notice_feedback")})
+
+    # -- T10b: close race fallbacks and sqlite error mapping ------------------------------
+    home_race, krace = seed_home(base, "profile-t10b-close-race", now)
+    r1 = api._commitments.add(krace, "sig:race-1", what="Race one", now=now - 40)
+    r2 = api._commitments.add(krace, "sig:race-2", what="Race two", now=now - 30)
+    r3 = api._commitments.add(krace, "sig:race-3", what="Race three", now=now - 20)
+    r4 = api._commitments.add(krace, "sig:race-4", what="Race four", now=now - 10)
+    r5 = api._commitments.add(krace, "sig:race-5", what="Race five", now=now - 5)
+    with patched(write_home=lambda: home_race, authorize=lambda request: None):
+        old_close = api._commitments.close
+        try:
+            def moved_then_raise(old_close, target):
+                def fake(k, eid, state, when):
+                    old_close(k, eid, target, when)
+                    raise ValueError(f"commitment is {target}, not open")
+                return fake
+
+            def moved_then_none(old_close, target):
+                def fake(k, eid, state, when):
+                    old_close(k, eid, target, when)
+                    return None
+                return fake
+
+            api._commitments.close = moved_then_raise(old_close, "done")
+            race_raise_same = client.post(f"/commitments/{r1['id']}/close", json={"state": "done"})
+            api._commitments.close = moved_then_raise(old_close, "dropped")
+            race_raise_other = client.post(f"/commitments/{r2['id']}/close", json={"state": "done"})
+            api._commitments.close = moved_then_none(old_close, "done")
+            race_none_same = client.post(f"/commitments/{r3['id']}/close", json={"state": "done"})
+            api._commitments.close = moved_then_none(old_close, "dropped")
+            race_none_other = client.post(f"/commitments/{r4['id']}/close", json={"state": "done"})
+            api._commitments.close = lambda *a, **k: (_ for _ in ()).throw(sqlite3.Error("database is locked"))
+            race_sqlite = client.post(f"/commitments/{r5['id']}/close", json={"state": "done"})
+        finally:
+            api._commitments.close = old_close
+    check("M46 POST commitment close race fallbacks return unchanged 200 when the re-read reached the requested state, 409 otherwise; sqlite3 errors map to 503, all no-store",
+          race_raise_same.status_code == 200 and race_raise_same.headers.get("cache-control") == "no-store"
+          and race_raise_same.json() == {"result": "unchanged", "id": r1["id"], "state": "done"}
+          and race_raise_other.status_code == 409 and detail(race_raise_other).get("code") == "conflict"
+          and race_raise_other.headers.get("cache-control") == "no-store"
+          and race_none_same.status_code == 200 and race_none_same.headers.get("cache-control") == "no-store"
+          and race_none_same.json() == {"result": "unchanged", "id": r3["id"], "state": "done"}
+          and race_none_other.status_code == 409 and detail(race_none_other).get("code") == "conflict"
+          and race_none_other.headers.get("cache-control") == "no-store"
+          and race_sqlite.status_code == 503 and detail(race_sqlite).get("code") == "host_unavailable"
+          and detail(race_sqlite).get("message") == "Stored Muse data unavailable; no repair performed"
+          and race_sqlite.headers.get("cache-control") == "no-store",
+          {"raise_same": race_raise_same.json(), "raise_other": detail(race_raise_other),
+           "none_same": race_none_same.json(), "none_other": detail(race_none_other),
+           "sqlite": detail(race_sqlite)})
+
+    # -- T10b: notice feedback value=stop on a sent model notice ---------------------------
+    home_stop, kstop = seed_home(base, "profile-t10b-stop", now)
+    n_stop = make_sent(kstop, now - 10, "src:stop", text="stop body", title="Stop")
+    with patched(write_home=lambda: home_stop, authorize=lambda request: None):
+        fb_stop = client.post(f"/notices/{n_stop['id']}/feedback", json={"value": "stop"})
+    ent_stop = kstop.store.get(n_stop["id"])
+    meta_stop = kstop.store.meta("notice_feedback") or {}
+    check("M47 POST notice feedback value=stop on a sent model notice records feedback, keeps the notice sent and appends a stop meta entry",
+          fb_stop.status_code == 200 and fb_stop.headers.get("cache-control") == "no-store"
+          and fb_stop.json() == {"result": "recorded", "id": n_stop["id"], "value": "stop"}
+          and ent_stop["state"] == "sent"
+          and ent_stop["payload"].get("feedback", {}).get("value") == "stop"
+          and [e.get("value") for e in meta_stop.get("patrol", [])] == ["stop"],
+          {"response": fb_stop.json(), "state": ent_stop["state"], "feedback": ent_stop["payload"].get("feedback"),
+           "meta": meta_stop})
+
+    # -- T10b: malformed notice sent_at falls back to state_since --------------------------
+    home_bad, kbad = seed_home(base, "profile-t10b-bad-sent-at", now)
+    n_bad = make_sent(kbad, now - 10, "src:bad-sent-at", text="bad body", title="Bad")
+    common.patch(kbad.store, n_bad["id"], reason="test", payload={"sent_at": "not-a-number"}, now=now)
+    with patched(home=lambda selected_profile=None: home_bad):
+        bad_listed = client.get("/notices")
+    bad_item = next((i for i in bad_listed.json().get("items", []) if i["id"] == n_bad["id"]), {})
+    check("M48 GET /notices falls back to state_since when payload sent_at is malformed",
+          bad_listed.status_code == 200
+          and bad_item.get("sent_at") == kbad.store.get(n_bad["id"])["state_since"],
+          {"status": bad_listed.status_code, "item": bad_item})
 
 
 if HAVE_FASTAPI:
