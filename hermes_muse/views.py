@@ -187,7 +187,10 @@ class Views:
         key = slug if slug and "/" not in str(slug) and "\\" not in str(slug) and ".." not in str(slug) else None
         if cache is not None and key in cache:
             return cache[key]
-        found = goals.read(self.home, key) if key else None
+        try:
+            found = goals.read(self.home, key) if key else None
+        except (OSError, ValueError):  # unreadable or undecodable GOAL.md: show the row without a title
+            found = None
         title = clip(found[0].get("title") or "", TITLE_MAX) if found else None
         if cache is not None and key is not None:
             cache[key] = title
@@ -268,10 +271,12 @@ class Views:
             p = e["payload"]
             if not SOURCE_ID.fullmatch(e["natural_key"]) or p.get("forgotten"):
                 continue
+            last = p.get("last_checked")
             items.append({"source_id": e["natural_key"], "state": e["state"],
                           "limitation_code": _clip(p.get("limitation_code"), 64),
                           "health": bool(p.get("health")), "gap": bool(p.get("gap")),
-                          "last_checked": p.get("last_checked"), "last_success": p.get("last_success")})
+                          "last_checked": last if isinstance(last, (int, float)) and not isinstance(last, bool) else None,
+                          "last_success": p.get("last_success")})
         items.sort(key=lambda r: (-(r["last_checked"] or 0), r["source_id"]))
         return page(items, cursor, limit)
 
@@ -304,7 +309,7 @@ class Views:
                 continue
             kind = p.get("kind")
             month, day = p.get("month"), p.get("day")
-            date_txt = f"{month:02d}-{day:02d}" if isinstance(month, int) and isinstance(day, int) else None
+            date_txt = f"{month:02d}-{day:02d}" if type(month) is int and type(day) is int else None
             created = p.get("created")
             created = created if isinstance(created, (int, float)) and not isinstance(created, bool) else e["state_since"]
             items.append({"id": e["id"], "label": clip(p.get("label") or "", dates.LABEL_MAX),

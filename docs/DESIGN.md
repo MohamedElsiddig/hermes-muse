@@ -469,7 +469,14 @@ blank nullable caps as unlimited and 0 off, urgent cap, and removable blocked-to
 server field schemas and `capabilities.writes`. Numeric inputs, chips and the switch share one revision; the card
 shows an Unsaved changes badge, Discard resets drafts, and Save sends only changed fields with that revision.
 A 409 conflict shows Changed elsewhere with Reload (which clears drafts), and invalid or unparseable preferences
-never render guessed controls.
+never render guessed controls. Below the settings card the Manage tab has a Recent notices card (sent
+model-category rows rateable Useful / Not useful / Stop with an inline stop confirm; code-category rows
+read-only), a Commitments card (Done / Drop, an inline Forget confirm, optional finished fold via `state=all`), a
+Learned quieting card (inline reset confirm) and a read-only browser with a labelled list picker over the six
+read-only lists and Load more. Each card loads per profile, shows its own loading and error states with Retry,
+ignores late responses after a profile change, and hides write controls the capabilities do not include; the
+page parses structured errors and, on Desktop where only the message carries status and JSON, the status/body
+from the message too.
 
 `PUT /preferences` authenticates every request with the host request token (`require_token`, else 401), resolves
 the profile only from the request-scoped `?profile=` (`home_for(None)`) and rejects `selected_profile` (400), caps
@@ -485,8 +492,10 @@ and preserves unknown keys and body.
 
 The router also serves read-only `GET /notices` and `GET /commitments` through read-only Store views. `GET /notices`
 lists sent notices of the last 14 days, newest first, paged, with only `id`, `state`, `kind`, `priority`, `topic`,
-`category`, `rateable`, `rating`, `sent_at` and clipped `title` and `text` (never `quote`, `signal_ref`, `pointer`,
-excerpts or secrets; forgotten rows omitted; `rateable` is true only for sent model-category notices). `GET
+`category`, `rateable`, `rating`, `sent_at` and clipped `title` and `text` (the clipped delivered body; a sent
+commitment reminder's body includes its quote, which the user already received; never structured `quote`,
+`signal_ref`, `pointer`, excerpts or secrets; forgotten rows omitted; `rateable` is true only for sent
+model-category notices). `GET
 /commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
 terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
 with no `quote` or `signal_ref`, and forgotten rows are omitted. Four host-token POST routes share a write prelude

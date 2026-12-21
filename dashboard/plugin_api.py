@@ -134,7 +134,10 @@ async def _read_body(request):
 
 
 def _kernel_for(home_dir):
-    return _kernel_mod.Kernel(home_dir)
+    try:
+        return _kernel_mod.Kernel(home_dir)
+    except (OSError, sqlite3.Error):
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
 
 
 def _kernel_call(fn, *args, **kwargs):
@@ -224,7 +227,7 @@ def _write_prelude(request):
 
 def _notice_feedback_action(home_dir, entity_id, value):
     k = _kernel_for(home_dir)
-    e = _kernel_call(k.store.get, entity_id)
+    e = _kernel_call(lambda: k.store.get(entity_id))
     if e is None or e["kind"] != "notice":
         fail(404, "not_found", f"unknown notice {entity_id!r}")
     if e["state"] != "sent":
@@ -240,7 +243,7 @@ def _notice_feedback_action(home_dir, entity_id, value):
 
 def _commitment_close_action(home_dir, entity_id, state):
     k = _kernel_for(home_dir)
-    e = _kernel_call(k.store.get, entity_id)
+    e = _kernel_call(lambda: k.store.get(entity_id))
     if e is None or e["kind"] != "commitment" or e["payload"].get("forgotten"):
         fail(404, "not_found", f"unknown commitment {entity_id!r}")
     unchanged = JSONResponse({"result": "unchanged", "id": entity_id, "state": state}, headers=NO_STORE)
@@ -251,14 +254,14 @@ def _commitment_close_action(home_dir, entity_id, state):
     try:
         moved = _commitments.close(k, entity_id, state, time.time())
     except (ValueError, KeyError) as exc:
-        current = _kernel_call(k.store.get, entity_id)
+        current = _kernel_call(lambda: k.store.get(entity_id))
         if current is not None and current["state"] == state:
             return unchanged
         fail(409, "conflict", str(exc.args[0] if exc.args else exc))
     except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     if not moved:
-        current = _kernel_call(k.store.get, entity_id)
+        current = _kernel_call(lambda: k.store.get(entity_id))
         if current is not None and current["state"] == state:
             return unchanged
         fail(409, "conflict", f"commitment is {current['state'] if current else 'missing'}, not open")
@@ -267,7 +270,7 @@ def _commitment_close_action(home_dir, entity_id, state):
 
 def _commitment_forget_action(home_dir, entity_id):
     k = _kernel_for(home_dir)
-    e = _kernel_call(k.store.get, entity_id)
+    e = _kernel_call(lambda: k.store.get(entity_id))
     if e is None or e["kind"] != "commitment":
         fail(404, "not_found", f"unknown commitment {entity_id!r}")
     _kernel_call(_records.forget, k, e, now=time.time())

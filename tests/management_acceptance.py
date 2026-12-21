@@ -664,6 +664,20 @@ def main(base):
           and not (home_nodb / "muse" / "state-v2.db").exists(),
           {"auth": fb_unauth.status_code, "migrating": detail(fb_mig), "nodb": detail(fb_nodb)})
 
+    home_corrupt = make_home(base, "profile-t10b-corrupt", {"start_hour": 0, "end_hour": 24})
+    (home_corrupt / "muse" / "state-v2.db").write_bytes(b"not a sqlite database" * 50)
+    with patched(write_home=lambda: home_corrupt, authorize=lambda request: None):
+        corrupt_fb = client.post(f"/notices/{n_model['id']}/feedback", json={"value": "useful"})
+        corrupt_close = client.post(f"/commitments/{n_commit['id']}/close", json={"state": "done"})
+        corrupt_forget = client.post(f"/commitments/{n_commit['id']}/forget")
+        corrupt_reset = client.post("/learning/reset")
+    check("M31b corrupt state-v2.db maps to 503 host_unavailable with no-store on notice feedback, commitment close/forget and learning reset",
+          all(r.status_code == 503 and detail(r).get("code") == "host_unavailable"
+              and r.headers.get("cache-control") == "no-store"
+              for r in (corrupt_fb, corrupt_close, corrupt_forget, corrupt_reset)),
+          {"feedback": detail(corrupt_fb), "close": detail(corrupt_close),
+           "forget": detail(corrupt_forget), "reset": detail(corrupt_reset)})
+
     with patched(write_home=lambda: home_n, authorize=lambda request: None):
         big = client.post(f"/notices/{n_model['id']}/feedback",
                           content=b'{"value":"useful","pad":"' + b"a" * 33000 + b'"}',
@@ -737,7 +751,7 @@ def main(base):
           and all(r.get("state") == "open" and r.get("kind") == "commitment" for r in items_c)
           and next(r for r in items_c if r["id"] == c1["id"]).get("due_at") == now + 100
           and long_row.get("due_at") is None and long_row.get("what") == "W" * 300
-          and '"quote"' not in raw_c and '"signal_ref"' not in raw_c,
+          and '"quote"' not in raw_c and '"signal_ref"' not in raw_c and 'private quote' not in raw_c,
           {"order": [r.get("id") for r in items_c], "body": body_c})
     check("M35 GET /commitments pages by limit/cursor and state=all with no terminal rows matches open",
           paged_c.status_code == 200 and [r["id"] for r in paged_c.json()["items"]] == [c1["id"], c4["id"]]
@@ -1255,6 +1269,26 @@ def main(base):
           and iso_src_b.status_code == 200 and iso_src_b.json()["items"] == [],
           {"a": [r["id"] for r in iso_a.json()["items"]], "b": [r["id"] for r in iso_b.json()["items"]],
            "cand_b": [r["id"] for r in iso_cand_b.json()["items"]]})
+
+    home_badgoal, kbg = seed_home(base, "profile-t10c-badgoal", now)
+    bad_slug = goals_mod.create(kbg, title="Broken goal", criteria="done", session_id="s1", by="user", now=now - 20)["goal_id"]
+    bad_asg = assignments_mod.open(kbg, goal_id=bad_slug, executor="native", handle="h1", expected_end=now + 60,
+                                   rule="r1", authority="a1", by="user", now=now - 10)
+    goals_mod.add_watch(kbg, bad_slug, 1, job_id="job-bad", key="bad-watch", schedule="0 9 * * *",
+                        check="check", stop_condition="stop", expires=now + 5 * 86400, now=now - 10)
+    (home_badgoal / "muse" / "workspace" / "goals" / bad_slug / "GOAL.md").write_bytes(b"\xff\xfe invalid utf8 header")
+    with patched(home=lambda selected_profile=None: home_badgoal):
+        bad_asg_resp = client.get("/assignments")
+        bad_watch_resp = client.get("/watches")
+    bad_rows = bad_asg_resp.json().get("items", []) if bad_asg_resp.status_code == 200 else []
+    bad_watch_rows = bad_watch_resp.json().get("items", []) if bad_watch_resp.status_code == 200 else []
+    check("T10c an unreadable GOAL.md still lists /assignments and /watches rows with goal_title null instead of failing",
+          bad_asg_resp.status_code == 200 and [r.get("id") for r in bad_rows] == [bad_asg["id"]]
+          and bad_rows[0].get("goal_title") is None and bad_rows[0].get("goal_id") == bad_slug
+          and bad_watch_resp.status_code == 200 and len(bad_watch_rows) == 1
+          and bad_watch_rows[0].get("goal_title") is None,
+          {"assignments": bad_asg_resp.status_code, "rows": bad_rows,
+           "watches": bad_watch_resp.status_code, "watch_rows": bad_watch_rows})
 
 
 if HAVE_FASTAPI:

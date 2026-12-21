@@ -158,7 +158,9 @@ function museStatus(error) {
   if (!error || typeof error !== 'object') return null;
   if (typeof error.status === 'number') return error.status;
   if (typeof error.statusCode === 'number') return error.statusCode;
-  return null;
+  const text = typeof error.message === 'string' ? error.message : '';
+  const match = /(?:^|\s)(\d{3}):/.exec(text);
+  return match ? Number(match[1]) : null;
 }
 function museErrorBody(error) {
   if (!error || typeof error !== 'object') return null;
@@ -168,6 +170,14 @@ function museErrorBody(error) {
     const text = body.trim();
     if (text.startsWith('{') || text.startsWith('[')) {
       try { const parsed = JSON.parse(text); return parsed && typeof parsed === 'object' ? parsed : null; } catch (e) {}
+    }
+  }
+  const message = typeof error.message === 'string' ? error.message : '';
+  const start = message.indexOf('{');
+  if (start >= 0) {
+    const end = message.lastIndexOf('}');
+    for (const text of end >= start ? [message.slice(start, end + 1), message.slice(start)] : [message.slice(start)]) {
+      try { const parsed = JSON.parse(text); if (parsed && typeof parsed === 'object') return parsed; } catch (e) {}
     }
   }
   return null;
@@ -251,8 +261,8 @@ function museBrowserParts(listId, item) {
   };
   if (listId === 'sources') return {
     title: source || id,
-    text: join([s(row.limitation_code), s(row.gap)]),
-    meta: join([s(row.state), s(row.health) && 'Health ' + s(row.health), when('Checked', row.last_checked), when('Last success', row.last_success)]),
+    text: join([s(row.limitation_code), row.gap ? 'Gap' : '']),
+    meta: join([s(row.state), row.health ? 'Health alert' : '', when('Checked', row.last_checked), when('Last success', row.last_success)]),
     side: '',
   };
   if (listId === 'interests') return {
@@ -263,10 +273,11 @@ function museBrowserParts(listId, item) {
   };
   const month = row.month !== undefined && row.month !== null ? s(row.month) : '', day = row.day !== undefined && row.day !== null ? s(row.day) : '';
   const date = s(row.date) || (month && day ? month.padStart(2, '0') + '-' + day.padStart(2, '0') : '');
+  const lead = Array.isArray(row.lead) ? row.lead.join(', ') : row.lead !== undefined && row.lead !== null ? s(row.lead) : '';
   return {
     title: s(row.label) || id,
     text: '',
-    meta: join([s(row.state), s(row.kind), date, row.lead !== undefined && row.lead !== null ? 'Lead ' + s(row.lead) + ' days' : '']),
+    meta: join([s(row.state), s(row.kind), date, lead ? 'Lead ' + lead + ' days' : '']),
     side: when('Created', row.created),
   };
 }
@@ -532,9 +543,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [notices, setNotices] = React.useState(null);
     const noticesToken = React.useRef(0);
     const noticesPending = React.useRef(false);
+    const noticesRequest = React.useRef(0);
     const [commitments, setCommitments] = React.useState(null);
     const commitmentsToken = React.useRef(0);
     const commitmentsPending = React.useRef(false);
+    const commitmentsRequest = React.useRef(0);
     const [learning, setLearning] = React.useState(null);
     const learningToken = React.useRef(0);
     const learningPending = React.useRef(false);
@@ -735,7 +748,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     }
     async function sendFeedback(id, value) {
       if (noticesPending.current) return;
-      const captured = manageIdentity, token = noticesToken.current;
+      const captured = manageIdentity, token = noticesToken.current, requestId = ++noticesRequest.current;
       noticesPending.current = true;
       setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, stopConfirm: '', error: '', retryCursor: undefined} : prev);
       try {
@@ -748,7 +761,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'feedback', id, value}} : prev);
       } finally {
-        if (manageActive.current === captured) noticesPending.current = false;
+        if (noticesRequest.current === requestId && manageActive.current === captured) noticesPending.current = false;
       }
     }
     async function loadCommitments(all, cursor) {
@@ -786,7 +799,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     }
     async function closeCommitment(id, state) {
       if (commitmentsPending.current) return;
-      const captured = manageIdentity, token = commitmentsToken.current;
+      const captured = manageIdentity, token = commitmentsToken.current, requestId = ++commitmentsRequest.current;
       const list = commitments && commitments.identity === captured ? commitments : null;
       const resync = Boolean(list && list.next_cursor), viewAll = Boolean(list && list.showAll);
       commitmentsPending.current = true;
@@ -807,12 +820,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'close', id, state}} : prev);
       } finally {
-        if (manageActive.current === captured) commitmentsPending.current = false;
+        if (commitmentsRequest.current === requestId && manageActive.current === captured) commitmentsPending.current = false;
       }
     }
     async function forgetCommitment(id) {
       if (commitmentsPending.current) return;
-      const captured = manageIdentity, token = commitmentsToken.current;
+      const captured = manageIdentity, token = commitmentsToken.current, requestId = ++commitmentsRequest.current;
       const list = commitments && commitments.identity === captured ? commitments : null;
       const resync = Boolean(list && list.next_cursor), viewAll = Boolean(list && list.showAll);
       commitmentsPending.current = true;
@@ -827,7 +840,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'forget', id}} : prev);
       } finally {
-        if (manageActive.current === captured) commitmentsPending.current = false;
+        if (commitmentsRequest.current === requestId && manageActive.current === captured) commitmentsPending.current = false;
       }
     }
     async function loadBrowser(selectedId, cursor) {
@@ -918,8 +931,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     }, [tab, scope.key, ready]);
     React.useEffect(() => {
       if (tab !== 'manage' || !ready) {
-        noticesToken.current++; noticesPending.current = false; setNotices(null);
-        commitmentsToken.current++; commitmentsPending.current = false; setCommitments(null);
+        noticesToken.current++; noticesPending.current = false; noticesRequest.current++; setNotices(null);
+        commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++; setCommitments(null);
         learningToken.current++; learningPending.current = false; setLearning(null);
         return;
       }
@@ -927,8 +940,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       loadNotices();
       loadCommitments(false);
       return () => {
-        noticesToken.current++; noticesPending.current = false;
-        commitmentsToken.current++; commitmentsPending.current = false;
+        noticesToken.current++; noticesPending.current = false; noticesRequest.current++;
+        commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++;
         learningToken.current++; learningPending.current = false;
       };
     }, [tab, scope.key, ready]);

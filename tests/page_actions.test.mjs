@@ -748,6 +748,36 @@ test('Dashboard SDK ApiError body shapes classify invalid_metadata vs revision_c
   }
 });
 
+test('Desktop IPC errors carrying status and JSON only in message still classify 409 conflict and invalid_metadata', async () => {
+  for (const [code, message, expected] of [
+    ['revision_conflict', 'stale revision', /Changed elsewhere/],
+    ['invalid_metadata', 'PROACTIVE_PREFERENCES.md metadata is invalid', /PROACTIVE_PREFERENCES\.md metadata is invalid/],
+  ]) {
+    const base = api();
+    const request = async (path, scope, options) => {
+      if (path === '/settings') return settingsData({brief: false});
+      if (path === '/preferences') {
+        const json = JSON.stringify({detail: {code, message, current_revision: 'r2'}});
+        throw new Error("Error invoking remote method 'hermes:api': Error: 409: " + json);
+      }
+      return base(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    switchInput(tree).props.onChange({target: {checked: true}});
+    tree = await page.settle();
+    const shown = alerts(tree).map(text);
+    assert.equal(shown.length, 1);
+    assert.match(shown[0], expected);
+    assert.ok(!shown[0].includes('Error invoking remote method'), code + ' hides raw IPC text');
+    assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Reload'), code + ' offers Reload');
+    assert.ok(!buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'), code + ' does not offer Retry');
+    page.unmount();
+  }
+});
+
 test('Other save errors show Retry and resubmit the intended change with the same revision', async () => {
   let attempts = 0;
   const base = api();
@@ -2177,12 +2207,12 @@ test('Read-only browser loads all six lists from their endpoints, renders plain 
     '/watches': {items: [{id: 'w-1', state: 'active', goal_id: 'g1', goal_title: 'Ship it', key: 'muse-watch-1',
       schedule: '0 * * * *', check: 'check text', expires: 1700100000, last_checked: null}],
       total: 1, next_cursor: null, complete: true},
-    '/sources': {items: [{source_id: 'mail:work', state: 'ok', limitation_code: null, health: null, gap: null,
+    '/sources': {items: [{source_id: 'mail:work', state: 'ok', limitation_code: 'quota', health: true, gap: true,
       last_checked: 1700000000, last_success: 1699990000}], total: 1, next_cursor: null, complete: true},
     '/interests': {items: [{id: 'int-1', title: 'Standing desks', state: 'active', created: 1700000000, expires: 1700100000}],
       total: 1, next_cursor: null, complete: true},
     '/annual-dates': {items: [{id: 'ad-1', label: 'Sam birthday', month: 3, day: 5, date: '03-05', kind: 'birthday',
-      state: 'active', created: 1700000000, lead: 14}], total: 1, next_cursor: null, complete: true},
+      state: 'active', created: 1700000000, lead: [14, 1, 0]}], total: 1, next_cursor: null, complete: true},
   };
   const calls = [];
   const request = async (path, scope, options) => {
@@ -2217,9 +2247,9 @@ test('Read-only browser loads all six lists from their endpoints, renders plain 
   const expected = {
     assignments: ['/assignments?limit=25', ['Ship it', 'Executor worker', 'Rule pr', 'running', 'Goal g1']],
     watches: ['/watches?limit=25', ['Ship it', 'Schedule 0 * * * *', 'Check check text', 'active']],
-    sources: ['/sources?limit=25', ['mail:work', 'ok', 'Checked', 'Last success']],
+    sources: ['/sources?limit=25', ['mail:work', 'ok', 'quota', 'Gap', 'Health alert', 'Checked', 'Last success']],
     interests: ['/interests?limit=25', ['Standing desks', 'active', 'Created', 'Expires']],
-    'annual-dates': ['/annual-dates?limit=25', ['Sam birthday', 'birthday', '03-05', 'Lead 14 days', 'active']],
+    'annual-dates': ['/annual-dates?limit=25', ['Sam birthday', 'birthday', '03-05', 'Lead 14, 1, 0 days', 'active']],
   };
   for (const [id, [path, needles]] of Object.entries(expected)) {
     selector().props.onChange({target: {value: id}});
