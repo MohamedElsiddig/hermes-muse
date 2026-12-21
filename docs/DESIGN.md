@@ -33,7 +33,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py · command.py → command.register
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · brief · commitments · dates · suggestions · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
+kernel/             intake · notifier · brief · commitments · dates · suggestions · goals · assignments · review · sources · packets · ponder · research · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -97,7 +97,8 @@ runs, tried_at}`: exactly one of `weekday` (0–6, Monday 0) or `every_days` (1�
 validates and schedules it in local wall-clock time (`kernel/research.py`: `normalize`, `advance`, `due`, DST-safe
 by building local date/time components), keeps a future `next_at` when cadence and hour are unchanged, and preserves
 `last_at`/`last_due`/`runs`/`tried_at`; `goals.exempt` holds fade while `research` is present. Cron, executors and
-automation turns cannot set or change it; there is no Store migration and the mirror payload is unchanged.
+automation turns cannot set or change it; there is no Store migration and the mirror payload is unchanged. The hourly
+`project-research` cron job runs due tracks as the `research` packet job (see Project research below).
 
 Preferences (`muse/PROACTIVE_PREFERENCES.md`) have one gate and one update path. `common.preferences` merges the
 header over defaults and validates it; invalid or unparseable metadata blocks delivery with an error instead of
@@ -170,6 +171,7 @@ Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses 
 | deliver | deliver (no agent) | every 10 minutes | user route |
 | ponder-1 | ponder | 09:17 (daily randomised) | bot-chat |
 | ponder-2 | ponder | 15:42 (daily randomised) | bot-chat |
+| project-research | research | hourly | local |
 
 The two ponder jobs start at 09:17 and 15:42 local time (`failure_deliver` is `local`) and are rescheduled once a day
 by the kernel tick step `ponder_times` (`kernel/ponder.py`): it draws a pair of cron expressions in the profile's
@@ -180,19 +182,24 @@ missing key. On a new day each job's current schedule must be the default, the p
 expression, or its `from`; a schedule the user edited stops randomisation for both jobs. Only the schedule
 changes, through `Cron.set_schedule`; route, paused state and prompt stay.
 
+The hourly `project-research` job is an agent job whose Hermes `enabled_toolsets` is limited to `["muse", "web"]`
+(`Cron.ensure(toolsets=...)` sets it on create and refresh; a refresh with `toolsets=None` omits the key so a user's
+existing toolset restriction stays). Its prompt is `prompts/jobs/research.md`; it drains due project research tracks
+(see Project research).
+
 `monthly-system-audit` is paused (merged into weekly), `muse-health` checks every 30 minutes, and each
 Watch is its own owned job. Every launcher runs `scripts/hermes-muse/hermes-muse-<key>.py` → `cron_entry.py` → `entry.run`,
 which checks that the plugin is enabled and no migration marker exists, runs `Kernel.tick()`, builds the job's
 output and prints one JSON line; `{"wakeAgent": false}` keeps the model asleep. The `deliver` job never calls a
 model: it prints the message itself (plain text, empty when nothing is due) and Hermes delivers that stdout.
 
-A packet job (intake, patrol, nightly, feed) gets one bounded Packet at a time: items with refs that are valid only
-inside that packet, redacted excerpts, budgets and a lease. Intake, nightly and feed drain their whole queue within one
+A packet job (intake, patrol, nightly, feed, research) gets one bounded Packet at a time: items with refs that are valid only
+inside that packet, redacted excerpts, budgets and a lease. Intake, nightly, feed and research drain their whole queue within one
 period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed when its run closes ok or degraded;
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of seven result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of eight result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -303,8 +310,34 @@ to None, dismisses, withdraws unsent notices and writes a tombstone; accepted ro
 suggestions derived from it) are additive. `muse-commitment-suggestion` and `muse-research` are code topics
 (`CODE_TOPICS`, `TOPIC_CATEGORIES` as `commitment_suggestion` and `research`, and Health's `deliver_stalled` topic
 tuple); code categories never learn quieting, patrol neither re-checks nor reuses them, and quiet hours, budgets and
-`blocked_topics` apply normally. Project goals stay fade-exempt through their `research` metadata until K12's
-research job exists.
+`blocked_topics` apply normally. Project goals stay fade-exempt through their `research` metadata.
+
+Project research. A project goal's user-only `research` metadata schedules a cited research brief. The `research`
+packet job (drain, hourly period) is built from goals whose Store mirror state is `active` and that have due
+`research` metadata (`research.due`), oldest `next_at` first, at most 4 offered per hour period
+(`research.MAX_PER_PERIOD`); a packet holds at most 2 items (`packets.JOBS`), and creating the packet records
+`tried_at` (`research.issued`) so a track offered but unfinished is not offered again for 6 hours
+(`research.RETRY_GAP`). Items carry the packet `ref` (the goal slug), `title`, `due_at` (the offered due time) and
+`brief` (the goal body and `BRIEF.md`, redacted and clipped to at most `research.BRIEF_MAX`); `context.today` is the
+profile-local date for the brief file and `context.remaining` counts later batches. The model may use only
+`web_search` and `web_extract` (the job's Hermes `enabled_toolsets` is `["muse", "web"]`) and submits the eighth
+result schema `research`: `goal_id` and `decision` `brief` (with `title`, Markdown `body` holding a shortlist, vetting
+questions and one draft outreach message, 1–20 `source_refs` that are real opened http(s) URLs, `summary`,
+`next_step`) or `nothing` (no brief). Submission is idempotent, anchored to the item's `due_at`: when the track's
+`next_at` no longer equals `due_at`, `last_due` already equals it, or the track is no longer due, the handler returns
+the existing result without writing, advancing or drafting again; a goal whose Store mirror state is not in
+`goals.OPEN` returns existing with no writes at all. Under one `mutations.lock` span the handler re-reads GOAL.md,
+validates and redacts the brief (clipped to at most the `TITLE_MAX`/`BODY_MAX`/`SUMMARY_MAX`/`NEXT_STEP_MAX`/`TEXT_MAX`
+limits), writes the brief file, drafts the notice and runs `research.advance` (recording
+`next_at`/`last_at`/`last_due`/`runs`). A brief is written to `workspace/goals/<slug>/files/research-<YYYY-MM-DD>.md`
+(profile-local date; a same-day retry replaces the day's file) and drafts one ordinary `tell` notice with notice key
+`research:<slug>:<int(due_at)>`, topic `muse-research` (a code topic), the brief title, summary and `Next step:` in
+the text, evidence `research:<slug>:<int(due_at)>` and payload `attachment` holding the relative file path.
+`nothing` advances the track to its next run and sends no notice or file. The `muse-research` notice is subject to
+quiet hours, daily budgets and `blocked_topics`. Delivery of an attachment (`notifier.attachment`/`notifier.media_route`) is native (`MEDIA:
+<absolute path>`) only on an explicit platform delivery route; on Bot Chat, `local`, `room`, `inbox`, `origin` and
+`all` routes the notice carries a `File: <relative path>` fallback line instead, because native Bot Chat attachments
+are core-only and not available to plugins. There is no Store migration.
 
 Workflow opportunities (kind `opportunity`, key `opp:<sha256(trigger|normalized subject)[:24]>`, payload `{trigger,
 subject, title, suggestion, area, benefit, effort, confidence, evidence, count, window_days, created, origin}`) are
@@ -377,7 +410,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Muse owns no connectors and cannot tell a provider id, a comment URL and a news id apart; topic grouping was
    rejected because topics are free text that drifts. The gates are quiet hours and per-priority daily budgets; urgent may pass
    quiet hours only within `urgent_per_day` (default 2) and is gated as time-sensitive past it; blocked topics are
-   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, `muse-brief` for the daily brief, `muse-commitment-suggestion` for soft-commitment confirmations, `muse-research` for project research suggestions, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
+   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, `muse-brief` for the daily brief, `muse-commitment-suggestion` for soft-commitment confirmations, `muse-research` for project research suggestions and briefs, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
    never due and never counted. Only `sources.record` (through observe) writes source rows; legacy history is not
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
@@ -464,10 +497,20 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    articles with source refs and they are published silently. One article per packet may carry a notice: its
    source becomes the `src:` notice key (shared with patrol's 7-day history), it passes the same gates (no urgent),
    and code withdraws it when the interest stops or expires.
-6. **Weekly.** Health summary, 7-day counts, assignment counts per rule and executor, and up to five open workflow
+6. **Project research.** The hourly `project-research` job runs the `research` packet job in drain batches:
+   active goals with due `research` metadata are offered oldest due first, at most 4 per hour period (2 per packet);
+   an offered track that is not finished waits 6 hours before being offered again, replaying an already handled
+   offered `due_at` is a no-op, a closed goal is left untouched, and `nothing` advances the track to its next
+   scheduled run. The model searches with `web_search`/`web_extract` only, writes a brief file
+   `workspace/goals/<slug>/files/research-<YYYY-MM-DD>.md` (summary, 1–20 opened source URLs, next step; same-day
+   retry replaces it) and code drafts an ordinary `muse-research` notice with notice key
+   `research:<slug>:<int(due_at)>` whose payload `attachment` names the file. An explicit platform delivery route
+   sends the file as a native `MEDIA:` attachment; Bot Chat, `local`, `room`, `inbox`, `origin` and `all` routes
+   carry a `File: <relative path>` line instead (native Bot Chat attachment is not implemented). No Store migration.
+7. **Weekly.** Health summary, 7-day counts, assignment counts per rule and executor, and up to five open workflow
    opportunity summaries (id, title, area, benefit, effort, confidence, evidence count); one digest to the user route,
    suggestions only.
-7. **Fade.** Activity is a move by the user or an executor, or the main session working on the goal for them (any
+8. **Fade.** Activity is a move by the user or an executor, or the main session working on the goal for them (any
    `goal_update`, its goal files; intake's `goal_hint` from `context.open_goals` for a message about it); Muse's own writes, such as a nightly assessment, are not
    (a goal assessed every night used to look alive forever). A goal without activity for `goal_dormant_days` (default 3)
    gets one question (`goal:<id>:fade:<episode>:<attempt>`), at most 3 new ones a day;
@@ -475,7 +518,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Code cancels the goal `goal_fade_days` (default 3) after the question's `dispatched_at`, only once it is really
    sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a future deadline, an active watch, a live
    assignment, a running owner, `no_fade` or `research` metadata hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
-8. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
+9. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
    one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No`/`Change time` (Yes records `useful`; No records `not_useful`; Change time records `useful` then moves the created commitment's `due_at` with `muse_manage commitment_update`, asking for the time first if unknown) and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. It also appends at most two uncached read-only hint lines for live user turns: `[Muse open commitments]` for open commitments due today (profile-local) or reminded in the last 24h, with id, what and profile-local time, pointing to `muse_manage commitment_update`, and quick-action `clarify` choices `Done`/`Snooze 1 hour`/`Snooze until tomorrow 9`/`Drop` (mapping to `state=done`, `state=dropped`, `due_at` now+1h or tomorrow 09:00 profile-local time); and `[Muse annual dates]` for active annual dates on a lead day today, with id, label, kind and occurrence date, pointing to `muse_manage feedback` kind `annual_date` value `stop`, with choices `Keep`/`Stop` (Keep or cancel writes nothing). A user reply that already answers one is applied directly without `clarify`; an unavailable or cancelled `clarify` falls back to one plain-text question and the reply is applied the same way. Passive notices stay plain text with no buttons, and no `/muse` command is involved. A receipt names its cause (waiting for
    approval, store full, wrong arguments, turned off) and for a staged write how to approve it and whether a memory
    cleanup invalidates it: an add applies if it still fits; a patch or remove is pinned to the entry it matched.

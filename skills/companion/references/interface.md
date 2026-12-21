@@ -335,6 +335,18 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `effort` |  | low / medium / high |
 | `reason` |  | string; ≤200 chars — dismiss: optional one-line reason |
 
+### research
+
+| field | | type |
+|---|---|---|
+| `goal_id` | required | string — a ref from this packet |
+| `decision` | required | brief / nothing |
+| `title` |  | string; ≤200 chars — brief: the research brief title |
+| `body` |  | string; ≤40000 chars — brief: the research brief in markdown |
+| `source_refs` |  | array — brief: 1-20 clean http(s) links the brief cites |
+| `summary` |  | string; ≤600 chars — brief: a short summary for the notice |
+| `next_step` |  | string; ≤300 chars — brief: one concrete next step |
+
 ## Content kinds
 
 | kind | id |

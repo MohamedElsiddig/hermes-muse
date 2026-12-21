@@ -22,7 +22,9 @@ exempt. The main session records the user's answer on a sent question with `reco
 import hashlib
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from ..content_io import DomainError, parts
 from .common import D, H, clip, local_day, local_midnight, patch, preferences
 from .store import keys
 
@@ -76,6 +78,20 @@ def check_text(text):
     if not text or len(text) > TEXT_MAX:
         raise ValueError(f"notice text must be 1–{TEXT_MAX} characters")
     return text
+
+
+def check_attachment(rel):
+    """A notice attachment: a relative path under workspace/goals/ (the only content kind notices may point at)."""
+    bad = "attachment must be a relative path under workspace/goals/"
+    if not isinstance(rel, str) or not rel:
+        raise ValueError(bad)
+    try:
+        segs = parts(rel)
+    except DomainError:
+        raise ValueError(bad) from None
+    if segs[:2] != ["workspace", "goals"] or len(segs) < 3:
+        raise ValueError(bad)
+    return rel
 
 
 def check_ask(options=None, recommendation=None):
@@ -279,13 +295,15 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, origin=None, options=None, recommendation=None, now):
+          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, now):
     """Create (or return the live) notice for this notice key and schedule it."""
     if priority not in PRIORITIES:
         raise ValueError(f"priority must be one of {', '.join(PRIORITIES)}")
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     options, recommendation = check_ask(options, recommendation)
+    if attachment is not None:
+        attachment = check_attachment(attachment)
     if (options is not None or recommendation is not None) and kind != "ask":
         raise ValueError("options and recommendation apply only to a question (kind=ask)")
     if notice_key:
@@ -305,6 +323,8 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         payload["options"] = options
     if recommendation is not None:
         payload["recommendation"] = recommendation
+    if attachment is not None:
+        payload["attachment"] = attachment
     e = k.store.create("notice", key, payload, deadline=expires or now + 3 * D, now=now,
                        dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
     return e if e["existing"] else {**schedule(k, e, now), "existing": False}
@@ -372,7 +392,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         if old["state"] in UNSENT:
             patch(k.store, old_id, "superseded", reason="superseded", now=now)
-        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer"}
+        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "attachment"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -554,16 +574,37 @@ def health_followup(k, now):
     return len(fresh)
 
 
-def message(notices):
+def media_route(deliver):
+    """True only when a job's deliver route is one or more explicit platform targets (not local, origin, all, inbox,
+    bot-chat or room:*): only then is a notice attachment sent as a MEDIA: line. Anything uncertain is False."""
+    if isinstance(deliver, (list, tuple)):
+        deliver = ",".join(str(t) for t in deliver)
+    if not isinstance(deliver, str):
+        return False
+    targets = [t.strip().lower() for t in deliver.split(",")]
+    if not targets or any(not t for t in targets):
+        return False
+    return all(t not in ("local", "origin", "all", "inbox") and not t.startswith("bot-chat") and not t.startswith("room:")
+               for t in targets)
+
+
+def message(notices, *, home=None, media_ok=False):
     """The run's stdout: each claimed notice's own text and sources, separated by a rule ('' is silent). It is the
     assistant speaking, so there is no signature; the first delivery carries a one-time reply hint line, and a
     last line that could parse as Hermes' {"wakeAgent": false} gate gets a closing rule, so no notice text can
-    silence its own delivery."""
+    silence its own delivery. A notice with an attachment adds a MEDIA: line on an explicit platform route and a
+    File: line elsewhere.
+    shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
+    root; the File: fallback covers bot-chat and any route not known to accept media."""
     text = SEPARATOR.join(render(e["payload"]) for e in notices)
     if not text:
         return ""
     if any(e["payload"].get("reply_hint") for e in notices):
         text += "\n\n" + REPLY_HINT
+    lines = [f"MEDIA:{Path(home) / 'muse' / att}" if media_ok and home is not None else f"File: {att}"
+             for att in (e["payload"].get("attachment") for e in notices) if att]
+    if lines:
+        text += "\n\n" + "\n".join(lines)
     return text + ("\n\n—" if text.rstrip().rsplit("\n", 1)[-1].lstrip().startswith("{") else "")
 
 
