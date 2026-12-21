@@ -116,9 +116,12 @@ def main():
                 db.execute("INSERT INTO messages (session_id, role, content, timestamp, tool_name) "
                            "VALUES ('local-run','tool',?,?,?)", (content, time.time(), tool))
         with profile_scope(home):
-            finish(job["id"], "failed")
+            execution_id = finish(job["id"], "failed")
             from cron.jobs import update_job
             update_job(job["id"], {"last_delivery_error": "bot_relay.deliver refused: invalid_params field=cwd"})
+        execution = host.cron.outcome(job["id"], execution_id)
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("UPDATE sessions SET started_at=? WHERE id='local-run'", (execution["start"],))
         now = time.time()
         store = seed_store(home, now, host)
         db_file = store.path

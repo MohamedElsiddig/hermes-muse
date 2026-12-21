@@ -6,6 +6,8 @@ Each night Muse code picks turns from the last three days of private conversatio
 - a user correction or repeated request;
 - a stated need that no goal, interest or idea covers.
 
+To verify a claim or a promised later action, read the session's tool calls and outputs with `session_search` (`role_filter` tool); the Telegram topic catalog from `list_topics` can be many hours stale and proves neither presence nor deletion.
+
 The model judges each pick:
 - `agent_gap`: the assistant fell short. It claimed work it did not do, dropped a failure, or missed what the user meant. This opens a finding for 14 days.
 - `friction`: the user corrected or redid something a skill or rule could have settled. This opens a finding tagged `friction`, counted in the weekly digest. It is a suggestion: nothing changes a rule or skill by itself.
