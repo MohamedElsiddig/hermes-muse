@@ -1689,9 +1689,9 @@ def part_opportunities(base):
           and all(set(i) == {"kind", "ref", "trigger", "subject", "confidence", "count", "window_days", "evidence", "samples"}
                   and i["kind"] == "opportunity" and i["window_days"] == 30 and i["confidence"] == "low" for i in mined)
           and [i["count"] for i in mined] == [5, 2, 2]
-          and set(mined[0]["evidence"]) == {f"candidate:{x}" for x in c_ok} and len(mined[0]["evidence"]) == 5
-          and set(mined[1]["evidence"]) == {f"assignment:{x}" for x in a_ok}
-          and set(mined[2]["evidence"]) == {f"finding:{x}" for x in f_ok} | {"review:thr:0", "review:thr:1"}
+          and set(mined[0]["evidence"]) == set(c_ok) and len(mined[0]["evidence"]) == 5
+          and set(mined[1]["evidence"]) == set(a_ok)
+          and set(mined[2]["evidence"]) == set(f_ok) | {"review:thr:0", "review:thr:1"}
           and all(1 <= len(i["samples"]) <= 3 and all(isinstance(s, str) and len(s) <= 200 for s in i["samples"]) for i in mined)
           and any(s.startswith("token: [REDACTED]") and len(s) == 200 for s in mined[2]["samples"])
           and all("zq81kd0" not in s for i in mined for s in i["samples"])
@@ -2003,11 +2003,11 @@ def part_opportunities(base):
           all(k.store.get(x)["state"] == "dismissed" for x in old_f)
           and mined_one == []
           and [i["ref"] for i in mined_two] == [win_ref] and mined_two[0]["count"] == 2
-          and set(mined_two[0]["evidence"]) == {f"finding:{x}" for x in (*one_f, *two_f)} | {"review:win:0", "review:win:1"}
+          and set(mined_two[0]["evidence"]) == set((*one_f, *two_f)) | {"review:win:0", "review:win:1"}
           and old_refs.isdisjoint({i["ref"] for i in (*mined_one, *mined_two)})
-          and not any(f"finding:{x}" in mined_two[0]["evidence"] for x in old_f)
-          and not any(f"candidate:{x}" in mined_two[0]["evidence"] for x in old_c)
-          and not any(f"assignment:{x}" in mined_two[0]["evidence"] for x in old_a),
+          and not any(x in mined_two[0]["evidence"] for x in old_f)
+          and not any(x in mined_two[0]["evidence"] for x in old_c)
+          and not any(x in mined_two[0]["evidence"] for x in old_a),
           {"mined_one": [(i["trigger"], i["count"]) for i in mined_one],
            "mined_two": [(i["trigger"], i["subject"], i["count"], i["evidence"]) for i in mined_two]})
 
@@ -2082,12 +2082,165 @@ def part_opportunities(base):
           state_refs == [okeys.opportunity_key("assignment", "lost-exec"),
                          okeys.opportunity_key("assignment", "stalled-exec")]
           and [i["count"] for i in mined_states] == [2, 2]
-          and set(mined_states[0]["evidence"]) == {f"assignment:{x}" for x in lost_ids}
-          and set(mined_states[1]["evidence"]) == {f"assignment:{x}" for x in stalled_ids}
+          and set(mined_states[0]["evidence"]) == set(lost_ids)
+          and set(mined_states[1]["evidence"]) == set(stalled_ids)
           and okeys.opportunity_key("candidate", "send-noise") not in state_refs
           and okeys.opportunity_key("finding", "fine:rule:fine_rule") not in state_refs
           and okeys.opportunity_key("finding", "latent_need:rule:latent_rule") not in state_refs,
           {"mined": [(i["trigger"], i["subject"], i["count"]) for i in mined_states]})
+
+    # H: K8 review follow-ups — friction/tag fingerprint, legacy finding window, tiebreak order/confidence bounds,
+    # tombstone refusal + replay idempotence, feedback note scrub, validation edges and exact 30-day boundary
+    k, host, clock, home = fresh("friction-tags")
+    review.record(k, "review:fr:0", "friction", "Synthetic friction one", T0, rules=("deploy_rule",))
+    review.record(k, "review:fr:1", "friction", "Synthetic friction two", T0, rules=("deploy_rule",))
+    gaps = seed_findings(k, "taggap", "tag_rule", 2)
+    patch(k.store, gaps[0], reason="synthetic", payload={"tag": "friction"}, now=T0)
+    mined_tags = opportunities.mine(k, T0)
+    tag_subjects = [(i["subject"], i["count"]) for i in mined_tags]
+    check("K8 mining: friction findings are mined; fingerprint is (verdict, rule), so agent_gap rows with differing tags stay one group, separate from friction",
+          tag_subjects == [("agent_gap:rule:tag_rule", 2), ("friction:rule:deploy_rule", 2)]
+          and all(i["ref"] == okeys.opportunity_key(i["trigger"], i["subject"]) for i in mined_tags),
+          {"items": tag_subjects})
+
+    k, host, clock, home = fresh("norm-grouping")
+    n1 = seed_candidates(k, "norm-a", "skip", 2, rule="Agent  Team")
+    n2 = seed_candidates(k, "norm-b", "skip", 2, rule="agent team")
+    n3 = seed_candidates(k, "norm-c", "skip", 1, rule="AGENT TEAM")
+    mined_norm = opportunities.mine(k, T0)
+    check("K8 mining normalizes subjects like keys.opportunity_key (casefold, collapsed whitespace) before grouping: rules differing only in case/whitespace merge into one group and key",
+          [(i["subject"], i["count"], i["ref"]) for i in mined_norm]
+          == [("agent team", 5, okeys.opportunity_key("candidate", "agent team"))]
+          and set(mined_norm[0]["evidence"]) == set((*n1, *n2, *n3)),
+          {"mined": [(i["subject"], i["count"], i["ref"]) for i in mined_norm]})
+
+    k, host, clock, home = fresh("legacy-window")
+    legacy = seed_findings(k, "legacy", "legacy_rule", 2, now=T0 - 40 * D)
+    for x in legacy:
+        patch(k.store, x, reason="synthetic", payload={"created": None}, now=T0 - 40 * D)
+    k.store.tick(T0 - 9 * D)
+    legacy_rows = [k.store.get(x) for x in legacy]
+    legacy_events = [k.store.events(x) for x in legacy]
+    seed_findings(k, "legacy-fresh", "legacy_rule", 1, now=T0)
+    mined_legacy = opportunities.mine(k, T0)
+    check("K8 legacy finding without payload.created: a post-purge transition (from_state open) is not trusted as creation time, so the group stays outside the 30-day window",
+          mined_legacy == []
+          and all(r["state"] == "dismissed" and r["state_since"] >= T0 - 30 * D for r in legacy_rows)
+          and all(len(evs) == 1 and evs[0]["from_state"] == "open" and evs[0]["at"] == T0 - 9 * D for evs in legacy_events),
+          {"mined": [i["ref"] for i in mined_legacy],
+           "rows": [(r["state"], r["state_since"]) for r in legacy_rows], "events": legacy_events})
+
+    k, host, clock, home = fresh("order-tiebreak")
+    seed_candidates(k, "tie-zeta", "skip", 10, rule="zeta")
+    seed_candidates(k, "tie-beta", "skip", 12, rule="beta")
+    seed_candidates(k, "tie-alpha", "skip", 10, rule="alpha")
+    tie = opportunities.mine(k, T0)
+    check("K8 mine ordering tiebreaks discriminate: count descending then subject ascending, independent of insertion order, at most 3",
+          [(i["subject"], i["confidence"], i["count"]) for i in tie]
+          == [("beta", "high", 12), ("alpha", "high", 10), ("zeta", "high", 10)],
+          {"tie": [(i["subject"], i["confidence"], i["count"]) for i in tie]})
+
+    k, host, clock, home = fresh("confidence-bounds")
+    seed_candidates(k, "b-five", "skip", 5, rule="five")
+    seed_candidates(k, "b-ten", "skip", 10, rule="ten")
+    seed_candidates(k, "b-six", "skip", 6, rule="six")
+    bounds = opportunities.mine(k, T0)
+    check("K8 candidate confidence bounds: 10 -> high, 6 -> medium, 5 -> low, ranked high/medium/low",
+          [(i["subject"], i["confidence"], i["count"]) for i in bounds]
+          == [("ten", "high", 10), ("six", "medium", 6), ("five", "low", 5)],
+          {"bounds": [(i["subject"], i["confidence"], i["count"]) for i in bounds]})
+
+    k, host, clock, home = fresh("tombstone")
+    seed_findings(k, "tomb", "tomb_rule", 2)
+    item = opportunities.mine(k, T0)[0]
+    made = opportunities.decide(k, item, {"candidate_ref": item["ref"], "decision": "record", "title": "Synthetic tomb",
+                                          "suggestion": "Change it", "area": "skill", "benefit": "low", "effort": "low"},
+                                origin={"packet_id": "p-tomb", "item_ref": "o1"}, now=T0)
+    fg = records.forget(k, k.store.get(made["opportunity"]), now=T0 + 1)
+    row1, ev1 = k.store.get(made["opportunity"]), k.store.events(made["opportunity"])
+    fg2 = records.forget(k, row1, now=T0 + 2)
+    row2, ev2 = k.store.get(made["opportunity"]), k.store.events(made["opportunity"])
+    try:
+        opportunities.decide(k, item, {"candidate_ref": item["ref"], "decision": "record", "title": "Try again",
+                                       "suggestion": "Again", "area": "skill", "benefit": "low", "effort": "low"},
+                             origin={"packet_id": "p-tomb", "item_ref": "o1"}, now=T0 + 3)
+        tomb_err = ""
+    except ValueError as exc:
+        tomb_err = str(exc)
+    check("K8 decide after forget is refused by the tombstone (no new row); forget replay leaves version and events unchanged",
+          fg["result"] == "forgotten" and fg2["result"] == "forgotten"
+          and row2["version"] == row1["version"] and ev2 == ev1
+          and row2["payload"]["forgotten"] is True
+          and "forgotten" in tomb_err and "cannot be recreated" in tomb_err
+          and len(k.store.query("opportunity")) == 1,
+          {"error": tomb_err, "version": (row1["version"], row2["version"]), "rows": len(k.store.query("opportunity"))})
+
+    k, host, clock, home = fresh("feedback-note")
+    seed_findings(k, "fnote", "fnote_rule", 2)
+    item = opportunities.mine(k, T0)[0]
+    op = opportunities.decide(k, item, {"candidate_ref": item["ref"], "decision": "record", "title": "Synthetic note",
+                                        "suggestion": "Change it", "area": "rule", "benefit": "low", "effort": "low"},
+                              origin={"packet_id": "p-note", "item_ref": "o1"}, now=T0)["opportunity"]
+    records.feedback(k, k.store.get(op), "useful", note="Synthetic secret note", now=T0 + 1)
+    before_row = k.store.get(op)
+    fg_note = records.forget(k, before_row, now=T0 + 2)
+    after_row = k.store.get(op)
+    check("K8 forget clears the feedback note on an opportunity",
+          before_row["payload"]["feedback"]["note"] == "Synthetic secret note"
+          and fg_note["result"] == "forgotten"
+          and after_row["payload"]["feedback"] is None
+          and after_row["payload"]["forgotten"] is True
+          and "Synthetic secret note" not in json.dumps(after_row["payload"]),
+          {"payload": after_row["payload"]})
+
+    k, host, clock, home = fresh("decide-edges")
+    seed_findings(k, "edge", "edge_rule", 2)
+    item = opportunities.mine(k, T0)[0]
+    origin = {"packet_id": "p-edges", "item_ref": "o1"}
+
+    def refusal(result):
+        try:
+            opportunities.decide(k, item, result, origin=origin, now=T0)
+            return ""
+        except ValueError as exc:
+            return str(exc)
+
+    base_record = {"candidate_ref": item["ref"], "decision": "record", "title": "T", "suggestion": "S",
+                   "area": "skill", "benefit": "low", "effort": "low"}
+    edge_errs = {
+        "blank_title": refusal({**base_record, "title": "   "}),
+        "blank_suggestion": refusal({**base_record, "suggestion": "  "}),
+        "int_reason": refusal({"candidate_ref": item["ref"], "decision": "dismiss", "reason": 123}),
+        "list_reason": refusal({"candidate_ref": item["ref"], "decision": "dismiss", "reason": ["x"]}),
+        "ref_mismatch": refusal({"candidate_ref": "opp:bogus", "decision": "dismiss"}),
+    }
+    check("K8 decide validation edges: blank title/suggestion, non-string dismiss reason and candidate_ref mismatch refused with no row written",
+          "title" in edge_errs["blank_title"] and "empty" in edge_errs["blank_title"]
+          and "suggestion" in edge_errs["blank_suggestion"] and "empty" in edge_errs["blank_suggestion"]
+          and edge_errs["int_reason"] == "reason must be a string"
+          and edge_errs["list_reason"] == "reason must be a string"
+          and "candidate_ref" in edge_errs["ref_mismatch"] and "opp:bogus" in edge_errs["ref_mismatch"]
+          and not k.store.query("opportunity"),
+          edge_errs)
+
+    k, host, clock, home = fresh("boundary")
+    seed_findings(k, "edge-in", "edge_in_rule", 2, now=T0 - 30 * D)
+    seed_findings(k, "edge-out", "edge_out_rule", 2, now=T0 - 30 * D - 1)
+    edge_mined = opportunities.mine(k, T0)
+    in_ref = okeys.opportunity_key("finding", "agent_gap:rule:edge_in_rule")
+    out_finding_ref = okeys.opportunity_key("finding", "agent_gap:rule:edge_out_rule")
+    k2, host2, clock2, home2 = fresh("boundary-cand")
+    seed_candidates(k2, "edge-cand-in", "skip", 5, rule="edge-in-cand", now=T0 - 30 * D)
+    seed_candidates(k2, "edge-cand-out", "skip", 5, rule="edge-out-cand", now=T0 - 30 * D - 1)
+    cand_edge = opportunities.mine(k2, T0)
+    cand_in_ref = okeys.opportunity_key("candidate", "edge-in-cand")
+    cand_out_ref = okeys.opportunity_key("candidate", "edge-out-cand")
+    check("K8 exact 30-day boundary: created at now-30d is inside the window, at now-30d-1 is outside (findings and candidates)",
+          [i["ref"] for i in edge_mined] == [in_ref] and edge_mined[0]["count"] == 2
+          and out_finding_ref not in [i["ref"] for i in edge_mined]
+          and [i["ref"] for i in cand_edge] == [cand_in_ref] and cand_edge[0]["count"] == 5
+          and cand_out_ref not in [i["ref"] for i in cand_edge],
+          {"findings": [i["ref"] for i in edge_mined], "candidates": [i["ref"] for i in cand_edge]})
     return k
 
 def part_native(base):
