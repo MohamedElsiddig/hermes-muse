@@ -118,3 +118,8 @@ def suggestion_key(kind, subject):
 def suggestion_notice_key(entity_id):
     """The one notice key of a suggestion."""
     return f"suggestion:{entity_id}"
+
+
+def research_notice_key(slug, due_at):
+    """The notice of one goal's research brief for one due time; a new due time is a new key."""
+    return f"research:{slug}:{int(due_at)}"

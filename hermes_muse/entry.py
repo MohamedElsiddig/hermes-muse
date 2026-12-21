@@ -62,7 +62,8 @@ def deliver(k, now):
     execution = k.adapter.cron.outcome(job["id"]) if job else None
     if not execution or execution["status"] not in ("claimed", "running"):
         return ""  # a claim must name this run's execution, or its receipt could never be read
-    return notifier.message(notifier.claim(k, job, execution["execution_id"], now))
+    return notifier.message(notifier.claim(k, job, execution["execution_id"], now),
+                            home=k.home, media_ok=bool(job and notifier.media_route(job.get("deliver"))))
 
 
 def run(home, key, now=None):

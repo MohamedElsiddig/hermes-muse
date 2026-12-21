@@ -21,6 +21,7 @@ Judgment, by topic:
 - What to remember and forget: [memory](references/memory.md), [content](references/content.md).
 - Conversation review findings: [review](references/review.md).
 - Feed and briefings: [Feed](references/feed.md), [briefings](references/briefings.md).
+- Project research tracks and cited briefs: [research](references/research.md).
 - How to write to the user: [communication](references/communication.md).
 - What Muse does for the user, in plain words: [help](references/help.md).
 

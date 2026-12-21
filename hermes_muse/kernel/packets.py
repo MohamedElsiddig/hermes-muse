@@ -4,7 +4,7 @@ build(job) -> {id, type, items, schema, budget[, context]}. While a packet of th
 gets that same packet; an empty intake/nightly/feed packet is not stored (id None) and the caller stays silent.
 Patrol always gets a packet: only the model can read its sources.
 A batch holds the job's fixed item count, fewer when its excerpts would pass EXCERPT_TOTAL chars.
-Drain jobs (intake, nightly, feed) work their whole queue within one period in batches `<job>:<period>[:<batch>]`
+Drain jobs (intake, nightly, feed, research) work their whole queue within one period in batches `<job>:<period>[:<batch>]`
 (lease min(period, 2h)); a ref offered in a submitted batch is not offered again that period, the refs of an
 expired batch are, and so are the unanswered refs of a batch whose run failed (close); runs.relay wakes the job
 again while work remains. Work arriving after the last batch waits for the next wake or period.
@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, review, sources, suggestions, upkeep
+from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -29,6 +29,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "nightly": {"type": "nightly", "period": D, "lease": 2 * H, "items": 10, "drain": True},
     "feed": {"type": "feed", "period": D, "lease": 2 * H, "items": 3, "drain": True},
     "ponder": {"type": "ponder", "period": 6 * H, "lease": H, "items": 4},
+    "research": {"type": "research", "period": H, "lease": H, "items": 2, "drain": True},
 }
 PROPOSE_WITHIN = 7 * D
 CHECK_GAP = 20 * H  # an interest is researched at most once a day
@@ -109,11 +110,20 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                    "description": "record: what to change and where it applies"},
                        area=enum(*opportunities.AREAS), benefit=enum(*opportunities.LEVELS), effort=enum(*opportunities.LEVELS),
                        reason={"type": "string", "maxLength": opportunities.REASON_MAX, "description": "dismiss: optional one-line reason"}),
+    "research": obj(["goal_id", "decision"], goal_id=REF, decision=enum(*research.DECISIONS),
+                    title={"type": "string", "maxLength": research.TITLE_MAX, "description": "brief: the research brief title"},
+                    body={"type": "string", "maxLength": research.BODY_MAX, "description": "brief: the research brief in markdown"},
+                    source_refs={"type": "array", "items": {"type": "string", "maxLength": research.REF_MAX},
+                                 "minItems": research.REFS_MIN, "maxItems": research.REFS_MAX,
+                                 "description": "brief: 1-20 clean http(s) links the brief cites"},
+                    summary={"type": "string", "maxLength": research.SUMMARY_MAX, "description": "brief: a short summary for the notice"},
+                    next_step={"type": "string", "maxLength": research.NEXT_STEP_MAX, "description": "brief: one concrete next step"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
-               "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity"}
+               "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
+               "research": "research"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
-                "feed": ("feed",), "ponder": ("patrol",)}
+                "feed": ("feed",), "ponder": ("patrol",), "research": ("research",)}
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
@@ -189,7 +199,7 @@ def ponder_items(k, n, now, offered):
 
 
 BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_items, "feed": feed_items,
-            "ponder": ponder_items}
+            "ponder": ponder_items, "research": research.items}
 
 
 def empty(items, context):
@@ -312,14 +322,18 @@ def build(k, job, now):
         context = {**context, "memory_full": full}
     size = len(json.dumps({"items": items, "context": context}, ensure_ascii=False, sort_keys=True,
                           separators=(",", ":")).encode())  # payload size metric, items+context only
+    created = False
     with store.atomic():
         e = store.create("packet", key, {"job": job, "type": spec["type"], "items": items, "context": context,
                                          "size": size, "items_count": len(items),
                                          "budget": budget, "observed": [], "reads": {}, "handled": [], "issued_at": now},
                          deadline=now + spec["lease"], now=now, dedupe=(frozenset({"issued"}), None))
         if not e["existing"]:
+            created = True
             store.attempt([store.query("signal", natural_key=i["ref"], limit=1)[0]["id"] for i in items if i["kind"] == "intake"], now)
             assignments.offered(k, items, now)
+    if created and job == "research":
+        research.issued(k, [i["ref"] for i in items if i.get("kind") == "research"], now)
     return view(e, spec)
 
 
@@ -485,6 +499,7 @@ HANDLERS = {
     "review": lambda k, i, r, now: review.record(k, i["ref"], r.get("verdict"), r.get("reason"), now, i.get("rules", ())),
     "opportunity": lambda k, i, r, now: opportunities.decide(k, i, r, origin=origin_of(i), now=now),
     "interest": feed_result,
+    "research": research.record,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref")
 

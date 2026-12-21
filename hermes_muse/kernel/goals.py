@@ -154,6 +154,25 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
     return write(k, slug, mutate, reason=f"update:{by}", now=now)
 
 
+def research_mark(k, slug, changes, *, now):
+    """Kernel-internal research metadata write (e.g. tried_at): leaves next_check_at, activity and mirror payload shape alone.
+    Only kernel modules call it; it is not user-facing and not in USER_FIELDS/CRON_FIELDS (goals.update stays user-only
+    for user-facing changes). write() bumps updated/revision and refreshes the Store mirror; a closed goal is left alone."""
+    with file_lock(k.home / "muse" / "mutations.lock"):
+        e = k.store.get(f"goal:{slug}")
+        if e is not None and e["state"] not in OPEN:
+            return None
+        current = read(k.home, slug)
+        if not current or not isinstance(current[0].get("research"), dict):
+            return None
+
+        def mutate(record, body):
+            if isinstance(record.get("research"), dict):
+                record["research"] = {**record["research"], **changes}
+            return record, body
+        return write(k, slug, mutate, reason="research:mark", now=now)
+
+
 def touch_if_open(k, slug, now, note=None):
     """A user message moved this goal forward: activity, and what it said goes in the progress; no notice."""
     e = k.store.get(f"goal:{slug}")

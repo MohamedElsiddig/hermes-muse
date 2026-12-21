@@ -201,6 +201,30 @@ def part_install(home, ids):
           deliver_job.get("no_agent") and not deliver_job.get("prompt") and deliver_job.get("deliver") == route(adapter)
           and deliver_job["schedule"].get("expr") == "*/10 * * * *", {f: deliver_job.get(f) for f in ("name", "deliver", "schedule")})
 
+    research_jobs = [j for j in jobs.values() if j.get("script") == "hermes-muse/hermes-muse-project-research.py"]
+    research_job = research_jobs[0] if len(research_jobs) == 1 else {}
+    research_prompt = (ROOT / "prompts" / "jobs" / "research.md").read_text(encoding="utf-8")
+    check("install: project-research owned job once (hourly, local, enabled, companion skill, muse+web toolsets, research prompt, launcher)",
+          len(research_jobs) == 1
+          and research_job.get("name") == "muse-project-research"
+          and research_job.get("schedule", {}).get("expr") == "0 * * * *"
+          and research_job.get("deliver") == "local"
+          and research_job.get("enabled") is True and not research_job.get("no_agent")
+          and "hermes-muse:companion" in (research_job.get("skills") or [])
+          and research_job.get("enabled_toolsets") == ["muse", "web"]
+          and research_job.get("prompt") == research_prompt.strip()
+          and len(research_prompt.strip().splitlines()) <= 15
+          and (home / "scripts" / "hermes-muse" / "hermes-muse-project-research.py").is_file(),
+          {f: research_job.get(f) for f in ("id", "name", "schedule", "deliver", "enabled", "skills", "enabled_toolsets")})
+    skills = ROOT / "skills" / "companion"
+    briefings_text = (skills / "references" / "briefings.md").read_text(encoding="utf-8")
+    check("install: research reference exists and is linked from SKILL.md and goals.md; briefings.md explains its brief file read",
+          (skills / "references" / "research.md").is_file()
+          and "(references/research.md)" in (skills / "SKILL.md").read_text(encoding="utf-8")
+          and "[research](research.md)" in (skills / "references" / "goals.md").read_text(encoding="utf-8")
+          and "Project research briefs" in briefings_text and "muse-research" in briefings_text
+          and "read(kind=goal_file" in briefings_text)
+
     # 0.4.1 one-shot delivery jobs: a finished one is removed by the upgrade, one whose notice is still sending stays.
     from cron.jobs import create_job, update_job
     from hermes_muse.kernel import Kernel, notifier
@@ -218,9 +242,30 @@ def part_install(home, ids):
     check("install: idempotent (already migrated, same jobs, backup kept)",
           again["migration"].get("reason") == "already_migrated" and again["jobs"] == first["jobs"]
           and set(after) == set(jobs) | {legacy[waiting]} and again["prompts_backed_up"] is False, {"jobs": len(after)})
+    research_after = [j for j in after.values() if j.get("script") == "hermes-muse/hermes-muse-project-research.py"]
+    check("install: reinstall keeps one project-research job with the same id, prompt and muse+web toolsets",
+          len(research_after) == 1 and research_after[0]["id"] == research_job.get("id")
+          and (research_after[0].get("prompt") or "").strip() == research_prompt.strip()
+          and research_after[0].get("enabled_toolsets") == ["muse", "web"],
+          {f: research_after[0].get(f) for f in ("id", "enabled_toolsets", "prompt")} if research_after else None)
     check("install: settled 0.4.1 one-shot deliveries removed with their launcher; one awaiting its receipt kept; user jobs untouched",
           again["one_shots_removed"] == 1 and legacy["old1"] not in after and legacy[waiting] in after and ids["keep-me"] in after
           and not (home / "scripts" / "hermes-muse/hermes-muse-deliver-old1.py").exists(), {"removed": again["one_shots_removed"]})
+
+    first_t = adapter.cron.ensure("qa-toolsets", schedule="every 1h", entry=ROOT / "cron_entry.py", prompt="Toolsets.",
+                                  deliver="local", toolsets=["web"])
+    kept_t = adapter.cron.ensure("qa-toolsets", schedule="every 1h", entry=ROOT / "cron_entry.py", prompt="Toolsets v2.",
+                                 deliver="local")
+    set_t = adapter.cron.ensure("qa-toolsets", schedule="every 1h", entry=ROOT / "cron_entry.py", prompt="Toolsets v3.",
+                                deliver="local", toolsets=["muse", "web"])
+    check("cron.ensure: create with toolsets sets enabled_toolsets, refresh without toolsets preserves the restriction, explicit toolsets replaces it",
+          first_t and first_t.get("enabled_toolsets") == ["web"]
+          and kept_t and kept_t["id"] == first_t["id"] and kept_t.get("enabled_toolsets") == ["web"]
+          and set_t and set_t["id"] == first_t["id"] and set_t.get("enabled_toolsets") == ["muse", "web"],
+          {"create": first_t and first_t.get("enabled_toolsets"), "kept": kept_t and kept_t.get("enabled_toolsets"),
+           "set": set_t and set_t.get("enabled_toolsets")})
+    if first_t and first_t.get("id"):
+        adapter.cron.remove(first_t["id"])
     return adapter
 
 
@@ -297,6 +342,11 @@ def part_entry(home, ids):
           and any("dentist" in i.get("excerpt", "") for i in packet.get("items", []))
           and runs and runs[0]["payload"]["packet_id"] == packet["id"],
           {"ok": ok, "items": len(packet.get("items", [])), "run": runs and runs[0]["state"], "out": out[:200] if not ok else ""})
+    research_ok, research_out = _run_job_script("hermes-muse/hermes-muse-project-research.py")
+    check("pre-run: project-research launcher executes through the real scheduler and stays silent (wakeAgent false) with no due track",
+          research_ok and bool(research_out.strip())
+          and json.loads(research_out.strip().splitlines()[-1]).get("wakeAgent") is False,
+          {"ok": research_ok, "out": research_out[:200]})
     patrol = entry.run(home, "proactive-watch")
     weekly = entry.run(home, "weekly-governance-review")
     check("pre-run: patrol always wakes with a packet; weekly digest wakes with health + 7-day counts",

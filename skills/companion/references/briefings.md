@@ -15,3 +15,7 @@ source is stated as a gap, never as "all clear". A briefing reports; it does not
 When `brief` is enabled in preferences, Muse also sends an automatic daily brief in the waking window. Code builds it
 from the Store only (due and waiting goals, open questions, commitments and annual dates due, active assignments);
 no model, calendar or source read is involved, and it is exempt from the ordinary daily budget.
+
+Project research briefs ([research](research.md)) arrive as `muse-research` notices from the hourly research job;
+when the notice names a brief file (`File: <relative path>`), read it with
+`read(kind=goal_file, id="<slug>/research-<date>.md")` and summarize it.

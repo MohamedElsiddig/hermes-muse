@@ -286,6 +286,11 @@ def main():
               and notifier.category({"topic": notifier.RESEARCH_TOPIC}) == "research",
               {"state": stale_research_notice["state"], "level": stale_research["level"], "value": stale_research["value"],
                "detail": stale_research["detail"], "evidence": stale_research["evidence"]})
+        from hermes_muse.kernel import packets as drain_packets
+        drain_jobs = tuple(job for job, spec in drain_packets.JOBS.items() if spec.get("drain"))
+        check("drain jobs: invariants.DRAINS matches the drain entries of packets.JOBS in order and includes research",
+              invariants.DRAINS == drain_jobs == ("intake", "nightly", "feed", "research"),
+              {"drains": invariants.DRAINS, "packets": drain_jobs})
 
         deadline_items = invariants.deadlines(sstore, now)
         annual_live = sstore.get(annual["id"])

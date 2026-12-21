@@ -111,6 +111,16 @@ def main():
                                         deliver="bot-chat", failure_deliver="local")
         assert ponder_again["id"] == ponder["id"] and ponder_again.get("deliver") == "bot-chat" \
             and ponder_again.get("failure_deliver") == "local" and ponder_again["prompt"] == "Ponder v2.", ponder_again
+        # cron.ensure toolsets: set on create, preserved when a refresh omits them (Hermes clears on explicit null).
+        with_tools = host.cron.ensure("toolsets", schedule="every 1h", entry=entry, prompt="Tools.", toolsets=["web"])
+        assert with_tools and with_tools.get("enabled_toolsets") == ["web"], with_tools
+        kept_tools = host.cron.ensure("toolsets", schedule="every 1h", entry=entry, prompt="Tools v2.")
+        assert kept_tools["id"] == with_tools["id"] and kept_tools.get("enabled_toolsets") == ["web"] \
+            and kept_tools["prompt"] == "Tools v2.", kept_tools
+        set_tools = host.cron.ensure("toolsets", schedule="every 1h", entry=entry, prompt="Tools v3.",
+                                     toolsets=["muse", "web"])
+        assert set_tools["id"] == with_tools["id"] and set_tools.get("enabled_toolsets") == ["muse", "web"], set_tools
+        assert host.cron.remove(with_tools["id"])
         # cron.set_schedule: owned jobs only; schedule and next_run_at follow the new expression, the rest stays.
         from cron.jobs import compute_next_run, create_job as create_user_job, get_job, remove_job
         before = host.cron.jobs()[ponder["id"]]

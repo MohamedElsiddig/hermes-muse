@@ -3941,10 +3941,11 @@ def part_research(base):
     now2 = T0 + 2 * H
     forced = rk.normalize({"run_now": True}, now2, UTC, aged)
     false_run = rk.normalize({"run_now": False}, T0 + 3600, UTC, aged)
-    check("T28a run_now sets next_at=now and keeps cadence/last/runs; run_now=false is absent-like",
+    check("T28a run_now sets next_at=now, keeps cadence/last/runs and clears tried_at; run_now=false is absent-like and keeps tried_at",
           forced["next_at"] == now2 and forced["weekday"] == 0 and forced["every_days"] is None and forced["hour"] == 8
-          and forced["last_at"] == T0 - 100 and forced["runs"] == 2 and forced["tried_at"] == T0 - 50
-          and false_run["next_at"] == ts(2026, 11, 2, 8) and false_run["runs"] == 2,
+          and forced["last_at"] == T0 - 100 and forced["runs"] == 2 and forced["tried_at"] is None
+          and false_run["next_at"] == ts(2026, 11, 2, 8) and false_run["runs"] == 2
+          and false_run["tried_at"] == T0 - 50,
           {"forced": forced, "false": false_run})
 
     switched = rk.normalize({"every_days": 5}, T0 + 3600, UTC, aged)
@@ -4085,6 +4086,774 @@ def part_research(base):
     return k
 
 
+def part_research_job(base):
+    """T28b/K12: bounded research packet job, brief file/notice drafting, replay idempotence, gates, attachments and wiring."""
+    from types import SimpleNamespace as NS
+    from hermes_muse import entry, install
+    from hermes_muse.content_io import revision
+    from hermes_muse.kernel import research as rk
+    from hermes_muse.kernel.store import MACHINES, store as store_module
+    from hermes_muse.kernel.store import keys as store_keys
+
+    full = {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
+            "urgent_per_day": 50, "blocked_topics": []}
+
+    def utc(y, m, d, h=0, mi=0):
+        return datetime(y, m, d, h, mi, tzinfo=UTC).timestamp()
+
+    def write_prefs(home, **changes):
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({**full, **changes}) + " -->\n# Preferences\n", encoding="utf-8")
+
+    def new_kernel(name, **changes):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name)
+        write_prefs(home, **changes)
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), host, clock, home
+
+    def add_goal(k, title, research=None, *, now=T0, criteria=None, brief=None):
+        slug = goals.create(k, title=title, criteria=criteria or f"Synthetic {title} criteria", by="user",
+                            session_id="chat", now=now)["goal_id"]
+        if brief is not None:
+            path = k.home / "muse" / "workspace" / "goals" / slug / "files" / "BRIEF.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(brief, encoding="utf-8")
+        if research is not None:
+            goals.update(k, slug, {"research": research}, by="user", now=now)
+        return slug
+
+    def due_goal(k, title, next_at, *, cadence=None, tried_at=None, now=T0, criteria=None, brief=None):
+        slug = add_goal(k, title, cadence or {"every_days": 1, "hour": 9}, now=now, criteria=criteria, brief=brief)
+        goals.research_mark(k, slug, {"next_at": next_at, "tried_at": tried_at}, now=now)
+        return slug
+
+    def raises(exc_type, fn):
+        try:
+            fn()
+        except exc_type as exc:
+            return str(exc)
+        except Exception:
+            return None
+        return None
+
+    def goal_file(home, slug):
+        return home / "muse" / "workspace" / "goals" / slug / "GOAL.md"
+
+    brief_payload = {"decision": "brief", "title": "Synthetic Brief Title", "body": "Body details from research",
+                     "source_refs": ["https://example.test/a?b=1", "https://example.test/c"],
+                     "summary": "Short summary", "next_step": "Do the next step"}
+    valid_rel = "workspace/goals/synthetic/files/research-2026-10-29.md"
+
+    # -- builder: selection, retry gap, cap, exact item shape; plan/pending/build ---------------
+    kb, hb, cb, homeb = new_kernel("research_builder")
+    g_old = due_goal(kb, "T28b Old Tried", T0 - 6 * H, tried_at=T0 - rk.RETRY_GAP)
+    g_due1 = due_goal(kb, "T28b Due One", T0 - 3 * H)
+    g_none = due_goal(kb, "T28b Due Two", T0 - 2 * H)
+    g_due2 = due_goal(kb, "T28b Due Three", T0 - H)
+    g_gap = due_goal(kb, "T28b Retry Gap", T0 - 4 * H, tried_at=T0)
+    g_future = due_goal(kb, "T28b Future", T0 + H)
+    g_wait = due_goal(kb, "T28b Waiting", T0 - 5 * H)
+    goals.update(kb, g_wait, {"waiting_user": True}, by="user", now=T0)
+    g_cancel = due_goal(kb, "T28b Cancelled", T0 - 5 * H)
+    goals.update(kb, g_cancel, {"status": "cancelled"}, by="user", now=T0)
+    g_done = due_goal(kb, "T28b Done", T0 - 5 * H)
+    goals.update(kb, g_done, {"status": "done", "evidence": "Synthetic evidence"}, by="user", now=T0)
+
+    queue, context = rk.items(kb, 2, T0)
+    refs = [i["ref"] for i in queue]
+    check("T28b builder: only active due tracks outside the retry gap, oldest first, offered consumes cap; context.today, exact item keys incl due_at == meta.next_at",
+          refs == [g_old, g_due1, g_none, g_due2] and len(queue) == rk.MAX_PER_PERIOD == 4
+          and context == {"today": "2026-10-29"}
+          and all(set(i) == {"kind", "ref", "title", "due_at", "brief"} and i["kind"] == "research" for i in queue)
+          and [i["due_at"] for i in queue] == [T0 - 6 * H, T0 - 3 * H, T0 - 2 * H, T0 - H]
+          and all(i["due_at"] == goals.read(homeb, i["ref"])[0]["research"]["next_at"] for i in queue)
+          and queue[0]["title"] == "T28b Old Tried"
+          and queue[0]["brief"] == "# T28b Old Tried\n\n## Completion criteria\nSynthetic T28b Old Tried criteria"
+          and g_future not in refs and g_gap not in refs and g_wait not in refs
+          and g_cancel not in refs and g_done not in refs,
+          {"refs": refs, "due_at": [i["due_at"] for i in queue], "context": context,
+           "brief": queue[0]["brief"] if queue else None})
+    offered_q, _ = rk.items(kb, 2, T0, offered=frozenset({g_old}))
+    check("T28b builder offered: an offered ref is excluded and still counts against MAX_PER_PERIOD slots",
+          [i["ref"] for i in offered_q] == [g_due1, g_none, g_due2] and len(offered_q) == 3,
+          {"refs": [i["ref"] for i in offered_q]})
+
+    before_plan = {s: goals.read(homeb, s)[0] for s in (g_old, g_due1, g_none, g_due2)}
+    plan_ret = packets.plan(kb, "research", T0)
+    pending_before = packets.pending(kb, "research", T0)
+    after_plan = {s: goals.read(homeb, s)[0] for s in before_plan}
+    check("T28b plan/pending call the builder without creating a packet or setting tried_at",
+          plan_ret[0] is None and [i["ref"] for i in plan_ret[3]] == [g_old, g_due1]
+          and pending_before is True and not kb.store.query("packet")
+          and all(after_plan[s]["research"] == before_plan[s]["research"]
+                  and after_plan[s]["revision"] == before_plan[s]["revision"] for s in before_plan),
+          {"plan_items": [i["ref"] for i in plan_ret[3]], "pending": pending_before})
+
+    before_build = {s: goals.read(homeb, s)[0] for s in (g_old, g_due1, g_none, g_due2, g_gap)}
+    p1 = seen(kb.build_packet("research", T0))
+    after_build = {s: goals.read(homeb, s)[0] for s in before_build}
+    again = kb.build_packet("research", T0)
+    check("T28b build: research packet schema/items/context/budget, issued sets tried_at only on offered goals without moving next_check/activity/runs/next_at; second build returns the same packet",
+          p1["id"] is not None and p1["type"] == "research"
+          and p1["schema"] == {"research": packets.SCHEMAS["research"]}
+          and [i["ref"] for i in p1["items"]] == [g_old, g_due1]
+          and p1["context"] == {"today": "2026-10-29", "remaining": 2}
+          and p1["budget"]["items"] == 2 and p1["budget"]["lease_until"] == T0 + H
+          and again["id"] == p1["id"] and len(kb.store.query("packet")) == 1
+          and all(after_build[s]["research"]["tried_at"] == (T0 if s in (g_old, g_due1) else before_build[s]["research"]["tried_at"])
+                  for s in before_build)
+          and all(after_build[s]["research"]["next_at"] == before_build[s]["research"]["next_at"]
+                  and after_build[s]["research"]["runs"] == before_build[s]["research"]["runs"]
+                  and after_build[s]["next_check_at"] == before_build[s]["next_check_at"]
+                  and after_build[s]["activity_at"] == before_build[s]["activity_at"]
+                  for s in (g_old, g_due1))
+          and all(kb.store.get("goal:" + s)["payload"]["revision"] == goals.read(homeb, s)[2]
+                  and "research" not in kb.store.get("goal:" + s)["payload"] for s in (g_old, g_due1))
+          and [ev["reason"] for ev in kb.store.events("goal:" + g_old)][-1] == "research:mark",
+          {"packet": p1["id"], "items": [i["ref"] for i in p1["items"]], "context": p1["context"],
+           "tried": {s: after_build[s]["research"]["tried_at"] for s in after_build}})
+
+    # period cap: two batches of two at most; the fifth due goal is not offered this period
+    kb.submit(p1["id"], [], T0)
+    p2 = kb.build_packet("research", T0 + 1)
+    tried_after_p2 = {s: goals.read(homeb, s)[0]["research"]["tried_at"]
+                      for s in (g_old, g_due1, g_none, g_due2, g_gap)}
+    p2_key = kb.store.get(p2["id"])["natural_key"] if p2["id"] else None
+    kb.submit(p2["id"], [], T0 + 2)
+    p3 = kb.build_packet("research", T0 + 3)
+    pending_after = packets.pending(kb, "research", T0 + 3)
+    check("T28b period cap: two research batches of 2 per hour period; the third due goal waits for a later period; empty build returns id None and no packet",
+          p2["id"] is not None and [i["ref"] for i in p2["items"]] == [g_none, g_due2]
+          and p2["context"] == {"today": "2026-10-29", "remaining": 0}
+          and p2_key == f"research:{int(T0 // H)}:1"
+          and tried_after_p2 == {g_old: T0, g_due1: T0, g_none: T0 + 1, g_due2: T0 + 1, g_gap: T0}
+          and p3["id"] is None and p3["items"] == [] and p3.get("schema") == {}
+          and pending_after is False and len(kb.store.query("packet")) == 2
+          and {s: goals.read(homeb, s)[0]["research"]["tried_at"] for s in (g_none, g_due2, g_gap)}
+          == {g_none: T0 + 1, g_due2: T0 + 1, g_gap: T0},
+          {"p2": p2["id"], "p2_key": p2_key, "p2_context": p2["context"], "tried": tried_after_p2, "p3": p3["id"]})
+
+    # -- builder brief text: redaction, BRIEF.md, separator, clipping, missing BRIEF.md --------
+    kbr, _, cbr, homer = new_kernel("research_briefs")
+    plain = due_goal(kbr, "T28b Brief Plain", T0 - H, criteria="Plain criteria")
+    full_slug = due_goal(kbr, "T28b Brief Full", T0 - 2 * H, criteria="Criteria token: zx98cv76 normal",
+                         brief="Brief secret token: ab12cd34ef\nTail note")
+    long_slug = due_goal(kbr, "T28b Brief Long", T0 - 3 * H, criteria="Head " + "h" * 3900,
+                         brief="Brief " + "b" * 3000 + " TAILMARKER")
+    items_br, _ = rk.items(kbr, 10, T0)
+    briefs = {i["ref"]: i["brief"] for i in items_br}
+    plain_brief = "# T28b Brief Plain\n\n## Completion criteria\nPlain criteria"
+    full_brief = ("# T28b Brief Full\n\n## Completion criteria\nCriteria token: [REDACTED] normal"
+                  "\n\n---\n\nBrief secret token: [REDACTED]\nTail note")
+    long_brief = briefs.get(long_slug, "")
+    check("T28b builder brief: redacted GOAL.md body plus optional BRIEF.md with separator; missing BRIEF.md handled; long text strictly clipped to <= BRIEF_MAX with head and tail kept",
+          briefs.get(plain) == plain_brief and briefs.get(full_slug) == full_brief
+          and "zx98cv76" not in briefs.get(full_slug, "") and "ab12cd34ef" not in briefs.get(full_slug, "")
+          and long_brief.startswith("# T28b Brief Long") and long_brief.endswith("TAILMARKER")
+          and "..." in long_brief and "chars omitted" not in long_brief
+          and len(long_brief) == rk.BRIEF_MAX,
+          {"plain": briefs.get(plain), "full": briefs.get(full_slug), "long_len": len(long_brief),
+           "long_has_ellipsis": "..." in long_brief})
+
+    # -- record validation: nothing written or advanced on error --------------------------------
+    kv, _, cv, homev = new_kernel("research_validation")
+    sv = due_goal(kv, "Synthetic Validation", T0 - H)
+    plain_v = add_goal(kv, "Synthetic No Track", None)
+    item_v = rk.items(kv, 2, T0)[0][0]
+    base_v = {"decision": "brief", **brief_payload}
+    no_refs = {key: value for key, value in base_v.items() if key != "source_refs"}
+    cases = {
+        "decision_missing": ({k: v for k, v in base_v.items() if k != "decision"}, "decision must be brief or nothing"),
+        "decision_bad": ({**base_v, "decision": "bogus"}, "decision must be brief or nothing"),
+        "title_missing": ({**base_v, "title": None}, "research title"),
+        "title_blank": ({**base_v, "title": "   "}, "research title"),
+        "title_long": ({**base_v, "title": "t" * 201}, "research title"),
+        "body_blank": ({**base_v, "body": ""}, "research body"),
+        "body_long": ({**base_v, "body": "b" * 40001}, "research body"),
+        "summary_long": ({**base_v, "summary": "s" * 601}, "research summary"),
+        "next_long": ({**base_v, "next_step": "n" * 301}, "research next_step"),
+        "refs_missing": (no_refs, "source_refs must be 1-20 http(s) links"),
+        "refs_empty": ({**base_v, "source_refs": []}, "source_refs must be 1-20 http(s) links"),
+        "refs_21": ({**base_v, "source_refs": [f"https://example.test/{i}" for i in range(21)]},
+                    "source_refs must be 1-20 http(s) links"),
+        "refs_str": ({**base_v, "source_refs": "https://example.test/a"}, "source_refs must be 1-20 http(s) links"),
+        "refs_nonstr": ({**base_v, "source_refs": [123]}, "source_refs[0] is not a clean http(s) link"),
+        "refs_space": ({**base_v, "source_refs": ["https://example.test/a b"]}, "source_refs[0] is not a clean"),
+        "refs_shell": ({**base_v, "source_refs": ["https://example.test/$(id)"]}, "source_refs[0] is not a clean"),
+        "refs_ftp": ({**base_v, "source_refs": ["ftp://example.test/a"]}, "source_refs[0] is not a clean"),
+        "refs_userinfo": ({**base_v, "source_refs": ["https://user:pw@example.test/a"]}, "source_refs[0] is not a clean"),
+        "refs_redacted": ({**base_v, "source_refs": ["https://example.test/a?token=abc1234"]}, "source_refs[0] is not a clean"),
+        "refs_long": ({**base_v, "source_refs": ["https://example.test/" + "a" * 400]}, "source_refs[0] is not a clean"),
+        "refs_second": ({**base_v, "source_refs": ["https://example.test/ok", "https://example.test/b;c"]},
+                        "source_refs[1] is not a clean"),
+    }
+    before_v = (goal_file(homev, sv).read_bytes(), goals.read(homev, sv)[0],
+                len(kv.store.query("notice")), kv.store.get("goal:" + sv)["version"])
+    errors_v = {tag: raises(ValueError, lambda r=res, t=tag: rk.record(kv, item_v, r, T0))
+                for tag, (res, _) in cases.items()}
+    after_v = (goal_file(homev, sv).read_bytes(), goals.read(homev, sv)[0],
+               len(kv.store.query("notice")), kv.store.get("goal:" + sv)["version"])
+    files_v = homev / "muse" / "workspace" / "goals" / sv / "files"
+    check("T28b record validation: decision, field lengths/non-empty, source_refs count/type/clean-link/redaction checks raise naming the field; nothing written or advanced",
+          item_v["ref"] == sv and all(errors_v[tag] and want in errors_v[tag] for tag, (_, want) in cases.items())
+          and before_v == after_v and not (files_v.exists() and any(files_v.iterdir())),
+          {"errors": errors_v, "unchanged": before_v == after_v})
+    no_track_err = raises(ValueError, lambda: rk.record(kv, {"kind": "research", "ref": plain_v}, {"decision": "nothing"}, T0))
+    unknown_err = raises(KeyError, lambda: rk.record(kv, {"kind": "research", "ref": "missing-slug"}, {"decision": "nothing"}, T0))
+    check("T28b record rejects unknown goals and goals without a research track without advancing",
+          "no research track" in (no_track_err or "") and "unknown goal" in (unknown_err or ""),
+          {"no_track": no_track_err, "unknown": unknown_err})
+
+    # -- brief success: file, notice payload, gates, advance; replay; same-day replacement ------
+    k, host, clock, home = new_kernel("research_brief")
+    slug = due_goal(k, "Synthetic Research Goal", T0 - H, criteria="Synthetic criteria token: ab12cd34ef",
+                    brief="Project brief token: qw12er34ty")
+    old_meta = goals.read(home, slug)[0]["research"]
+    p = k.build_packet("research", T0)
+    item = p["items"][0]
+    out = k.submit(p["id"], [{"goal_id": slug, **brief_payload}], T0)[0]
+    rel = f"workspace/goals/{slug}/files/research-2026-10-29.md"
+    path_file = home / "muse" / rel
+    raw = path_file.read_bytes() if path_file.is_file() else b""
+    key = store_keys.research_notice_key(slug, old_meta["next_at"])
+    rows = k.store.query("notice", natural_key=key)
+    notice = rows[0] if rows else {}
+    new_meta = goals.read(home, slug)[0]["research"]
+    expected_meta = rk.advance(old_meta, T0, k.tz())
+    mirror = k.store.get("goal:" + slug)
+    npayload = notice.get("payload", {})
+    check("T28b brief success: file at workspace/goals/<slug>/files/research-<local date>.md; notice key/topic/kind/priority/goal/evidence/attachment/title/text; advances runs/last_at/last_due/next_at; mirror has no research",
+          out.get("result") == "briefed" and out.get("path") == rel and out.get("next_at") == expected_meta["next_at"]
+          and item.get("due_at") == old_meta["next_at"]
+          and out.get("notice", {}).get("id") == notice.get("id") and out.get("notice", {}).get("state") == "scheduled"
+          and path_file.is_file()
+          and raw.decode("utf-8") == "# Synthetic Brief Title\n\nBody details from research\n\n## Sources\n- https://example.test/a?b=1\n- https://example.test/c\n"
+          and len(rows) == 1 and key == f"research:{slug}:{int(old_meta['next_at'])}"
+          and npayload.get("topic") == notifier.RESEARCH_TOPIC == "muse-research"
+          and npayload.get("kind") == "tell" and npayload.get("priority") == "ordinary" and npayload.get("goal_id") == slug
+          and npayload.get("evidence") == [f"research:{slug}:{int(old_meta['next_at'])}"]
+          and npayload.get("attachment") == rel and npayload.get("title") == "Synthetic Brief Title"
+          and npayload.get("text") == "Short summary\n\nNext step: Do the next step?"
+          and notice.get("state") == "scheduled" and npayload.get("next_eligible") <= T0
+          and new_meta == expected_meta and new_meta["runs"] == old_meta["runs"] + 1
+          and new_meta["last_at"] == T0 and new_meta["last_due"] == old_meta["next_at"]
+          and new_meta["tried_at"] is None and new_meta["next_at"] == utc(2026, 10, 30, 9)
+          and "research" not in mirror["payload"] and mirror["payload"]["revision"] == goals.read(home, slug)[2],
+          {"out": out, "notice": {f: npayload.get(f) for f in ("topic", "kind", "priority", "attachment", "text")},
+           "meta": new_meta})
+
+    replay_snapshot = (goal_file(home, slug).read_bytes(), path_file.read_bytes(),
+                       goals.read(home, slug)[0], len(k.store.query("notice")),
+                       len(k.store.events("goal:" + slug)), revision(raw))
+    replay = k.submit(p["id"], [{"goal_id": slug, **brief_payload}], T0 + 1)[0]
+    direct = rk.record(k, item, {"decision": "brief", **brief_payload}, T0 + 2)
+    replay_after = (goal_file(home, slug).read_bytes(), path_file.read_bytes(),
+                    goals.read(home, slug)[0], len(k.store.query("notice")),
+                    len(k.store.events("goal:" + slug)), revision(path_file.read_bytes()))
+    check("T28b brief replay after advance: repeated submit and direct research.record return existing without rewriting the file, adding a notice, re-advancing or bumping versions",
+          replay.get("result") == "existing" and replay.get("notice", {}).get("id") == notice.get("id")
+          and replay.get("notice", {}).get("result") == "existing"
+          and direct.get("result") == "existing" and direct.get("notice", {}).get("id") == notice.get("id")
+          and direct.get("next_at") == new_meta["next_at"] and replay_snapshot == replay_after,
+          {"replay": replay, "direct": direct, "same": replay_snapshot == replay_after})
+
+    clock[0] = T0 + H
+    goals.update(k, slug, {"research": {"run_now": True}}, by="user", now=clock[0])
+    due2 = goals.read(home, slug)[0]["research"]
+    p2b = k.build_packet("research", clock[0])
+    second_payload = {"title": "Second Same Day", "body": "Replacement body",
+                      "source_refs": ["https://example.test/two"], "summary": "Second summary",
+                      "next_step": "Second step?"}
+    out2 = k.submit(p2b["id"], [{"goal_id": slug, "decision": "brief", **second_payload}], clock[0])[0]
+    new_meta2 = goals.read(home, slug)[0]["research"]
+    rows2 = k.store.query("notice", natural_key=store_keys.research_notice_key(slug, due2["next_at"]))
+    files_dir = home / "muse" / "workspace" / "goals" / slug / "files"
+    snapshot2 = (goal_file(home, slug).read_bytes(), path_file.read_bytes(), goals.read(home, slug)[0],
+                 len(k.store.query("notice")), len(k.store.events("goal:" + slug)))
+    replay2 = k.submit(p2b["id"], [{"goal_id": slug, "decision": "brief", **second_payload}], clock[0] + 1)[0]
+    after_replay2 = (goal_file(home, slug).read_bytes(), path_file.read_bytes(), goals.read(home, slug)[0],
+                     len(k.store.query("notice")), len(k.store.events("goal:" + slug)))
+    check("T28b same-day second brief replaces today's file under revision CAS (no conflict), adds a new notice key, does not double '?'; its replay is existing",
+          out2.get("result") == "briefed" and out2.get("path") == rel
+          and path_file.read_text(encoding="utf-8") == "# Second Same Day\n\nReplacement body\n\n## Sources\n- https://example.test/two\n"
+          and sorted(p.name for p in files_dir.glob("research-*.md")) == ["research-2026-10-29.md"]
+          and len(rows2) == 1 and rows2[0]["payload"]["text"] == "Second summary\n\nNext step: Second step?"
+          and rows2[0]["natural_key"] == f"research:{slug}:{int(due2['next_at'])}"
+          and rows2[0]["payload"]["attachment"] == rel
+          and new_meta2["runs"] == 2 and new_meta2["last_due"] == due2["next_at"]
+          and new_meta2["next_at"] == utc(2026, 10, 30, 9) and len(k.store.query("notice")) == 2
+          and replay2.get("result") == "existing" and snapshot2 == after_replay2,
+          {"out2": out2, "meta2": new_meta2, "text2": rows2[0]["payload"]["text"] if rows2 else None,
+           "replay2": replay2.get("result")})
+
+    # -- overdue replay: due_at anchor stops a stale packet re-running a catch-up due -------
+    ko, _, co, homeo = new_kernel("research_overdue")
+    old_due_o = utc(2026, 10, 26, 9)  # every_days=1 hour 9, more than 3 days overdue at T0
+    so = due_goal(ko, "Synthetic Overdue Goal", old_due_o)
+    old_meta_o = goals.read(homeo, so)[0]["research"]
+    po = ko.build_packet("research", T0)
+    item_o = po["items"][0]
+    out_o = ko.submit(po["id"], [{"goal_id": so, **brief_payload}], T0)[0]
+    meta_o = goals.read(homeo, so)[0]["research"]
+    rel_o = f"workspace/goals/{so}/files/research-2026-10-29.md"
+    path_o = homeo / "muse" / rel_o
+    snapshot_o = (goal_file(homeo, so).read_bytes(), path_o.read_bytes(), meta_o, len(ko.store.query("notice")))
+    replay_o = ko.submit(po["id"], [{"goal_id": so, **brief_payload}], T0 + 1)[0]
+    direct_nothing_o = rk.record(ko, item_o, {"decision": "nothing"}, T0 + 2)
+    replay_o2 = ko.submit(po["id"], [{"goal_id": so, "decision": "nothing"}], T0 + 3)[0]
+    after_o = (goal_file(homeo, so).read_bytes(), path_o.read_bytes(),
+               goals.read(homeo, so)[0]["research"], len(ko.store.query("notice")))
+    check("T28b overdue replay: a brief for a track due 3 days ago catches up one occurrence (runs=1, one notice); replaying brief or nothing for that offered due_at returns existing with no writes or advance",
+          item_o.get("due_at") == old_due_o and out_o.get("result") == "briefed"
+          and meta_o["next_at"] == utc(2026, 10, 27, 9) and meta_o["last_due"] == old_due_o
+          and meta_o["last_at"] == T0 and meta_o["runs"] == old_meta_o["runs"] + 1
+          and len(ko.store.query("notice")) == 1
+          and replay_o.get("result") == "existing" and replay_o.get("notice", {}).get("id") == out_o.get("notice", {}).get("id")
+          and direct_nothing_o.get("result") == "existing"
+          and replay_o2.get("result") == "existing"
+          and snapshot_o == after_o,
+          {"out": out_o, "meta": meta_o, "replay": replay_o.get("result"),
+           "direct_nothing": direct_nothing_o.get("result"), "replay2": replay_o2.get("result")})
+
+    # -- closed goal: record and research_mark are no-ops -----------------------------------
+    kcl, _, ccl, homecl = new_kernel("research_closed")
+    scl = due_goal(kcl, "Synthetic Closed Goal", T0 - H)
+    pcl = kcl.build_packet("research", T0)
+    item_cl = pcl["items"][0]
+    goals.update(kcl, scl, {"status": "cancelled"}, by="user", now=T0)
+    before_cl = (goal_file(homecl, scl).read_bytes(), goals.read(homecl, scl)[2],
+                 kcl.store.get("goal:" + scl)["version"], len(kcl.store.query("notice")))
+    out_cl = kcl.submit(pcl["id"], [{"goal_id": scl, **brief_payload}], T0 + 1)[0]
+    direct_cl = rk.record(kcl, item_cl, {"decision": "brief", **brief_payload}, T0 + 2)
+    marked_cl = goals.research_mark(kcl, scl, {"tried_at": T0 + 3}, now=T0 + 3)
+    after_cl = (goal_file(homecl, scl).read_bytes(), goals.read(homecl, scl)[2],
+                kcl.store.get("goal:" + scl)["version"], len(kcl.store.query("notice")))
+    files_cl = homecl / "muse" / "workspace" / "goals" / scl / "files"
+    check("T28b closed goal: record and submit return existing with no error, no file/notice, GOAL.md bytes/revision and mirror version unchanged; research_mark no-ops on closed goals",
+          before_cl == after_cl and goals.read(homecl, scl)[0]["status"] == "cancelled"
+          and kcl.store.get("goal:" + scl)["state"] == "cancelled"
+          and out_cl.get("result") == "existing" and "error" not in out_cl
+          and direct_cl == {"result": "existing", "goal_id": scl}
+          and marked_cl is None and not (files_cl.exists() and any(files_cl.iterdir())),
+          {"out": out_cl, "direct": direct_cl, "mark": marked_cl, "unchanged": before_cl == after_cl})
+
+    # -- stale packet after reschedule: old due_at no longer matches next_at ----------------
+    kst, _, cst, homest = new_kernel("research_stale_packet")
+    old_due_s = T0 - H
+    sst = due_goal(kst, "Synthetic Stale Packet", old_due_s)
+    pst = kst.build_packet("research", T0)
+    item_st = pst["items"][0]
+    goals.update(kst, sst, {"research": {"run_now": True}}, by="user", now=T0 + 100)
+    due2_s = goals.read(homest, sst)[0]["research"]["next_at"]
+    before_st = (goal_file(homest, sst).read_bytes(), goals.read(homest, sst)[2],
+                 goals.read(homest, sst)[0]["research"], len(kst.store.query("notice")))
+    out_st = kst.submit(pst["id"], [{"goal_id": sst, **brief_payload}], T0 + 200)[0]
+    direct_st = rk.record(kst, item_st, {"decision": "nothing"}, T0 + 201)
+    after_st = (goal_file(homest, sst).read_bytes(), goals.read(homest, sst)[2],
+                goals.read(homest, sst)[0]["research"], len(kst.store.query("notice")))
+    files_st = homest / "muse" / "workspace" / "goals" / sst / "files"
+    check("T28b stale packet after reschedule: submitting the old due_at after goal_update changed next_at returns existing for brief and nothing with no file, notice or GOAL.md change",
+          item_st.get("due_at") == old_due_s and due2_s == T0 + 100 and due2_s != old_due_s
+          and out_st.get("result") == "existing" and "error" not in out_st
+          and direct_st.get("result") == "existing" and before_st == after_st
+          and not (files_st.exists() and any(files_st.iterdir())),
+          {"old_due": old_due_s, "new_due": due2_s, "out": out_st, "direct": direct_st,
+           "unchanged": before_st == after_st})
+
+    # -- brief field redaction ---------------------------------------------------------------
+    krd, _, crd, homerd = new_kernel("research_redact")
+    sr = due_goal(krd, "Synthetic Redact Goal", T0 - H)
+    pr = krd.build_packet("research", T0)
+    outr = krd.submit(pr["id"], [{"goal_id": sr, "decision": "brief",
+                                  "title": "Title token: zx81kd0", "body": "Body token: ab12cd34ef here",
+                                  "source_refs": ["https://example.test/r"],
+                                  "summary": "Summary token: qw34er56ty",
+                                  "next_step": "Send token: mn78op90qr"}], T0)[0]
+    relr = f"workspace/goals/{sr}/files/research-2026-10-29.md"
+    rawr = (homerd / "muse" / relr).read_text(encoding="utf-8") if (homerd / "muse" / relr).is_file() else ""
+    nr = krd.store.query("notice")[0] if krd.store.query("notice") else {}
+    nrp = nr.get("payload", {})
+    check("T28b brief redaction: secret-like tokens in title/body/summary/next_step are replaced with [REDACTED] in the file, notice title and text",
+          outr.get("result") == "briefed"
+          and rawr == "# Title token: [REDACTED]\n\nBody token: [REDACTED] here\n\n## Sources\n- https://example.test/r\n"
+          and nrp.get("title") == "Title token: [REDACTED]"
+          and nrp.get("text") == "Summary token: [REDACTED]\n\nNext step: Send token: [REDACTED]?"
+          and all(s not in rawr + nrp.get("title", "") + nrp.get("text", "")
+                  for s in ("zx81kd0", "ab12cd34ef", "qw34er56ty", "mn78op90qr")),
+          {"file": rawr, "title": nrp.get("title"), "text": nrp.get("text")})
+
+    # -- strict fit limits under redaction growth --------------------------------------------
+    kfit, _, cfit, homefit = new_kernel("research_fit_limits")
+    sfit = due_goal(kfit, "Synthetic Fit Goal", T0 - H)
+    pfit = kfit.build_packet("research", T0)
+    raw_title = ("Title token: zx81kd0 " + "t" * 200)[:rk.TITLE_MAX]
+    raw_body = ("Body token: zx81kd0 " + "b" * 40000)[:rk.BODY_MAX]
+    raw_summary = ("Summary token: zx81kd0 " + "s" * 600)[:rk.SUMMARY_MAX]
+    raw_next = ("Send token: zx81kd0 " + "n" * 300)[:rk.NEXT_STEP_MAX]
+    out_fit = kfit.submit(pfit["id"], [{"goal_id": sfit, "decision": "brief", "title": raw_title,
+                                        "body": raw_body, "source_refs": ["https://example.test/f"],
+                                        "summary": raw_summary, "next_step": raw_next}], T0)[0]
+    rel_fit = f"workspace/goals/{sfit}/files/research-2026-10-29.md"
+    raw_fit = (homefit / "muse" / rel_fit).read_text(encoding="utf-8") if (homefit / "muse" / rel_fit).is_file() else ""
+    nfit = kfit.store.query("notice")[0] if kfit.store.query("notice") else {}
+    npfit = nfit.get("payload", {})
+    lines_fit = raw_fit.split("\n")
+    head_fit = lines_fit[0] if lines_fit else ""
+    body_fit = raw_fit.split("\n\n## Sources\n")[0].partition("\n\n")[2] if "\n\n## Sources\n" in raw_fit else ""
+    fit_title, fit_text = npfit.get("title", ""), npfit.get("text", "")
+    fit_parts = fit_text.split("\n\nNext step: ")
+    check("T28b fit limits: redaction growth still leaves file title/body and notice title strictly <= TITLE_MAX/BODY_MAX, and summary/next_step in notice text strictly <= SUMMARY_MAX/NEXT_STEP_MAX and TEXT_MAX",
+          out_fit.get("result") == "briefed"
+          and len(head_fit) == 2 + rk.TITLE_MAX and head_fit.startswith("# Title token: [REDACTED]")
+          and "..." in head_fit and "(omitted)" not in head_fit
+          and len(body_fit) == rk.BODY_MAX and body_fit.startswith("Body token: [REDACTED]")
+          and "..." in body_fit and "chars omitted" not in body_fit
+          and len(fit_title) == rk.TITLE_MAX and fit_title == head_fit[2:]
+          and len(fit_text) <= notifier.TEXT_MAX and len(fit_text) == rk.SUMMARY_MAX + len("\n\nNext step: ") + rk.NEXT_STEP_MAX + 1
+          and len(fit_parts) == 2 and len(fit_parts[0]) == rk.SUMMARY_MAX and len(fit_parts[1]) == rk.NEXT_STEP_MAX + 1
+          and fit_parts[0].startswith("Summary token: [REDACTED]") and "..." in fit_parts[0]
+          and fit_parts[1].startswith("Send token: [REDACTED]") and fit_parts[1].endswith("?")
+          and all(tok not in raw_fit + fit_title + fit_text for tok in ("zx81kd0",)) and "chars omitted" not in fit_text,
+          {"title_len": len(fit_title), "text_len": len(fit_text), "head_tail": head_fit[-20:],
+           "summary_len": len(fit_parts[0]) if fit_parts else None,
+           "next_len": len(fit_parts[1]) if len(fit_parts) > 1 else None})
+
+    # -- nothing: advance only, no file/notice; replay ---------------------------------------
+    kn, _, cn, homn = new_kernel("research_nothing")
+    sn = due_goal(kn, "Synthetic Nothing Goal", utc(2026, 10, 26, 9), cadence={"weekday": 0, "hour": 9})
+    old_n = goals.read(homn, sn)[0]["research"]
+    pn = kn.build_packet("research", T0)
+    out_n = kn.submit(pn["id"], [{"goal_id": sn, "decision": "nothing"}], T0)[0]
+    new_n = goals.read(homn, sn)[0]["research"]
+    goals_dir_n = homn / "muse" / "workspace" / "goals" / sn
+    check("T28b nothing: advances the cadence (next_at/last_at/last_due/runs), clears tried_at, writes no file and drafts no notice",
+          out_n.get("result") == "nothing" and out_n.get("next_at") == utc(2026, 11, 2, 9)
+          and new_n["next_at"] == utc(2026, 11, 2, 9) and new_n["last_at"] == T0
+          and new_n["last_due"] == old_n["next_at"] and new_n["runs"] == old_n["runs"] + 1
+          and new_n["tried_at"] is None and not (goals_dir_n / "files").exists()
+          and not kn.store.query("notice"),
+          {"out": out_n, "meta": new_n})
+    replay_n = kn.submit(pn["id"], [{"goal_id": sn, "decision": "nothing"}], T0 + 1)[0]
+    direct_n = rk.record(kn, pn["items"][0], {"decision": "nothing"}, T0 + 2)
+    check("T28b nothing replay after advance returns existing without advancing again",
+          replay_n.get("result") == "existing" and direct_n.get("result") == "existing"
+          and goals.read(homn, sn)[0]["research"] == new_n and not kn.store.query("notice"),
+          {"replay": replay_n, "direct": direct_n})
+
+    # -- cadence: weekly + every_days through record; DST wall-clock guard -------------------
+    kc, _, cc, homec = new_kernel("research_cadence")
+    sw = due_goal(kc, "Synthetic Weekly Cadence", utc(2026, 10, 27, 8), cadence={"weekday": 1, "hour": 8})
+    se = due_goal(kc, "Synthetic Every Cadence", utc(2026, 10, 28, 7), cadence={"every_days": 3, "hour": 7})
+    pc = kc.build_packet("research", T0)
+    oc = kc.submit(pc["id"], [{"goal_id": sw, "decision": "nothing"}, {"goal_id": se, "decision": "nothing"}], T0)
+    mw = goals.read(homec, sw)[0]["research"]
+    me = goals.read(homec, se)[0]["research"]
+    check("T28b cadence: weekly advance moves to the same weekday+hour next week; every_days advances by the interval from the due time",
+          [r.get("result") for r in oc] == ["nothing", "nothing"]
+          and mw["next_at"] == utc(2026, 11, 3, 8) and mw["last_due"] == utc(2026, 10, 27, 8)
+          and mw["last_at"] == T0 and mw["runs"] == 1
+          and me["next_at"] == utc(2026, 10, 31, 7) and me["last_due"] == utc(2026, 10, 28, 7)
+          and me["last_at"] == T0 and me["runs"] == 1,
+          {"weekly": mw, "every": me, "out": oc})
+    try:
+        from zoneinfo import ZoneInfo
+        NY = ZoneInfo("America/New_York")
+    except Exception:
+        NY = None
+    if NY is not None:
+        dst_now = datetime(2026, 10, 30, 12, 0, tzinfo=UTC).timestamp()
+        weekly_dst = rk.normalize({"weekday": 0, "hour": 9}, dst_now, NY)
+        due_edt = datetime(2026, 10, 31, 9, 0, tzinfo=NY).timestamp()
+        every_cur = rk.normalize({"every_days": 1, "hour": 9}, due_edt - H, NY)
+        fall_back = rk.advance(every_cur, due_edt, NY)
+        check("T28b DST: weekly Monday 09:00 stays 09:00 local after the Nov 1 fall-back; every_days advance across fall-back is 25h to 09:00 local",
+              weekly_dst["next_at"] == datetime(2026, 11, 2, 9, 0, tzinfo=NY).timestamp()
+              and datetime.fromtimestamp(weekly_dst["next_at"], NY).hour == 9
+              and fall_back["next_at"] == datetime(2026, 11, 1, 9, 0, tzinfo=NY).timestamp()
+              and fall_back["next_at"] - every_cur["next_at"] == 25 * H
+              and datetime.fromtimestamp(fall_back["next_at"], NY).hour == 9,
+              {"weekly": weekly_dst["next_at"], "fall_back": fall_back["next_at"],
+               "delta": fall_back["next_at"] - every_cur["next_at"]})
+    else:
+        print("T28b DST SKIP zoneinfo data unavailable")
+
+    # -- retry gap / failed run release -----------------------------------------------------
+    kr2, hr2, cr2, homer3 = new_kernel("research_retry_gap")
+    sr2 = due_goal(kr2, "Synthetic Retry Gap", utc(2026, 10, 26, 9), cadence={"weekday": 0, "hour": 9})
+    pr2 = kr2.build_packet("research", T0)
+    tried_initial = goals.read(homer3, sr2)[0]["research"]["tried_at"]
+    kr2.start_run("research", job_id="job-research", execution_id="exec-r1", packet_id=pr2["id"], now=T0)
+    hr2.outcomes["exec-r1"] = {"status": "failed"}
+    cr2[0] = T0 + 60
+    kr2.tick()
+    closed_pkt = kr2.store.get(pr2["id"])
+    within = kr2.build_packet("research", T0 + rk.RETRY_GAP - 1)
+    at_gap = kr2.build_packet("research", T0 + rk.RETRY_GAP)
+    check("T28b retry gap: a failed research run's batch expires and the track is not offered again within RETRY_GAP (6h), then is offered once tried_at ages out",
+          tried_initial == T0 and pr2["id"] is not None and closed_pkt["state"] == "expired"
+          and [ev["reason"] for ev in kr2.store.events(pr2["id"])][-1] == "run:failed"
+          and within["id"] is None and within["items"] == []
+          and at_gap["id"] is not None and [i["ref"] for i in at_gap["items"]] == [sr2]
+          and goals.read(homer3, sr2)[0]["research"]["tried_at"] == T0 + rk.RETRY_GAP,
+          {"closed": closed_pkt["state"], "within": within["id"], "at_gap": at_gap["id"],
+           "tried": goals.read(homer3, sr2)[0]["research"]["tried_at"]})
+
+    # -- issued tolerance -------------------------------------------------------------------
+    kt, _, ct, homet = new_kernel("research_issued_tolerance")
+    st = due_goal(kt, "Synthetic Issued Tolerance", T0 - H)
+    before_t = goals.read(homet, st)[0]["research"]
+    ret_issued = rk.issued(kt, ["missing-slug", "no-track"], T0)
+    plain_t = add_goal(kt, "Synthetic No Track Issued", None)
+    rk.issued(kt, ["missing-slug", plain_t, st], T0)
+    after_t = goals.read(homet, st)[0]["research"]
+    check("T28b issued tolerates unknown goals and goals without a research track, marking tried_at only where a track exists",
+          ret_issued is None and after_t["tried_at"] == T0
+          and after_t["next_at"] == before_t["next_at"] and after_t["runs"] == before_t["runs"],
+          {"after": after_t, "plain": goals.read(homet, plain_t)[0].get("research")})
+
+    # -- gates: quiet hours, blocked topic, zero ordinary budget -----------------------------
+    kq, hq, cq, homeq = new_kernel("research_quiet", start_hour=9, end_hour=22)
+    cq[0] = utc(2026, 10, 29, 23, 30)
+    sq = due_goal(kq, "Synthetic Quiet Research", cq[0] - 60, now=cq[0])
+    pq = kq.build_packet("research", cq[0])
+    oq = kq.submit(pq["id"], [{"goal_id": sq, "decision": "brief", **brief_payload}], cq[0])[0]
+    nq = kq.store.query("notice")[0] if kq.store.query("notice") else {}
+    silent_claim = notifier.claim(kq, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-q0", cq[0])
+    cq[0] = utc(2026, 10, 30, 9)
+    claimed_q = notifier.claim(kq, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-q1", cq[0])
+    check("T28b gate quiet hours: ordinary research notice is scheduled for start_hour (next_eligible), unclaimed before, claimable at opening, priority stays ordinary",
+          oq.get("result") == "briefed" and nq.get("state") == "scheduled"
+          and nq.get("payload", {}).get("priority") == "ordinary"
+          and nq.get("payload", {}).get("next_eligible") == utc(2026, 10, 30, 9)
+          and silent_claim == [] and [e["id"] for e in claimed_q] == [nq.get("id")],
+          {"state": nq.get("state"), "next_eligible": nq.get("payload", {}).get("next_eligible"),
+           "claimed": [e["id"] for e in claimed_q]})
+
+    kb2, _, cb2, homeb2 = new_kernel("research_blocked_topic", blocked_topics=["muse-research"])
+    sb = due_goal(kb2, "Synthetic Blocked Research", T0 - H)
+    pb = kb2.build_packet("research", T0)
+    ob = kb2.submit(pb["id"], [{"goal_id": sb, "decision": "brief", **brief_payload}], T0)[0]
+    nb = kb2.store.query("notice")[0] if kb2.store.query("notice") else {}
+    mb = goals.read(homeb2, sb)[0]["research"]
+    kz, _, cz, homez = new_kernel("research_zero_budget", ordinary_per_day=0)
+    sz = due_goal(kz, "Synthetic Zero Budget Research", T0 - H)
+    pz = kz.build_packet("research", T0)
+    oz = kz.submit(pz["id"], [{"goal_id": sz, "decision": "brief", **brief_payload}], T0)[0]
+    nz = kz.store.query("notice")[0] if kz.store.query("notice") else {}
+    mz = goals.read(homez, sz)[0]["research"]
+    check("T28b gates blocked topic and zero ordinary budget: notice withdrawn topic_blocked / priority_off, priority ordinary, file written and track advanced",
+          ob.get("result") == "briefed" and nb.get("state") == "withdrawn"
+          and [ev["reason"] for ev in kb2.store.events(nb["id"])] == ["create", "topic_blocked"]
+          and nb.get("payload", {}).get("topic") == "muse-research" and nb.get("payload", {}).get("priority") == "ordinary"
+          and mb["runs"] == 1 and mb["next_at"] == utc(2026, 10, 30, 9)
+          and (homeb2 / "muse" / f"workspace/goals/{sb}/files/research-2026-10-29.md").is_file()
+          and oz.get("result") == "briefed" and nz.get("state") == "withdrawn"
+          and [ev["reason"] for ev in kz.store.events(nz["id"])] == ["create", "priority_off"]
+          and nz.get("payload", {}).get("priority") == "ordinary" and mz["runs"] == 1,
+          {"blocked": [nb.get("state"), nb.get("payload", {}).get("topic")],
+           "zero": [nz.get("state"), nz.get("payload", {}).get("priority")]})
+
+    # -- stop --------------------------------------------------------------------------------
+    ks, _, cs, homes = new_kernel("research_stop")
+    ss = due_goal(ks, "Synthetic Stopped Track", T0 - H)
+    offered_before_stop = [i["ref"] for i in rk.items(ks, 2, T0)[0]]
+    stopped = goals.update(ks, ss, {"research": None}, by="user", now=T0)
+    after_stop, ctx_stop = rk.items(ks, 2, T0)
+    empty_build = ks.build_packet("research", T0)
+    check("T28b stop: goals.update research=null stops offering (builder empty, build id None) while the goal stays active",
+          offered_before_stop == [ss] and stopped.get("research") is None and after_stop == []
+          and ctx_stop == {"today": "2026-10-29"} and empty_build["id"] is None and empty_build["items"] == []
+          and goals.read(homes, ss)[0]["status"] == "active",
+          {"offered": offered_before_stop, "after": after_stop, "build": empty_build})
+
+    # -- no Store migration ------------------------------------------------------------------
+    km, _, cm, homem = new_kernel("research_no_migration")
+    sm_slug = due_goal(km, "Synthetic Migration Check", T0 - H)
+    pm = km.build_packet("research", T0)
+    km.submit(pm["id"], [{"goal_id": sm_slug, "decision": "brief", **brief_payload}], T0)
+    with sqlite3.connect(km.store.path) as db:
+        version_m = db.execute("PRAGMA user_version").fetchone()[0]
+        kinds_m = sorted(r[0] for r in db.execute("SELECT DISTINCT kind FROM entity"))
+    header_m = goals.read(homem, sm_slug)[0]
+    mirror_m = km.store.get("goal:" + sm_slug)["payload"]
+    expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
+                      "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
+                      "packet", "run", "assignment", "tombstone"}
+    check("T28b no Store migration: 19 unchanged entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 19 and "research" not in MACHINES
+          and store_module.SCHEMA == 1 and version_m == 1
+          and set(kinds_m) <= expected_kinds and "research" not in kinds_m
+          and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
+          {"kinds": kinds_m, "version": version_m, "mirror_keys": sorted(mirror_m)})
+
+    # -- notifier.message attachments --------------------------------------------------------
+    ka, _, ca, homea = new_kernel("research_attachments")
+    a1 = notifier.draft(ka, text="First attached body", priority="ordinary", title="Att one",
+                        notice_key="src:att-one", attachment=valid_rel, now=T0)
+    a2 = notifier.draft(ka, text="Plain body", priority="ordinary", title="Plain", notice_key="src:att-two", now=T0)
+    a3 = notifier.draft(ka, text="Second attached body", priority="ordinary", title="Att two",
+                        notice_key="src:att-three",
+                        attachment="workspace/goals/other/files/research-2026-10-29.md", now=T0)
+    n1, n2, n3 = (ka.store.get(x["id"]) for x in (a1, a2, a3))
+    media_lines = [f"MEDIA:{homea / 'muse' / valid_rel}",
+                   f"MEDIA:{homea / 'muse' / 'workspace/goals/other/files/research-2026-10-29.md'}"]
+    media1 = notifier.message([n1], home=homea, media_ok=True)
+    file1 = notifier.message([n1], home=homea, media_ok=False)
+    file_nonhome = notifier.message([n1], home=None, media_ok=True)
+    both = notifier.message([n1, n2, n3], home=homea, media_ok=True)
+    check("T28b message attachments: MEDIA:<home>/muse/<rel> only with media_ok and home, File: <rel> fallback otherwise; one line per attached notice after rendered bodies; plain notice unchanged; empty message ''",
+          notifier.message([]) == "" and notifier.message([n2]) == "Plain body"
+          and media1 == "First attached body\n\n" + media_lines[0]
+          and file1 == "First attached body\n\nFile: " + valid_rel
+          and file_nonhome == "First attached body\n\nFile: " + valid_rel
+          and both == "First attached body\n\n---\n\nPlain body\n\n---\n\nSecond attached body\n\n" + "\n".join(media_lines)
+          and both.count("MEDIA:") == 2 and "File:" not in both,
+          {"media": media1, "file": file1, "both": both})
+
+    kh, hh, ch, homeh = new_kernel("research_attachment_hint")
+    notifier.draft(kh, text="Hint attached body", priority="ordinary", title="Hint one",
+                   upstream_id="att-hint-1", attachment=valid_rel, now=T0)
+    notifier.draft(kh, text="Hint plain body", priority="ordinary", title="Hint two",
+                   upstream_id="att-hint-2", now=T0)
+    claimed_h = notifier.claim(kh, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-att-h", T0)
+    hinted_line = f"MEDIA:{homeh / 'muse' / valid_rel}"
+    msg_h = notifier.message(claimed_h, home=homeh, media_ok=True)
+    check("T28b message attachments with reply hint: hint line appears once before attachment lines, order preserved, wake gate does not fire",
+          len(claimed_h) == 2 and sum(bool(e["payload"].get("reply_hint")) for e in claimed_h) == 1
+          and msg_h.count(notifier.REPLY_HINT) == 1 and msg_h.count(hinted_line) == 1
+          and msg_h.count(notifier.SEPARATOR) == 1 and msg_h.count("body") == 2
+          and msg_h.index(notifier.REPLY_HINT) < msg_h.index(hinted_line)
+          and msg_h.endswith("\n\n" + hinted_line)
+          and not msg_h.rstrip().rsplit("\n", 1)[-1].startswith("{"),
+          {"msg": msg_h, "claimed": [e["id"] for e in claimed_h]})
+
+    kg, _, cg, homeg = new_kernel("research_wake_gate")
+    gate_body = 'Gate body\n{"wakeAgent": false}'
+    ng_plain = notifier.draft(kg, text=gate_body, priority="ordinary", title="Gate plain",
+                              notice_key="src:gate-plain", now=T0)
+    ng_att = notifier.draft(kg, text=gate_body, priority="ordinary", title="Gate attached",
+                            notice_key="src:gate-att", attachment=valid_rel, now=T0)
+    msg_plain_g = notifier.message([kg.store.get(ng_plain["id"])])
+    msg_att_g = notifier.message([kg.store.get(ng_att["id"])], home=homeg, media_ok=False)
+    last_plain = msg_plain_g.rstrip().rsplit("\n", 1)[-1]
+    last_att = msg_att_g.rstrip().rsplit("\n", 1)[-1]
+    check("T28b wake gate: a notice ending with a {wakeAgent:false} line gets the closing rule when last; with an attachment the final line is the File: line (not a JSON gate), so delivery is never silenced",
+          last_plain == "—" and msg_plain_g.endswith("\n\n—") and not last_plain.startswith("{")
+          and msg_att_g.endswith("\n\nFile: " + valid_rel)
+          and last_att.startswith("File: ") and not last_att.startswith("{")
+          and gate_body in msg_att_g,
+          {"plain": msg_plain_g, "attached": msg_att_g})
+
+    # -- attachment validation / supersede drops it ------------------------------------------
+    kva, _, cva, homeva = new_kernel("research_attachment_validation")
+    invalid_atts = ["", "   ", 123, ["x"], "/workspace/goals/a/x.md", "/etc/passwd",
+                    "workspace/goals", "workspace/goals/", "workspace/other/a/x.md", "workspace/goals/../x.md",
+                    "workspace/goals/./x.md", "workspace/goals//x.md", "workspace/goals/..",
+                    "workspace/goals/a/..", "workspace/goals/a/b\\c.md", "workspace\\goals\\a\\x.md",
+                    "workspace/goals/a/%2e%2e/x", "workspace/goals/a:bad/x", "workspace/goals/a/" + "x" * 250]
+    bad_att = {str(i): raises(ValueError, lambda v=v, i=i: notifier.draft(
+        kva, text="Bad attachment", notice_key=f"src:bad-att-{i}", attachment=v, now=T0))
+        for i, v in enumerate(invalid_atts)}
+    direct_none = raises(ValueError, lambda: notifier.check_attachment(None))
+    no_att = notifier.draft(kva, text="No attachment", notice_key="src:no-att", now=T0)
+    ok_att = notifier.draft(kva, text="Valid attachment", notice_key="src:good-att",
+                            attachment="workspace/goals/synthetic/files/x.md", now=T0)
+    sup = notifier.supersede(kva, ok_att["id"], text="Superseding text", evidence=["observed:1"], now=T0 + 10)
+    check("T28b attachment validation: relative workspace/goals path accepted and stored; absolute/traversal/other root/backslash/empty/non-str rejected with ValueError; supersede drops attachment",
+          all(bad_att.values()) and all("attachment must be a relative" in v for v in bad_att.values())
+          and "attachment must be a relative" in (direct_none or "")
+          and "attachment" not in no_att["payload"]
+          and ok_att["payload"].get("attachment") == "workspace/goals/synthetic/files/x.md"
+          and ok_att["state"] == "scheduled"
+          and sup["payload"].get("attachment") is None and "attachment" not in sup["payload"]
+          and kva.store.get(ok_att["id"])["state"] == "superseded"
+          and not kva.store.query("notice", natural_key="src:bad-att-0"),
+          {"ok": ok_att["payload"].get("attachment"), "bad": {k: (v or "")[:60] for k, v in bad_att.items()},
+           "supersede_has_attachment": "attachment" in sup["payload"]})
+
+    # -- media_route matrix -----------------------------------------------------------------
+    true_routes = ["telegram:123", "telegram:1,slack:C1", " Telegram:123 ", ("telegram:1", "slack:c"), ["telegram:1"]]
+    false_routes = [None, "", " ", ",", "local", "bot-chat", "bot-chat:other", "origin", "all", "inbox",
+                    "room:r1", "telegram:1,bot-chat", "telegram:1,local", "telegram:1,", ",telegram:1",
+                    "telegram:1,,slack:c", "room:r1,telegram:1", ["telegram:1", "local"], [""], [], 123]
+    check("T28b media_route: True only for non-empty explicit platform target lists (no local/bot-chat/room/origin/all/inbox), list/tuple joined; False otherwise",
+          all(notifier.media_route(r) is True for r in true_routes)
+          and all(notifier.media_route(r) is False for r in false_routes),
+          {"true": [(r, notifier.media_route(r)) for r in true_routes],
+           "false": [(r, notifier.media_route(r)) for r in false_routes]})
+
+    # -- entry.deliver wiring ---------------------------------------------------------------
+    class DeliverHost(FakeHost):
+        def __init__(self, clock_fn, route):
+            super().__init__(clock_fn)
+            job = {"id": "job-deliver", "deliver": route, "enabled": True}
+            self.cron = NS(pause=lambda job_id, reason: self.paused.append(job_id) or True,
+                           outcome=lambda job_id, execution_id=None: {"status": "claimed", "execution_id": "exec-entry"},
+                           wake=lambda job_id: self.woken.append(job_id) or True, remove=self.remove,
+                           job=lambda key: job if key == "deliver" else None, set_schedule=self.set_schedule)
+
+    def deliver_text(name, route):
+        dclock = [T0]
+        dhost = DeliverHost(lambda: dclock[0], route)
+        dhome = make_home(base / name)
+        write_prefs(dhome)
+        dk = Kernel(dhome, adapter=dhost, clock=lambda: dclock[0])
+        dn = notifier.draft(dk, text="Entry research body", priority="ordinary", title="Entry",
+                            notice_key=f"src:entry-{name}", attachment=valid_rel, now=T0)
+        return entry.deliver(dk, T0), dn, dk
+
+    med_text, med_n, med_k = deliver_text("research_entry_media", "telegram:123")
+    file_text, file_n, file_k = deliver_text("research_entry_file", "bot-chat")
+    check("T28b entry.deliver passes home and media route: platform route emits MEDIA:<home>/muse/<rel>, bot-chat emits File: <rel>; claimed notice is sending",
+          med_text == "Entry research body\n\n" + notifier.REPLY_HINT + "\n\nMEDIA:" + str(Path(med_k.home) / "muse" / valid_rel)
+          and file_text == "Entry research body\n\n" + notifier.REPLY_HINT + "\n\nFile: " + valid_rel
+          and med_k.store.get(med_n["id"])["state"] == "sending"
+          and file_k.store.get(file_n["id"])["state"] == "sending",
+          {"media": med_text, "file": file_text})
+
+    # -- install.jobs toolsets wiring --------------------------------------------------------
+    install_calls = []
+
+    class CronProbe:
+        def ensure(self, key, **kwargs):
+            install_calls.append((key, kwargs))
+            return {"id": f"job-{key}"}
+
+        def job(self, key):
+            return None
+
+        def jobs(self):
+            return {}
+
+        def pause(self, job_id, reason):
+            return False
+
+    home_i = make_home(base / "research_install_jobs")
+    write_prefs(home_i)
+    ki = Kernel(home_i, adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    adapter_i = NS(home=home_i, cron=CronProbe(), config=NS(get=lambda: {}))
+    job_ids = install.jobs(adapter_i, ROOT, ki.store)
+    calls_by_key = dict(install_calls)
+    research_kwargs = calls_by_key.get("project-research", {})
+    prompt_file = ROOT / "prompts" / "jobs" / "research.md"
+    check("T28b install.jobs: project-research gets toolsets [muse, web], hourly local schedule, companion skill and the research prompt; every other owned job passes toolsets None",
+          [key for key, _ in install_calls] == list(install.JOBS) and job_ids.get("project-research") == "job-project-research"
+          and research_kwargs.get("toolsets") == ["muse", "web"]
+          and research_kwargs.get("schedule") == "0 * * * *" and research_kwargs.get("deliver") == "local"
+          and research_kwargs.get("entry") == ROOT / "cron_entry.py"
+          and research_kwargs.get("prompt") == prompt_file.read_text(encoding="utf-8")
+          and research_kwargs.get("skills") == install.SKILLS and research_kwargs.get("no_agent") is False
+          and research_kwargs.get("failure_deliver") is None
+          and all(kw.get("toolsets") is None for key, kw in install_calls if key != "project-research")
+          and calls_by_key.get("deliver", {}).get("no_agent") is True
+          and calls_by_key.get("ponder-1", {}).get("failure_deliver") == "local"
+          and len(research_kwargs.get("prompt", "").strip().splitlines()) <= 15,
+          {"keys": [key for key, _ in install_calls],
+           "research": {f: research_kwargs.get(f) for f in ("schedule", "deliver", "toolsets", "failure_deliver", "no_agent")}})
+    return k
+
+
 def part_suggestions(base):
     """K9/T29: soft-commitment and project suggestions from intake, ask-first notices, accept/dismiss and forget."""
     from hashlib import sha256
@@ -4129,7 +4898,7 @@ def part_suggestions(base):
     ref1 = "chat:1"
     expected_key = "suggest:commitment:" + sha256(ref1.encode()).hexdigest()[:24]
     expected_proj = "suggest:project:" + sha256("synthetic venture".encode()).hexdigest()[:24]
-    check("K9 schema and tables: intake project property with exact fields/limits, commitment action suggest, 7 schemas and job tables unchanged",
+    check("K9 schema and tables: intake project property with exact fields/limits, commitment action suggest; research appended as the 8th schema/job after K9's 7",
           set(project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
           and project_schema["required"] == ["name", "summary"] and project_schema["additionalProperties"] is False
           and project_schema["properties"]["name"]["maxLength"] == 120
@@ -4142,10 +4911,12 @@ def part_suggestions(base):
           and project_schema["properties"]["hour"]["type"] == "integer"
           and project_schema["properties"]["hour"]["minimum"] == 0 and project_schema["properties"]["hour"]["maximum"] == 23
           and commitment_schema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
-          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research"]
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
-                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2"]
-          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder"]
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research"]
+          and install.JOBS["project-research"] == ("research", "0 * * * *", False)
+          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research"]
+          and packets.JOBS["research"]["drain"] is True and packets.JOBS["research"]["items"] == 2
           and install.NO_AGENT == {"deliver"} and "suggestion" not in install.JOBS and "suggestion" not in packets.JOBS,
           {"project": project_schema, "action": commitment_schema["properties"]["action"]["enum"]})
     check("K9 keys and machine: suggestion keys normalize commitment ref and project name; notice key suggestion:<id>; pending 7d->expired with edges",
@@ -7383,7 +8154,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
         kernels = []
-        for name, part in (("store_concurrency", part_store_concurrency), ("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("research", part_research), ("drain", part_drain),
+        for name, part in (("store_concurrency", part_store_concurrency), ("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("research", part_research), ("research_job", part_research_job), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),

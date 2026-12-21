@@ -48,6 +48,7 @@ JOBS = {
     "deliver": ("deliver", "*/10 * * * *", True),
     "ponder-1": ("ponder", "17 9 * * *", "bot-chat"),
     "ponder-2": ("ponder", "42 15 * * *", "bot-chat"),
+    "project-research": ("research", "0 * * * *", False),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
 RETIRED = {"monthly-system-audit": "merged into the weekly digest"}
@@ -154,7 +155,8 @@ def jobs(adapter, root, store):
         found = adapter.cron.ensure(key, schedule=schedule, entry=entry, skills=None if quiet else SKILLS, no_agent=quiet,
                                     prompt=None if quiet else job_prompt(root, job),
                                     deliver=route(adapter) if delivered is True else delivered or "local",
-                                    failure_deliver="local" if job == "ponder" else None)
+                                    failure_deliver="local" if job == "ponder" else None,
+                                    toolsets=["muse", "web"] if job == "research" else None)
         out[key] = found["id"] if found else None
     for key, reason in RETIRED.items():
         job = owned(adapter, key)

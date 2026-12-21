@@ -132,10 +132,12 @@ class Cron(Part):
 
     @tolerant(lambda: None)
     def ensure(self, key, *, schedule, entry, prompt=None, deliver="local", skills=None, no_agent=False,
-               failure_deliver=None):
+               failure_deliver=None, toolsets=None):
         """Create or refresh owned job `muse-<key>`; a refresh keeps the user's schedule, route, pause and model.
 
         The launcher runs `entry` (absolute) with MUSE_HOME and MUSE_JOB; a missing entry means `wakeAgent: false`.
+        `toolsets` sets Hermes' `enabled_toolsets` on create and refresh; omitted (None) leaves a user's existing
+        toolset restriction untouched, since Hermes clears it on an explicit null.
         """
         check_key(key)
         entry = Path(entry)
@@ -152,8 +154,13 @@ class Cron(Part):
             existing = self.by_script(script)
             with self.scope():
                 if existing:
-                    return update_job(existing["id"], {"prompt": prompt, "skills": skills or [], "workdir": None})
+                    updates = {"prompt": prompt, "skills": skills or [], "workdir": None}
+                    if toolsets is not None:
+                        updates["enabled_toolsets"] = list(toolsets)
+                    return update_job(existing["id"], updates)
                 extra = {"failure_deliver": failure_deliver} if failure_deliver is not None else {}
+                if toolsets is not None:
+                    extra["enabled_toolsets"] = list(toolsets)
                 return create_job(prompt=prompt, schedule=schedule, name=f"muse-{key}", deliver=deliver,
                                   skills=skills, script=script, no_agent=no_agent, **extra)
 

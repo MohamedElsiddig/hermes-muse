@@ -46,4 +46,4 @@ A project goal can carry a research track, recorded in its GOAL.md header. Set o
 `goal_create(..., research={weekday, hour})` or `goal_update(goal_id, research={weekday, hour})` (weekday 0–6, Monday 0)
 or `research={every_days, hour}` (1–30); `hour` 0–23 defaults to 9 (profile time), and at most one of `weekday` or
 `every_days` is given. `research={run_now: true}` tests it now on an existing track without changing the cadence, and `research=null` stops
-the track while the goal stays. Only the user can set or change it; cron and executor turns cannot.
+the track while the goal stays. Only the user can set or change it; cron and executor turns cannot. Briefs, scheduling, testing and stopping the track and where its files live are in [research](research.md).
