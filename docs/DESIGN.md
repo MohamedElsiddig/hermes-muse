@@ -172,7 +172,7 @@ expression, or its `from`; a schedule the user edited stops randomisation for bo
 changes, through `Cron.set_schedule`; route, paused state and prompt stay.
 
 `monthly-system-audit` is paused (merged into weekly), `muse-health` is a no-agent cron every 30 minutes, and each
-Watch is its own owned job. Every launcher runs `scripts/hermes-muse-<key>.py` → `cron_entry.py` → `entry.run`,
+Watch is its own owned job. Every launcher runs `scripts/hermes-muse/hermes-muse-<key>.py` → `cron_entry.py` → `entry.run`,
 which checks that the plugin is enabled and no migration marker exists, runs `Kernel.tick()`, builds the job's
 output and prints one JSON line; `{"wakeAgent": false}` keeps the model asleep. The `deliver` job never calls a
 model: it prints the message itself (plain text, empty when nothing is due) and Hermes delivers that stdout.
