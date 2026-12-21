@@ -54,6 +54,17 @@ def _blocked(store, key):
                 or store.query("tombstone", natural_key=key, limit=1))
 
 
+def _finding_created(store, e):
+    """A finding's creation time: its payload `created`, else its first event, else state_since."""
+    created = e["payload"].get("created")
+    if type(created) in (int, float):
+        return created
+    events = store.events(e["id"])
+    if events and type(events[0].get("at")) in (int, float):
+        return events[0]["at"]
+    return e["state_since"]
+
+
 def _append_ref(refs, ref):
     if ref not in refs and len(refs) < EVIDENCE_MAX:
         refs.append(ref)
@@ -69,7 +80,7 @@ def _item(trigger, subject, rows, threshold, evidence, samples):
 def _mine_findings(store, now):
     groups = {}
     for e in store.query("finding", since=now - WINDOW):
-        if not _in_window(e, now):
+        if _finding_created(store, e) < now - WINDOW:
             continue
         p = e["payload"]
         verdict = p.get("verdict")
@@ -77,20 +88,27 @@ def _mine_findings(store, now):
             continue
         evidence = p.get("evidence") or ()
         rule = next((r for r in evidence if isinstance(r, str) and r.startswith("rule:")), "")
-        groups.setdefault((verdict, p.get("tag") or "", rule), []).append(e)
+        groups.setdefault((verdict, rule), []).append(e)
     out = []
-    for (verdict, _, rule), rows in groups.items():
+    for (verdict, rule), rows in groups.items():
         if len(rows) < FINDING_MIN:
             continue
-        subject, refs, samples = f"{verdict}:{rule}", [], []
+        subject = f"{verdict}:{rule}"
+        reviews, hidden, samples = [], [], []
         for e in rows:
-            _append_ref(refs, f"finding:{e['id']}")
             turn = e["payload"].get("turn")
-            if turn:
-                _append_ref(refs, f"review:{turn}")
+            if turn and f"review:{turn}" not in reviews:
+                reviews.append(f"review:{turn}")
+            if f"finding:{e['id']}" not in hidden:
+                hidden.append(f"finding:{e['id']}")
             sample = _sample(e["payload"].get("reason"))
             if sample and len(samples) < SAMPLES_MAX:
                 samples.append(sample)
+        refs = []
+        for ref in (*reviews, *hidden):
+            if len(refs) >= EVIDENCE_MAX:
+                break
+            _append_ref(refs, ref)
         out.append(_item("finding", subject, rows, FINDING_MIN, refs, samples))
     return out
 
@@ -145,8 +163,16 @@ def _mine_assignments(store, now):
 
 
 def mine(k, now):
-    """Bounded opportunity candidates from the last 30 days, priority/count/subject ordered, at most MAX, excluding
-    any trigger+subject that already has an opportunity in any state or a tombstone."""
+    """Bounded opportunity candidates from the last 30 days, priority/count/subject ordered, excluding any
+    trigger+subject that already has an opportunity in any state or a tombstone; at most MAX per epoch-day period
+    across batches, counting opportunity rows created this period."""
+    period_start = int(now // D) * D
+    used = sum(type(e["payload"].get("created")) in (int, float)
+               and period_start <= e["payload"]["created"] < period_start + D
+               for e in k.store.query("opportunity"))
+    remaining = max(0, MAX - used)
+    if not remaining:
+        return []
     candidates, seen = [], set()
     for found in (*_mine_findings(k.store, now), *_mine_candidates(k.store, now), *_mine_assignments(k.store, now)):
         if found["ref"] in seen or _blocked(k.store, found["ref"]):
@@ -154,7 +180,7 @@ def mine(k, now):
         seen.add(found["ref"])
         candidates.append(found)
     candidates.sort(key=lambda c: (_RANK[c["confidence"]], -c["count"], c["subject"], c["trigger"]))
-    return candidates[:MAX]
+    return candidates[:remaining]
 
 
 def _text_field(r, name, limit):
@@ -188,8 +214,6 @@ def decide(k, item, r, *, origin, now):
     decision = r.get("decision")
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {', '.join(DECISIONS)}")
-    if k.store.query("tombstone", natural_key=key, limit=1):
-        raise ValueError("this opportunity was forgotten and cannot be recreated")
     base = {"trigger": trigger, "subject": subject, "confidence": item.get("confidence"),
             "evidence": list(item.get("evidence") or ()), "count": item.get("count"),
             "window_days": item.get("window_days"), "created": now, "origin": origin}
@@ -216,7 +240,10 @@ def decide(k, item, r, *, origin, now):
         reason = (redact(reason).strip()[:REASON_MAX].strip() or None) if reason is not None else None
         payload = {**base, "title": "", "suggestion": "", "area": None, "benefit": None, "effort": None, "reason": reason}
         state = "dismissed"
-    e = k.store.create("opportunity", key, payload, state=state, now=now)
+    with k.store.atomic():
+        if k.store.query("tombstone", natural_key=key, limit=1):
+            raise ValueError("this opportunity was forgotten and cannot be recreated")
+        e = k.store.create("opportunity", key, payload, state=state, now=now)
     result = "existing" if e["existing"] else ("recorded" if decision == "record" else "dismissed")
     return {"result": result, "opportunity": e["id"], "state": e["state"]}
 

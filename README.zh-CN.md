@@ -63,9 +63,9 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 |---|---|---|---|
 | intake（`memory-upkeep`） | 每小时，分批处理完为止 | 判断每条新私聊消息的含义和相关目标 | local |
 | patrol（`proactive-watch`） | 每 30 分钟 | 用你的工具读来源，按你的规则办事（启动执行者、转发后续事件、查进行中的工作），判断什么值得通知并写出通知 | 你的路由 |
-| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、写 dream 和 alignment | local |
+| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、记录或忽略挖掘出的工作流机会、写 dream 和 alignment | local |
 | feed（`feed-pulse`） | 08:00 | 每个 active interest 每天研究一次，写 Feed 文章，有真正的新进展时可发一条通知 | 静默；通知走通知门控 |
-| weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要和 7 天计数写一条周报 | 你的路由 |
+| weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要、7 天计数和最多五条开放工作流机会写一条周报 | 你的路由 |
 | deliver（`deliver`） | 每 10 分钟 | 不调用模型。把到期的通知合成一条消息发出（urgent 会立即唤醒它） | 你的路由 |
 
 每个 job 的 launcher 先运行内核、组装有界 packet；intake、nightly 和 feed 的 packet 为空时不唤醒模型；nightly 和 feed 分批处理队列，Muse 会接着唤醒它们直到处理完；patrol 每轮都唤醒，因为只有模型能读你的来源。代码负责捕获消息、派生所有 ID 和键、对 7 天历史去重、执行静默时段和预算、投递、读投递回执、推进下次检查、询问并关闭休眠目标。模型只返回引用、枚举值和文本。行为写在 `prompts/jobs/<job>.md`，字段见生成的[接口](skills/companion/references/interface.md)。详见[设计文档](docs/DESIGN.md)和[功能覆盖](docs/FEATURE-COVERAGE.zh-CN.md)。

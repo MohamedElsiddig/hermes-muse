@@ -97,7 +97,8 @@ def record(k, ref, verdict, reason, now, rules=()):
     if not reason:
         raise ValueError("reason is required")
     turn = ref.removeprefix("review:")
-    payload = {"reason": reason, "verdict": verdict, "turn": turn, "evidence": [turn, *(f"rule:{r}" for r in rules)]}
+    payload = {"reason": reason, "verdict": verdict, "turn": turn, "evidence": [turn, *(f"rule:{r}" for r in rules)],
+               "created": now}
     with k.store.atomic():
         found = one(k.store, "finding", ref) or one(k.store, "idea", ref)
         if found:
@@ -106,7 +107,8 @@ def record(k, ref, verdict, reason, now, rules=()):
             e = k.store.create("idea", ref, {"title": reason[:200], "origin": "review", **payload}, now=now)
         else:
             tag = {"tag": "friction"} if verdict == "friction" else {}
-            e = k.store.create("finding", ref, {**payload, **tag}, state="dismissed" if verdict == "fine" else "open", now=now)
+            e = k.store.create("finding", ref, {**payload, "created": now, **tag},
+                               state="dismissed" if verdict == "fine" else "open", now=now)
     return {"result": "recorded", "entity": e["id"], "state": e["state"]}
 
 
