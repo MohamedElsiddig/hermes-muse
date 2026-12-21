@@ -552,6 +552,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [why, setWhy] = React.useState(null);
     const generation = React.useRef(0);
     const whyToken = React.useRef(0);
+    const [ideaDismiss, setIdeaDismiss] = React.useState(null);
+    const ideaDismissPending = React.useRef(false);
+    const ideaDismissToken = React.useRef(0);
     const [settings, setSettings] = React.useState(null);
     const settingsToken = React.useRef(0);
     const savingSettings = React.useRef(false);
@@ -918,7 +921,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (learningToken.current === token && manageActive.current === captured) learningPending.current = false;
       }
     }
-    React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; whyToken.current++; }; }, [identity, ready]);
+    React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); setIdeaDismiss(null); ideaDismissPending.current = false; ideaDismissToken.current++; load(); return () => { generation.current++; whyToken.current++; ideaDismissToken.current++; ideaDismissPending.current = false; }; }, [identity, ready]);
     React.useEffect(() => {
       if (!ready) return;
       let live = true;
@@ -1000,6 +1003,34 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       let note = 'Copied. Paste it into your conversation with Muse.';
       try { await globalThis.navigator.clipboard.writeText(text); } catch (e) { note = 'Copying is not available here: select the text above and copy it.'; }
       setComposed(c => c && c.text === text ? {...c, copied:note} : c);
+    }
+    // Direct dismissal of an idea from this page; the server dismisses the entity and this page drops the row.
+    async function dismissIdea(id) {
+      if (ideaDismissPending.current) return;
+      const captured = identity, token = ++ideaDismissToken.current;
+      const list = page && page.identity === identity ? page : null;
+      const resync = Boolean(list && list.next_cursor);
+      ideaDismissPending.current = true;
+      setIdeaDismiss(prev => prev && prev.identity === captured
+        ? {...prev, pendingId: id, errorId: '', error: ''}
+        : {identity: captured, pendingId: id, errorId: '', error: ''});
+      try {
+        await request('/ideas/' + encodeURIComponent(id) + '/dismiss', scope, {method: 'POST'});
+        if (ideaDismissToken.current !== token || active.current !== captured || !scope.current()) return;
+        setIdeaDismiss(prev => prev && prev.identity === captured ? {...prev, pendingId: '', errorId: '', error: ''} : prev);
+        if (resync) { load(); return; }
+        setPage(prev => prev && prev.identity === captured
+          ? {...prev, items: prev.items.filter(item => item.id !== id), total: Math.max(0, (prev.total ?? prev.items.length) - 1)}
+          : prev);
+        setCounts(c => c.ideas === undefined ? c : {...c, ideas: Math.max(0, c.ideas - 1)});
+      } catch (e) {
+        if (ideaDismissToken.current !== token || active.current !== captured || !scope.current()) return;
+        setIdeaDismiss(prev => prev && prev.identity === captured
+          ? {...prev, pendingId: '', errorId: id, error: museErrorText(e)}
+          : {identity: captured, pendingId: '', errorId: id, error: museErrorText(e)});
+      } finally {
+        if (ideaDismissToken.current === token && active.current === captured) ideaDismissPending.current = false;
+      }
     }
     const currentPage = page?.identity === identity ? page : null;
     const currentClosed = closed?.identity === identity ? closed : null;
@@ -1445,6 +1476,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         empty(query || topic ? 'No matching articles' : 'No articles yet', query || topic ? 'Try a different search or clear the filters.' : 'New Feed articles will appear here.') :
         h('ul', {className:'muse-list', 'aria-label':'Items'}, ...currentPage.items.map((item,i)=>row(item, i, museTime(item.created), item.why, item.source_count ? plural(item.source_count, 'source') : '', ()=>open(item))));
     } else if (tab === 'ideas') {
+      const dismiss = ideaDismiss && ideaDismiss.identity === identity ? ideaDismiss : null;
       const groups = [];
       for (const item of currentPage.items) {
         const name = item.goal_id ? (titles[item.goal_id] || 'Related goal') : '';
@@ -1466,8 +1498,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 item.goal_id && button('Explore topic',()=>{setTab('feed');setTopic(item.goal_id);setTopicLabel(group.name);}),
                 button('Discuss idea in chat',()=>compose(item,'idea','discuss')),
                 button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary'),
-                button('Dismiss idea in chat',()=>compose(item,'idea','dismiss')),
+                button('Dismiss', ()=>dismissIdea(item.id), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss idea: ' + (item.title || item.id)}),
                 button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || item.id)})),
+              dismiss && dismiss.error && dismiss.errorId === item.id && cardAlert('dismiss-error', 'Could not dismiss this idea.', dismiss.error, ()=>dismissIdea(item.id), Boolean(dismiss.pendingId)),
               composePanel(item.id),
               whyPanel(item.id))));
         });

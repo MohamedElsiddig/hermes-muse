@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates and narrow writes (PUT /preferences, notice feedback, commitment close/forget,
-learning reset)."""
+idea dismiss, learning reset)."""
 
 import importlib.util
 import json
@@ -277,6 +277,30 @@ def _commitment_forget_action(home_dir, entity_id):
     return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
 
 
+def _idea_dismiss_action(home_dir, entity_id):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(lambda: k.store.get(entity_id))
+    if e is None or e["kind"] != "idea":
+        fail(404, "not_found", f"unknown idea {entity_id!r}")
+    unchanged = JSONResponse({"result": "unchanged", "id": entity_id, "state": "stopped"}, headers=NO_STORE)
+    if e["state"] == "stopped":
+        return unchanged
+    if e["state"] not in ("active", "expired"):
+        fail(409, "conflict", f"idea is {e['state']}, cannot be dismissed")
+    try:
+        _records.feedback(k, e, "stop", now=time.time())
+    except _content.DomainError as exc:
+        map_domain(exc)
+    except (ValueError, KeyError) as exc:
+        current = _kernel_call(lambda: k.store.get(entity_id))
+        if current is not None and current["state"] == "stopped":
+            return unchanged
+        fail(409, "conflict", str(exc.args[0] if exc.args else exc))
+    except (OSError, sqlite3.Error):
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    return JSONResponse({"result": "dismissed", "id": entity_id, "state": "stopped"}, headers=NO_STORE)
+
+
 def _learning_reset_action(home_dir):
     k = _kernel_for(home_dir)
     _kernel_call(_records.reset_learning, k)
@@ -469,6 +493,23 @@ async def _commitment_forget(request: Request, entity_id):
     home_dir = _write_prelude(request)
     _require_empty(await _read_body(request))
     return await run_in_threadpool(_commitment_forget_action, home_dir, entity_id)
+
+
+@router.post("/ideas/{id}/dismiss")
+async def idea_dismiss(id: str, request: Request):
+    try:
+        return await _idea_dismiss(request, id)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse idea dismiss write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the idea dismiss")
+
+
+async def _idea_dismiss(request: Request, entity_id):
+    home_dir = _write_prelude(request)
+    _require_empty(await _read_body(request))
+    return await run_in_threadpool(_idea_dismiss_action, home_dir, entity_id)
 
 
 @router.post("/learning/reset")

@@ -151,26 +151,211 @@ test('Desktop drafts only into a focused chat of the same profile and connection
   assert.equal(calls.length, 2, 'nothing is inserted when the chat cannot be confirmed');
 });
 
-test('Dashboard (no composer): every in-chat button shows the message to copy', async () => {
-  const page = mount(api(), null);
+test('Dashboard (no composer): in-chat buttons show the message to copy, and Ideas Dismiss POSTs directly', async () => {
+  const calls = [];
+  const base = api();
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/ideas/idea-1/dismiss') return {result: 'dismissed', id: 'idea-1'};
+    return base(path);
+  };
+  const page = mount(request, null);
   let tree = await page.settle();
   click(tree, 'Ideas');
   tree = await page.settle();
-  for (const label of ['Discuss idea in chat', 'Accept idea in chat', 'Dismiss idea in chat']) assert.ok(buttons(tree).some(b => text(b) === label));
+  for (const label of ['Discuss idea in chat', 'Accept idea in chat']) assert.ok(buttons(tree).some(b => text(b) === label), label);
+  assert.ok(buttons(tree).some(b => b.props['aria-label'] === 'Dismiss idea: Try a standing desk' && text(b) === 'Dismiss'));
+  assert.ok(!buttons(tree).some(b => text(b) === 'Dismiss idea in chat'), 'Ideas have no Dismiss idea in chat button');
+  await click(tree, 'Discuss idea in chat');
+  tree = await page.settle();
+  let box = panel(tree);
+  assert.ok(box, 'a click always shows a result');
+  assert.match(text(box), /Copy it and paste it/);
+  assert.equal(nodes(box).find(n => n.tag === 'textarea').props.value,
+    'I want to discuss or change Muse idea idea-1 "Try a standing desk". Read its current state before changing anything.');
   await click(tree, 'Accept idea in chat');
   tree = await page.settle();
-  const box = panel(tree);
+  box = panel(tree);
   assert.ok(box, 'a click always shows a result');
   assert.match(text(box), /Copy it and paste it/);
   assert.equal(nodes(box).find(n => n.tag === 'textarea').props.value,
     'I accept Muse idea idea-1 "Try a standing desk"; please take it on. Read its current state before changing anything.');
   assert.ok(buttons(box).some(b => text(b) === 'Copy message'));
-  await click(tree, 'Dismiss idea in chat');
+  await click(tree, 'Dismiss idea: Try a standing desk');
   tree = await page.settle();
-  const dismissed = panel(tree);
-  assert.ok(dismissed, 'a click always shows a result');
-  assert.equal(nodes(dismissed).find(n => n.tag === 'textarea').props.value,
-    'Please dismiss Muse idea idea-1 "Try a standing desk" as not useful. Read its current state before changing anything.');
+  const posts = calls.filter(c => c.path === '/ideas/idea-1/dismiss');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].options, {method: 'POST'}, 'Dismiss sends a direct POST');
+  assert.equal(posts[0].options.body, undefined, 'Dismiss sends no body, not {}');
+  assert.equal(panel(tree), undefined, 'Dismiss produces no chat draft panel');
+  assert.ok(!text(tree).includes('Try a standing desk'), 'the dismissed idea leaves the list');
+  assert.match(text(nodes(tree).find(n => n.props.className === 'muse-empty')), /No ideas yet/);
+  assert.match(text(buttons(tree).find(b => b.props['aria-label'] === 'Ideas')), /Ideas0$/, 'the Ideas tab count drops to 0');
+  page.unmount();
+
+  const drafts = [];
+  const page2 = mount(request, async value => { drafts.push(value); return {ok: true}; });
+  tree = await page2.settle();
+  await click(tree, 'Ideas');
+  tree = await page2.settle();
+  await click(tree, 'Dismiss idea: Try a standing desk');
+  tree = await page2.settle();
+  assert.equal(drafts.length, 0, 'Dismiss does not compose or draft a chat message');
+  assert.equal(panel(tree), undefined);
+  page2.unmount();
+});
+
+test('Ideas Dismiss disables while pending, double-clicks issue one POST, and a failure alerts with Retry', async () => {
+  const calls = [];
+  const held = deferred();
+  let mode = 'hold';
+  const base = api();
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/ideas/idea-1/dismiss') {
+      if (mode === 'hold') { mode = 'ok'; return held.promise; }
+      return {result: 'unchanged', id: 'idea-1'};
+    }
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Ideas');
+  tree = await page.settle();
+  const dismissBtn = () => buttonIn(tree, 'Dismiss idea: Try a standing desk');
+  const pending = dismissBtn().props.onClick({});
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/ideas/idea-1/dismiss').length, 1);
+  assert.equal(dismissBtn().props.disabled, true, 'Dismiss is disabled while pending');
+  dismissBtn().props.onClick({});
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/ideas/idea-1/dismiss').length, 1, 'double click while pending issues one POST');
+  held.reject(new Error('Network down'));
+  await pending;
+  tree = await page.settle();
+  assert.ok(text(tree).includes('Try a standing desk'), 'the idea stays after a failure');
+  let alert = alerts(tree)[0];
+  assert.ok(alert, 'inline alert shown near the idea');
+  assert.match(text(alert), /Could not dismiss this idea\..*Network down/);
+  assert.ok(buttonIn(alert, 'Retry'), 'Retry offered');
+  assert.equal(dismissBtn().props.disabled, false, 'Dismiss is re-enabled after a failure');
+  await click(alert, 'Retry');
+  tree = await page.settle();
+  const posts = calls.filter(c => c.path === '/ideas/idea-1/dismiss');
+  assert.equal(posts.length, 2, 'Retry issues a second POST');
+  assert.deepEqual(posts[1].options, {method: 'POST'});
+  assert.equal(posts[1].options.body, undefined);
+  assert.ok(!text(tree).includes('Try a standing desk'));
+  assert.match(text(nodes(tree).find(n => n.props.className === 'muse-empty')), /No ideas yet/);
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Ideas Dismiss ignores a late response after the profile changes', async () => {
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  const held = deferred();
+  const pIdea = {id: 'idea-p', title: 'P idea', rationale: 'P', created: 1};
+  const qIdea = {id: 'idea-q', title: 'Q idea', rationale: 'Q', created: 1};
+  const request = async (path, s) => {
+    if (path === '/ideas/idea-p/dismiss') return held.promise;
+    if (path === '/health') return {available: false};
+    const name = path.slice(1).split(/[/?]/)[0];
+    if (name === 'ideas') { const items = s.profile === 'q' ? [qIdea] : [pIdea]; return {items, total: items.length, next_cursor: null}; }
+    return {items: [], total: 0, next_cursor: null, days: 7};
+  };
+  const page = mount(request, null, scope);
+  let tree = await page.settle();
+  await click(tree, 'Ideas');
+  tree = await page.settle();
+  const pending = buttonIn(tree, 'Dismiss idea: P idea').props.onClick({});
+  tree = await page.settle();
+  scope.key = 'host:q'; scope.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.ok(text(tree).includes('Q idea'));
+  assert.ok(!text(tree).includes('P idea'));
+  held.resolve({result: 'dismissed', id: 'idea-p'});
+  await pending;
+  tree = await page.settle();
+  assert.ok(text(tree).includes('Q idea'), 'a late response from the old profile never mutates the new list');
+  assert.equal(alerts(tree).length, 0);
+  assert.equal(buttonIn(tree, 'Dismiss idea: Q idea').props.disabled, false);
+  page.unmount();
+});
+
+test('Dismiss resyncs ideas from the first page when next_cursor is non-null', async () => {
+  let all = [1, 2, 3, 4].map(n => ({id: 'idea-' + n, title: 'Idea ' + n, rationale: 'R', created: n}));
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/ideas/idea-1/dismiss' && options) {
+      all = all.filter(item => item.id !== 'idea-1');
+      return {result: 'dismissed', id: 'idea-1'};
+    }
+    if (path.startsWith('/goals')) return {items: [], total: 0, next_cursor: null};
+    if (path.startsWith('/ideas')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      const offset = Number(params.get('cursor') || 0), end = offset + 2;
+      const slice = all.slice(offset, end);
+      const next = end < all.length ? String(end) : null;
+      return {items: slice, total: all.length, next_cursor: next};
+    }
+    if (path === '/health') return {available: false};
+    return {items: [], total: 0, next_cursor: null, days: 7};
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Ideas');
+  tree = await page.settle();
+  const ideaGets = () => calls.filter(c => c.path.startsWith('/ideas?') && !c.options).map(c => c.path);
+  assert.deepEqual(ideaGets(), ['/ideas?limit=1', '/ideas?limit=25']);
+  assert.ok(text(tree).includes('Idea 1') && text(tree).includes('Idea 2'));
+  assert.ok(!text(tree).includes('Idea 3'));
+  await click(tree, 'Dismiss idea: Idea 1');
+  await flush();
+  tree = await page.settle();
+  const posts = calls.filter(c => c.path === '/ideas/idea-1/dismiss' && c.options);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].options, {method: 'POST'});
+  assert.deepEqual(ideaGets(), ['/ideas?limit=1', '/ideas?limit=25', '/ideas?limit=25'],
+    'dismiss with next_cursor refreshes from the first page instead of using the stale cursor');
+  assert.ok(ideaGets().every(path => !path.includes('cursor=')), 'no stale cursor was requested');
+  assert.ok(!text(tree).includes('Idea 1'));
+  assert.ok(text(tree).includes('Idea 2'));
+  assert.ok(text(tree).includes('Idea 3'), 'server first page reflects the dismissal');
+  assert.equal(buttonIn(tree, 'Load more') !== undefined, true, 'fresh page still has next_cursor');
+  await click(tree, 'Load more');
+  tree = await page.settle();
+  assert.match(ideaGets().at(-1), /cursor=/);
+  assert.ok(text(tree).includes('Idea 4'), 'Load more after the resync still reaches the last idea');
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Dismissing a grouped idea removes only that idea and its empty group disappears', async () => {
+  const independent = IDEA;
+  const grouped = {id: 'idea-2', title: 'Grouped idea', rationale: 'Related to the goal', goal_id: 'goal-1', created: 1};
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/ideas/idea-2/dismiss') return {result: 'dismissed', id: 'idea-2'};
+    if (path.startsWith('/goals')) return {items: [{id: 'goal-1', title: 'Ship it'}], total: 1, next_cursor: null};
+    return api({ideas: [independent, grouped]})(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Ideas');
+  tree = await page.settle();
+  const section = label => nodes(tree).find(n => n.tag === 'section' && n.props['aria-label'] === label);
+  assert.ok(section('Ship it'), 'grouped idea card is shown');
+  assert.ok(text(section('Ship it')).includes('Grouped idea'));
+  await click(tree, 'Dismiss idea: Grouped idea');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/ideas/idea-2/dismiss').length, 1);
+  assert.equal(section('Ship it'), undefined, 'empty group disappears');
+  assert.ok(text(section('Independent ideas')).includes('Try a standing desk'));
+  assert.ok(!text(tree).includes('Grouped idea'));
+  assert.match(text(buttons(tree).find(b => b.props['aria-label'] === 'Ideas')), /Ideas1$/);
   page.unmount();
 });
 
