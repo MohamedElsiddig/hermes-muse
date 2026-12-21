@@ -9,15 +9,17 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
-from .kernel import commitments, goals, notifier, why as kernel_why
+from .kernel import commitments, dates, goals, journal, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
+from .kernel.store.keys import SOURCE_ID
 
 BODY_MAX = 24000
 RUN_DAYS = 7  # runs listed: those that started or ended in this window
 NOTICE_DAYS = 14  # sent notices listed: those sent in this window
 NOTICE_TITLE_MAX, NOTICE_TEXT_MAX = 160, 400
+TITLE_MAX = 200
 FOUND = 5  # observed source items named per run
 SUMMARY = ("title", "status", "created", "updated", "goal_id", "interest_id", "why", "rationale", "deadline",
            "next_check_at", "waiting_user", "blocked", "no_fade")
@@ -49,6 +51,10 @@ def run_summary(store, e):
                    handled=len(pp.get("handled") or []), observed=len(observed),
                    found=[clip(str(o.get("title") or ""), 160) for o in observed[:FOUND] if o.get("title")])
     return out
+
+
+def _clip(value, limit):
+    return clip(value, limit) if isinstance(value, str) else value
 
 
 def page(items, cursor, limit):
@@ -175,6 +181,136 @@ class Views:
             terminal = sorted((e for e in rows if e["state"] != "open"),
                               key=lambda e: (e["state_since"], e["id"]), reverse=True)
             items += [row(e) for e in terminal]
+        return page(items, cursor, limit)
+
+    def _goal_title(self, slug, cache=None):
+        key = slug if slug and "/" not in str(slug) and "\\" not in str(slug) and ".." not in str(slug) else None
+        if cache is not None and key in cache:
+            return cache[key]
+        found = goals.read(self.home, key) if key else None
+        title = clip(found[0].get("title") or "", TITLE_MAX) if found else None
+        if cache is not None and key is not None:
+            cache[key] = title
+        return title
+
+    def candidates(self, query=None, cursor=None, limit=25):
+        """Candidate journal rows (logged), newest first; optional casefolded query over title/upstream/notice key/why."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        needle = str(query).casefold() if query else None
+        items = []
+        for e in store.query("candidate", state="logged"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            if needle and not any(needle in str(p.get(f) or "").casefold() for f in journal.SEARCH):
+                continue
+            at = p.get("at")
+            at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else e["state_since"]
+            items.append({"id": e["id"], "state": e["state"],
+                          "title": _clip(p.get("title") or "", journal.LIMITS["title"]),
+                          "source_id": _clip(p.get("source_id"), journal.LIMITS["source_id"]),
+                          "verdict": p.get("verdict"), "why": _clip(p.get("why"), journal.LIMITS["why"]),
+                          "do": _clip(p.get("do"), journal.LIMITS["do"]), "rule": _clip(p.get("rule"), journal.LIMITS["rule"]),
+                          "topic": _clip(p.get("topic"), journal.LIMITS["topic"]), "at": at})
+        items.sort(key=lambda r: (-(r["at"] or 0), r["id"]))
+        return page(items, cursor, limit)
+
+    def assignments(self, cursor=None, limit=25):
+        """Assignments in every state, newest first: ledger status without conclusion, evidence, question or handle."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        titles = {}
+        items = []
+        for e in store.query("assignment"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            opened = p.get("opened_at")
+            opened = opened if isinstance(opened, (int, float)) and not isinstance(opened, bool) else e["state_since"]
+            items.append({"id": e["id"], "state": e["state"], "goal_id": p.get("goal_id"),
+                          "goal_title": self._goal_title(p.get("goal_id"), titles),
+                          "executor": _clip(p.get("executor"), 100), "rule": _clip(p.get("rule"), 100),
+                          "tell": p.get("tell"), "opened_at": opened, "expected_end": p.get("expected_end"),
+                          "next_check": e["deadline"], "checked_at": p.get("checked_at")})
+        items.sort(key=lambda r: (-(r["opened_at"] or 0), r["id"]))
+        return page(items, cursor, limit)
+
+    def watches(self, cursor=None, limit=25):
+        """Watches in every state, active first then newest: schedule/check only, never the host's job state."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        titles = {}
+        rows = []
+        for e in store.query("watch"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            last = p.get("last_checked")
+            rows.append((e, {"id": e["id"], "state": e["state"], "goal_id": p.get("goal_id"),
+                             "goal_title": self._goal_title(p.get("goal_id"), titles),
+                             "key": _clip(p.get("key"), 100), "schedule": _clip(p.get("schedule"), TITLE_MAX),
+                             "check": _clip(p.get("check"), TITLE_MAX), "expires": p.get("expires"),
+                             "last_checked": last if isinstance(last, (int, float)) and not isinstance(last, bool) else None}))
+        rows.sort(key=lambda r: (r[1]["state"] != "active", -r[0]["state_since"], r[1]["id"]))
+        return page([r[1] for r in rows], cursor, limit)
+
+    def sources(self, cursor=None, limit=25):
+        """External source states newest check first; migrated 0.3.x source-<hex> history rows are skipped."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        items = []
+        for e in store.query("source"):
+            p = e["payload"]
+            if not SOURCE_ID.fullmatch(e["natural_key"]) or p.get("forgotten"):
+                continue
+            items.append({"source_id": e["natural_key"], "state": e["state"],
+                          "limitation_code": _clip(p.get("limitation_code"), 64),
+                          "health": bool(p.get("health")), "gap": bool(p.get("gap")),
+                          "last_checked": p.get("last_checked"), "last_success": p.get("last_success")})
+        items.sort(key=lambda r: (-(r["last_checked"] or 0), r["source_id"]))
+        return page(items, cursor, limit)
+
+    def interests(self, cursor=None, limit=25):
+        """Interests in every state, newest created first, titles clipped; forgotten rows omitted."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        items = []
+        for e in store.query("interest"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            created = p.get("created")
+            created = created if isinstance(created, (int, float)) and not isinstance(created, bool) else e["state_since"]
+            items.append({"id": e["id"], "title": clip(p.get("title") or "", TITLE_MAX), "state": e["state"],
+                          "created": created, "expires": e["deadline"]})
+        items.sort(key=lambda r: (-(r["created"] or 0), r["id"]))
+        return page(items, cursor, limit)
+
+    def annual_dates(self, cursor=None, limit=25):
+        """Annual dates in every state, active first then label; never quote or signal_ref."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        items = []
+        for e in store.query("annual_date"):
+            p = e["payload"]
+            if p.get("forgotten"):
+                continue
+            kind = p.get("kind")
+            month, day = p.get("month"), p.get("day")
+            date_txt = f"{month:02d}-{day:02d}" if isinstance(month, int) and isinstance(day, int) else None
+            created = p.get("created")
+            created = created if isinstance(created, (int, float)) and not isinstance(created, bool) else e["state_since"]
+            items.append({"id": e["id"], "label": clip(p.get("label") or "", dates.LABEL_MAX),
+                          "month": month, "day": day, "date": date_txt, "kind": kind, "state": e["state"],
+                          "created": created, "lead": list(dates.LEADS.get(kind, ()))})
+        items.sort(key=lambda r: (r["state"] != "active", str(r["label"]).casefold(), r["id"]))
         return page(items, cursor, limit)
 
     def findings(self, cursor=None, limit=25):

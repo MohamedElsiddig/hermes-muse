@@ -1,6 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
-shared preferences settings (GET /settings), sent notices, commitments and narrow writes (PUT /preferences,
-notice feedback, commitment close/forget, learning reset)."""
+shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
+sources, interests, annual dates and narrow writes (PUT /preferences, notice feedback, commitment close/forget,
+learning reset)."""
 
 import importlib.util
 import json
@@ -369,6 +370,51 @@ def commitments(selected_profile: str | None = None, state: str | None = None, c
         fail(400, "invalid_argument", "state must be open or all", field="state")
     limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
     return read(_views.Views(home_dir).commitments, state=state_v, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/candidates")
+def candidates(selected_profile: str | None = None, query: str | None = None, cursor: str | None = None,
+               limit: str | None = None):
+    home_dir = home(selected_profile)
+    if query is not None and len(query) > 200:
+        fail(400, "invalid_argument", "query must be at most 200 characters", field="query")
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).candidates, query=query, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/assignments")
+def assignments(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).assignments, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/watches")
+def watches(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).watches, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/sources")
+def sources(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).sources, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/interests")
+def interests(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).interests, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/annual-dates")
+def annual_dates(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).annual_dates, cursor=cursor_v, limit=limit_n)
 
 
 @router.post("/notices/{id}/feedback")

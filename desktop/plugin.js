@@ -214,6 +214,65 @@ function museCanWrite(writes, token) {
   return Array.isArray(writes) && (writes.includes(token) || writes.includes('preferences'));
 }
 
+const MUSE_BROWSER_LISTS = [
+  {id:'candidates', label:'Candidates', path:'/candidates', empty:'No candidates logged', hint:'Skipped duplicate and handled patrol items from the last 30 days appear here.'},
+  {id:'assignments', label:'Assignments', path:'/assignments', empty:'No assignments yet', hint:'Work Muse handed to executors appears here.'},
+  {id:'watches', label:'Watches', path:'/watches', empty:'No watches', hint:'Scheduled checks for open goals appear here.'},
+  {id:'sources', label:'Sources', path:'/sources', empty:'No sources recorded yet', hint:'External sources Muse has checked appear here.'},
+  {id:'interests', label:'Interests', path:'/interests', empty:'No interests yet', hint:'Topics Muse researches for your feed appear here.'},
+  {id:'annual-dates', label:'Annual dates', path:'/annual-dates', empty:'No annual dates saved', hint:'Birthdays, anniversaries, renewals and deadlines Muse remembers appear here.'},
+];
+function museBrowserKey(item) {
+  if (!item || typeof item !== 'object') return '';
+  const value = item.id !== undefined && item.id !== null ? item.id : item.source_id;
+  return value === undefined || value === null ? '' : String(value);
+}
+function museBrowserParts(listId, item) {
+  const row = item && typeof item === 'object' ? item : {};
+  const s = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
+  const when = (word, v) => { const t = museTime(v, true); return t ? word + ' ' + t : ''; };
+  const join = parts => parts.filter(Boolean).join(' · ');
+  const id = s(row.id), source = s(row.source_id);
+  if (listId === 'candidates') return {
+    title: s(row.title) || id,
+    text: s(row.why),
+    meta: join([s(row.state), s(row.verdict), s(row.do), s(row.rule) && 'Rule ' + s(row.rule), s(row.topic), source]),
+    side: when('At', row.at),
+  };
+  if (listId === 'assignments') return {
+    title: s(row.goal_title) || s(row.goal_id) || id,
+    text: join([s(row.executor) && 'Executor ' + s(row.executor), s(row.rule) && 'Rule ' + s(row.rule)]),
+    meta: join([s(row.state), s(row.goal_title) && s(row.goal_id) && 'Goal ' + s(row.goal_id), s(row.tell) && 'Tell ' + s(row.tell)]),
+    side: when('Expected end', row.expected_end) || when('Next check', row.next_check) || when('Checked', row.checked_at) || when('Opened', row.opened_at),
+  };
+  if (listId === 'watches') return {
+    title: s(row.goal_title) || s(row.goal_id) || s(row.key) || id,
+    text: join([s(row.schedule) && 'Schedule ' + s(row.schedule), s(row.check) && 'Check ' + s(row.check)]),
+    meta: join([s(row.state), s(row.goal_title) && s(row.goal_id) && 'Goal ' + s(row.goal_id)]),
+    side: when('Checked', row.last_checked) || when('Expires', row.expires),
+  };
+  if (listId === 'sources') return {
+    title: source || id,
+    text: join([s(row.limitation_code), s(row.gap)]),
+    meta: join([s(row.state), s(row.health) && 'Health ' + s(row.health), when('Checked', row.last_checked), when('Last success', row.last_success)]),
+    side: '',
+  };
+  if (listId === 'interests') return {
+    title: s(row.title) || id,
+    text: '',
+    meta: join([s(row.state), when('Created', row.created)]),
+    side: when('Expires', row.expires),
+  };
+  const month = row.month !== undefined && row.month !== null ? s(row.month) : '', day = row.day !== undefined && row.day !== null ? s(row.day) : '';
+  const date = s(row.date) || (month && day ? month.padStart(2, '0') + '-' + day.padStart(2, '0') : '');
+  return {
+    title: s(row.label) || id,
+    text: '',
+    meta: join([s(row.state), s(row.kind), date, row.lead !== undefined && row.lead !== null ? 'Lead ' + s(row.lead) + ' days' : '']),
+    side: when('Created', row.created),
+  };
+}
+
 // Inline Markdown to React nodes. Raw HTML is never interpreted: React escapes every string.
 function museInline(h, text, key) {
   const re = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|!?\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\*\*([\s\S]+?)\*\*|~~([\s\S]+?)~~|\*([^*\s][^*]*?)\*|(https?:\/\/[^\s<>)\]]+)/g;
@@ -481,6 +540,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [learning, setLearning] = React.useState(null);
     const learningToken = React.useRef(0);
     const learningPending = React.useRef(false);
+    const [browserList, setBrowserList] = React.useState('candidates');
+    const [browser, setBrowser] = React.useState(null);
+    const browserToken = React.useRef(0);
     const focusCallbacks = React.useRef({});
     const focusRef = key => {
       const cache = focusCallbacks.current;
@@ -770,6 +832,45 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (manageActive.current === captured) commitmentsPending.current = false;
       }
     }
+    async function loadBrowser(selectedId, cursor) {
+      const meta = MUSE_BROWSER_LISTS.find(item => item.id === selectedId) || MUSE_BROWSER_LISTS[0];
+      const captured = manageIdentity, token = ++browserToken.current;
+      setBrowser(prev => {
+        if (cursor && prev && prev.identity === captured && prev.list === meta.id && prev.status === 'ready')
+          return {...prev, loadingMore: true, error: '', retryCursor: undefined};
+        return {identity: captured, list: meta.id, status: 'loading', items: [], next_cursor: null, total: 0,
+          error: '', loadingMore: false, retryCursor: undefined};
+      });
+      try {
+        const value = await fetchList(meta.path, {}, cursor);
+        if (browserToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setBrowser(prev => {
+          if (!prev || prev.identity !== captured || prev.list !== meta.id) return prev;
+          const prevItems = prev.items || [], incoming = value.items || [];
+          let items = incoming;
+          if (cursor) {
+            const seen = new Set(prevItems.map(museBrowserKey)), appended = [];
+            for (const item of incoming) {
+              const key = museBrowserKey(item);
+              if (key && seen.has(key)) continue;
+              if (key) seen.add(key);
+              appended.push(item);
+            }
+            items = [...prevItems, ...appended];
+          }
+          return {...prev, status: 'ready', items, next_cursor: value.next_cursor ?? null, total: value.total ?? items.length,
+            error: '', loadingMore: false, retryCursor: undefined};
+        });
+      } catch (e) {
+        if (browserToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setBrowser(prev => {
+          if (cursor && prev && prev.identity === captured && prev.list === meta.id && prev.status === 'ready')
+            return {...prev, loadingMore: false, error: museErrorText(e), retryCursor: cursor};
+          return {identity: captured, list: meta.id, status: 'error', items: [], next_cursor: null, total: 0,
+            error: museErrorText(e), loadingMore: false, retryCursor: undefined};
+        });
+      }
+    }
     async function resetLearning() {
       if (learningPending.current) return;
       const captured = manageIdentity, token = ++learningToken.current;
@@ -833,6 +934,16 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         learningToken.current++; learningPending.current = false;
       };
     }, [tab, scope.key, ready]);
+    React.useEffect(() => {
+      if (tab !== 'manage' || !ready) {
+        browserToken.current++;
+        setBrowser(null);
+        setBrowserList('candidates');
+        return;
+      }
+      loadBrowser(browserList);
+      return () => { browserToken.current++; };
+    }, [tab, scope.key, ready, browserList]);
     async function open(item, continuation) {
       clearWhy();
       const captured = identity, token = ++generation.current;
@@ -1108,6 +1219,42 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         button('Reset learning', () => setLearning({identity: manageIdentity, confirm: true, pending: false, message: '', error: ''}), l.pending)));
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Learned quieting', 'aria-busy': l.pending ? true : undefined}, ...kids);
     };
+    const browserCard = () => {
+      const meta = MUSE_BROWSER_LISTS.find(item => item.id === browserList) || MUSE_BROWSER_LISTS[0];
+      const b = browser && browser.identity === manageIdentity && browser.list === meta.id ? browser : null;
+      const loading = !b || b.status === 'loading';
+      const busy = loading || Boolean(b && b.loadingMore);
+      const kids = [
+        h('h3', {key:'head', className:'muse-card-head'}, 'Read-only browser'),
+        h('div', {key:'pick', className:'muse-field'},
+          h('label', {htmlFor:'muse-browser-list', className:'muse-field-label'}, 'Browse list'),
+          h('select', {id:'muse-browser-list', className:'muse-select', value: browserList,
+            onChange: e => { const next = e.target.value; if (next !== browserList && MUSE_BROWSER_LISTS.some(item => item.id === next)) setBrowserList(next); }},
+            ...MUSE_BROWSER_LISTS.map(item => h('option', {key:item.id, value:item.id}, item.label)))),
+      ];
+      if (loading) {
+        kids.push(h('p', {key:'load', role:'status', className:'muse-sub'}, 'Loading ' + meta.label.toLowerCase() + '…'));
+      } else if (b.status === 'error') {
+        kids.push(cardAlert('error', 'Could not load ' + meta.label.toLowerCase() + '.', b.error || 'The request failed.', () => loadBrowser(meta.id)));
+      } else {
+        if (b.error) kids.push(cardAlert('more-error', 'Could not load more ' + meta.label.toLowerCase() + '.', b.error,
+          b.retryCursor ? () => loadBrowser(meta.id, b.retryCursor) : null, b.loadingMore));
+        if (b.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, empty(meta.empty, meta.hint)));
+        else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':meta.label + ' list'}, ...b.items.map((item, i) => {
+          const parts = museBrowserParts(meta.id, item), rowKey = museBrowserKey(item) || 'row-' + i;
+          return h('li', {key: rowKey}, h('div', {className:'muse-item'},
+            h('div', {className:'muse-item-head'},
+              h('span', {className:'muse-item-main'},
+                h('span', {className:'muse-row-title'}, parts.title || rowKey),
+                parts.text && h('span', {className:'muse-item-text'}, parts.text),
+                parts.meta && h('span', {className:'muse-row-meta'}, parts.meta)),
+              parts.side && h('span', {className:'muse-item-side'}, parts.side))));
+        })));
+        if (b.next_cursor) kids.push(h('div', {key:'more', className:'muse-manage-actions'},
+          button('Load more', () => loadBrowser(meta.id, b.next_cursor), b.loadingMore, 'secondary', {'aria-label':'Load more ' + meta.label.toLowerCase()})));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Read-only browser', 'aria-busy': busy ? true : undefined}, ...kids);
+    };
     const managePanel = () => {
       const settingsCurrent = settings && settings.identity === manageIdentity ? settings : null;
       const readySettings = settingsCurrent && settingsCurrent.status === 'ready' && settingsCurrent.data ? settingsCurrent.data : null;
@@ -1230,7 +1377,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
         }
       }
-      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes));
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes), browserCard());
     };
     let content;
     if (tab === 'manage') {

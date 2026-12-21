@@ -455,7 +455,8 @@ into the 0.3.x database so the old version neither resends nor reprocesses them.
 ## Dashboard and settings
 
 The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/feed`,
-`/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`)
+`/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
+`/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
 `POST /commitments/{id}/forget`, `POST /learning/reset`). Reads pick a profile with `selected_profile` and keep the
 views read-only (`Store(...)`,
@@ -498,6 +499,21 @@ terminal returns `unchanged`, other terminal or expired 409, re-reads after a cl
 /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
 `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`. The router only validates
 requests and calls kernel functions; it never writes the Store or files directly.
+
+Six further read-only GET routes browse the other Store kinds with the same paging shape (`items`, `total`,
+`next_cursor`, `complete`), read-only Store access and clipped, explicit field allowlists: `GET /candidates`
+(`query` filters casefolded across title, upstream id, notice key and why, at most 200 characters) lists logged
+candidate journal rows (`id`, `state`, clipped `title`/`source_id`/`why`/`do`/`rule`/`topic`, `verdict`, `at`;
+no origin, notice key or upstream id); `GET /assignments` lists every assignment newest first (`id`, `state`,
+`goal_id`, clipped `goal_title`, `executor`, `rule`, `tell`, `opened_at`, `expected_end`, `next_check`, `checked_at`;
+never conclusion, evidence, question, handle or authority); `GET /watches` lists watches active first then newest
+(`id`, `state`, `goal_id`, `goal_title`, clipped `key`/`schedule`/`check`, `expires`, payload `last_checked` or
+null, never reading the host); `GET /sources` lists current source states newest checked first (`source_id`,
+`state`, `limitation_code`, `health`, `gap`, `last_checked`, `last_success`; migrated 0.3.x `source-<hex>` history
+rows skipped, never error text); `GET /interests` lists every interest newest created first (`id`, clipped
+`title`, `state`, `created`, `expires`); and `GET /annual-dates` lists annual dates active first then label (`id`,
+clipped `label`, `month`, `day`, `date` as `MM-DD`, `kind`, `state`, `created`, `lead` days). Forgotten rows are
+omitted, `state-v2.db` is never created, and none of the six routes writes anything.
 
 ## Privacy
 

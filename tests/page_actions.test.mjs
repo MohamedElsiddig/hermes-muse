@@ -2165,3 +2165,289 @@ test('Load more dedupes appended rows by id for notices and commitments', async 
   assert.deepEqual(commitRows.map(n => n.props.key), ['c1', 'c2']);
   page.unmount();
 });
+
+test('Read-only browser loads all six lists from their endpoints, renders plain rows, and offers only Load more', async () => {
+  const rows = {
+    '/candidates': {items: [{id: 'cand-1', state: 'logged', title: 'Dup item <b>x</b>', source_id: 'mail:work',
+      verdict: 'duplicate', why: 'seen within 7 days', do: 'tell', rule: 'newsletter', topic: 'news', at: 1700000000}],
+      total: 1, next_cursor: null, complete: true},
+    '/assignments': {items: [{id: 'asg-1', state: 'running', goal_id: 'g1', goal_title: 'Ship it', executor: 'worker',
+      rule: 'pr', tell: 'tell', opened_at: 1699990000, expected_end: 1700003600, next_check: 1700001000, checked_at: null}],
+      total: 1, next_cursor: null, complete: true},
+    '/watches': {items: [{id: 'w-1', state: 'active', goal_id: 'g1', goal_title: 'Ship it', key: 'muse-watch-1',
+      schedule: '0 * * * *', check: 'check text', expires: 1700100000, last_checked: null}],
+      total: 1, next_cursor: null, complete: true},
+    '/sources': {items: [{source_id: 'mail:work', state: 'ok', limitation_code: null, health: null, gap: null,
+      last_checked: 1700000000, last_success: 1699990000}], total: 1, next_cursor: null, complete: true},
+    '/interests': {items: [{id: 'int-1', title: 'Standing desks', state: 'active', created: 1700000000, expires: 1700100000}],
+      total: 1, next_cursor: null, complete: true},
+    '/annual-dates': {items: [{id: 'ad-1', label: 'Sam birthday', month: 3, day: 5, date: '03-05', kind: 'birthday',
+      state: 'active', created: 1700000000, lead: 14}], total: 1, next_cursor: null, complete: true},
+  };
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: []}});
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: []};
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    const key = path.split('?')[0];
+    if (rows[key]) return rows[key];
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Read-only browser');
+  const selector = () => nodes(card()).find(n => n.tag === 'select' && n.props.id === 'muse-browser-list');
+  assert.ok(card(), 'browser card renders even when writes are unavailable');
+  const label = nodes(card()).find(n => n.tag === 'label' && n.props.htmlFor === selector().props.id);
+  assert.ok(label && /Browse list/.test(text(label)), 'selector has a label');
+  assert.deepEqual(nodes(selector()).filter(n => n.tag === 'option').map(n => [n.props.value, text(n)]),
+    [['candidates', 'Candidates'], ['assignments', 'Assignments'], ['watches', 'Watches'], ['sources', 'Sources'],
+      ['interests', 'Interests'], ['annual-dates', 'Annual dates']]);
+  assert.equal(selector().props.value, 'candidates');
+  assert.equal(calls.filter(c => c.path === '/candidates?limit=25').length, 1);
+  let shown = text(card());
+  for (const part of ['Dup item <b>x</b>', 'seen within 7 days', 'duplicate', 'tell', 'newsletter', 'mail:work', 'logged']) {
+    assert.ok(shown.includes(part), part);
+  }
+  assert.match(shown, /[A-Z][a-z]{2} \d+ \d\d:\d\d/, 'epoch seconds render as readable local time');
+  assert.ok(!nodes(card()).some(n => n.props.dangerouslySetInnerHTML), 'rows are plain text');
+  const expected = {
+    assignments: ['/assignments?limit=25', ['Ship it', 'Executor worker', 'Rule pr', 'running', 'Goal g1']],
+    watches: ['/watches?limit=25', ['Ship it', 'Schedule 0 * * * *', 'Check check text', 'active']],
+    sources: ['/sources?limit=25', ['mail:work', 'ok', 'Checked', 'Last success']],
+    interests: ['/interests?limit=25', ['Standing desks', 'active', 'Created', 'Expires']],
+    'annual-dates': ['/annual-dates?limit=25', ['Sam birthday', 'birthday', '03-05', 'Lead 14 days', 'active']],
+  };
+  for (const [id, [path, needles]] of Object.entries(expected)) {
+    selector().props.onChange({target: {value: id}});
+    tree = await page.settle();
+    assert.equal(selector().props.value, id);
+    assert.ok(calls.some(c => c.path === path), 'requested ' + path);
+    const body = text(card());
+    for (const part of needles) assert.ok(body.includes(part), id + ' shows ' + part + ' in ' + body);
+  }
+  assert.equal(calls.filter(c => c.options).length, 0, 'the browser issues no writes');
+  assert.deepEqual(buttons(card()), [], 'no buttons without next_cursor');
+  page.unmount();
+});
+
+test('Read-only browser shows loading status, friendly empty text per list, and resets to Candidates after leaving Manage', async () => {
+  const empties = {
+    candidates: 'No candidates logged',
+    assignments: 'No assignments yet',
+    watches: 'No watches',
+    sources: 'No sources recorded yet',
+    interests: 'No interests yet',
+    'annual-dates': 'No annual dates saved',
+  };
+  let release;
+  let candidateGets = 0;
+  const request = async path => {
+    if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: []}});
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: []};
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/candidates')) {
+      candidateGets++;
+      if (!release) return new Promise(resolve => { release = resolve; });
+      return {items: [], total: 0, next_cursor: null, complete: true};
+    }
+    return {items: [], total: 0, next_cursor: null, complete: true};
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Read-only browser');
+  assert.ok(nodes(card()).some(n => n.props.role === 'status' && text(n) === 'Loading candidates…'));
+  assert.equal(card().props['aria-busy'], true);
+  release({items: [], total: 0, next_cursor: null, complete: true});
+  await flush();
+  tree = await page.settle();
+  assert.equal(card().props['aria-busy'], undefined);
+  for (const [id, phrase] of Object.entries(empties)) {
+    const select = nodes(card()).find(n => n.tag === 'select' && n.props.id === 'muse-browser-list');
+    select.props.onChange({target: {value: id}});
+    tree = await page.settle();
+    assert.ok(text(card()).includes(phrase), id + ' empty text in ' + text(card()));
+  }
+  await click(tree, 'Findings');
+  tree = await page.settle();
+  assert.equal(manageCardByLabel(tree, 'Read-only browser'), undefined, 'leaving Manage clears the browser');
+  const before = candidateGets;
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const select = nodes(card()).find(n => n.tag === 'select' && n.props.id === 'muse-browser-list');
+  assert.equal(select.props.value, 'candidates', 're-entering Manage starts at Candidates');
+  assert.equal(candidateGets, before + 1);
+  assert.ok(text(card()).includes('No candidates logged'));
+  page.unmount();
+});
+
+test('Read-only browser load errors show role=alert with Retry that re-requests the list', async () => {
+  let fail = true, candidateGets = 0;
+  const request = async path => {
+    if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: []}});
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: []};
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/candidates')) {
+      candidateGets++;
+      if (fail) {
+        fail = false;
+        throw Object.assign(new Error('Down'), {status: 503, detail: {code: 'host_unavailable', message: 'candidates unavailable now'}});
+      }
+      return {items: [{id: 'c-1', state: 'logged', title: 'Recovered candidate'}], total: 1, next_cursor: null, complete: true};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Read-only browser');
+  assert.match(text(alerts(card()).at(-1) || ''), /Could not load candidates\..*candidates unavailable now/);
+  await click(card(), 'Retry');
+  tree = await page.settle();
+  assert.equal(candidateGets, 2);
+  assert.ok(text(card()).includes('Recovered candidate'));
+  assert.equal(alerts(card()).length, 0);
+  page.unmount();
+});
+
+test('Read-only browser Load more uses cursor, disables while pending, retries errors and dedupes appended rows', async () => {
+  const candidate = (id, title) => ({id, state: 'logged', title, verdict: 'duplicate', why: 'why', do: 'skip', at: 1700000000});
+  const calls = [];
+  let holdFirst = true;
+  const firstMore = deferred();
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: []}});
+    if (path === '/capabilities') return {profile: 'p', features: [], writes: []};
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/candidates')) {
+      const params = new URLSearchParams(path.split('?')[1]);
+      if (params.get('cursor') === '1') {
+        if (holdFirst) { holdFirst = false; return firstMore.promise; }
+        return {items: [candidate('c-1', 'First candidate'), candidate('c-2', 'Second candidate'), candidate('c-2', 'Second candidate')],
+          total: 2, next_cursor: null, complete: true};
+      }
+      return {items: [candidate('c-1', 'First candidate')], total: 2, next_cursor: '1', complete: false};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Read-only browser');
+  assert.ok(rowWith(tree, 'Read-only browser', 'First candidate'));
+  assert.equal(buttonIn(card(), 'Load more candidates').props.disabled, false);
+  click(card(), 'Load more');
+  tree = await page.settle();
+  assert.equal(calls.filter(c => c.path === '/candidates?limit=25&cursor=1').length, 1);
+  assert.equal(buttonIn(card(), 'Load more candidates').props.disabled, true, 'disabled while pending');
+  assert.equal(card().props['aria-busy'], true);
+  firstMore.reject(Object.assign(new Error('Down'), {status: 503, detail: {code: 'host_unavailable', message: 'more candidates down'}}));
+  await flush();
+  tree = await page.settle();
+  let alert = alerts(card()).at(-1);
+  assert.ok(alert);
+  assert.equal(alert.props.key, 'more-error');
+  assert.match(text(alert), /Could not load more candidates\..*more candidates down/);
+  assert.equal(buttonIn(alert, 'Retry').props.disabled, false);
+  assert.equal(card().props['aria-busy'], undefined);
+  assertUniqueKeys(card(), 'browser card children');
+  await click(alert, 'Retry');
+  tree = await page.settle();
+  const rowNodes = rowsIn(tree, 'Read-only browser');
+  assert.equal(rowNodes.length, 2, 'duplicate id appended once');
+  assert.deepEqual(rowNodes.map(n => n.props.key), ['c-1', 'c-2']);
+  assert.ok(text(card()).includes('Second candidate'));
+  assert.equal(alerts(card()).length, 0);
+  assert.equal(buttonIn(card(), 'Load more candidates'), undefined, 'no Load more without next_cursor');
+  assert.equal(calls.filter(c => c.path === '/candidates?limit=25&cursor=1').length, 2);
+  assert.equal(calls.filter(c => c.options).length, 0);
+  page.unmount();
+});
+
+test('Read-only browser ignores late responses after profile or connection change', async () => {
+  const candidate = (id, title) => ({id, state: 'logged', title, source_id: null, verdict: null, why: null, do: null,
+    rule: null, topic: null, at: null});
+  for (const change of ['profile', 'connection']) {
+    const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+    const held = deferred();
+    let useHeld = true;
+    const request = async (path, s) => {
+      if (path === '/settings') return settingsData({brief: false}, {capabilities: {writes: []}});
+      if (path === '/capabilities') return {profile: s.profile, features: [], writes: []};
+      if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+      if (path.startsWith('/candidates')) {
+        if (useHeld) { useHeld = false; return held.promise; }
+        return {items: [candidate('new-1', 'New candidate')], total: 1, next_cursor: null, complete: true};
+      }
+      return api()(path);
+    };
+    const page = mount(request, null, scope);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    if (change === 'profile') { scope.key = 'host:q'; scope.profile = 'q'; }
+    else { scope.key = 'host:p:ssh'; scope.connection = 'ssh'; }
+    page.rerender();
+    tree = await page.settle();
+    assert.ok(rowWith(tree, 'Read-only browser', 'New candidate'));
+    held.resolve({items: [candidate('old-1', 'Old candidate')], total: 1, next_cursor: null, complete: true});
+    await flush();
+    tree = await page.settle();
+    assert.ok(rowWith(tree, 'Read-only browser', 'New candidate'), change + ': new row stays');
+    assert.equal(rowWith(tree, 'Read-only browser', 'Old candidate'), undefined, change + ': late response is ignored');
+    page.unmount();
+  }
+});
+
+test('Read-only browser needs no capability check, shows only Load more, and issues no write requests', async () => {
+  const row = {id: 'c-1', state: 'logged', title: 'Candidate one', why: null, do: null, rule: null, topic: null, source_id: null, at: null};
+  const calls = [];
+  const failing = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings' || path === '/capabilities') throw new Error('settings down');
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/candidates')) return {items: [row], total: 2, next_cursor: '1', complete: false};
+    return api()(path);
+  };
+  let page = mount(failing, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  let card = manageCardByLabel(tree, 'Read-only browser');
+  assert.ok(card, 'browser renders when settings and capabilities fail');
+  assert.ok(text(card).includes('Candidate one'));
+  assert.deepEqual(buttons(card).map(text), ['Load more'], 'only the read-only Load more button');
+  assert.equal(calls.filter(c => c.options).length, 0, 'no write request is issued');
+  page.unmount();
+
+  const writesAll = ['brief', 'start_hour', 'end_hour', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'blocked_topics', 'notices', 'commitments', 'learning'];
+  const full = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsFull({writes: writesAll});
+    if (path === '/capabilities') return {profile: 'p', features: ['settings'], writes: writesAll};
+    if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/candidates')) return {items: [row], total: 2, next_cursor: '1', complete: false};
+    return api()(path);
+  };
+  const before = calls.length;
+  page = mount(full, null);
+  tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  card = manageCardByLabel(tree, 'Read-only browser');
+  assert.deepEqual(buttons(card).map(text), ['Load more'], 'write capabilities add no browser controls');
+  const browserCalls = calls.slice(before).filter(c => /^\/(candidates|assignments|watches|sources|interests|annual-dates)\?/.test(c.path));
+  assert.ok(browserCalls.length >= 1);
+  assert.ok(browserCalls.every(c => c.options === undefined), 'browser list calls are plain GETs');
+  const methods = calls.slice(before).filter(c => c.options && c.options.method);
+  assert.equal(methods.length, 0, 'merely loading Manage issues no writes');
+  page.unmount();
+});

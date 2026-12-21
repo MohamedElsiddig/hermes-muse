@@ -88,7 +88,7 @@ class StubHost:
         self.clock = clock
         self.cron = SimpleNamespace(
             job=lambda key: {"id": "job-deliver", "deliver": "bot-chat", "enabled": True} if key == "deliver" else None,
-            wake=lambda job_id: True)
+            wake=lambda job_id: True, pause=lambda job_id, reason="": True)
         self.deliver = SimpleNamespace(
             receipt=lambda job_id, execution_id=None: {"status": "sent", "outcome": "delivered", "job_id": job_id})
 
@@ -129,6 +129,8 @@ def main(base):
     check("M0 route allowlist: every route GET/HEAD except the five write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
+          and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
+          <= {p for p, _ in routes}
           and api_caps.get("writes") == ["preferences"] and "read_only" not in api_caps
           and "settings" in api_caps.get("features", []),
           {"non_read": non_read, "settings_methods": settings_methods, "caps": api_caps})
@@ -1042,6 +1044,217 @@ def main(base):
           bad_listed.status_code == 200
           and bad_item.get("sent_at") == kbad.store.get(n_bad["id"])["state_since"],
           {"status": bad_listed.status_code, "item": bad_item})
+
+
+    # -- T10c: read-only browser GET routes -----------------------------------------------
+    goals_mod = __import__(api._package + ".kernel.goals", fromlist=["create"])
+    assignments_mod = __import__(api._package + ".kernel.assignments", fromlist=["open"])
+    records_mod = __import__(api._package + ".kernel.records", fromlist=["remember", "feedback", "forget"])
+    dates_mod = __import__(api._package + ".kernel.dates", fromlist=["add"])
+    journal_mod = __import__(api._package + ".kernel.journal", fromlist=["record"])
+    sources_mod = __import__(api._package + ".kernel.sources", fromlist=["record"])
+
+    home_t, kt = seed_home(base, "profile-t10c", now)
+    slug = goals_mod.create(kt, title="Ship release", criteria="done", session_id="s1", by="user", now=now - 200)["goal_id"]
+    a2 = assignments_mod.open(kt, goal_id=slug, executor="native", handle="handle-secret-2", expected_end=now + 700,
+                              rule="rule-2", authority="authority-secret", by="user", now=now - 80)
+    a1 = assignments_mod.open(kt, goal_id=slug, executor="codex", handle="handle-secret-1", expected_end=now + 600,
+                              rule="rule-1", authority="authority-secret", by="user", now=now - 90)
+    assignments_mod.report(kt, a2["id"], "done", conclusion="secret conclusion", evidence="secret evidence",
+                           by="user", now=now - 70)
+    w1 = goals_mod.add_watch(kt, slug, 1, job_id="job-watch-1", key="watch-key-1", schedule="0 9 * * *",
+                             check="check watch " + "c" * 300, stop_condition="stop-secret-1",
+                             expires=now + 5 * 86400, now=now - 60)
+    w2 = goals_mod.add_watch(kt, slug, 2, job_id="job-watch-2", key="watch-key-2", schedule="30 8 * * *",
+                             check="check two", stop_condition="stop-secret-2", expires=None, now=now - 50)
+    goals_mod.stop_watch(kt, kt.store.get(w2["id"]), reason="user_stop", now=now - 45)
+    sources_mod.record(kt.store, "mail:work", error="secret error detail", now=now - 30)
+    sources_mod.record(kt.store, "mail:work", error="secret error detail", now=now - 29)
+    sources_mod.record(kt.store, "mail:work", error="secret error detail", now=now - 28)
+    sources_mod.record(kt.store, "calendar:main", limitation_code="quota", now=now - 20)
+    sources_mod.record(kt.store, "rss:news", now=now - 10)
+    kt.store.create("source", "source-legacy1234", {"limitation_code": "legacy"}, now=now - 5)
+    i1 = records_mod.remember(kt, "interest", "Alpha interest", rationale="rationale secret", now=now - 40)
+    i2 = records_mod.remember(kt, "interest", "I" * 250, now=now - 30)
+    i3 = records_mod.remember(kt, "interest", "Gamma forgotten", now=now - 20)
+    records_mod.forget(kt, kt.store.get(i3["id"]), now=now - 15)
+    records_mod.feedback(kt, kt.store.get(i1["id"]), "stop", now=now - 10)
+    d1 = dates_mod.add(kt, "sig:date-1", label="Zeta birthday", month=2, day=29, kind="birthday",
+                       quote="secret quote one", now=now - 40)
+    d2 = dates_mod.add(kt, "sig:date-2", label="Alpha renewal", month=12, day=1, kind="renewal",
+                       quote="secret quote two", now=now - 30)
+    d3 = dates_mod.add(kt, "sig:date-3", label="Forgot anniversary", month=5, day=5, kind="anniversary", now=now - 20)
+    records_mod.forget(kt, kt.store.get(d3["id"]), now=now - 15)
+    c1 = journal_mod.record(kt, "packet:secret-1", "o1",
+                            {"kind": "observed", "upstream_id": "upstream-secret-1", "url": "https://example.com/one",
+                             "title": "Alpha candidate", "source_id": "mail:work", "ts": now - 35,
+                             "rule": {"do": "tell", "name": "news-rule"}},
+                            "duplicate", topic="news", now=now - 35)
+    c2 = journal_mod.record(kt, "packet:secret-1", "o2",
+                            {"kind": "observed", "upstream_id": "upstream-secret-2", "url": "https://example.com/two",
+                             "title": "Beta candidate", "source_id": "rss:news", "ts": now - 25,
+                             "rule": {"do": "ignore", "name": "other-rule"}},
+                            "skip", why="not relevant now", topic="other", now=now - 25)
+    c3 = journal_mod.record(kt, "packet:secret-1", "o3",
+                            {"kind": "observed", "upstream_id": "upstream-secret-3", "url": "https://example.com/three",
+                             "title": "Hidden candidate", "source_id": "rss:news", "ts": now - 24},
+                            "skip", why="hidden row", now=now - 24)
+    common.patch(kt.store, c3["id"], reason="test", payload={"forgotten": True}, now=now)
+
+    keys_by_route = {
+        "/candidates": {"id", "state", "title", "source_id", "verdict", "why", "do", "rule", "topic", "at"},
+        "/assignments": {"id", "state", "goal_id", "goal_title", "executor", "rule", "tell", "opened_at",
+                         "expected_end", "next_check", "checked_at"},
+        "/watches": {"id", "state", "goal_id", "goal_title", "key", "schedule", "check", "expires", "last_checked"},
+        "/sources": {"source_id", "state", "limitation_code", "health", "gap", "last_checked", "last_success"},
+        "/interests": {"id", "title", "state", "created", "expires"},
+        "/annual-dates": {"id", "label", "month", "day", "date", "kind", "state", "created", "lead"},
+    }
+    order_by_route = {
+        "/candidates": [c2["id"], c1["id"]],
+        "/assignments": [a2["id"], a1["id"]],
+        "/watches": [w1["id"], w2["id"]],
+        "/sources": ["rss:news", "calendar:main", "mail:work"],
+        "/interests": [i2["id"], i1["id"]],
+        "/annual-dates": [d2["id"], d1["id"]],
+    }
+    id_field = {"/sources": "source_id"}
+    forbidden_by_route = {
+        "/candidates": ('"origin"', '"notice_key"', '"upstream_id"', '"excerpt"', '"body"', "example.com"),
+        "/assignments": ('"conclusion"', '"evidence"', '"question"', '"handle"', '"authority"', '"thread_key"',
+                         "secret conclusion", "secret evidence"),
+        "/watches": ('"stop_condition"', '"job_id"', "stop-secret-1", "stop-secret-2"),
+        "/sources": ('"error"', '"fail_streak"', '"limit_streak"', "secret error detail", "source-legacy1234"),
+        "/interests": ('"rationale"', '"sources"', '"forgotten"', "rationale secret", "Gamma forgotten"),
+        "/annual-dates": ('"quote"', '"signal_ref"', '"forgotten"', "secret quote one", "secret quote two",
+                          "Forgot anniversary"),
+    }
+    with patched(home=lambda selected_profile=None: home_t):
+        listed = {path: client.get(path) for path in keys_by_route}
+    bodies = {path: (r.json() if r.status_code == 200 else {}) for path, r in listed.items()}
+    row_checks = {
+        "/candidates": lambda rows: (rows[0].get("state") == "logged" and rows[0].get("verdict") == "skip"
+                                     and rows[0].get("why") == "not relevant now" and rows[0].get("title") == "Beta candidate"
+                                     and rows[0].get("at") == now - 25 and rows[1].get("verdict") == "duplicate"
+                                     and rows[1].get("why") == "seen within 7 days" and rows[1].get("do") == "tell"
+                                     and rows[1].get("rule") == "news-rule" and rows[1].get("source_id") == "mail:work"),
+        "/assignments": lambda rows: (rows[0].get("state") == "done" and rows[0].get("goal_id") == slug
+                                      and rows[0].get("goal_title") == "Ship release" and rows[0].get("executor") == "native"
+                                      and rows[0].get("rule") == "rule-2" and rows[0].get("tell") == "needed"
+                                      and rows[0].get("opened_at") == now - 80 and rows[0].get("checked_at") == now - 70
+                                      and rows[0].get("next_check") is None and rows[1].get("state") == "running"
+                                      and rows[1].get("executor") == "codex"
+                                      and rows[1].get("next_check") == kt.store.get(a1["id"])["deadline"]),
+        "/watches": lambda rows: (rows[0].get("state") == "active" and rows[0].get("key") == "watch-key-1"
+                                  and rows[0].get("goal_title") == "Ship release" and rows[0].get("expires") == now + 5 * 86400
+                                  and rows[0].get("last_checked") is None and "chars omitted" in rows[0].get("check", "")
+                                  and rows[1].get("state") == "stopped" and rows[1].get("expires") is None),
+        "/sources": lambda rows: (rows[0].get("state") == "ok" and rows[0].get("last_success") == now - 10
+                                  and rows[1].get("limitation_code") == "quota" and rows[1].get("gap") is True
+                                  and rows[2].get("state") == "failing" and rows[2].get("health") is True
+                                  and rows[2].get("gap") is False and rows[2].get("last_checked") == now - 28),
+        "/interests": lambda rows: (rows[0].get("state") == "active" and "chars omitted" in rows[0].get("title", "")
+                                    and rows[0].get("title", "").startswith("III")
+                                    and rows[0].get("created") == now - 30 and rows[0].get("expires") == now - 30 + 14 * 86400
+                                    and rows[1].get("state") == "stopped" and rows[1].get("created") == now - 40),
+        "/annual-dates": lambda rows: (rows[0].get("label") == "Alpha renewal" and rows[0].get("date") == "12-01"
+                                       and rows[0].get("lead") == [7, 1, 0] and rows[0].get("state") == "active"
+                                       and rows[1].get("label") == "Zeta birthday"
+                                       and rows[1].get("date") == "02-29" and rows[1].get("lead") == [14, 1, 0]
+                                       and rows[1].get("month") == 2 and rows[1].get("day") == 29),
+    }
+    for path, keys in keys_by_route.items():
+        body = bodies.get(path, {})
+        rows = body.get("items", [])
+        field = id_field.get(path, "id")
+        raw = json.dumps(body, ensure_ascii=False)
+        check(f"T10c GET {path} lists synthetic rows in expected order with the narrow field allowlist and no private fields",
+              listed[path].status_code == 200 and listed[path].headers.get("cache-control") is None
+              and set(body) == {"items", "total", "next_cursor", "complete"}
+              and body.get("total") == len(order_by_route[path]) and body.get("complete") is True
+              and body.get("next_cursor") is None
+              and [r.get(field) for r in rows] == order_by_route[path]
+              and all(set(r) == keys for r in rows)
+              and row_checks[path](rows)
+              and all(f not in raw for f in forbidden_by_route[path]),
+              {"status": listed[path].status_code, "order": [r.get(field) for r in rows], "body": body})
+    with patched(home=lambda selected_profile=None: home_t):
+        page_checks = {}
+        for path, expected in order_by_route.items():
+            field = id_field.get(path, "id")
+            p1 = client.get(path, params={"limit": "1"})
+            p2 = client.get(path, params={"cursor": "1", "limit": "1"})
+            b1, b2 = p1.json(), p2.json()
+            page_checks[path] = (p1.status_code == 200 and p2.status_code == 200
+                                 and [r.get(field) for r in b1.get("items", [])] == expected[:1]
+                                 and b1.get("total") == len(expected) and b1.get("next_cursor") == "1"
+                                 and b1.get("complete") is False
+                                 and [r.get(field) for r in b2.get("items", [])] == expected[1:2]
+                                 and b2.get("total") == len(expected)
+                                 and b2.get("next_cursor") == ("2" if len(expected) > 2 else None)
+                                 and b2.get("complete") is (len(expected) <= 2))
+        query_checks = {
+            "title": client.get("/candidates", params={"query": "ALPHA"}).json().get("items", []),
+            "why": client.get("/candidates", params={"query": "NOT RELEVANT"}).json().get("items", []),
+            "upstream": client.get("/candidates", params={"query": "UPSTREAM-SECRET-2"}).json().get("items", []),
+        }
+        no_match = client.get("/candidates", params={"query": "nothing-matches"}).json()
+        bad_query = client.get("/candidates", params={"query": "q" * 201})
+    check("T10c list routes page by limit and cursor with total/next_cursor/complete",
+          all(page_checks.values()), page_checks)
+    check("T10c GET /candidates query filters casefolded across title, why and upstream_id; no match empty; over-200-char query is 400 with no-store",
+          [r.get("id") for r in query_checks["title"]] == [c1["id"]]
+          and [r.get("id") for r in query_checks["why"]] == [c2["id"]]
+          and [r.get("id") for r in query_checks["upstream"]] == [c2["id"]]
+          and no_match.get("items") == [] and no_match.get("total") == 0
+          and bad_query.status_code == 400 and bad_query.headers.get("cache-control") == "no-store"
+          and detail(bad_query).get("code") == "invalid_argument" and detail(bad_query).get("field") == "query",
+          {"title": [r.get("id") for r in query_checks["title"]], "why": [r.get("id") for r in query_checks["why"]],
+           "upstream": [r.get("id") for r in query_checks["upstream"]], "bad_query": detail(bad_query)})
+
+    with patched(home=lambda selected_profile=None: home_t):
+        bad_args = {(path, "limit"): client.get(path, params={"limit": "0"}) for path in keys_by_route}
+        bad_args.update({(path, "cursor"): client.get(path, params={"cursor": "abc"}) for path in keys_by_route})
+    check("T10c all six GET routes reject bad limit/cursor with 400 invalid_argument naming the field and no-store",
+          all(r.status_code == 400 and r.headers.get("cache-control") == "no-store"
+              and detail(r).get("code") == "invalid_argument" and detail(r).get("field") == field
+              for (path, field), r in bad_args.items()),
+          {f"{path}:{field}": detail(r) for (path, field), r in bad_args.items()})
+
+    home_t_abs = make_home(base, "profile-t10c-absent", {"start_hour": 0, "end_hour": 24})
+    with patched(home=lambda selected_profile=None: home_t_abs):
+        empty_views = {path: client.get(path) for path in keys_by_route}
+    check("T10c all six GET routes without state-v2.db return 200 empty pages and never create the db",
+          all(r.status_code == 200 and r.json().get("items") == [] and r.json().get("total") == 0
+              and r.json().get("next_cursor") is None and r.json().get("complete") is True
+              for r in empty_views.values())
+          and not (home_t_abs / "muse" / "state-v2.db").exists(),
+          {path: r.json() for path, r in empty_views.items()})
+
+    home_t_b, ktb = seed_home(base, "profile-t10c-b", now)
+    other_interest = records_mod.remember(ktb, "interest", "Other profile interest", now=now - 10)
+    candidate_b = journal_mod.record(ktb, "packet:other", "o1",
+                                      {"kind": "observed", "upstream_id": "u-other", "url": "https://example.org/b",
+                                       "title": "Other profile candidate", "source_id": "mail:other", "ts": now - 5},
+                                      "skip", why="other", now=now - 5)
+
+    def select_t10c(selected_profile=None):
+        return {"t10c-a": home_t, "t10c-b": home_t_b}[selected_profile]
+
+    with patched(home=select_t10c):
+        iso_a = client.get("/interests", params={"selected_profile": "t10c-a"})
+        iso_b = client.get("/interests", params={"selected_profile": "t10c-b"})
+        iso_cand_a = client.get("/candidates", params={"selected_profile": "t10c-a"})
+        iso_cand_b = client.get("/candidates", params={"selected_profile": "t10c-b"})
+        iso_src_b = client.get("/sources", params={"selected_profile": "t10c-b"})
+    check("T10c profile isolation: selected_profile selects each profile's own rows and never leaks the other's",
+          iso_a.status_code == 200 and [r["id"] for r in iso_a.json()["items"]] == [i2["id"], i1["id"]]
+          and iso_b.status_code == 200 and [r["id"] for r in iso_b.json()["items"]] == [other_interest["id"]]
+          and [r["id"] for r in iso_cand_a.json()["items"]] == [c2["id"], c1["id"]]
+          and [r["id"] for r in iso_cand_b.json()["items"]] == [candidate_b["id"]]
+          and iso_src_b.status_code == 200 and iso_src_b.json()["items"] == [],
+          {"a": [r["id"] for r in iso_a.json()["items"]], "b": [r["id"] for r in iso_b.json()["items"]],
+           "cand_b": [r["id"] for r in iso_cand_b.json()["items"]]})
 
 
 if HAVE_FASTAPI:
