@@ -2672,3 +2672,193 @@ test('Read-only browser needs no capability check, shows only Load more, and iss
   assert.equal(methods.length, 0, 'merely loading Manage issues no writes');
   page.unmount();
 });
+
+test('Manage renders an expanded static help card "What can Muse do?" without calling the API', async () => {
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    throw new Error('offline');
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = manageCardByLabel(tree, 'What can Muse do?');
+  assert.ok(card, 'help card renders even when every request fails');
+  assert.ok(alerts(tree).some(n => text(n).includes('Could not load settings')), 'settings card keeps its own error state');
+  const details = nodes(card).find(n => n.tag === 'details');
+  assert.ok(details);
+  assert.equal(details.props.open, true, 'help details is open without a click');
+  const summary = nodes(details).find(n => n.tag === 'summary');
+  assert.ok(summary);
+  assert.equal(text(summary), 'What can Muse do?');
+  const shown = text(card);
+  for (const part of ['goals', 'commitments', 'reminders', 'annual dates', 'research brief', 'Useful',
+    'Not useful', 'Stop', '"done"', '"snooze 1h"', '"stop"', 'Manage tab', 'private chat', 'group chats'])
+    assert.ok(shown.includes(part), part);
+  assert.ok(!/\b(?:notice|goal|commitment|suggestion|signal|interest|finding)-\w+/.test(shown), 'help text has no internal ids');
+  assert.ok(!shown.includes('Dashboard') && !shown.includes('Desktop'), 'help text names no reference product');
+  assert.ok(!calls.some(c => /help/i.test(c.path)), 'the help card issues no request');
+  page.unmount();
+});
+
+test('Recent notices show plain rated text for useful, not useful and stop, and code rows stay read-only', async () => {
+  const base = {state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
+    rateable: true, sent_at: 1700000000, text: 'Body text'};
+  const rows = [
+    {...base, id: 'notice-u', rating: 'useful', title: 'Useful row'},
+    {...base, id: 'notice-n', rating: 'not_useful', title: 'Not useful row'},
+    {...base, id: 'notice-s', rating: 'stop', title: 'Stopped row'},
+    {...base, id: 'notice-c', category: 'health', rateable: false, rating: null, title: 'Code row'},
+  ];
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: rows, total: rows.length, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const rowText = title => text(rowWith(tree, 'Recent notices', title));
+  assert.ok(rowText('Useful row').includes('Rated: Useful'));
+  assert.ok(rowText('Not useful row').includes('Rated: Not useful'));
+  assert.ok(rowText('Stopped row').includes('Rated: Stopped'));
+  const usefulRow = rowWith(tree, 'Recent notices', 'Useful row');
+  assert.equal(buttonIn(usefulRow, 'Useful').props['aria-pressed'], true);
+  assert.equal(buttonIn(usefulRow, 'Not useful').props['aria-pressed'], false);
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Not useful row'), 'Not useful').props['aria-pressed'], true);
+  assert.equal(buttonIn(rowWith(tree, 'Recent notices', 'Stopped row'), 'Stop').props['aria-pressed'], true);
+  const codeRow = rowWith(tree, 'Recent notices', 'Code row');
+  assert.equal(buttons(codeRow).length, 0, 'code-category row has no rating buttons');
+  assert.ok(!text(codeRow).includes('Rated:'), 'code row without rating shows no Rated text');
+  page.unmount();
+});
+
+test('Daily brief shows Next brief only when brief is on and next_brief is a valid local time', async () => {
+  const cases = [
+    {brief: true, next: '2026-12-21T08:00:00+02:00', expected: 'Next brief: 2026-12-21 08:00'},
+    {brief: false, next: '2026-12-21T08:00:00+02:00', expected: null},
+    {brief: true, next: null, expected: null},
+    {brief: true, next: undefined, expected: null},
+    {brief: true, next: 'not a date', expected: null},
+    {brief: true, next: '2026-13-45T99:99:00', expected: null},
+    {brief: true, next: '2026-12-21T08:00:00+02:00 trailing', expected: null},
+  ];
+  for (const c of cases) {
+    const request = async path => {
+      if (path === '/settings') {
+        const data = settingsData({brief: c.brief});
+        if (c.next !== undefined) data.next_brief = c.next;
+        return data;
+      }
+      if (path.startsWith('/notices') || path.startsWith('/commitments'))
+        return {items: [], total: 0, next_cursor: null, complete: true};
+      return api()(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    const shown = text(manageCard(tree));
+    if (c.expected) assert.ok(shown.includes(c.expected), JSON.stringify(c) + ' showed ' + shown);
+    else assert.ok(!shown.includes('Next brief'), JSON.stringify(c) + ' showed ' + shown);
+    page.unmount();
+  }
+});
+
+test('Saving preferences updates the Next brief line from the PUT response and hides it when off or null', async () => {
+  let revision = 'r1', brief = false;
+  const request = async (path, scope, options) => {
+    if (path === '/settings') {
+      const data = settingsData({brief}, {}, {revision});
+      data.next_brief = null;
+      return data;
+    }
+    if (path === '/preferences') {
+      assert.equal(options.method, 'PUT');
+      brief = Boolean(options.body.brief);
+      revision = revision === 'r1' ? 'r2' : 'r3';
+      const next = {revision, values: {brief}, defaults: {brief: false}, fields: ['brief'], parseable: true, valid: true};
+      return {preferences: next, next_brief: brief ? '2026-12-21T09:30:00+02:00' : null};
+    }
+    if (path.startsWith('/notices') || path.startsWith('/commitments'))
+      return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(!text(manageCard(tree)).includes('Next brief'));
+  switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.ok(text(manageCard(tree)).includes('Next brief: 2026-12-21 09:30'));
+  switchInput(tree).props.onChange({target: {checked: false}});
+  tree = await page.settle();
+  assert.ok(!text(manageCard(tree)).includes('Next brief'));
+  page.unmount();
+});
+
+test('A save response without next_brief keeps the existing Next brief line', async () => {
+  const initial = settingsFull({values: {brief: true, start_hour: 9}, revision: 'r1'}).preferences;
+  const request = async (path, scope, options) => {
+    if (path === '/settings') {
+      const data = settingsFull({values: {brief: true, start_hour: 9}, revision: 'r1'});
+      data.next_brief = '2026-12-21T08:00:00+02:00';
+      return data;
+    }
+    if (path === '/preferences') return {preferences: savedPrefs(initial, options.body, 'r2')};
+    if (path.startsWith('/notices') || path.startsWith('/commitments'))
+      return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(text(manageCard(tree)).includes('Next brief: 2026-12-21 08:00'));
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '10');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.ok(text(manageCard(tree)).includes('Next brief: 2026-12-21 08:00'),
+    'absent response next_brief keeps the existing line');
+  page.unmount();
+});
+
+test('Rows without a title or what render (untitled), never the raw internal id, including aria-labels', async () => {
+  const notice = {id: 'notice-raw-9', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news',
+    category: 'patrol', rateable: true, rating: 'useful', sent_at: 1700000000, title: '', text: 'Detail text'};
+  const commit = {id: 'commit-raw-7', what: '', kind: 'reminder', state: 'open', due_at: null,
+    created: 1699900000, reminded_at: null};
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [notice], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [commit], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const noticeRow = rowWith(tree, 'Recent notices', 'Detail text');
+  assert.ok(noticeRow);
+  assert.ok(text(noticeRow).includes('(untitled)'));
+  assert.ok(!text(noticeRow).includes('notice-raw-9'));
+  assert.equal(buttonIn(noticeRow, 'Useful').props['aria-label'], 'Useful for (untitled)');
+  assert.equal(buttonIn(noticeRow, 'Not useful').props['aria-label'], 'Not useful for (untitled)');
+  assert.equal(buttonIn(noticeRow, 'Stop').props['aria-label'], 'Stop notices like (untitled)');
+  for (const b of buttons(noticeRow))
+    assert.ok(!String(b.props['aria-label'] || '').includes('notice-raw-9'), 'notice id leaked in ' + b.props['aria-label']);
+  const commitRow = rowWith(tree, 'Commitments', '(untitled)');
+  assert.ok(commitRow);
+  assert.ok(!text(commitRow).includes('commit-raw-7'));
+  assert.equal(buttonIn(commitRow, 'Done').props['aria-label'], 'Done: (untitled)');
+  assert.equal(buttonIn(commitRow, 'Drop').props['aria-label'], 'Drop: (untitled)');
+  assert.equal(buttonIn(commitRow, 'Forget').props['aria-label'], 'Forget: (untitled)');
+  for (const b of buttons(commitRow))
+    assert.ok(!String(b.props['aria-label'] || '').includes('commit-raw-7'), 'commitment id leaked in ' + b.props['aria-label']);
+  page.unmount();
+});

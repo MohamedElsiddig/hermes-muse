@@ -392,7 +392,7 @@ async def _put_preferences(request: Request):
         fail(404, "not_found", str(exc.args[0] if exc.args else exc))
     except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
-    return JSONResponse({"preferences": _project(snap)}, headers=NO_STORE)
+    return JSONResponse({"preferences": _project(snap), "next_brief": _next_brief(home_dir, snap)}, headers=NO_STORE)
 
 
 @router.get("/notices")

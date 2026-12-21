@@ -1460,6 +1460,25 @@ def main(base):
            "inside": nb_inside.json().get("next_brief"), "after": nb_after.json().get("next_brief"),
            "broken": nb_broken.json().get("next_brief"), "unreadable": nb_unreadable.json().get("next_brief"),
            "error": nb_error.json().get("next_brief")})
+    rev_nb_off = api._prefs.snapshot(home_nb_off)["revision"]
+    with patched(write_home=lambda: home_nb_off, authorize=lambda request: None, _adapter=fake_adapter(before)):
+        nb_put_on = client.put("/preferences", json={"expected_revision": rev_nb_off, "brief": True})
+    rev_nb_on = api._prefs.snapshot(home_nb_on)["revision"]
+    with patched(write_home=lambda: home_nb_on, authorize=lambda request: None, _adapter=fake_adapter(before)):
+        nb_put_off = client.put("/preferences", json={"expected_revision": rev_nb_on, "brief": False})
+    put_on_body = nb_put_on.json() if nb_put_on.status_code == 200 else {}
+    put_off_body = nb_put_off.json() if nb_put_off.status_code == 200 else {}
+    check("T17 PUT /preferences returns top-level next_brief computed like GET /settings: brief on -> local ISO, brief off -> None; preferences kept and no-store",
+          nb_put_on.status_code == 200 and nb_put_on.headers.get("cache-control") == "no-store"
+          and put_on_body.get("next_brief") == "2026-12-21T08:00:00+02:00"
+          and put_on_body.get("preferences", {}).get("values", {}).get("brief") is True
+          and set(put_on_body) == {"preferences", "next_brief"}
+          and nb_put_off.status_code == 200 and nb_put_off.headers.get("cache-control") == "no-store"
+          and put_off_body.get("next_brief") is None
+          and put_off_body.get("preferences", {}).get("values", {}).get("brief") is False
+          and set(put_off_body) == {"preferences", "next_brief"},
+          {"on": {"status": nb_put_on.status_code, "body": put_on_body},
+           "off": {"status": nb_put_off.status_code, "body": put_off_body}})
 
 
 if HAVE_FASTAPI:
