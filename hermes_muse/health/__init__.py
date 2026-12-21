@@ -73,7 +73,15 @@ def check(adapter, now=None):
     if store:
         for checker in inv.STORE_CHECKS:
             try:
-                found = checker(store, now)
+                if checker is inv.sources:
+                    disabled_path = adapter.home / "muse" / "disabled-sources.txt"
+                    try:
+                        disabled = {line.strip() for line in disabled_path.read_text(encoding="utf-8").splitlines()}
+                    except FileNotFoundError:
+                        disabled = set()
+                    found = checker(store, now, disabled)
+                else:
+                    found = checker(store, now)
             except Exception as exc:  # one broken invariant must not hide the others
                 found = inv.item(checker.__name__, "medium", "error", "computable", f"{type(exc).__name__}: {exc}")
             items += found if isinstance(found, list) else [found]

@@ -208,9 +208,10 @@ def goals(store, now):
                     "Fade ask was not delivered, the code cancel did not run, or the question keeps being withdrawn")]
 
 
-def sources(store, now):
+def sources(store, now, disabled=()):
     failing = [s for s in store.query("source", state="failing")
-               if s["payload"].get("health") and SOURCE_ID.fullmatch(s["natural_key"])]
+               if s["payload"].get("health") and SOURCE_ID.fullmatch(s["natural_key"])
+               and s["natural_key"] not in disabled]
     return item("sources_failing", "medium" if failing else "ok", len(failing), 0,
                    f"{len(failing)} sources failing 3+ times in a row", ids(failing),
                    "Check the source's tool or credentials")
