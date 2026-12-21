@@ -431,7 +431,7 @@ async function museComposerDraft(host, text, scope) {
   return await host.composer.insertText(stored, text) ? {ok:true} : {ok:false, reason:'The chat did not accept the text.'};
 }
 
-const MUSE_JOBS = {intake:'Intake', patrol:'Patrol', nightly:'Nightly review', feed:'Feed research'};
+const MUSE_JOBS = {intake:'Intake', patrol:'Patrol', nightly:'Nightly review', feed:'Feed research', research:'Project research'};
 const MUSE_RUN_STATES = {running:['Running',''], ok:['Completed','ok'], degraded:['Partly done','warn'], failed:['Failed','danger'], abandoned:['Lost','danger']};
 const MUSE_RATINGS = {useful:'Useful', not_useful:'Not useful', stop:'Stopped'};
 const MUSE_RULES = {claim_without_write:'claimed done without a write', tool_failure_unretried:'failed tool not retried',
@@ -1524,7 +1524,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         });
     } else if (tab === 'runs') {
       content = currentPage.items.length === 0 ?
-        empty('No runs in the last ' + currentPage.days + ' days', 'Background jobs (intake, patrol, nightly review, Feed research) are listed here when they had work. A check with nothing to do leaves no record.') :
+        empty('No runs in the last ' + currentPage.days + ' days', 'Background jobs (intake, patrol, nightly review, Feed research, project research) are listed here when they had work. A check with nothing to do leaves no record.') :
         h('ul', {className:'muse-list', 'aria-label':'Recent runs'}, ...currentPage.items.map(r=>{
           const [label, tone] = MUSE_RUN_STATES[r.state] || [r.state, ''];
           const kinds = Object.entries(r.item_kinds || {}).map(([k,n])=>plural(n, k)).join(', ');

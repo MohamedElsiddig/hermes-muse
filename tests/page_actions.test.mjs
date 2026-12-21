@@ -399,6 +399,16 @@ test('Runs and Findings list what background jobs did and what the review found;
   page.unmount();
 });
 
+test('Runs list a project research run with its job label and Why button', async () => {
+  const page = mount(api({runs: [{...RUN, id: 'run-research', job: 'research'}]}), null);
+  let tree = await page.settle();
+  click(tree, 'Runs');
+  tree = await page.settle();
+  assert.ok(text(nodes(tree).find(n => n.props['aria-label'] === 'Recent runs')).includes('Project research'));
+  assert.ok(buttons(tree).some(b => b.props['aria-label'] === 'Why trace for Project research'));
+  page.unmount();
+});
+
 test('Why trace: list rows and article load readable fields, close and tab switch clear it', async () => {
   const trace = id => ({
     shell: {id, kind: 'idea', natural_key: 'n:' + id, state: 'active', state_since: 1700000000, deadline: null,
