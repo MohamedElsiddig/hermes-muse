@@ -1466,6 +1466,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 item.goal_id && button('Explore topic',()=>{setTab('feed');setTopic(item.goal_id);setTopicLabel(group.name);}),
                 button('Discuss idea in chat',()=>compose(item,'idea','discuss')),
                 button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary'),
+                button('Dismiss idea in chat',()=>compose(item,'idea','dismiss')),
                 button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || item.id)})),
               composePanel(item.id),
               whyPanel(item.id))));
