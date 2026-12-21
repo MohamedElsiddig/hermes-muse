@@ -120,13 +120,13 @@ def main(base):
     routes = [(r.path, sorted(r.methods)) for r in api.router.routes]
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
-                    ("/learning/reset", "POST")}
+                    ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the five write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the six write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -136,7 +136,9 @@ def main(base):
           {"non_read": non_read, "settings_methods": settings_methods, "caps": api_caps})
     method_codes = {"get_prefs": client.get("/preferences").status_code, "put_settings": client.put("/settings", json={}).status_code,
                     "get_feedback": client.get("/notices/x/feedback").status_code, "get_close": client.get("/commitments/x/close").status_code,
-                    "get_forget": client.get("/commitments/x/forget").status_code, "get_reset": client.get("/learning/reset").status_code}
+                    "get_forget": client.get("/commitments/x/forget").status_code,
+                    "get_idea_dismiss": client.get("/ideas/x/dismiss").status_code,
+                    "get_reset": client.get("/learning/reset").status_code}
     check("M0 clients cannot GET /preferences, PUT /settings or use GET on any write route (405)",
           all(code == 405 for code in method_codes.values()), method_codes)
 
@@ -1059,6 +1061,125 @@ def main(base):
           and bad_item.get("sent_at") == kbad.store.get(n_bad["id"])["state_since"],
           {"status": bad_listed.status_code, "item": bad_item})
 
+
+    # -- T31: POST /ideas/{id}/dismiss -----------------------------------------------------
+    ideas = __import__(api._package + ".kernel.records", fromlist=["remember"])
+    home_i, ki = seed_home(base, "profile-ideas-dismiss", now)
+    active_id = ideas.remember(ki, "idea", "Try a standing desk", rationale="back ache", now=now)["id"]
+    expired_id = ideas.remember(ki, "idea", "Old idea", now=now - 20 * 86400)["id"]
+    ki.store.tick(now)
+    wrong_kind = api._commitments.add(ki, "sig:idea-wrong-kind", what="Pay rent", now=now)
+    events_before, version_before = ki.store.events(active_id), ki.store.get(active_id)["version"]
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        dismissed = client.post(f"/ideas/{active_id}/dismiss")
+    ent_idea = ki.store.get(active_id)
+    events_after = ki.store.events(active_id)
+    check("M49 POST idea dismiss moves an active idea to stopped through kernel feedback with stop feedback, one event, no-store",
+          dismissed.status_code == 200 and dismissed.headers.get("cache-control") == "no-store"
+          and dismissed.json() == {"result": "dismissed", "id": active_id, "state": "stopped"}
+          and ent_idea["state"] == "stopped" and ent_idea["version"] == version_before + 1
+          and ent_idea["payload"].get("title") == "Try a standing desk"
+          and ent_idea["payload"].get("feedback", {}).get("value") == "stop"
+          and len(events_after) == len(events_before) + 1
+          and events_after[-1]["to_state"] == "stopped" and events_after[-1]["reason"] == "feedback:stop",
+          {"response": dismissed.json(), "feedback": ent_idea["payload"].get("feedback"),
+           "events": len(events_after)})
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        replay = client.post(f"/ideas/{active_id}/dismiss")
+    ent_replay = ki.store.get(active_id)
+    check("M50 POST idea dismiss replay returns unchanged with no-store and makes no write, event or version bump",
+          replay.status_code == 200 and replay.headers.get("cache-control") == "no-store"
+          and replay.json() == {"result": "unchanged", "id": active_id, "state": "stopped"}
+          and ent_replay["version"] == ent_idea["version"] and ki.store.events(active_id) == events_after,
+          {"response": replay.json(), "version": ent_replay["version"]})
+    was_expired = ki.store.get(expired_id)["state"]
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        expired = client.post(f"/ideas/{expired_id}/dismiss")
+    ent_expired = ki.store.get(expired_id)
+    check("M51 POST idea dismiss accepts an expired idea and moves it to stopped with stop feedback, no-store",
+          was_expired == "expired" and expired.status_code == 200
+          and expired.headers.get("cache-control") == "no-store"
+          and expired.json() == {"result": "dismissed", "id": expired_id, "state": "stopped"}
+          and ent_expired["state"] == "stopped"
+          and ent_expired["payload"].get("feedback", {}).get("value") == "stop",
+          {"was": was_expired, "response": expired.json(), "feedback": ent_expired["payload"].get("feedback")})
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        missing_i = client.post("/ideas/idea:missing/dismiss")
+        non_idea = client.post(f"/ideas/{wrong_kind['id']}/dismiss")
+    check("M52 POST idea dismiss unknown id and non-idea id are 404 not_found with no-store",
+          missing_i.status_code == 404 and detail(missing_i).get("code") == "not_found"
+          and non_idea.status_code == 404 and detail(non_idea).get("code") == "not_found"
+          and all(r.headers.get("cache-control") == "no-store" for r in (missing_i, non_idea)),
+          {"missing": detail(missing_i), "non_idea": detail(non_idea)})
+    fresh_id = ideas.remember(ki, "idea", "Another idea", now=now)["id"]
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        json_empty = client.post(f"/ideas/{fresh_id}/dismiss", json={})
+        text_body = client.post(f"/ideas/{fresh_id}/dismiss", content=b"x")
+        selected = client.post(f"/ideas/{fresh_id}/dismiss", params={"selected_profile": "x"})
+
+    def reject_token(request):
+        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Muse"})
+    old_require = api._host.require_token
+    api._host.require_token = reject_token
+    try:
+        with patched(write_home=lambda: home_i):
+            unauth = client.post(f"/ideas/{fresh_id}/dismiss")
+    finally:
+        api._host.require_token = old_require
+    home_corrupt_i = make_home(base, "profile-ideas-corrupt", {"start_hour": 0, "end_hour": 24})
+    (home_corrupt_i / "muse" / "state-v2.db").write_bytes(b"not a sqlite database" * 50)
+    with patched(write_home=lambda: home_corrupt_i, authorize=lambda request: None):
+        corrupt_i = client.post(f"/ideas/{fresh_id}/dismiss")
+    with patched(write_home=lambda: home_i, authorize=lambda request: None,
+                 _kernel_for=lambda home_dir: SimpleNamespace(store=SimpleNamespace(
+                     get=lambda eid: {"id": eid, "kind": "idea", "state": "weird", "payload": {}}))):
+        other_state = client.post(f"/ideas/{fresh_id}/dismiss")
+    check("M53 POST idea dismiss guards: empty body rule 400 field body, selected_profile 400, auth 401, other state 409, corrupt db 503, all no-store",
+          json_empty.status_code == 400 and detail(json_empty).get("field") == "body"
+          and text_body.status_code == 400 and detail(text_body).get("field") == "body"
+          and selected.status_code == 400 and detail(selected).get("field") == "selected_profile"
+          and unauth.status_code == 401 and unauth.headers.get("cache-control") == "no-store"
+          and unauth.headers.get("www-authenticate") == "Muse"
+          and other_state.status_code == 409 and detail(other_state).get("code") == "conflict"
+          and "weird" in detail(other_state).get("message", "")
+          and corrupt_i.status_code == 503 and detail(corrupt_i).get("code") == "host_unavailable"
+          and all(r.headers.get("cache-control") == "no-store"
+                  for r in (json_empty, text_body, selected, unauth, other_state, corrupt_i)),
+          {"json_empty": detail(json_empty), "text": detail(text_body), "selected": detail(selected),
+           "other": detail(other_state), "corrupt": detail(corrupt_i)})
+    race_id = ideas.remember(ki, "idea", "Race idea", now=now)["id"]
+    race_other_id = ideas.remember(ki, "idea", "Race other", now=now)["id"]
+    race_err_id = ideas.remember(ki, "idea", "Race error", now=now)["id"]
+    with patched(write_home=lambda: home_i, authorize=lambda request: None):
+        old_feedback = api._records.feedback
+        try:
+            def moved_then_raise(k, e, value, **kw):
+                old_feedback(k, e, value, **kw)
+                raise ValueError("idea is stopped")
+            api._records.feedback = moved_then_raise
+            race_same = client.post(f"/ideas/{race_id}/dismiss")
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(ValueError("idea moved"))
+            race_moved = client.post(f"/ideas/{race_other_id}/dismiss")
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(OSError("disk gone"))
+            race_os = client.post(f"/ideas/{race_err_id}/dismiss")
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(sqlite3.Error("database is locked"))
+            race_sqlite = client.post(f"/ideas/{race_err_id}/dismiss")
+            api._records.feedback = lambda *a, **k: (_ for _ in ()).throw(api._content.DomainError("permission_denied", "denied"))
+            race_perm = client.post(f"/ideas/{race_err_id}/dismiss")
+        finally:
+            api._records.feedback = old_feedback
+    check("M54 POST idea dismiss race fallbacks return unchanged 200 when re-read is stopped, 409 otherwise; OSError/sqlite3 map to 503, DomainError to 403, all no-store",
+          race_same.status_code == 200 and race_same.headers.get("cache-control") == "no-store"
+          and race_same.json() == {"result": "unchanged", "id": race_id, "state": "stopped"}
+          and race_moved.status_code == 409 and detail(race_moved).get("code") == "conflict"
+          and race_os.status_code == 503 and detail(race_os).get("code") == "host_unavailable"
+          and race_sqlite.status_code == 503 and detail(race_sqlite).get("code") == "host_unavailable"
+          and detail(race_sqlite).get("message") == "Stored Muse data unavailable; no repair performed"
+          and race_perm.status_code == 403 and detail(race_perm).get("code") == "permission_denied"
+          and all(r.headers.get("cache-control") == "no-store"
+                  for r in (race_same, race_moved, race_os, race_sqlite, race_perm)),
+          {"same": race_same.json(), "moved": detail(race_moved), "os": detail(race_os),
+           "sqlite": detail(race_sqlite), "perm": detail(race_perm)})
 
     # -- T10c: read-only browser GET routes -----------------------------------------------
     goals_mod = __import__(api._package + ".kernel.goals", fromlist=["create"])

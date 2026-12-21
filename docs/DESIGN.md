@@ -66,7 +66,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | assignment | running ↔ waiting → done / failed / stalled / stopped / lost (stalled, lost → running, done, failed, stopped) | running: min(expected end, last check + 2h), checked by patrol; waiting: 3 days → stalled |
 | notice | drafted ↔ scheduled → sending → sent / failed / unknown; failed → scheduled (v2 `run_failed` retry, up to 2, 10/30 min backoff) | expiry (3 days; a retried scheduled notice 1 day) → expired; sending 2h → unknown; unknown 48h → closed_unknown |
 | watch | active → stopped / expired | 30 days, renewed while the goal is open |
-| interest / idea | active → expired / stopped | 14 days or expiry |
+| interest / idea | active → expired / stopped; expired → stopped | 14 days or expiry |
 | feed | published → deleted | — |
 | source | ok / limited / failing / unavailable | — |
 | finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
@@ -529,8 +529,8 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /learning/reset`). Reads pick a profile with `selected_profile` and keep the
-views read-only (`Store(...)`,
+`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`). Reads pick a profile with
+`selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences}` where preferences holds
 only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
@@ -569,7 +569,7 @@ commitment reminder's body includes its quote, which the user already received; 
 model-category notices). `GET
 /commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
 terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
-with no `quote` or `signal_ref`, and forgotten rows are omitted. Four host-token POST routes share a write prelude
+with no `quote` or `signal_ref`, and forgotten rows are omitted. Five host-token POST routes share a write prelude
 (401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
 migrating marker 503, `state-v2.db` absent 404 and never initialized, `Cache-Control: no-store` on every response and
 error): `POST /notices/{id}/feedback` accepts `{"value": useful|not_useful|stop}` only for sent model-category
@@ -577,8 +577,10 @@ notices (404 missing or non-notice, 409 unsent or code category, same value retu
 `POST /commitments/{id}/close` accepts `{"state": done|dropped}` (404 missing, non-commitment or forgotten, same
 terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST
 /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
-`POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`. The router only validates
-requests and calls kernel functions; it never writes the Store or files directly.
+`POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
+non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
+after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`. The
+router only validates requests and calls kernel functions; it never writes the Store or files directly.
 
 Six further read-only GET routes browse the other Store kinds with the same paging shape (`items`, `total`,
 `next_cursor`, `complete`), read-only Store access and clipped, explicit field allowlists: `GET /candidates`
