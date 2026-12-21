@@ -3879,6 +3879,212 @@ def part_journal(base):
     return k
 
 
+def part_research(base):
+    """T28a: user-only research track metadata in GOAL.md (normalize/advance/due + goals integration)."""
+    from hermes_muse.kernel import research as rk
+
+    def ts(y, m, d, h, mi=0, tz=UTC):
+        return datetime(y, m, d, h, mi, tzinfo=tz).timestamp()
+
+    def err(value, current=None, now=T0, tz=UTC):
+        try:
+            rk.normalize(value, now, tz, current)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    bad = {"colour": err({"weekday": 1, "colour": "red"}), "weekday": err({"weekday": 7}),
+           "weekday_neg": err({"weekday": -1}), "every_0": err({"every_days": 0}), "every_31": err({"every_days": 31}),
+           "hour_24": err({"hour": 24}), "hour_neg": err({"hour": -1}), "bool": err({"weekday": True}),
+           "float": err({"every_days": 1.5}), "run_now": err({"run_now": "yes"}),
+           "both": err({"weekday": 1, "every_days": 2}), "empty": err({}), "run_only": err({"run_now": True}),
+           "non_dict": err(["weekday", 1])}
+    expected = {"colour": "colour", "weekday": "weekday", "weekday_neg": "weekday", "every_0": "every_days",
+                "every_31": "every_days", "hour_24": "hour", "hour_neg": "hour", "bool": "weekday",
+                "float": "every_days", "run_now": "run_now", "both": "not both", "empty": "needs weekday",
+                "run_only": "needs weekday", "non_dict": "must be an object"}
+    check("T28a normalize validation names the field; rejects unknown fields, bad types/ranges, both cadences and missing cadence",
+          all(bad[k] and expected[k] in bad[k] for k in expected), bad)
+
+    week = rk.normalize({"weekday": 0}, T0, UTC)
+    thu_equal = rk.normalize({"weekday": 3, "hour": 10}, T0, UTC)
+    fri = rk.normalize({"weekday": 4, "hour": 11}, T0, UTC)
+    check("T28a weekly next_at: hour default 9, strictly after now on equal weekday/hour, same week when later",
+          set(week) == set(rk.META_FIELDS) and week["weekday"] == 0 and week["every_days"] is None and week["hour"] == 9
+          and week["next_at"] == ts(2026, 11, 2, 9) and week["runs"] == 0
+          and week["last_at"] is None and week["last_due"] is None and week["tried_at"] is None
+          and thu_equal["weekday"] == 3 and thu_equal["hour"] == 10 and thu_equal["next_at"] == ts(2026, 11, 5, 10)
+          and fri["weekday"] == 4 and fri["hour"] == 11 and fri["next_at"] == ts(2026, 10, 30, 11),
+          {"week": week, "thu": thu_equal, "fri": fri})
+
+    days3 = rk.normalize({"every_days": 3, "hour": 9}, T0, UTC)
+    days2 = rk.normalize({"every_days": 2, "hour": 11}, T0, UTC)
+    check("T28a every_days next_at: today's hour past jumps N days; future hour stays today",
+          set(days3) == set(rk.META_FIELDS) and days3["weekday"] is None and days3["every_days"] == 3
+          and days3["next_at"] == ts(2026, 11, 1, 9)
+          and days2["every_days"] == 2 and days2["next_at"] == ts(2026, 10, 29, 11),
+          {"three": days3, "two": days2})
+
+    current = rk.normalize({"weekday": 0, "hour": 8}, T0, UTC)
+    aged = {**current, "last_at": T0 - 100, "last_due": T0 - 200, "runs": 2, "tried_at": T0 - 50}
+    hour_only = rk.normalize({"hour": 7}, T0 + 3600, UTC, aged)
+    same_kept = rk.normalize({"weekday": 0, "hour": 8}, T0 + 3600, UTC, aged)
+    check("T28a hour-only update keeps cadence/last/runs and reschedules; identical cadence+hour preserves future next_at",
+          hour_only["weekday"] == 0 and hour_only["every_days"] is None and hour_only["hour"] == 7
+          and hour_only["next_at"] == ts(2026, 11, 2, 7)
+          and (hour_only["last_at"], hour_only["last_due"], hour_only["runs"], hour_only["tried_at"])
+          == (T0 - 100, T0 - 200, 2, T0 - 50)
+          and same_kept["next_at"] == current["next_at"] == ts(2026, 11, 2, 8)
+          and same_kept["hour"] == 8 and same_kept["weekday"] == 0,
+          {"hour_only": hour_only, "same": same_kept})
+
+    now2 = T0 + 2 * H
+    forced = rk.normalize({"run_now": True}, now2, UTC, aged)
+    false_run = rk.normalize({"run_now": False}, T0 + 3600, UTC, aged)
+    check("T28a run_now sets next_at=now and keeps cadence/last/runs; run_now=false is absent-like",
+          forced["next_at"] == now2 and forced["weekday"] == 0 and forced["every_days"] is None and forced["hour"] == 8
+          and forced["last_at"] == T0 - 100 and forced["runs"] == 2 and forced["tried_at"] == T0 - 50
+          and false_run["next_at"] == ts(2026, 11, 2, 8) and false_run["runs"] == 2,
+          {"forced": forced, "false": false_run})
+
+    switched = rk.normalize({"every_days": 5}, T0 + 3600, UTC, aged)
+    check("T28a switching cadence reschedules the other kind and keeps the hour",
+          switched["weekday"] is None and switched["every_days"] == 5 and switched["hour"] == 8
+          and switched["next_at"] == ts(2026, 11, 3, 8), switched)
+
+    check("T28a normalize(None) stops the track",
+          rk.normalize(None, T0, UTC) is None and rk.normalize(None, T0, UTC, aged) is None)
+
+    try:
+        from zoneinfo import ZoneInfo
+        NY = ZoneInfo("America/New_York")
+    except Exception:
+        NY = None
+    if NY is not None:
+        dst_now = datetime(2026, 10, 30, 12, 0, tzinfo=UTC).timestamp()
+        weekly_dst = rk.normalize({"weekday": 0, "hour": 9}, dst_now, NY)
+        due_edt = datetime(2026, 10, 31, 9, 0, tzinfo=NY).timestamp()
+        every_cur = rk.normalize({"every_days": 1, "hour": 9}, due_edt - H, NY)
+        fall_back = rk.advance(every_cur, due_edt, NY)
+        check("T28a DST wall-clock: weekly Monday 9 is 09:00 local across EDT->EST; advance every_days across fall-back is 25h later at 09:00 local",
+              weekly_dst["next_at"] == datetime(2026, 11, 2, 9, 0, tzinfo=NY).timestamp()
+              and weekly_dst["next_at"] == ts(2026, 11, 2, 14)
+              and datetime.fromtimestamp(weekly_dst["next_at"], NY).hour == 9
+              and datetime.fromtimestamp(weekly_dst["next_at"], NY).utcoffset().total_seconds() == -5 * H
+              and every_cur["next_at"] == due_edt == ts(2026, 10, 31, 13)
+              and fall_back["next_at"] == datetime(2026, 11, 1, 9, 0, tzinfo=NY).timestamp()
+              and fall_back["next_at"] == ts(2026, 11, 1, 14)
+              and fall_back["next_at"] - every_cur["next_at"] == 25 * H
+              and datetime.fromtimestamp(fall_back["next_at"], NY).hour == 9,
+              {"weekly": weekly_dst["next_at"], "fall_back": fall_back["next_at"], "delta": fall_back["next_at"] - every_cur["next_at"]})
+    else:
+        print("T28a DST wall-clock SKIP zoneinfo data unavailable")
+
+    weekly_cur = rk.normalize({"weekday": 3, "hour": 10}, T0, UTC)
+    adv1 = rk.advance(weekly_cur, T0 + 123, UTC)
+    adv2 = rk.advance(adv1, T0 + 456, UTC)
+    every_cur2 = rk.normalize({"every_days": 3, "hour": 9}, T0, UTC)
+    adv_every = rk.advance(every_cur2, T0 + 60, UTC)
+    adv_none = rk.advance({**every_cur2, "runs": None}, T0 + 60, UTC)
+    adv_bad = []
+    for bad_cur in (None, {}, {"weekday": 1, "every_days": 2}, {"weekday": 9}):
+        try:
+            rk.advance(bad_cur, T0, UTC)
+            adv_bad.append(False)
+        except ValueError as exc:
+            adv_bad.append("research needs weekday" in str(exc))
+    check("T28a advance records last_at/last_due and one run, schedules strictly after the due time; missing cadence raises",
+          adv1["last_at"] == T0 + 123 and adv1["last_due"] == weekly_cur["next_at"] and adv1["runs"] == 1 and adv1["tried_at"] is None
+          and adv1["next_at"] == ts(2026, 11, 12, 10)
+          and adv2["last_at"] == T0 + 456 and adv2["last_due"] == adv1["next_at"] and adv2["runs"] == 2
+          and adv2["next_at"] == ts(2026, 11, 19, 10)
+          and adv_every["last_at"] == T0 + 60 and adv_every["last_due"] == every_cur2["next_at"] and adv_every["runs"] == 1
+          and adv_every["next_at"] == ts(2026, 11, 4, 9)
+          and adv_none["runs"] == 1 and adv_bad == [True, True, True, True],
+          {"adv1": adv1, "adv2": adv2, "every": adv_every, "bad": adv_bad})
+
+    check("T28a due: true only for a numeric next_at at or before now",
+          rk.due(None, T0) is False and rk.due({}, T0) is False and rk.due({"next_at": None}, T0) is False
+          and rk.due({"next_at": T0 + 1}, T0) is False and rk.due({"next_at": T0}, T0) is True
+          and rk.due({"next_at": T0 - 1}, T0) is True and rk.due({"next_at": True}, T0) is False
+          and rk.due("x", T0) is False)
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "goals", {"ordinary_per_day": None})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    made = goals.create(k, title="Synthetic research goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T0)
+    slug = made["goal_id"]
+    plain = goals.create(k, title="Synthetic plain goal", criteria="Synthetic criteria", by="user", session_id="chat", now=T0)
+    plain_slug = plain["goal_id"]
+    updated = goals.update(k, slug, {"research": {"weekday": 1, "hour": 8}}, by="user", now=T0)
+    meta = updated.get("research")
+    found = goals.read(home, slug)
+    mirror = k.store.get("goal:" + slug)
+    plain_mirror = k.store.get("goal:" + plain_slug)
+    check("T28a goals.update research: normalized meta round-trips GOAL.md; mirror payload has no research and current revision; exempt from fade",
+          made["result"] == "created" and set(meta) == set(rk.META_FIELDS)
+          and meta["weekday"] == 1 and meta["every_days"] is None and meta["hour"] == 8
+          and meta["next_at"] == ts(2026, 11, 3, 8)
+          and meta["runs"] == 0 and meta["last_at"] is None and meta["last_due"] is None and meta["tried_at"] is None
+          and found is not None and found[0]["research"] == meta
+          and set(mirror["payload"]) == set(plain_mirror["payload"]) and "research" not in mirror["payload"]
+          and mirror["payload"]["revision"] == found[2]
+          and goals.exempt(k, found[0], T0 + 30 * D, set()) is True
+          and goals.exempt(k, goals.read(home, plain_slug)[0], T0 + 30 * D, set()) is False,
+          {"research": meta, "mirror_keys": sorted(mirror["payload"])})
+
+    now2 = T0 + 5 * H
+    ran = goals.update(k, slug, {"research": {"run_now": True}}, by="user", now=now2)
+    ran_meta = ran.get("research")
+    mirror2 = k.store.get("goal:" + slug)
+    check("T28a goals.update run_now: next_at=now, weekday/hour/runs kept, mirror revision advances",
+          ran_meta["next_at"] == now2 and ran_meta["weekday"] == 1 and ran_meta["every_days"] is None
+          and ran_meta["hour"] == 8 and ran_meta["runs"] == 0 and ran_meta["last_at"] is None
+          and mirror2["payload"]["revision"] != mirror["payload"]["revision"]
+          and mirror2["payload"]["revision"] == goals.read(home, slug)[2]
+          and "research" not in mirror2["payload"],
+          {"research": ran_meta, "next_at": ran_meta.get("next_at")})
+
+    stopped = goals.update(k, slug, {"research": None}, by="user", now=now2 + 60)
+    stopped_read = goals.read(home, slug)[0]
+    mirror3 = k.store.get("goal:" + slug)
+    check("T28a goals.update research=null stops the track, the goal stays open and is no longer fade-exempt",
+          stopped.get("research") is None and stopped_read.get("research") is None
+          and "research" in stopped_read and stopped_read["status"] == "active"
+          and goals.exempt(k, stopped_read, now2 + 60 + 30 * D, set()) is False
+          and mirror3["payload"]["revision"] == goals.read(home, slug)[2] and "research" not in mirror3["payload"],
+          {"record": stopped.get("research"), "status": stopped_read.get("status")})
+
+    goals.update(k, slug, {"research": {"weekday": 2, "hour": 10}}, by="user", now=now2 + 90)
+    refusals = {}
+    for by in ("cron", "executor", "kernel", "fade"):
+        try:
+            goals.update(k, slug, {"research": {"weekday": 1}}, by=by, now=now2 + 120)
+            refusals[by] = False
+        except PermissionError:
+            refusals[by] = True
+    goal_path = home / "muse" / "workspace" / "goals" / slug / "GOAL.md"
+    before_bytes, before_meta = goal_path.read_bytes(), goals.read(home, slug)[0].get("research")
+    bad_errors = {}
+    for tag, value in (("weekday9", {"weekday": 9}), ("both", {"weekday": 1, "every_days": 2}), ("str", "weekly")):
+        try:
+            goals.update(k, slug, {"research": value}, by="user", now=now2 + 180)
+            bad_errors[tag] = ""
+        except ValueError as exc:
+            bad_errors[tag] = str(exc)
+    check("T28a goals.update research is user-only; invalid research raises ValueError leaving GOAL.md and the record unchanged",
+          all(refusals.values())
+          and bad_errors["weekday9"].startswith("research.weekday")
+          and "not both" in bad_errors["both"] and "must be an object" in bad_errors["str"]
+          and before_meta is not None and before_meta["weekday"] == 2 and before_meta["hour"] == 10
+          and goal_path.read_bytes() == before_bytes
+          and goals.read(home, slug)[0].get("research") == before_meta
+          and "research" in goals.USER_FIELDS and "research" not in goals.CRON_FIELDS,
+          {"refusals": refusals, "errors": bad_errors})
+    return k
+
+
 def part_suggestions(base):
     """K9/T29: soft-commitment and project suggestions from intake, ask-first notices, accept/dismiss and forget."""
     from hashlib import sha256
@@ -7177,7 +7383,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
         kernels = []
-        for name, part in (("store_concurrency", part_store_concurrency), ("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("drain", part_drain),
+        for name, part in (("store_concurrency", part_store_concurrency), ("source_coverage", part_source_coverage), ("intake", part_intake), ("notifier", part_notifier), ("goals", part_goals), ("research", part_research), ("drain", part_drain),
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),

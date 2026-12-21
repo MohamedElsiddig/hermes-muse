@@ -95,6 +95,27 @@ def static():
           s.MAIN["commitment_update"][0] == "write" and "commitment_update" not in s.AUTOMATION
           and set(s.AUTOMATION) == {"goal_update", "assignment_record", "assignment_update"},
           {"automation": sorted(s.AUTOMATION)})
+    research_schema = {
+        "weekday": {"type": "integer", "minimum": 0, "maximum": 6},
+        "every_days": {"type": "integer", "minimum": 1, "maximum": 30},
+        "hour": {"type": "integer", "minimum": 0, "maximum": 23},
+        "run_now": {"type": "boolean"},
+    }
+    gc, gu = s.MAIN["goal_create"][2], s.MAIN["goal_update"][2]
+    gr, ur = gc["properties"].get("research"), gu["properties"].get("research")
+    check("T28a static: research is an optional nullable closed object on goal_create and goal_update (weekday 0-6, every_days 1-30, hour 0-23, run_now boolean); action counts unchanged",
+          gr is not None and gr == ur and gr.get("type") == ["object", "null"]
+          and gr.get("required") == [] and gr.get("additionalProperties") is False
+          and gr.get("properties") == research_schema
+          and "research" not in gc["required"] and "research" not in gu["required"]
+          and "research brief track" in gr.get("description", "")
+          and len(s.MAIN) == 17 and kinds.count("write") == 14 and kinds.count("read") == 3
+          and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and s.AUTOMATION["goal_update"]({"goal_id": "g"}) is True
+          and s.AUTOMATION["goal_update"]({"goal_id": "g", "research": {"weekday": 1}}) is False
+          and s.AUTOMATION["goal_update"]({"goal_id": "g", "research": None}) is False
+          and s.AUTOMATION["goal_update"]({"goal_id": "g", "status": "cancelled"}) is False,
+          {"research": gr, "automation_research": s.AUTOMATION["goal_update"]({"research": {"weekday": 1}})})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
     branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
@@ -1452,6 +1473,85 @@ def dynamic(base):
           and t16.store.get(d16b["id"])["state"] == "active"
           and t16.store.get(s_no["id"])["state"] == "dismissed",
           {"codes": [r.get("code") for r in t16_auth]})
+
+    # T28a: goal research track through the surface (goal_create/goal_update research, validation, user-only).
+    from hermes_muse.kernel import goals as t28_goals
+    t28_clock = [T0]
+    t28_host = Host(lambda: t28_clock[0])
+    t28_home = make_home(base / "t28a-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    t28 = Kernel(t28_home, adapter=t28_host, clock=lambda: t28_clock[0])
+    t28_host.home = t28.home
+    t28_ui = s.Surface(t28)
+
+    def t28_call(action, data, caller=MAIN_CALL):
+        return t28_ui.handle("muse_manage", {"action": action, "data": data}, caller)
+
+    def t28_goal_files():
+        return sorted(p.parent.name for p in (t28.home / "muse" / "workspace" / "goals").glob("*/GOAL.md"))
+
+    t28_create = t28_call("goal_create", {"title": "Synthetic research goal", "criteria": "Cited synthetic brief",
+                                          "research": {"weekday": 1, "hour": 8}})
+    t28_slug = t28_create.get("result", {}).get("goal_id", "")
+    t28_found = t28_goals.read(t28.home, t28_slug) if t28_slug else None
+    t28_meta = (t28_found[0].get("research") or {}) if t28_found else {}
+    t28_mirror = t28.store.get("goal:" + t28_slug) if t28_slug else None
+    t28_invalid = [t28_call("goal_create", {"title": f"Synthetic invalid research {i}", "criteria": "c", "research": value})
+                   for i, value in enumerate(({"weekday": 1, "every_days": 2}, {}, {"weekday": 9}))]
+    t28_none_create = t28_call("goal_create", {"title": "Synthetic plain research goal", "criteria": "No track", "research": None})
+    t28_none_rec = t28_goals.read(t28.home, t28_none_create["result"]["goal_id"])[0] if t28_none_create.get("ok") else {}
+    check("T28a surface goal_create: research stores weekday/hour/next_at/runs with mirror payload unchanged; invalid research is refused and creates nothing; research=null creates a goal without research",
+          t28_create["ok"] and set(t28_meta) == {"weekday", "every_days", "hour", "next_at", "last_at", "last_due", "runs", "tried_at"}
+          and t28_meta["weekday"] == 1 and t28_meta["every_days"] is None and t28_meta["hour"] == 8
+          and t28_meta["next_at"] > T0 and t28_meta["runs"] == 0 and t28_meta["last_at"] is None and t28_meta["last_due"] is None
+          and t28_mirror is not None and "research" not in t28_mirror["payload"]
+          and all(not r["ok"] and r["code"] == "invalid_argument" and "research" in r["error"] for r in t28_invalid)
+          and t28_goal_files() == sorted([t28_slug, t28_none_create["result"]["goal_id"]])
+          and t28_none_create["ok"] and "research" not in t28_none_rec,
+          {"create": t28_create, "invalid": [(r.get("code"), r.get("error")) for r in t28_invalid], "files": t28_goal_files()})
+
+    t28_hour = t28_call("goal_update", {"goal_id": t28_slug, "research": {"hour": 7}})
+    t28_hour_meta = t28_goals.read(t28.home, t28_slug)[0].get("research") or {}
+    t28_unknown_field = t28_call("goal_update", {"goal_id": t28_slug, "research": {"colour": "red"}})
+    t28_unknown_meta = t28_goals.read(t28.home, t28_slug)[0].get("research")
+    t28_stop = t28_call("goal_update", {"goal_id": t28_slug, "research": None})
+    t28_stop_rec = t28_goals.read(t28.home, t28_slug)[0]
+    t28_stop_mirror = t28.store.get("goal:" + t28_slug)
+    check("T28a surface goal_update: hour-only keeps weekday and reschedules; unknown research field is field-level invalid_argument; research=null stops the track and leaves mirror payload shape unchanged",
+          t28_hour["ok"] and t28_hour_meta.get("weekday") == 1 and t28_hour_meta.get("hour") == 7
+          and t28_hour_meta.get("every_days") is None and t28_hour_meta.get("next_at", 0) > T0
+          and not t28_unknown_field["ok"] and t28_unknown_field["code"] == "invalid_argument"
+          and "colour" in t28_unknown_field["error"] and t28_unknown_meta == t28_hour_meta
+          and t28_stop["ok"] and "research" in t28_stop_rec and t28_stop_rec.get("research") is None
+          and t28_stop_rec.get("status") == "active" and "research" not in t28_stop_mirror["payload"],
+          {"hour": t28_hour_meta, "unknown": t28_unknown_field, "stop": t28_stop, "stopped": t28_stop_rec.get("research")})
+
+    t28_auth_create = t28_call("goal_create", {"title": "Synthetic research auth goal", "criteria": "Auth criteria",
+                                               "research": {"weekday": 2, "hour": 9}})
+    t28_auth_slug = t28_auth_create.get("result", {}).get("goal_id", "")
+    t28_auth_path = t28.home / "muse" / "workspace" / "goals" / t28_auth_slug / "GOAL.md"
+    t28_auth_before = t28_auth_path.read_bytes() if t28_auth_slug else b""
+    t28_meta_before = t28_goals.read(t28.home, t28_auth_slug)[0].get("research") if t28_auth_slug else None
+    t28_auto = {"kind": "automation", "session_id": "auto"}
+    t28_child = {"kind": "child", "session_id": "child"}
+    t28_denied = [
+        t28_call("goal_update", {"goal_id": t28_auth_slug, "research": {"weekday": 3}}, t28_auto),
+        t28_call("goal_update", {"goal_id": t28_auth_slug, "research": None}, t28_auto),
+        t28_call("goal_update", {"goal_id": t28_auth_slug, "research": {"weekday": 3}}, CRON_CALL),
+        t28_call("goal_update", {"goal_id": t28_auth_slug, "progress_note": "cron progress"}, CRON_CALL),
+        t28_call("goal_update", {"goal_id": t28_auth_slug, "research": {"weekday": 3}}, t28_child),
+    ]
+    t28_auth_mid = t28_goals.read(t28.home, t28_auth_slug)[0] if t28_auth_slug else {}
+    t28_auth_mid_bytes = t28_auth_path.read_bytes() if t28_auth_slug else b""
+    t28_auto_progress = t28_call("goal_update", {"goal_id": t28_auth_slug, "progress_note": "follow up"}, t28_auto)
+    t28_auth_after = t28_goals.read(t28.home, t28_auth_slug)[0] if t28_auth_slug else {}
+    check("T28a authorization: automation/cron/child goal_update with research is permission_denied and changes nothing; cron cannot goal_update at all; automation progress_note is allowed",
+          t28_auth_create["ok"] and t28_meta_before and t28_meta_before.get("weekday") == 2 and t28_meta_before.get("hour") == 9
+          and all(not r["ok"] and r["code"] == "permission_denied" for r in t28_denied)
+          and t28_auth_mid_bytes == t28_auth_before and t28_auth_mid.get("research") == t28_meta_before
+          and t28_auto_progress["ok"] and t28_auth_after.get("research") == t28_meta_before
+          and [p["note"] for p in t28_auth_after.get("progress", []) if p.get("note") == "follow up"] == ["follow up"]
+          and not any(p.get("note") == "cron progress" for p in t28_auth_after.get("progress", [])),
+          {"denied": [r.get("code") for r in t28_denied], "progress": t28_auto_progress, "research": t28_auth_after.get("research")})
 
 def native(base):
     try:

@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, why
+from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -44,6 +44,10 @@ def count(low, high):
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
+RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hour=count(0, 23), run_now=BOOL),
+                     "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
+
+
 ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
@@ -63,13 +67,14 @@ FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "oppor
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
                     obj(["title", "criteria"], title=text(200), criteria=text(4000, "what done looks like"),
-                        deadline=TIME, parent_id=ID, no_fade={**BOOL, "description": "only on the user's explicit request"})),
+                        deadline=TIME, parent_id=ID, no_fade={**BOOL, "description": "only on the user's explicit request"},
+                        research=RESEARCH)),
     "goal_update": ("write", "Change a goal for the user: status, waiting, deadline, owner or a progress note. status=done needs evidence. Any update moves the next check to tomorrow unless next_check_at is given.",
                     obj(["goal_id"], goal_id=ID, title=text(200), status=enum("active", "done", "cancelled"),
                         evidence=text(1000, "a link, commit, file path or one checkable observation that shows it is done"),
                         waiting_user=BOOL, deadline=nullable(TIME), no_fade=BOOL,
                         owner=nullable(text(200, "native delegation handle now working on it")),
-                        next_check_at=TIME, progress_note=text(1000))),
+                        next_check_at=TIME, progress_note=text(1000), research=RESEARCH)),
     "assignment_record": ("write", "Record an executor you started for an open goal, so it is followed up; native is Hermes' own delegation, others come from RULES.md.",
                           obj(["goal_id", "executor", "handle"], goal_id=ID, executor=text(100), handle=text(200, "what starting the executor returned"),
                               expected_end=TIME, note=text(1000))),
@@ -127,7 +132,7 @@ MAIN = {  # action: (kind, summary, data schema)
 # assistant's own follow-up of a goal and its executor. Each predicate refuses the part only the user decides. Reads are
 # always allowed; every other write waits for the user's own turn (goals are accepted, set and forgotten by the user).
 AUTOMATION = {
-    "goal_update": lambda d: d.get("status") != "cancelled",      # cancelling is the user's decision
+    "goal_update": lambda d: d.get("status") != "cancelled" and "research" not in d,  # cancelling and research are the user's decisions
     "assignment_record": lambda d: True,
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
@@ -355,7 +360,10 @@ class Surface:
         if d.get("parent_id") and not goals.read(self.k.home, d["parent_id"]):
             raise KeyError(f"unknown goal {d['parent_id']!r}")
         extra = {"deadline": self.time(d.get("deadline")), "parent_id": d.get("parent_id"), "no_fade": d.get("no_fade")}
-        return goals.create(self.k, title=d["title"], criteria=d["criteria"], now=self.now(), by="user",
+        now = self.now()
+        if d.get("research") is not None:
+            extra["research"] = research.normalize(d["research"], now, self.k.tz())
+        return goals.create(self.k, title=d["title"], criteria=d["criteria"], now=now, by="user",
                             session_id=call.get("session_id"), extra={f: v for f, v in extra.items() if v is not None})
 
     def muse_manage_goal_update(self, d, call):

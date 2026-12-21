@@ -91,6 +91,14 @@ Goals keep `muse/workspace/goals/<slug>/GOAL.md` as their source of truth; the S
 (memory, dreams, people/group pages, Feed articles, TOOLS.md, AGENTS.md, preferences, RULES.md, DECISIONS.md) are
 written only through `content_io.Files` with a revision CAS under `muse/mutations.lock`.
 
+The GOAL.md header may carry user-only `research` metadata `{weekday, every_days, hour, next_at, last_at, last_due,
+runs, tried_at}`: exactly one of `weekday` (0–6, Monday 0) or `every_days` (1–30); `hour` 0–23 defaults to 9;
+`run_now` sets `next_at` to now without changing the cadence; `null` stops the track and keeps the goal. Code
+validates and schedules it in local wall-clock time (`kernel/research.py`: `normalize`, `advance`, `due`, DST-safe
+by building local date/time components), keeps a future `next_at` when cadence and hour are unchanged, and preserves
+`last_at`/`last_due`/`runs`/`tried_at`; `goals.exempt` holds fade while `research` is present. Cron, executors and
+automation turns cannot set or change it; there is no Store migration and the mirror payload is unchanged.
+
 Preferences (`muse/PROACTIVE_PREFERENCES.md`) have one gate and one update path. `common.preferences` merges the
 header over defaults and validates it; invalid or unparseable metadata blocks delivery with an error instead of
 guessing. `kernel/preferences.py` `snapshot` reports the file revision, merged values, defaults and whether the
@@ -466,7 +474,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    a withdrawn, expired, failed or unknown question is asked again up to 3 times, then `fade_blocked` is reported.
    Code cancels the goal `goal_fade_days` (default 3) after the question's `dispatched_at`, only once it is really
    sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a future deadline, an active watch, a live
-   assignment, a running owner or `no_fade` hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
+   assignment, a running owner, `no_fade` or `research` metadata hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
 8. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
    one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No`/`Change time` (Yes records `useful`; No records `not_useful`; Change time records `useful` then moves the created commitment's `due_at` with `muse_manage commitment_update`, asking for the time first if unknown) and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. It also appends at most two uncached read-only hint lines for live user turns: `[Muse open commitments]` for open commitments due today (profile-local) or reminded in the last 24h, with id, what and profile-local time, pointing to `muse_manage commitment_update`, and quick-action `clarify` choices `Done`/`Snooze 1 hour`/`Snooze until tomorrow 9`/`Drop` (mapping to `state=done`, `state=dropped`, `due_at` now+1h or tomorrow 09:00 profile-local time); and `[Muse annual dates]` for active annual dates on a lead day today, with id, label, kind and occurrence date, pointing to `muse_manage feedback` kind `annual_date` value `stop`, with choices `Keep`/`Stop` (Keep or cancel writes nothing). A user reply that already answers one is applied directly without `clarify`; an unavailable or cancelled `clarify` falls back to one plain-text question and the reply is applied the same way. Passive notices stay plain text with no buttons, and no `/muse` command is involved. A receipt names its cause (waiting for
    approval, store full, wrong arguments, turned off) and for a staged write how to approve it and whether a memory
