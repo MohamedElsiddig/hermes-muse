@@ -20,7 +20,7 @@
 
 ## 插件页面
 
-Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。Manage 标签页读取该 profile 的设置，并提供写入 `muse/PROACTIVE_PREFERENCES.md` 的每日简报开关；页面其余部分是只读内容视图，全部跟随宿主主题。“Cancel goal in chat”这类按钮会为你准备一条发给 Muse 的消息：在 Desktop 上，如果你在该 profile 最近使用的对话接受输入，消息会放进它的输入框；否则页面直接显示这条消息供复制。除每日简报开关外的改动都在对话里完成。
+Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。Manage 标签页读取该 profile 的设置，并提供写入 `muse/PROACTIVE_PREFERENCES.md` 的每日简报开关与 Proactive delivery 字段（觉醒时段、每日上限、urgent 上限和 blocked-topic 标签）；页面其余部分是只读内容视图，全部跟随宿主主题。“Cancel goal in chat”这类按钮会为你准备一条发给 Muse 的消息：在 Desktop 上，如果你在该 profile 最近使用的对话接受输入，消息会放进它的输入框；否则页面直接显示这条消息供复制。这里未提供的改动都在对话里完成。
 
 ![Muse 概览与 Feed 文章列表](docs/images/muse-dashboard-overview.png)
 *选择 profile，浏览或搜索 Feed 文章，切换到 Ideas 或 Goals。截图均为演示数据。*

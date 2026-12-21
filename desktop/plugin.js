@@ -122,6 +122,16 @@ const MUSE_CSS = `
 .muse-switch input{width:18px;height:18px;margin:0;accent-color:var(--muse-accent);cursor:pointer}
 .muse-switch input:disabled{cursor:default;opacity:.5}
 .muse-switch-state{font-weight:400;color:var(--muse-muted);font-size:.85rem}
+.muse-field{display:grid;gap:4px;margin:12px 0 0;max-width:32rem}
+.muse-field label,.muse-field-label{font-weight:600;font-size:.9rem}
+.muse-field .muse-input{width:12rem;max-width:100%}
+.muse-field-hint{margin:0;color:var(--muse-muted);font-size:.85rem}
+.muse-field-error{margin:0;color:var(--muse-danger);font-size:.85rem}
+.muse-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.muse-topic-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.muse-topic-add .muse-input{flex:1 1 12rem;min-width:0;width:auto}
+.muse-manage-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--muse-border)}
+.muse-delivery{margin-top:20px;padding-top:4px;border-top:1px solid var(--muse-border)}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -319,6 +329,90 @@ const MUSE_RUN_STATES = {running:['Running',''], ok:['Completed','ok'], degraded
 const MUSE_RULES = {claim_without_write:'claimed done without a write', tool_failure_unretried:'failed tool not retried',
   user_correction:'user corrected the agent', unrecorded_need:'need not recorded'};
 
+const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinary_per_day:'Ordinary per day',
+  time_sensitive_per_day:'Time-sensitive per day', urgent_per_day:'Urgent per day', blocked_topics:'Blocked topics'};
+const MUSE_FIELD_HINTS = {start_hour:'Waking window opens at this hour; outside it Muse waits.',
+  end_hour:'Waking window closes at this hour; it may cross midnight.',
+  ordinary_per_day:'Blank = unlimited; 0 = off.', time_sensitive_per_day:'Blank = unlimited; 0 = off.',
+  urgent_per_day:'0 = off; urgent notices may skip quiet hours.', blocked_topics:'Topics Muse must not notify about.'};
+function museFieldLabel(name) {
+  return MUSE_FIELD_LABELS[name] || String(name).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+}
+function museFieldSchemaTypes(schema) {
+  if (!schema || typeof schema !== 'object') return [];
+  return Array.isArray(schema.type) ? schema.type : schema.type ? [schema.type] : [];
+}
+function museIsTopicField(schema) { return museFieldSchemaTypes(schema).includes('array'); }
+function museIsNullable(schema) { return museFieldSchemaTypes(schema).includes('null'); }
+function museSavedValue(prefs, name) {
+  const values = prefs && prefs.values && typeof prefs.values === 'object' ? prefs.values : {};
+  if (Object.prototype.hasOwnProperty.call(values, name)) return values[name];
+  const defaults = prefs && prefs.defaults && typeof prefs.defaults === 'object' ? prefs.defaults : {};
+  return Object.prototype.hasOwnProperty.call(defaults, name) ? defaults[name] : undefined;
+}
+function museSavedTopics(prefs) {
+  const value = museSavedValue(prefs, 'blocked_topics');
+  return Array.isArray(value) ? value.filter(v => typeof v === 'string') : [];
+}
+function museSavedText(prefs, name) {
+  const value = museSavedValue(prefs, name);
+  return value === null || value === undefined ? '' : String(value);
+}
+function museInitialDrafts(prefs) {
+  const fields = prefs && prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
+  const values = {};
+  for (const name of Object.keys(fields)) {
+    if (name === 'brief' || museIsTopicField(fields[name])) continue;
+    values[name] = museSavedText(prefs, name);
+  }
+  return {values, topics: museSavedTopics(prefs), topicInput: ''};
+}
+function museRangeText(schema, label) {
+  const min = schema && typeof schema.minimum === 'number' ? schema.minimum : null;
+  const max = schema && typeof schema.maximum === 'number' ? schema.maximum : null;
+  if (min !== null && max !== null) return label + ' must be a whole number between ' + min + ' and ' + max + '.';
+  if (min !== null) return label + ' must be a whole number of at least ' + min + '.';
+  if (max !== null) return label + ' must be a whole number of at most ' + max + '.';
+  return label + ' must be a whole number.';
+}
+function museParseNumber(name, schema, raw) {
+  const label = museFieldLabel(name);
+  const text = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (text === '') {
+    if (museIsNullable(schema)) return {ok: true, value: null};
+    return {ok: false, error: museRangeText(schema, label)};
+  }
+  if (!/^-?\d+(?:\.0+)?$/.test(text)) return {ok: false, error: museRangeText(schema, label)};
+  const value = Number(text);
+  const min = schema && typeof schema.minimum === 'number' ? schema.minimum : null;
+  const max = schema && typeof schema.maximum === 'number' ? schema.maximum : null;
+  if (!Number.isSafeInteger(value) || (min !== null && value < min) || (max !== null && value > max))
+    return {ok: false, error: museRangeText(schema, label)};
+  return {ok: true, value};
+}
+function museDeliveryDesired(desired) {
+  return Boolean(desired && typeof desired === 'object' && Object.keys(desired).some(key => key !== 'brief'));
+}
+function museSameTopics(a, b) {
+  const left = Array.isArray(a) ? a : [], right = Array.isArray(b) ? b : [];
+  return left.length === right.length && left.every((value, i) => value === right[i]);
+}
+function museFieldHint(name, schema) {
+  const base = MUSE_FIELD_HINTS[name] || '';
+  if (museIsTopicField(schema)) {
+    const maxItems = schema && typeof schema.maxItems === 'number' ? schema.maxItems : null;
+    const maxLength = schema && schema.items && typeof schema.items.maxLength === 'number' ? schema.items.maxLength : null;
+    const limits = maxItems !== null && maxLength !== null ? 'Up to ' + maxItems + ' topics, each up to ' + maxLength + ' characters.'
+      : maxItems !== null ? 'Up to ' + maxItems + ' topics.' : maxLength !== null ? 'Each topic up to ' + maxLength + ' characters.' : '';
+    return [base, limits].filter(Boolean).join(' ');
+  }
+  const min = schema && typeof schema.minimum === 'number' ? schema.minimum : null;
+  const max = schema && typeof schema.maximum === 'number' ? schema.maximum : null;
+  const range = min !== null && max !== null ? 'Values ' + min + '–' + max + '.' : min !== null ? 'At least ' + min + '.'
+    : max !== null ? 'At most ' + max + '.' : '';
+  return [base, range].filter(Boolean).join(' ');
+}
+
 function makeMusePage(React, useScope, request, draft, profileAdmin) {
   const h = React.createElement;
   return function MusePage() {
@@ -421,14 +515,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       if (tab !== 'manage' || !ready) return;
       const token = ++settingsToken.current, captured = manageIdentity;
       savingSettings.current = false;
-      setSettings({identity: captured, status: 'loading', data: null, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+      setSettings({identity: captured, status: 'loading', data: null, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null, drafts: null});
       try {
         const value = await request('/settings', scope);
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
-        setSettings({identity: captured, status: 'ready', data: value, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+        setSettings({identity: captured, status: 'ready', data: value, error: '', saving: false, saveError: '', saveReload: false, stale: false, desired: null, drafts: museInitialDrafts(value && value.preferences)});
       } catch (e) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
-        setSettings({identity: captured, status: 'error', data: null, error: museErrorText(e), saving: false, saveError: '', saveReload: false, stale: false, desired: null});
+        setSettings({identity: captured, status: 'error', data: null, error: museErrorText(e), saving: false, saveError: '', saveReload: false, stale: false, desired: null, drafts: null});
       }
     }
     async function saveSettings(desired) {
@@ -445,7 +539,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         const next = value && typeof value === 'object' ? value.preferences : null;
         if (!next || typeof next !== 'object') throw new Error('The server did not return the saved preferences.');
-        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next}, saving: false, saveError: '', saveReload: false, stale: false, desired: null} : s);
+        const deliverySave = Object.keys(desired).some(key => key !== 'brief');
+        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next}, saving: false, saveError: '', saveReload: false, stale: false, desired: null,
+          drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
       } catch (e) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         if (museConflict(e)) setSettings(s => s && s.identity === captured ? {...s, saving: false, stale: true, saveError: '', saveReload: false, desired} : s);
@@ -453,6 +549,47 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       } finally {
         if (settingsToken.current === token && manageActive.current === captured) savingSettings.current = false;
       }
+    }
+    function updateDrafts(change) {
+      const captured = manageIdentity;
+      setSettings(s => {
+        if (!s || s.identity !== captured || s.status !== 'ready' || s.saving || s.stale || !s.data || !s.data.preferences) return s;
+        const drafts = s.drafts || museInitialDrafts(s.data.preferences);
+        const next = change(drafts, s.data.preferences);
+        if (!next || next === drafts) return s;
+        const cleared = museDeliveryDesired(s.desired) ? {saveError: '', saveReload: false, desired: null} : {};
+        return {...s, drafts: next, ...cleared};
+      });
+    }
+    function updateNumberDraft(name, value) {
+      updateDrafts(drafts => ({...drafts, values: {...(drafts.values || {}), [name]: value}}));
+    }
+    function updateTopicInput(value) {
+      updateDrafts(drafts => ({...drafts, topicInput: value}));
+    }
+    function addBlockedTopic() {
+      updateDrafts((drafts, prefs) => {
+        const fields = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
+        const schema = fields.blocked_topics;
+        const text = String(drafts.topicInput || '').trim();
+        if (!schema || !text) return drafts;
+        const maxItems = typeof schema.maxItems === 'number' ? schema.maxItems : Infinity;
+        const maxLength = schema.items && typeof schema.items.maxLength === 'number' ? schema.items.maxLength : Infinity;
+        const topics = Array.isArray(drafts.topics) ? drafts.topics : [];
+        if (text.length > maxLength || topics.length >= maxItems || topics.includes(text)) return drafts;
+        return {...drafts, topics: [...topics, text], topicInput: ''};
+      });
+    }
+    function removeBlockedTopic(topic) {
+      updateDrafts(drafts => ({...drafts, topics: (Array.isArray(drafts.topics) ? drafts.topics : []).filter(value => value !== topic)}));
+    }
+    function discardDeliveryDrafts() {
+      const captured = manageIdentity;
+      setSettings(s => {
+        if (!s || s.identity !== captured || s.status !== 'ready' || s.saving || s.stale || !s.data || !s.data.preferences) return s;
+        const cleared = museDeliveryDesired(s.desired) ? {saveError: '', saveReload: false, desired: null} : {};
+        return {...s, drafts: museInitialDrafts(s.data.preferences), ...cleared};
+      });
     }
     React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); load(); return () => { generation.current++; whyToken.current++; }; }, [identity, ready]);
     React.useEffect(() => {
@@ -638,7 +775,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + (prefs && prefs.error ? ' ' + prefs.error : ''),
         button('Retry', () => loadSettings()), true);
       const writes = data.capabilities && Array.isArray(data.capabilities.writes) ? data.capabilities.writes : [];
-      if (!writes.includes('brief')) return null;
+      const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
+      const showBrief = writes.includes('brief');
+      const deliveryFields = Object.keys(fieldSchemas).filter(name => name !== 'brief' && writes.includes(name));
+      const showDelivery = deliveryFields.length > 0;
+      if (!showBrief && !showDelivery) return null;
       const brief = !!(prefs.values && prefs.values.brief === true);
       const disabled = Boolean(settings.saving || settings.stale);
       const descId = 'muse-brief-desc';
@@ -651,7 +792,73 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         h('strong', null, 'Could not save settings.'),
         settings.saveError,
         settings.saveReload ? button('Reload', () => loadSettings()) : button('Retry', () => { if (settings.desired) saveSettings(settings.desired); })));
-      return h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settings.saving ? true : undefined},
+      const drafts = settings.drafts || museInitialDrafts(prefs);
+      const draftValues = drafts.values && typeof drafts.values === 'object' ? drafts.values : {};
+      const savedTopics = museSavedTopics(prefs);
+      const draftTopics = Array.isArray(drafts.topics) ? drafts.topics : savedTopics;
+      const fieldInfo = {}, deliveryChanges = {};
+      let deliveryInvalid = false, deliveryDirty = false;
+      for (const name of deliveryFields) {
+        const schema = fieldSchemas[name];
+        if (museIsTopicField(schema)) {
+          const dirty = !museSameTopics(draftTopics, savedTopics);
+          if (dirty) { deliveryDirty = true; deliveryChanges[name] = draftTopics.slice(); }
+          fieldInfo[name] = {kind: 'topics', schema};
+        } else {
+          const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
+          const parsed = museParseNumber(name, schema, raw);
+          const saved = museSavedValue(prefs, name);
+          const savedNorm = saved === undefined ? (museIsNullable(schema) ? null : undefined) : saved;
+          const rawText = raw === null || raw === undefined ? '' : String(raw);
+          const changed = parsed.ok ? parsed.value !== savedNorm
+            : rawText.trim() !== (savedNorm === null || savedNorm === undefined ? '' : String(savedNorm));
+          if (!parsed.ok) deliveryInvalid = true;
+          if (changed) deliveryDirty = true;
+          if (parsed.ok && changed) deliveryChanges[name] = parsed.value;
+          fieldInfo[name] = {kind: 'number', schema, raw: rawText, parsed, dirty: changed};
+        }
+      }
+      const renderDeliveryField = name => {
+        const info = fieldInfo[name], schema = info.schema, label = museFieldLabel(name);
+        const hintId = 'muse-pref-' + name + '-hint';
+        if (info.kind === 'topics') {
+          const maxItems = typeof schema.maxItems === 'number' ? schema.maxItems : null;
+          const maxLength = schema.items && typeof schema.items.maxLength === 'number' ? schema.items.maxLength : null;
+          const full = maxItems !== null && draftTopics.length >= maxItems;
+          const listLabelId = 'muse-pref-' + name + '-label';
+          const inputId = 'muse-pref-' + name + '-input';
+          return h('div', {key: name, className:'muse-field'},
+            h('span', {id: listLabelId, className:'muse-field-label'}, label),
+            draftTopics.length > 0
+              ? h('ul', {className:'muse-chips', 'aria-labelledby': listLabelId},
+                  ...draftTopics.map((topic, i) => h('li', {key: i + ':' + topic, className:'muse-chip'},
+                    h('span', null, topic),
+                    h('button', {type:'button', className:'muse-btn text', disabled, 'aria-label':'Remove topic ' + topic,
+                      onClick: () => removeBlockedTopic(topic)}, '✕'))))
+              : h('p', {className:'muse-sub'}, 'No blocked topics.'),
+            h('div', {className:'muse-topic-add'},
+              h('label', {htmlFor: inputId, className:'muse-field-label'}, 'Add blocked topic'),
+              h('input', {id: inputId, className:'muse-input', type:'text', value: drafts.topicInput || '',
+                maxLength: maxLength !== null ? maxLength : undefined, disabled, 'aria-describedby': hintId,
+                placeholder: 'Topic to keep quiet',
+                onChange: e => updateTopicInput(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBlockedTopic(); } }}),
+              h('button', {type:'button', className:'muse-btn secondary', disabled: disabled || full, onClick: addBlockedTopic}, 'Add')),
+            h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
+            full && h('p', {className:'muse-sub'}, 'Limit reached: remove a topic to add another.'));
+        }
+        const inputId = 'muse-pref-' + name;
+        const errorId = inputId + '-error';
+        return h('div', {key: name, className:'muse-field'},
+          h('label', {htmlFor: inputId, className:'muse-field-label'}, label),
+          h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: schema.minimum, max: schema.maximum,
+            step: 1, inputMode:'numeric', disabled, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + errorId,
+            'aria-invalid': info.parsed.ok ? undefined : true,
+            onChange: e => updateNumberDraft(name, e.target.value)}),
+          h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)),
+          !info.parsed.ok && h('p', {id: errorId, role:'alert', className:'muse-field-error'}, info.parsed.error));
+      };
+      const briefCard = showBrief && h(React.Fragment, null,
         h('h3', {className:'muse-card-head'}, 'Daily brief'),
         h('div', {className:'muse-switch'},
           h('label', null,
@@ -659,8 +866,16 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               'aria-describedby': descId, onChange: e => saveSettings({brief: Boolean(e.target.checked)})}),
             h('span', null, 'Daily brief'),
             h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
-        h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'),
-        ...alerts);
+        h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'));
+      const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
+        h('h3', {className:'muse-card-head'}, 'Proactive delivery'),
+        ...deliveryFields.map(renderDeliveryField),
+        h('div', {className:'muse-manage-actions'},
+          button('Save', () => { saveSettings(deliveryChanges); }, disabled || deliveryInvalid || !deliveryDirty, 'primary'),
+          button('Discard', () => discardDeliveryDrafts(), disabled || !deliveryDirty),
+          deliveryDirty && h('span', {className:'muse-badge warn', role:'status'}, 'Unsaved changes')));
+      return h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settings.saving ? true : undefined},
+        briefCard, deliveryCard, ...alerts);
     };
     let content;
     if (tab === 'manage') {

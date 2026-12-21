@@ -65,6 +65,36 @@ const settingsData = (values = {brief: false}, extra = {}, prefsExtra = {}) => (
   preferences: {revision: 'r1', values: {brief: false, ...values}, defaults: {brief: false}, fields: ['brief'],
     parseable: true, valid: true, ...prefsExtra},
 });
+const deliverySchemas = {
+  brief: {type: 'boolean'},
+  start_hour: {type: 'integer', minimum: 0, maximum: 23},
+  end_hour: {type: 'integer', minimum: 0, maximum: 24},
+  ordinary_per_day: {type: ['integer', 'null'], minimum: 0, maximum: 50},
+  time_sensitive_per_day: {type: ['integer', 'null'], minimum: 0, maximum: 50},
+  urgent_per_day: {type: 'integer', minimum: 0, maximum: 50},
+  blocked_topics: {type: 'array', items: {type: 'string', maxLength: 100}, maxItems: 50},
+};
+const settingsFull = ({values = {}, revision = 'r1', writes, fields, prefs} = {}) => {
+  const merged = {brief: false, start_hour: 9, end_hour: 22, ordinary_per_day: null,
+    time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [], ...values};
+  return {
+    profile: 'p',
+    capabilities: {writes: writes || Object.keys(deliverySchemas)},
+    preferences: {revision, values: merged, defaults: {brief: false, start_hour: 9, end_hour: 22,
+      ordinary_per_day: null, time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: []},
+      fields: fields || deliverySchemas, parseable: true, valid: true, ...(prefs || {})},
+  };
+};
+const savedPrefs = (prefs, changes, revision) => {
+  const {expected_revision, ...rest} = changes;
+  return {revision, values: {...prefs.values, ...rest}, defaults: prefs.defaults, fields: prefs.fields,
+    parseable: true, valid: true};
+};
+const inputById = (tree, id) => nodes(tree).find(n => n.tag === 'input' && n.props.id === id);
+const changeInput = (node, value) => node.props.onChange({target: {value}});
+const topicChips = tree => nodes(tree).filter(n => n.props.className === 'muse-chip')
+  .map(n => text(n).replace(/✕$/, '').trim());
+const unsavedBadge = tree => nodes(tree).find(n => n.props.role === 'status' && text(n) === 'Unsaved changes');
 
 const IDEA = {id: 'idea-1', title: 'Try a standing desk', rationale: 'Long sitting', created: 1};
 const FINDING = {id: 'finding-1', kind: 'finding', title: 'Claimed it was sent without sending', tag: null,
@@ -797,6 +827,445 @@ test('Manage hides the Daily brief card when the server does not allow writing i
     assert.ok(!text(tree).includes('Daily brief'));
     page.unmount();
   }
+});
+
+test('Proactive delivery Save sends only changed fields with the shared revision, then clears drafts and advances the revision', async () => {
+  const initial = settingsFull().preferences;
+  let puts = 0;
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') {
+      puts++;
+      assert.equal(opts.method, 'PUT');
+      assert.deepEqual(opts.body, {expected_revision: 'r1', start_hour: 8});
+      const next = savedPrefs(initial, opts.body, 'r2');
+      return {preferences: next};
+    }
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: initial};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const start = inputById(tree, 'muse-pref-start_hour');
+  assert.ok(start, 'start hour input is rendered');
+  assert.equal(start.props.type, 'number');
+  assert.equal(start.props.min, 0);
+  assert.equal(start.props.max, 23);
+  assert.equal(start.props.inputMode, 'numeric');
+  assert.equal(start.props.value, '9');
+  const label = nodes(tree).find(n => n.tag === 'label' && n.props.htmlFor === 'muse-pref-start_hour');
+  assert.ok(label && /Start hour/.test(text(label)), 'every input is labelled');
+  assert.equal(text(unsavedBadge(tree) || {children: []}), '');
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true, 'Save disabled until edited');
+  changeInput(start, '8');
+  tree = await page.settle();
+  assert.ok(unsavedBadge(tree), 'unsaved badge appears when drafts differ');
+  const save = buttons(tree).find(b => text(b) === 'Save');
+  assert.equal(save.props.disabled, false);
+  assert.equal(buttons(tree).find(b => text(b) === 'Discard').props.disabled, false);
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.equal(puts, 1);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
+  assert.equal(unsavedBadge(tree), undefined, 'drafts clear after Save');
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Blank nullable caps serialize as null, 0 stays 0, and urgent blank is invalid and unsavable', async () => {
+  const values = {ordinary_per_day: 5, time_sensitive_per_day: 3, urgent_per_day: 2};
+  const prefs = settingsFull({values}).preferences;
+  const calls = [];
+  let current = prefs, rev = 'r1';
+  const request = async (path, scope, opts) => {
+    calls.push({path, scope, options: opts});
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: current};
+    if (path === '/preferences') {
+      current = savedPrefs(current, opts.body, rev === 'r1' ? 'r2' : 'r3');
+      rev = current.revision;
+      return {preferences: current};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const ordinary = inputById(tree, 'muse-pref-ordinary_per_day');
+  assert.equal(ordinary.props.value, '5');
+  assert.ok(ordinary.props.min === 0 && ordinary.props.max === 50);
+  changeInput(ordinary, '');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  tree = await page.settle();
+  let put = calls.filter(c => c.path === '/preferences').at(-1);
+  assert.deepEqual(put.options.body, {expected_revision: 'r1', ordinary_per_day: null});
+  assert.equal(inputById(tree, 'muse-pref-ordinary_per_day').props.value, '');
+  changeInput(inputById(tree, 'muse-pref-time_sensitive_per_day'), '0');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  tree = await page.settle();
+  put = calls.filter(c => c.path === '/preferences').at(-1);
+  assert.deepEqual(put.options.body, {expected_revision: 'r2', time_sensitive_per_day: 0});
+
+  const urgent = inputById(tree, 'muse-pref-urgent_per_day');
+  changeInput(urgent, '');
+  tree = await page.settle();
+  const local = alerts(tree).map(text);
+  assert.equal(local.length, 1);
+  assert.match(local[0], /Urgent per day must be a whole number between 0 and 50/);
+  assert.equal(inputById(tree, 'muse-pref-urgent_per_day').props['aria-invalid'], true);
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true, 'blank non-nullable field cannot be saved');
+  const before = calls.filter(c => c.path === '/preferences').length;
+  await click(tree, 'Discard');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 0);
+  assert.equal(inputById(tree, 'muse-pref-urgent_per_day').props.value, '2', 'Discard resets drafts');
+  assert.equal(calls.filter(c => c.path === '/preferences').length, before);
+  page.unmount();
+});
+
+test('Blocked-topic chips trim, ignore empty and duplicates, respect limits, Save the array and Discard resets', async () => {
+  const prefs = settingsFull({values: {blocked_topics: ['news']}}).preferences;
+  let current = prefs, rev = 'r1';
+  const writes = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: current};
+    if (path === '/preferences') {
+      writes.push(opts.body);
+      current = savedPrefs(current, opts.body, rev === 'r1' ? 'r2' : 'r3');
+      rev = current.revision;
+      return {preferences: current};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news']);
+  assert.equal(buttons(tree).find(b => b.props['aria-label'] === 'Remove topic news').props.type, 'button');
+  const addInput = inputById(tree, 'muse-pref-blocked_topics-input');
+  assert.equal(addInput.props.type, 'text');
+  assert.equal(addInput.props.maxLength, 100);
+  assert.ok(nodes(tree).some(n => n.tag === 'label' && n.props.htmlFor === 'muse-pref-blocked_topics-input'), 'add input labelled');
+  changeInput(addInput, '  sports  ');
+  tree = await page.settle();
+  await click(tree, 'Add');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news', 'sports']);
+  assert.equal(inputById(tree, 'muse-pref-blocked_topics-input').props.value, '');
+  changeInput(inputById(tree, 'muse-pref-blocked_topics-input'), 'news');
+  tree = await page.settle();
+  await click(tree, 'Add');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news', 'sports'], 'duplicate ignored');
+  changeInput(inputById(tree, 'muse-pref-blocked_topics-input'), '   ');
+  tree = await page.settle();
+  await click(tree, 'Add');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news', 'sports'], 'blank ignored');
+  changeInput(inputById(tree, 'muse-pref-blocked_topics-input'), 'x'.repeat(101));
+  tree = await page.settle();
+  await click(tree, 'Add');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news', 'sports'], 'over-long topic ignored');
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.deepEqual(writes, [{expected_revision: 'r1', blocked_topics: ['news', 'sports']}]);
+  assert.equal(unsavedBadge(tree), undefined);
+  tree = await page.settle();
+  buttons(tree).find(b => b.props['aria-label'] === 'Remove topic news').props.onClick();
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['sports']);
+  assert.ok(unsavedBadge(tree));
+  await click(tree, 'Discard');
+  tree = await page.settle();
+  assert.deepEqual(topicChips(tree), ['news', 'sports'], 'Discard restores saved chips');
+  assert.equal(unsavedBadge(tree), undefined);
+  page.unmount();
+
+  // Limits come from the server schema: 2 items max, 5 characters each.
+  const smallFields = {...deliverySchemas, blocked_topics: {type: 'array', items: {type: 'string', maxLength: 5}, maxItems: 2}};
+  const small = settingsFull({values: {blocked_topics: ['one', 'two']}, fields: smallFields}).preferences;
+  const smallPage = mount(async path => path === '/settings'
+    ? {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: small} : api()(path), null);
+  let smallTree = await smallPage.settle();
+  await click(smallTree, 'Manage');
+  smallTree = await smallPage.settle();
+  assert.equal(inputById(smallTree, 'muse-pref-blocked_topics-input').props.maxLength, 5);
+  const add = buttons(smallTree).find(b => text(b) === 'Add');
+  assert.equal(add.props.disabled, true, 'Add disabled at maxItems');
+  assert.equal(buttons(smallTree).find(b => b.props['aria-label'] === 'Remove topic one').props.disabled, false);
+  await buttons(smallTree).find(b => b.props['aria-label'] === 'Remove topic one').props.onClick();
+  smallTree = await smallPage.settle();
+  const addAfter = buttons(smallTree).find(b => text(b) === 'Add');
+  assert.equal(addAfter.props.disabled, false, 'Add enabled after removing a chip');
+  smallPage.unmount();
+});
+
+test('A 409 conflict on delivery Save shows Changed elsewhere, disables controls, and Reload clears drafts', async () => {
+  const initial = settingsFull({values: {start_hour: 9}}).preferences;
+  let gets = 0, server = initial;
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') {
+      gets++;
+      return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: server};
+    }
+    if (path === '/preferences') {
+      const err = new Error('Conflict');
+      err.status = 409;
+      err.detail = {code: 'revision_conflict', message: 'stale revision', current_revision: 'r2'};
+      throw err;
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '7');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  tree = await page.settle();
+  const shown = alerts(tree).map(text);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /Changed elsewhere — Reload/);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.disabled, true);
+  assert.equal(inputById(tree, 'muse-pref-blocked_topics-input').props.disabled, true);
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
+  assert.equal(buttons(tree).find(b => text(b) === 'Discard').props.disabled, true);
+  assert.equal(switchInput(tree).props.disabled, true, 'the shared Daily brief switch is disabled while stale');
+  server = settingsFull({values: {start_hour: 8}, revision: 'r2'}).preferences;
+  await click(tree, 'Reload');
+  tree = await page.settle();
+  assert.equal(gets, 2);
+  assert.equal(alerts(tree).length, 0);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.disabled, false);
+  assert.equal(unsavedBadge(tree), undefined, 'Reload clears the draft');
+  assert.equal(switchInput(tree).props.disabled, false);
+  page.unmount();
+});
+
+test('Double-clicking Save while pending issues one PUT and disables both controls and the Daily brief switch', async () => {
+  const initial = settingsFull({values: {end_hour: 22}}).preferences;
+  const puts = [];
+  let release;
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: initial};
+    if (path === '/preferences') {
+      puts.push(opts);
+      return new Promise(resolve => {
+        release = () => resolve({preferences: savedPrefs(initial, opts.body, 'r2')});
+      });
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  changeInput(inputById(tree, 'muse-pref-end_hour'), '21');
+  tree = await page.settle();
+  const save = buttons(tree).find(b => text(b) === 'Save');
+  save.props.onClick({});
+  save.props.onClick({});
+  tree = await page.settle();
+  assert.equal(puts.length, 1, 'double click while pending issues one PUT');
+  assert.deepEqual(puts[0].body, {expected_revision: 'r1', end_hour: 21});
+  assert.equal(manageCard(tree).props['aria-busy'], true);
+  assert.equal(inputById(tree, 'muse-pref-end_hour').props.disabled, true);
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
+  assert.equal(buttons(tree).find(b => text(b) === 'Discard').props.disabled, true);
+  assert.equal(switchInput(tree).props.disabled, true);
+  release();
+  await flush();
+  tree = await page.settle();
+  assert.equal(manageCard(tree).props['aria-busy'], undefined);
+  assert.equal(inputById(tree, 'muse-pref-end_hour').props.value, '21');
+  assert.equal(inputById(tree, 'muse-pref-end_hour').props.disabled, false);
+  assert.equal(unsavedBadge(tree), undefined);
+  assert.equal(switchInput(tree).props.disabled, false);
+  page.unmount();
+});
+
+test('Changing profile clears delivery drafts and ignores a late save response from the old profile', async () => {
+  const pPrefs = settingsFull({values: {start_hour: 9}, revision: 'p1'}).preferences;
+  const qPrefs = settingsFull({values: {start_hour: 7}, revision: 'q1'}).preferences;
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  let releasePut, puts = 0;
+  const request = async (path, s, opts) => {
+    if (path === '/settings') return {profile: s.profile, capabilities: {writes: Object.keys(deliverySchemas)},
+      preferences: s.profile === 'q' ? qPrefs : pPrefs};
+    if (path === '/preferences') {
+      puts++;
+      return new Promise(resolve => { releasePut = () => resolve({preferences: savedPrefs(pPrefs, opts.body, 'p2')}); });
+    }
+    return api()(path);
+  };
+  const page = mount(request, null, scope);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '5');
+  tree = await page.settle();
+  assert.ok(unsavedBadge(tree));
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.equal(puts, 1);
+  scope.key = 'host:q'; scope.profile = 'q';
+  page.rerender();
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7', 'new profile loads its own settings');
+  assert.equal(unsavedBadge(tree), undefined, 'drafts cleared on profile change');
+  assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
+  releasePut();
+  await flush();
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7', 'late response from the old profile is ignored');
+  assert.equal(unsavedBadge(tree), undefined);
+  page.unmount();
+});
+
+test('Delivery fields absent from writes or schemas hide their controls', async () => {
+  const partial = settingsFull({writes: ['brief', 'start_hour'], fields: deliverySchemas});
+  let page = mount(async path => path === '/settings' ? partial : api()(path), null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(inputById(tree, 'muse-pref-start_hour'), 'the one written field renders');
+  assert.equal(nodes(tree).filter(n => n.tag === 'input' && n.props.type === 'number').length, 1);
+  assert.equal(inputById(tree, 'muse-pref-end_hour'), undefined);
+  assert.equal(inputById(tree, 'muse-pref-blocked_topics-input'), undefined);
+  page.unmount();
+
+  const noSchemas = settingsFull({writes: Object.keys(deliverySchemas), fields: ['brief']});
+  page = mount(async path => path === '/settings' ? noSchemas : api()(path), null);
+  tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.ok(switchInput(tree), 'Daily brief still renders');
+  assert.ok(!text(tree).includes('Proactive delivery'));
+  assert.equal(nodes(tree).filter(n => n.tag === 'input' && n.props.type === 'number').length, 0);
+  page.unmount();
+});
+
+test('Dirty delivery drafts survive a Daily brief save and share the advanced revision', async () => {
+  const initial = settingsFull({values: {start_hour: 9, brief: false}, revision: 'r1'}).preferences;
+  let current = initial;
+  const puts = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: current};
+    if (path === '/preferences') {
+      puts.push(opts.body);
+      current = savedPrefs(current, opts.body, 'r' + (puts.length + 1));
+      return {preferences: current};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  tree = await page.settle();
+  assert.ok(unsavedBadge(tree));
+  await switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', brief: true}]);
+  assert.equal(switchInput(tree).props.checked, true);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8', 'draft survives the brief save');
+  assert.ok(unsavedBadge(tree), 'draft still unsaved');
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.equal(puts.length, 2);
+  assert.deepEqual(puts[1], {expected_revision: 'r2', start_hour: 8}, 'later delivery Save uses the advanced revision and only its changed field');
+  assert.equal(unsavedBadge(tree), undefined);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
+  assert.equal(switchInput(tree).props.checked, true);
+  page.unmount();
+});
+
+test('Editing after a failed delivery save drops Retry and the next Save sends the current value', async () => {
+  const initial = settingsFull({values: {start_hour: 9}, revision: 'r1'}).preferences;
+  const puts = [];
+  let fail = true;
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: initial};
+    if (path === '/preferences') {
+      puts.push(opts.body);
+      if (fail) {
+        const err = new Error('HTTP 500');
+        err.status = 500;
+        err.detail = {message: 'Disk full'};
+        throw err;
+      }
+      return {preferences: savedPrefs(initial, opts.body, 'r2')};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8}]);
+  assert.equal(alerts(tree).length, 1);
+  assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'));
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '7');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 0, 'editing a draft clears the failed delivery Retry');
+  assert.ok(unsavedBadge(tree));
+  fail = false;
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8}, {expected_revision: 'r1', start_hour: 7}]);
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7');
+  assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Editing or discarding delivery drafts leaves a failed Daily brief toggle Retry intact', async () => {
+  const initial = settingsFull({values: {start_hour: 9, brief: false}, revision: 'r1'}).preferences;
+  const puts = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: initial};
+    if (path === '/preferences') {
+      puts.push(opts.body);
+      const err = new Error('HTTP 500');
+      err.status = 500;
+      err.detail = {message: 'Disk full'};
+      throw err;
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  await switchInput(tree).props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', brief: true}]);
+  assert.match(alerts(tree).map(text)[0], /Disk full/);
+  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 1, 'delivery draft edit keeps the brief Retry');
+  assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'));
+  await click(tree, 'Discard');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '9');
+  assert.equal(alerts(tree).length, 1, 'Discard keeps the brief Retry');
+  await click(tree, 'Retry');
+  tree = await page.settle();
+  assert.equal(puts.length, 2);
+  assert.deepEqual(puts[1], {expected_revision: 'r1', brief: true});
+  page.unmount();
 });
 
 test('both hosts are built from this page: Dashboard passes no draft, Desktop drafts only through museComposerDraft', () => {

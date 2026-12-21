@@ -461,7 +461,12 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
 schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage
-tab loads settings and offers a Daily brief switch that saves through `PUT /preferences` with the shared revision.
+tab loads settings and offers a Daily brief switch plus a Proactive delivery card (waking hours, daily caps with
+blank nullable caps as unlimited and 0 off, urgent cap, and removable blocked-topic chips), both built from the
+server field schemas and `capabilities.writes`. Numeric inputs, chips and the switch share one revision; the card
+shows an Unsaved changes badge, Discard resets drafts, and Save sends only changed fields with that revision.
+A 409 conflict shows Changed elsewhere with Reload (which clears drafts), and invalid or unparseable preferences
+never render guessed controls.
 
 `PUT /preferences` authenticates every request with the host request token (`require_token`, else 401), resolves
 the profile only from the request-scoped `?profile=` (`home_for(None)`) and rejects `selected_profile` (400), caps
