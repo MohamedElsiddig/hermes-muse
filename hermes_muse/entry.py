@@ -16,7 +16,7 @@ from . import health
 from .host import HostAdapter
 from .host.sessions import clean
 from .install import JOBS, migrating, owned, upgrade
-from .kernel import Kernel, assignments, goals, notifier
+from .kernel import Kernel, assignments, goals, notifier, opportunities
 from .kernel.common import D, preferences
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +35,8 @@ def weekly(k, now):
         for e in k.store.query(kind, since=now - WEEK):
             week.setdefault(kind, {}).setdefault(e["state"], 0)
             week[kind][e["state"]] += 1
-    return {"health": health.summary(k.home), "last_7_days": week, "assignments": assignments.week(k.store, now - WEEK)}
+    return {"health": health.summary(k.home), "last_7_days": week, "assignments": assignments.week(k.store, now - WEEK),
+            "opportunities": opportunities.open_list(k.store, 5)}
 
 
 def watch(k, key):

@@ -32,7 +32,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py · command.py → command.register
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · brief · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · Kernel.tick
+kernel/             intake · notifier · brief · commitments · dates · goals · assignments · review · sources · packets · ponder · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -73,6 +73,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
 | commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
 | annual_date | active → removed | — |
+| opportunity | open → accepted / dismissed / expired | 30 days → expired |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
@@ -181,7 +182,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of six result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of seven result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -249,6 +250,25 @@ through the normal gate. The main session reads them (`read(kind="annual_date")`
 removes one with `feedback(value=stop)` (active → removed, unsent notices withdrawn); `forget` scrubs
 `label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
 annual dates derived from it.
+
+Workflow opportunities (kind `opportunity`, key `opp:<sha256(trigger|normalized subject)[:24]>`, payload `{trigger,
+subject, title, suggestion, area, benefit, effort, confidence, evidence, count, window_days, created, origin}`) are
+bounded, redacted suggestions mined by `kernel/opportunities.py` from Store rows over the last 30 days: recurring
+findings of one fingerprint (at least 2; subject `verdict:rule`), skipped or duplicate candidates of one rule,
+source or notice key (at least 5), and failed, stalled or lost assignments of one executor (at least 2). Groups with
+an opportunity in any state or a tombstone are never offered again. At most 3 are offered per night, ordered by
+confidence (`high` at twice the threshold, `medium` above it, else `low`), count and subject, as `kind=opportunity`
+items appended after nightly review candidates; evidence holds refs only (`finding:`, `review:`, `candidate:`,
+`assignment:`) and samples at most 3 redacted texts of at most 200 characters. The nightly model records a concrete
+suggestion (title, suggestion, area `skill`/`rule`/`automation`/`preference`, benefit and effort `low`/`medium`/`high`)
+or dismisses it with an optional reason; both write one entity and repeat submits return the existing row. Open
+opportunities expire after 30 days. Suggestions never edit skills, rules, preferences, `AGENTS.md`, `DECISIONS.md`
+or config and never create goals or assignments; nothing is sent as a notice. The main conversation lists them with
+`read(kind="opportunity")` (all rows newest first) and counts open ones in `status`; `feedback(kind="opportunity",
+value=useful)` marks one accepted and `not_useful`/`stop` dismiss it; `forget(kind="opportunity")` scrubs its text
+and evidence and writes a tombstone, and forgetting a signal scrubs opportunities whose evidence names its review
+turn. The weekly digest lists up to 5 open summaries (`id`, `title`, `area`, `benefit`, `effort`, `confidence`,
+`evidence_count`) and `why.trace` resolves an opportunity back to its packet item and stored result.
 
 Opt-in daily brief. `preferences.brief` defaults to false (the template sets `false`; existing profile files
 without the key stay off). When true, the tick step `brief` (`kernel/brief.py`, after `dates`) drafts at most one
@@ -368,7 +388,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    72h by rules, oldest first, all of them the same night (no per-night cap). The model's `agent_gap`
    becomes a Finding with evidence, `friction` a Finding tagged as a suggestion, and `latent_need` an Idea. Open findings
    with the same verdict, tag and first pick rule collapse to the newest; older ones are dismissed as `superseded` and
-   carry `superseded_by`. Goal proposals (disposed in the last 7 days) are
+   carry `superseded_by`. Code also mines at most 3 workflow opportunities from the last 30 days (recurring findings
+   of one fingerprint, noisy skipped or duplicate candidates, failed assignments) as appended items after review
+   candidates; the model records or dismisses each one, and a suggestion never changes files, rules or config by
+   itself. Goal proposals (disposed in the last 7 days) are
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
@@ -376,7 +399,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    articles with source refs and they are published silently. One article per packet may carry a notice: its
    source becomes the `src:` notice key (shared with patrol's 7-day history), it passes the same gates (no urgent),
    and code withdraws it when the interest stops or expires.
-6. **Weekly.** Health summary, 7-day counts and assignment counts per rule and executor; one digest to the user route,
+6. **Weekly.** Health summary, 7-day counts, assignment counts per rule and executor, and up to five open workflow
+   opportunity summaries (id, title, area, benefit, effort, confidence, evidence count); one digest to the user route,
    suggestions only.
 7. **Fade.** Activity is a move by the user or an executor, or the main session working on the goal for them (any
    `goal_update`, its goal files; intake's `goal_hint` from `context.open_goals` for a message about it); Muse's own writes, such as a nightly assessment, are not

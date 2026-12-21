@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, commitments, dates, goals, intake, journal, notifier, records, review, sources, upkeep
+from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, review, sources, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -95,11 +95,18 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                "description": "waiting/failed/stalled question: 2–4 short choices to offer the user"},
                       recommendation={"type": "string", "maxLength": notifier.RECOMMENDATION_MAX,
                                       "description": "waiting/failed/stalled question: your recommended choice and why"}),
+    "opportunity": obj(["candidate_ref", "decision"], candidate_ref=REF, decision=enum(*opportunities.DECISIONS),
+                       title={"type": "string", "maxLength": opportunities.TITLE_MAX,
+                              "description": "record: the improvement in a short phrase"},
+                       suggestion={"type": "string", "maxLength": opportunities.SUGGESTION_MAX,
+                                   "description": "record: what to change and where it applies"},
+                       area=enum(*opportunities.AREAS), benefit=enum(*opportunities.LEVELS), effort=enum(*opportunities.LEVELS),
+                       reason={"type": "string", "maxLength": opportunities.REASON_MAX, "description": "dismiss: optional one-line reason"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
-               "review": "review", "interest": "feed", "assignment": "assignment"}
-TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review"), "feed": ("feed",),
-                "ponder": ("patrol",)}
+               "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity"}
+TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
+                "feed": ("feed",), "ponder": ("patrol",)}
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
@@ -138,7 +145,8 @@ def nightly_items(k, n, now, offered):
                  for e in reversed(k.store.query("signal", state="disposed", since=now - PROPOSE_WITHIN))
                  if e["payload"].get("goal_hint") == "new" and not e["payload"].get("proposed_at")
                  and not goals.read(k.home, goals.slug_for(e["natural_key"]))][:goals.cron_creates_left(k, now)]
-    return due + proposals + review.candidates(k, now, skip=offered), {"memory_changes": upkeep.unreported(k, now)}
+    return due + proposals + review.candidates(k, now, skip=offered) + [
+        i for i in opportunities.mine(k, now) if i["ref"] not in offered], {"memory_changes": upkeep.unreported(k, now)}
 
 
 def feed_items(k, n, now, offered):
@@ -462,6 +470,7 @@ HANDLERS = {
     "signal": lambda k, i, r, now: {"result": "declined"} if r.get("decline") and not r.get("create") else goals.create(k, title=(r.get("create") or {}).get("title"),
                                                 criteria=(r.get("create") or {}).get("criteria"), signal_ref=i["ref"], now=now),
     "review": lambda k, i, r, now: review.record(k, i["ref"], r.get("verdict"), r.get("reason"), now, i.get("rules", ())),
+    "opportunity": lambda k, i, r, now: opportunities.decide(k, i, r, origin=origin_of(i), now=now),
     "interest": feed_result,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref")

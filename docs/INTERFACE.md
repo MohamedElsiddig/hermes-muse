@@ -3,7 +3,7 @@
 The field-level interface is generated from code and is not repeated here:
 [skills/companion/references/interface.md](../skills/companion/references/interface.md). It is produced by
 `python -m hermes_muse.surface` from the action tables `surface.MAIN` (`muse_manage`) and `surface.JOB_ACTIONS`
-(`muse_job`) and the six result schemas in `kernel/packets.SCHEMAS`; CI fails when it is out of date.
+(`muse_job`) and the seven result schemas in `kernel/packets.SCHEMAS`; CI fails when it is out of date.
 
 Two tools, both in the `muse` toolset:
 

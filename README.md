@@ -63,9 +63,9 @@ Workers write what they find into Muse's ledger (`state-v2.db`); a few readers h
 |---|---|---|---|
 | intake (`memory-upkeep`) | hourly, in batches until done | decides what each new private message means and which goal it touches | local |
 | patrol (`proactive-watch`) | every 30 min | reads your sources with your tools, follows your rules (starts an executor, passes on later events, checks running work), judges what is worth a notice and writes it | your route |
-| nightly (`nightly-review`) | 03:20 | assesses every due goal, judges every review candidate, writes dream and alignment | local |
+| nightly (`nightly-review`) | 03:20 | assesses every due goal, judges every review candidate, records or dismisses mined workflow opportunities, writes dream and alignment | local |
 | feed (`feed-pulse`) | 08:00 | researches each active interest once a day, writes Feed articles, may raise one notice for real news | silent; a notice goes through the notice gates |
-| weekly (`weekly-governance-review`) | Sunday 21:15 | one digest from the Health summary and 7-day counts | your route |
+| weekly (`weekly-governance-review`) | Sunday 21:15 | one digest from the Health summary, 7-day counts and up to five open workflow opportunities | your route |
 | deliver (`deliver`) | every 10 min | nothing: no model. Sends the notices that are due as one message (urgent ones wake it at once) | your route |
 
 Each job's launcher first runs the kernel and builds a bounded packet; intake, nightly and feed leave the model asleep when their packet is empty, nightly and feed work through their queue in batches and Muse wakes them again until it is done, while patrol wakes every period because only the model can read your sources. Code captures messages, derives every id and key, dedupes notices against 7 days of history, applies quiet hours and budgets, delivers, reads delivery receipts, moves next checks, and asks about and closes dormant goals. The model returns only references, enum values and text. Behavior lives in `prompts/jobs/<job>.md`; fields in the generated [interface](skills/companion/references/interface.md). See the [design](docs/DESIGN.md) and [feature coverage](docs/FEATURE-COVERAGE.md).

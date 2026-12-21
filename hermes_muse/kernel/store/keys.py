@@ -99,3 +99,9 @@ def annual_date_key(label, month, day, kind):
 def annual_date_notice_key(entity_id, occurrence_year, lead):
     """The lead notice of an annual date: one key per date, occurrence year and lead."""
     return f"annual_date:{entity_id}:{int(occurrence_year)}:{int(lead)}"
+
+
+def opportunity_key(trigger, subject):
+    """Workflow opportunity natural key: permanent per trigger and normalized subject (casefold, collapsed spaces)."""
+    norm = " ".join(str(subject).casefold().split())
+    return "opp:" + hashlib.sha256(f"{trigger}|{norm}".encode()).hexdigest()[:24]

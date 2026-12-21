@@ -827,7 +827,7 @@ def dynamic(base):
     k6_clock[0] = T0 + 32
     out3, c3 = run_command([p4["id"], "not_useful"])
     meta3 = k6.store.meta("notice_feedback")
-    check("T8 /muse command rates a recent sent notice through records.feedback: same value is a no-op, changed value appends one meta entry; 16 actions and 6 schema names unchanged",
+    check("T8 /muse command rates a recent sent notice through records.feedback: same value is a no-op, changed value appends one meta entry; 16 actions and 7 schema names unchanged",
           "Recorded useful" in out1 and "Synthetic k6-cmd-4" in out1
           and payload1 == {"value": "useful", "note": "", "at": T0 + 30}
           and meta1 == {"patrol": [{"at": T0 + 30, "value": "useful"}]}
@@ -836,7 +836,7 @@ def dynamic(base):
           and "Recorded not useful" in out3
           and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
           and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
-          and len(s.MAIN) == 16 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment"],
+          and len(s.MAIN) == 16 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"],
           {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
 
     k6_clock[0] = T0 + 33
@@ -855,6 +855,120 @@ def dynamic(base):
           and len(title_part) <= 60 and sec_label.endswith("(patrol)"),
           {"label": sec_label, "title_len": len(title_part)})
 
+
+
+    # K8: workflow opportunities through the surface (7th schema, read list/status, feedback, forget, weekly)
+    from hermes_muse.kernel import opportunities as k8_opportunities
+    from hermes_muse.kernel.store import keys as k8_keys
+    k8_clock = [T0]
+    k8_host = Host(lambda: k8_clock[0])
+    k8_home = make_home(base / "k8-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    k8 = Kernel(k8_home, adapter=k8_host, clock=lambda: k8_clock[0])
+    k8_host.home = k8.home
+    k8_ui = s.Surface(k8)
+
+    def k8_call(tool, action, data, caller=MAIN_CALL):
+        return k8_ui.handle(tool, {"action": action, "data": data}, caller)
+
+    schema8 = packets.SCHEMAS["opportunity"]
+    check("K8 surface schema: opportunity is the 7th submit schema in nightly, enums/limits/required set, 16 actions and 3 job actions unchanged",
+          list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity"]
+          and packets.TYPE_SCHEMAS["nightly"] == ("goals", "review", "opportunity")
+          and schema8["required"] == ["candidate_ref", "decision"] and schema8["additionalProperties"] is False
+          and schema8["properties"]["decision"]["enum"] == ["record", "dismiss"]
+          and schema8["properties"]["area"]["enum"] == ["skill", "rule", "automation", "preference"]
+          and schema8["properties"]["benefit"]["enum"] == ["low", "medium", "high"]
+          and schema8["properties"]["effort"]["enum"] == ["low", "medium", "high"]
+          and schema8["properties"]["title"]["maxLength"] == 200
+          and schema8["properties"]["suggestion"]["maxLength"] == 1000
+          and schema8["properties"]["reason"]["maxLength"] == 200
+          and len(s.MAIN) == 16 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and "opportunity" in s.ENTITY_KINDS and "opportunity" in s.FORGETTABLE
+          and "opportunity" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"],
+          {"schemas": list(packets.SCHEMAS), "required": schema8["required"]})
+
+    def k8_decide(subject, decision, **fields):
+        ref = k8_keys.opportunity_key("finding", subject)
+        item = {"kind": "opportunity", "ref": ref, "trigger": "finding", "subject": subject, "confidence": "high",
+                "count": 4, "window_days": 30, "evidence": [f"finding:synthetic-{subject}"], "samples": ["Synthetic sample"]}
+        out = k8_opportunities.decide(k8, item, {"candidate_ref": ref, "decision": decision, **fields},
+                                      origin={"packet_id": "p-k8", "item_ref": "o1"}, now=k8_clock[0])
+        return out["opportunity"]
+
+    op1 = k8_decide("surface one", "record", title="Surface one", suggestion="Change the rule", area="rule", benefit="high", effort="low")
+    k8_clock[0] += 1
+    op2 = k8_decide("surface two", "record", title="Surface two", suggestion="Update the skill", area="skill", benefit="medium", effort="medium")
+    k8_clock[0] += 1
+    op3 = k8_decide("surface three", "dismiss", reason="Not worth it")
+    k8_clock[0] += 1
+    op4 = k8_decide("surface four", "record", title="Surface four", suggestion="Automate the step", area="automation", benefit="low", effort="high")
+
+    k8_list = k8_call("muse_manage", "read", {"kind": "opportunity"})
+    k8_page = k8_call("muse_manage", "read", {"kind": "opportunity", "limit": 2})
+    k8_query = k8_call("muse_manage", "read", {"kind": "opportunity", "query": "SURFACE TWO"})
+    k8_byid = k8_call("muse_manage", "read", {"kind": "opportunity", "id": op1})
+    k8_status = k8_call("muse_manage", "read", {"kind": "status"})
+    check("K8 read(kind=opportunity) lists all rows newest first with paging, casefold query over payload, by-id payload and status open count",
+          k8_list["ok"] and k8_list["result"]["total"] == 4
+          and [i["id"] for i in k8_list["result"]["items"]] == [op4, op3, op2, op1]
+          and k8_list["result"]["items"][0]["title"] == "Surface four"
+          and k8_page["ok"] and [i["id"] for i in k8_page["result"]["items"]] == [op4, op3]
+          and k8_page["result"]["next_offset"] == 2 and k8_page["result"]["total"] == 4
+          and k8_query["ok"] and k8_query["result"]["total"] == 1 and k8_query["result"]["items"][0]["id"] == op2
+          and k8_byid["ok"] and k8_byid["result"]["payload"]["title"] == "Surface one"
+          and k8_byid["result"]["payload"]["area"] == "rule" and "events" in k8_byid["result"]
+          and k8_status["ok"] and k8_status["result"]["open"]["opportunity"] == {"open": 3},
+          {"list": [i["id"] for i in k8_list.get("result", {}).get("items", [])], "page": k8_page.get("result"),
+           "status": k8_status.get("result", {}).get("open", {}).get("opportunity")})
+
+    fb_use = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op1, "value": "useful"})
+    fb_not = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op2, "value": "not_useful"})
+    fb_stop = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op4, "value": "stop"})
+    fb_cron = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op3, "value": "useful"}, CRON_CALL)
+    fb_ans = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op3, "value": "answered", "note": "x"})
+    fb_choice = k8_call("muse_manage", "feedback", {"kind": "opportunity", "id": op3, "value": "useful", "choice": "x"})
+    s1, s2, s4 = (k8.store.get(x) for x in (op1, op2, op4))
+    check("K8 feedback useful accepts and not_useful/stop dismiss an opportunity; cron denied; answered/choice refused",
+          fb_use["ok"] and fb_use["result"]["state"] == "accepted"
+          and fb_not["ok"] and fb_not["result"]["state"] == "dismissed"
+          and fb_stop["ok"] and fb_stop["result"]["state"] == "dismissed"
+          and s1["state"] == "accepted" and s1["payload"]["feedback"]["value"] == "useful"
+          and s2["state"] == "dismissed" and s2["payload"]["feedback"]["value"] == "not_useful"
+          and s4["state"] == "dismissed" and s4["payload"]["feedback"]["value"] == "stop"
+          and not fb_cron["ok"] and fb_cron["code"] == "permission_denied"
+          and not fb_ans["ok"] and fb_ans["code"] == "invalid_argument"
+          and not fb_choice["ok"] and fb_choice["code"] == "invalid_argument"
+          and k8.store.get(op3)["state"] == "dismissed",
+          {"use": fb_use, "not": fb_not, "stop": fb_stop, "cron": fb_cron, "ans": fb_ans, "choice": fb_choice})
+
+    k8_fg = k8_call("muse_manage", "forget", {"kind": "opportunity", "id": op1})
+    fg_row = k8.store.get(op1)
+    k8_tomb = k8.store.query("tombstone", natural_key=k8_keys.opportunity_key("finding", "surface one"))
+    check("K8 forget opportunity scrubs title/suggestion/reason/evidence, keeps terminal state, writes one tombstone and nothing else",
+          k8_fg["ok"] and k8_fg["result"]["result"] == "forgotten"
+          and fg_row["state"] == "accepted" and fg_row["payload"]["title"] == ""
+          and fg_row["payload"]["suggestion"] == "" and fg_row["payload"]["reason"] == ""
+          and fg_row["payload"]["evidence"] == [] and fg_row["payload"]["forgotten"] is True
+          and len(k8_tomb) == 1 and k8_tomb[0]["payload"]["kind"] == "opportunity"
+          and not k8.store.query("notice"),
+          {"forget": k8_fg, "payload": fg_row["payload"], "tombstones": len(k8_tomb)})
+
+    op5 = k8_decide("surface five", "record", title="Surface five", suggestion="Update preferences", area="preference", benefit="high", effort="low")
+    extra = []
+    for i in range(6):
+        k8_clock[0] += 1
+        extra.append(k8_decide(f"weekly subject {i}", "record", title=f"Weekly title {i}", suggestion="Update a preference",
+                               area="preference", benefit="high", effort="medium"))
+    weekly8 = entry.weekly(k8, k8_clock[0])
+    opps8 = weekly8["opportunities"]
+    check("K8 weekly returns up to 5 newest open opportunities with id/title/area/benefit/effort/confidence/evidence_count",
+          isinstance(opps8, list) and len(opps8) == 5
+          and [o["id"] for o in opps8] == [extra[-1], extra[-2], extra[-3], extra[-4], extra[-5]]
+          and opps8[0] == {"id": extra[-1], "title": "Weekly title 5", "area": "preference", "benefit": "high",
+                           "effort": "medium", "confidence": "high", "evidence_count": 1}
+          and "health" in weekly8 and "last_7_days" in weekly8 and "assignments" in weekly8
+          and op5 not in [o["id"] for o in opps8],
+          {"opps": opps8})
 
 def native(base):
     try:

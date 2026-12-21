@@ -1618,6 +1618,317 @@ def part_followups(base):
     return k
 
 
+
+def part_opportunities(base):
+    """K8/T11: deterministic opportunity mining thresholds/order/cap/exclusion, nightly packet judgement, feedback,
+    redaction, TTL, forget/tombstone, derived signal scrub and why trace."""
+    from hermes_muse.kernel import intake, journal, opportunities, why
+    from hermes_muse.kernel.store import keys as okeys
+
+    def fresh(name):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+        return k, host, clock, home
+
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+
+    def seed_findings(k, turn_prefix, rule, n, *, reason="Claimed work without a write", start=0, now=T0):
+        return [review.record(k, f"review:{turn_prefix}:{start + i}", "agent_gap", f"{reason} #{i}", now,
+                              rules=(rule,))["entity"] for i in range(n)]
+
+    def seed_candidates(k, name, verdict, n, *, rule=None, source="mail:work", why_text="Noise", now=T0):
+        ids = []
+        for i in range(n):
+            item = {"kind": "observed", "source_id": source, "title": f"Synthetic {name} {i}",
+                    "upstream_id": f"u-{name}-{i}"}
+            if rule:
+                item["rule"] = {"do": "ignore", "name": rule}
+            e = journal.record(k, f"p-{name}-{i}", "o1", item, verdict,
+                               why=why_text if verdict == "skip" else None, now=now)
+            ids.append(e["id"])
+        return ids
+
+    def seed_assignments(k, slug, executor, n, state, *, now=T0):
+        ids = []
+        for i in range(n):
+            e = assignments.open(k, goal_id=slug, executor=executor, handle=f"h-{executor}-{state}-{i}",
+                                 expected_end=now + 2 * H, by="user", now=now)
+            if state == "lost":
+                patch(k.store, e["id"], "lost", expect=("running",), reason="synthetic", now=now)
+            else:
+                assignments.report(k, e["id"], state, conclusion=f"Synthetic {state} #{i}",
+                                   evidence=f"commit synthetic-{i}" if state == "done" else None,
+                                   by="native", now=now)
+            ids.append(e["id"])
+        return ids
+
+    # A: thresholds, fields, redaction, samples, below-threshold and non-matching rows ignored
+    k, host, clock, home = fresh("thresholds")
+    slug = goals.create(k, title="Synthetic opportunity goal A", criteria="Synthetic criterion", by="user", now=T0)["goal_id"]
+    f_ok = seed_findings(k, "thr", "claim_without_write", 2, reason="token: zq81kd0 " + "x" * 300)
+    f_below = seed_findings(k, "thr-low", "other_rule", 1, start=10)
+    c_ok = seed_candidates(k, "thr-noise", "skip", 5, rule="noise", why_text="token: zq81kd0 repeated")
+    c_below = seed_candidates(k, "thr-rare", "skip", 4, rule="rare-rule")
+    a_ok = seed_assignments(k, slug, "agent", 2, "failed")
+    a_below = seed_assignments(k, slug, "solo-exec", 1, "stalled")
+    journal.record(k, "p-thr-send", "o1", {"kind": "observed", "source_id": "mail:work", "title": "Synthetic sent",
+                                            "upstream_id": "u-thr-send"}, "send", now=T0)
+    seed_assignments(k, slug, "done-exec", 1, "done")
+    mined = opportunities.mine(k, T0)
+    k_f, k_c, k_a = (okeys.opportunity_key("finding", "agent_gap:rule:claim_without_write"),
+                     okeys.opportunity_key("candidate", "noise"), okeys.opportunity_key("assignment", "agent"))
+    check("K8 mine thresholds: finding>=2, candidate skip>=5, assignment failed>=2; below threshold and non-matching states ignored; bounded fields; redacted clipped samples",
+          [i["ref"] for i in mined] == [k_c, k_a, k_f]
+          and all(set(i) == {"kind", "ref", "trigger", "subject", "confidence", "count", "window_days", "evidence", "samples"}
+                  and i["kind"] == "opportunity" and i["window_days"] == 30 and i["confidence"] == "low" for i in mined)
+          and [i["count"] for i in mined] == [5, 2, 2]
+          and set(mined[0]["evidence"]) == {f"candidate:{x}" for x in c_ok} and len(mined[0]["evidence"]) == 5
+          and set(mined[1]["evidence"]) == {f"assignment:{x}" for x in a_ok}
+          and set(mined[2]["evidence"]) == {f"finding:{x}" for x in f_ok} | {"review:thr:0", "review:thr:1"}
+          and all(1 <= len(i["samples"]) <= 3 and all(isinstance(s, str) and len(s) <= 200 for s in i["samples"]) for i in mined)
+          and any(s.startswith("token: [REDACTED]") and len(s) == 200 for s in mined[2]["samples"])
+          and all("zq81kd0" not in s for i in mined for s in i["samples"])
+          and okeys.opportunity_key("finding", "agent_gap:rule:other_rule") not in [i["ref"] for i in mined]
+          and okeys.opportunity_key("candidate", "rare-rule") not in [i["ref"] for i in mined]
+          and okeys.opportunity_key("assignment", "solo-exec") not in [i["ref"] for i in mined]
+          and okeys.opportunity_key("assignment", "done-exec") not in [i["ref"] for i in mined]
+          and okeys.opportunity_key("candidate", "mail:work") not in [i["ref"] for i in mined]
+          and f_below and c_below and a_below,
+          {"mined": [(i["trigger"], i["subject"], i["confidence"], i["count"]) for i in mined],
+           "samples": [i["samples"] for i in mined]})
+
+    # B: confidence/count/subject ordering, cap 3, existing and tombstoned groups excluded
+    k, host, clock, home = fresh("ordering")
+    slug = goals.create(k, title="Synthetic opportunity goal B", criteria="Synthetic criterion", by="user", now=T0)["goal_id"]
+    seed_findings(k, "ord", "claim_without_write", 4)
+    seed_assignments(k, slug, "other-exec", 4, "failed")
+    seed_assignments(k, slug, "agent", 3, "failed")
+    seed_candidates(k, "ord-alpha", "skip", 5, rule="alpha")
+    seed_candidates(k, "ord-zeta", "skip", 5, rule="zeta")
+    first = opportunities.mine(k, T0)
+    decided = opportunities.decide(k, first[0], {"candidate_ref": first[0]["ref"], "decision": "record", "title": "Synthetic order",
+                                                 "suggestion": "Change the workflow", "area": "skill", "benefit": "high",
+                                                 "effort": "low"}, origin={"packet_id": "p-ord", "item_ref": "o1"}, now=T0)
+    decided2 = opportunities.decide(k, first[1], {"candidate_ref": first[1]["ref"], "decision": "record", "title": "Synthetic order two",
+                                                  "suggestion": "Change the workflow", "area": "automation", "benefit": "medium",
+                                                  "effort": "high"}, origin={"packet_id": "p-ord", "item_ref": "o2"}, now=T0)
+    forgotten = records.forget(k, k.store.get(decided2["opportunity"]), now=T0)
+    again = opportunities.mine(k, T0)
+    check("K8 mine ordering/cap: confidence rank, count descending, subject ascending; at most 3 per night; existing and tombstoned groups excluded",
+          [i["ref"] for i in first] == [okeys.opportunity_key("finding", "agent_gap:rule:claim_without_write"),
+                                        okeys.opportunity_key("assignment", "other-exec"),
+                                        okeys.opportunity_key("assignment", "agent")]
+          and [i["confidence"] for i in first] == ["high", "high", "medium"]
+          and [i["count"] for i in first] == [4, 4, 3]
+          and okeys.opportunity_key("candidate", "alpha") not in [i["ref"] for i in first]
+          and okeys.opportunity_key("candidate", "zeta") not in [i["ref"] for i in first]
+          and decided["result"] == "recorded" and forgotten["result"] == "forgotten"
+          and [i["ref"] for i in again] == [okeys.opportunity_key("assignment", "agent"),
+                                            okeys.opportunity_key("candidate", "alpha"),
+                                            okeys.opportunity_key("candidate", "zeta")]
+          and [i["confidence"] for i in again] == ["medium", "low", "low"],
+          {"first": [(i["subject"], i["confidence"], i["count"]) for i in first],
+           "again": [(i["subject"], i["confidence"], i["count"]) for i in again]})
+
+    # C: nightly packet after other items, schema, judgement validation/idempotence, why trace, no re-offer next night
+    k, host, clock, home = fresh("packet")
+    slug = goals.create(k, title="Synthetic opportunity goal C", criteria="Synthetic criterion", by="user", now=T0)["goal_id"]
+    seed_findings(k, "pk1", "claim_without_write", 2)
+    seed_findings(k, "pk2", "tool_failure_unretried", 2)
+    seed_assignments(k, slug, "agent", 2, "failed")
+    nowC = T0 + D + 100
+    clock[0] = nowC
+    packet = seen(k.build_packet("nightly", nowC))
+    goal_items = [i for i in packet["items"] if i["kind"] == "goal"]
+    opp = [i for i in packet["items"] if i["kind"] == "opportunity"]
+    check("K8 nightly packet appends mined opportunity items after other items, schema lists goals/review/opportunity with opportunity schema",
+          bool(packet["id"]) and len(goal_items) == 1 and packet["items"][0]["kind"] == "goal"
+          and len(opp) == 3 and packet["items"][1:] == opp
+          and list(packet["schema"]) == ["goals", "review", "opportunity"]
+          and packet["schema"]["opportunity"] == packets.SCHEMAS["opportunity"]
+          and all(i["ref"] == okeys.opportunity_key(i["trigger"], i["subject"]) for i in opp),
+          {"items": [i["kind"] for i in packet["items"]],
+           "opps": [(i["trigger"], i["subject"], i["confidence"]) for i in opp]})
+    by_subject = {i["subject"]: i for i in opp}
+    a_item, fa_item, fb_item = (by_subject[s] for s in (
+        "agent", "agent_gap:rule:claim_without_write", "agent_gap:rule:tool_failure_unretried"))
+    bad = k.submit(packet["id"], [
+        {"candidate_ref": fa_item["ref"], "decision": "record", "title": "T", "suggestion": "S", "area": "skill", "benefit": "high"},
+        {"candidate_ref": fa_item["ref"], "decision": "record", "title": "T", "suggestion": "S", "area": "nope", "benefit": "high", "effort": "low"},
+        {"candidate_ref": fa_item["ref"], "decision": "maybe"},
+        {"candidate_ref": fb_item["ref"], "decision": "record", "title": "T", "suggestion": "S", "area": "skill", "benefit": "high",
+         "effort": "low", "reason": "not with record"},
+        {"candidate_ref": fb_item["ref"], "decision": "dismiss", "title": "extra"},
+        {"candidate_ref": "opp:bogus", "decision": "dismiss"}], now=nowC)
+    check("K8 submit validates record/dismiss fields per item: missing record field, bad enum/decision, reason on record, record field on dismiss, unknown ref; nothing written",
+          len(bad) == 6 and all("error" in r for r in bad)
+          and "effort" in bad[0]["error"] and "area" in bad[1]["error"] and "decision" in bad[2]["error"]
+          and "reason" in bad[3]["error"] and "title" in bad[4]["error"] and "not in this packet" in bad[5]["error"]
+          and not k.store.query("opportunity"),
+          {"errors": [r.get("error") for r in bad]})
+    good = k.submit(packet["id"], [
+        {"candidate_ref": a_item["ref"], "decision": "record", "title": " token: abc12345 ", "suggestion": "s" * 1200,
+         "area": "skill", "benefit": "high", "effort": "low"},
+        {"candidate_ref": fa_item["ref"], "decision": "record", "title": "Second", "suggestion": "Do the thing",
+         "area": "rule", "benefit": "medium", "effort": "medium"},
+        {"candidate_ref": fb_item["ref"], "decision": "dismiss", "reason": " token: abc12345 " + "r" * 300}], now=nowC)
+    oa, ofa, od = (k.store.get(good[i]["opportunity"]) for i in range(3))
+    expected_keys = {"trigger", "subject", "title", "suggestion", "area", "benefit", "effort", "confidence", "evidence",
+                     "count", "window_days", "created", "origin"}
+    check("K8 submit record writes redacted/clipped open opportunity; dismiss writes dismissed row with reason; mining fields and origin kept",
+          [r.get("result") for r in good] == ["recorded", "recorded", "dismissed"]
+          and all(set(e["payload"]) == expected_keys for e in (oa, ofa))
+          and set(od["payload"]) == expected_keys | {"reason"}
+          and oa["state"] == "open" and oa["natural_key"] == a_item["ref"] and oa["deadline"] == nowC + 30 * D
+          and oa["payload"]["title"] == "token: [REDACTED]" and len(oa["payload"]["suggestion"]) == 1000
+          and oa["payload"]["area"] == "skill" and oa["payload"]["benefit"] == "high" and oa["payload"]["effort"] == "low"
+          and oa["payload"]["confidence"] == a_item["confidence"] and oa["payload"]["count"] == a_item["count"]
+          and oa["payload"]["evidence"] == a_item["evidence"] and oa["payload"]["window_days"] == 30
+          and oa["payload"]["created"] == nowC
+          and oa["payload"]["origin"] == {"packet_id": packet["id"], "item_ref": a_item["ref"]}
+          and "abc12345" not in json.dumps(oa["payload"])
+          and od["state"] == "dismissed" and od["deadline"] is None
+          and od["payload"]["title"] == "" and od["payload"]["suggestion"] == ""
+          and od["payload"]["area"] is None and od["payload"]["benefit"] is None and od["payload"]["effort"] is None
+          and od["payload"]["reason"].startswith("token: [REDACTED]") and len(od["payload"]["reason"]) == 200
+          and od["payload"]["trigger"] == "finding" and od["payload"]["subject"] == "agent_gap:rule:tool_failure_unretried"
+          and od["payload"]["confidence"] == fb_item["confidence"] and od["payload"]["count"] == fb_item["count"]
+          and od["payload"]["evidence"] == fb_item["evidence"]
+          and ofa["payload"]["title"] == "Second" and ofa["payload"]["area"] == "rule"
+          and ofa["payload"]["benefit"] == "medium" and ofa["payload"]["effort"] == "medium",
+          {"oa": oa["payload"], "od": od["payload"]})
+    trace = why.trace(k.store, nowC, entity_id=oa["id"])
+    check("K8 why.trace(entity_id=opportunity) resolves the packet item, stored result and no live notice",
+          trace["origin"] == {"packet_id": packet["id"], "item_ref": a_item["ref"]}
+          and trace["result"] == {"result": "recorded", "opportunity": oa["id"], "state": "open"}
+          and trace["live_notice"] is None and trace["packet"]["id"] == packet["id"]
+          and trace["item"]["rule"] is None,
+          {"origin": trace["origin"], "result": trace["result"], "live": trace["live_notice"]})
+    before = {e["id"]: (e["state"], e["version"], json.dumps(e["payload"], sort_keys=True)) for e in k.store.query("opportunity")}
+    replay = k.submit(packet["id"], [
+        {"candidate_ref": a_item["ref"], "decision": "record", "title": "Different", "suggestion": "Different",
+         "area": "rule", "benefit": "low", "effort": "high"},
+        {"candidate_ref": fb_item["ref"], "decision": "record", "title": "Changed mind", "suggestion": "Try again",
+         "area": "skill", "benefit": "low", "effort": "low"}], now=nowC + 50)
+    after = {e["id"]: (e["state"], e["version"], json.dumps(e["payload"], sort_keys=True)) for e in k.store.query("opportunity")}
+    check("K8 submit replay is idempotent: existing row unchanged, a dismissed fingerprint cannot be recreated",
+          replay[0].get("result") == "existing" and replay[1].get("result") == "existing"
+          and replay[1].get("state") == "dismissed" and before == after,
+          {"replay": replay, "same": before == after})
+    later_packet = k.build_packet("nightly", nowC + D)
+    check("K8 recorded and dismissed opportunity groups are not offered again the next night",
+          later_packet["id"] is None or all(i["kind"] != "opportunity" for i in later_packet["items"]),
+          {"items": [i["kind"] for i in later_packet.get("items") or []]})
+
+    # D: feedback, forget/tombstone on packet rows
+    extra_item = {"kind": "opportunity", "ref": okeys.opportunity_key("candidate", "feedback-stop"), "trigger": "candidate",
+                  "subject": "feedback-stop", "confidence": "low", "count": 5, "window_days": 30,
+                  "evidence": ["candidate:extra"], "samples": []}
+    extra_op = opportunities.decide(k, extra_item, {"candidate_ref": extra_item["ref"], "decision": "record",
+                                                    "title": "Stop feedback", "suggestion": "Update the preference",
+                                                    "area": "automation", "benefit": "low", "effort": "medium"},
+                                    origin={"packet_id": "p-extra", "item_ref": "o1"}, now=nowC + 55)
+    fb_use = records.feedback(k, k.store.get(oa["id"]), "useful", now=nowC + 60)
+    fb_not = records.feedback(k, k.store.get(ofa["id"]), "not_useful", now=nowC + 60)
+    fb_stop = records.feedback(k, k.store.get(extra_op["opportunity"]), "stop", now=nowC + 60)
+    oa_after, ofa_after, stop_after = (k.store.get(x) for x in (oa["id"], ofa["id"], extra_op["opportunity"]))
+    bad_fb = [raises(lambda eid=eid, val=val: records.feedback(k, k.store.get(eid), val, now=nowC + 60))
+              for eid, val in ((oa["id"], "answered"), (oa["id"], "maybe"))]
+    check("K8 feedback maps useful->accepted and not_useful/stop->dismissed with feedback payload; answered/other values refused",
+          fb_use["result"] == "recorded" and oa_after["state"] == "accepted"
+          and oa_after["payload"]["feedback"] == {"value": "useful", "note": "", "at": nowC + 60}
+          and oa_after["payload"]["title"] == "token: [REDACTED]"
+          and ofa_after["state"] == "dismissed" and ofa_after["payload"]["feedback"]["value"] == "not_useful"
+          and stop_after["state"] == "dismissed" and stop_after["payload"]["feedback"]["value"] == "stop"
+          and bad_fb == [True, True]
+          and records.feedback(k, oa_after, "useful", now=nowC + 61)["state"] == "accepted",
+          {"states": (oa_after["state"], ofa_after["state"], stop_after["state"]), "bad": bad_fb})
+    notices_before = [e["id"] for e in k.store.query("notice")]
+    fg = records.forget(k, k.store.get(oa["id"]), now=nowC + 70)
+    fg_row = k.store.get(oa["id"])
+    fg_tomb = k.store.query("tombstone", natural_key=oa["natural_key"])
+    fg_again = records.forget(k, k.store.get(oa["id"]), now=nowC + 71)
+    fg_tomb2 = k.store.query("tombstone", natural_key=oa["natural_key"])
+    check("K8 forget scrubs an opportunity (terminal row patched in place), writes one tombstone, leaves notices and is idempotent",
+          fg["result"] == "forgotten" and fg_row["state"] == "accepted"
+          and fg_row["payload"]["title"] == "" and fg_row["payload"]["suggestion"] == ""
+          and fg_row["payload"]["reason"] == "" and fg_row["payload"]["evidence"] == []
+          and fg_row["payload"]["forgotten"] is True
+          and len(fg_tomb) == 1 and fg_tomb[0]["payload"] == {"kind": "opportunity", "at": nowC + 70}
+          and fg_again["result"] == "forgotten" and len(fg_tomb2) == 1
+          and [e["id"] for e in k.store.query("notice")] == notices_before,
+          {"forget": fg, "payload": fg_row["payload"], "tombstones": len(fg_tomb2)})
+
+    # E: offered filter, and forgetting a signal scrubs the opportunity whose evidence names its review turn
+    k, host, clock, home = fresh("derived")
+    host.add("chat", "user", "Synthetic message for a derived opportunity", T0 - 10)
+    captured = intake.capture(k, T0)
+    signal = k.store.query("signal", natural_key="chat:1")[0]
+    seed_findings(k, "chat", "claim_without_write", 2)
+    base_items = opportunities.mine(k, T0)
+    offered_queue, _ = packets.nightly_items(k, 10, T0, frozenset({base_items[0]["ref"]})) if base_items else ([], {})
+    free_queue, _ = packets.nightly_items(k, 10, T0, frozenset())
+    check("K8 nightly_items skips an offered opportunity ref and keeps it when not offered",
+          captured == 1 and len(base_items) == 1
+          and not [i for i in offered_queue if i["kind"] == "opportunity"]
+          and [i["ref"] for i in free_queue if i["kind"] == "opportunity"] == [base_items[0]["ref"]],
+          {"captured": captured, "offered": [i["kind"] for i in offered_queue],
+           "free": [i["ref"] for i in free_queue if i["kind"] == "opportunity"]})
+    dec = opportunities.decide(k, base_items[0], {"candidate_ref": base_items[0]["ref"], "decision": "record",
+                                                  "title": "Derived workflow", "suggestion": "Change the step",
+                                                  "area": "rule", "benefit": "medium", "effort": "low"},
+                               origin={"packet_id": "p-derived", "item_ref": "o1"}, now=T0 + 5)
+    opp_d = k.store.get(dec["opportunity"])
+    fg_d = records.forget(k, signal, now=T0 + 10)
+    opp_d_after = k.store.get(opp_d["id"])
+    tomb_d = k.store.query("tombstone", natural_key=opp_d["natural_key"])
+    check("K8 forgetting a source signal scrubs the opportunity whose evidence includes review:<signal> and leaves its tombstone",
+          "review:chat:1" in opp_d["payload"]["evidence"]
+          and fg_d["result"] == "forgotten" and opp_d_after["state"] == "dismissed"
+          and opp_d_after["payload"]["title"] == "" and opp_d_after["payload"]["suggestion"] == ""
+          and opp_d_after["payload"]["evidence"] == [] and opp_d_after["payload"]["forgotten"] is True
+          and len(tomb_d) == 1 and tomb_d[0]["payload"]["kind"] == "opportunity"
+          and not [i for i in opportunities.mine(k, T0 + 11) if i["ref"] == base_items[0]["ref"]],
+          {"opp": opp_d_after["payload"], "tomb": len(tomb_d), "signal": k.store.get(signal["id"])["state"]})
+
+    # F: TTL 30 days, duplicate candidate trigger, dismissed stays terminal
+    k, host, clock, home = fresh("ttl")
+    clock[0] = T0
+    seed_findings(k, "ttl", "claim_without_write", 2)
+    seed_candidates(k, "ttl-dup", "duplicate", 5, source="mail:work")
+    mined_ttl = opportunities.mine(k, T0)
+    find_item = next((i for i in mined_ttl if i["trigger"] == "finding"), None)
+    cand_item = next((i for i in mined_ttl if i["trigger"] == "candidate"), None)
+    opened = opportunities.decide(k, find_item, {"candidate_ref": find_item["ref"], "decision": "record", "title": "TTL workflow",
+                                                 "suggestion": "Check later", "area": "skill", "benefit": "low", "effort": "high"},
+                                  origin={"packet_id": "p-ttl", "item_ref": "o1"}, now=T0) if find_item else {}
+    closed = opportunities.decide(k, cand_item, {"candidate_ref": cand_item["ref"], "decision": "dismiss"},
+                                  origin={"packet_id": "p-ttl", "item_ref": "o2"}, now=T0) if cand_item else {}
+    e_open = k.store.get(opened["opportunity"]) if opened else None
+    e_closed = k.store.get(closed["opportunity"]) if closed else None
+    clock[0] = T0 + 30 * D + 1
+    k.tick()
+    after_open = k.store.get(e_open["id"]) if e_open else None
+    after_closed = k.store.get(e_closed["id"]) if e_closed else None
+    check("K8 opportunity TTL: open row has a 30-day deadline and expires on tick; dismissed stays terminal; duplicate candidate triggers too",
+          len(mined_ttl) == 2 and {i["trigger"] for i in mined_ttl} == {"finding", "candidate"}
+          and cand_item and cand_item["subject"] == "mail:work" and cand_item["count"] == 5
+          and e_open and e_open["state"] == "open" and e_open["deadline"] == T0 + 30 * D
+          and e_closed and e_closed["state"] == "dismissed" and e_closed["deadline"] is None
+          and after_open and after_open["state"] == "expired" and after_open["deadline"] is None
+          and [ev["reason"] for ev in k.store.events(e_open["id"])][-1:] == ["ttl"]
+          and after_closed and after_closed["state"] == "dismissed",
+          {"mined": [(i["subject"], i["count"]) for i in mined_ttl],
+           "open": after_open and after_open["state"], "closed": after_closed and after_closed["state"]})
+    return k
+
 def part_native(base):
     try:
         from hermes_state import SessionDB
@@ -5376,7 +5687,7 @@ def main():
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
                            ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
-                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting)):
+                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

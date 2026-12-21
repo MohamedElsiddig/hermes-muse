@@ -44,7 +44,7 @@ def count(low, high):
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -58,7 +58,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k != "preferences")
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "feed", "note", "dream", "goal_file")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -94,8 +94,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL,
                         reset_learning=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date or review finding; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; answered records their answer to a sent question.",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding"), id=ID,
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding or workflow opportunity; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts and not_useful or stop dismisses an opportunity; answered records their answer to a sent question.",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
@@ -487,6 +487,9 @@ class Surface:
         if kind == "candidate":
             rows = [row(e) for e in store.query("candidate", state="logged")
                     if not query or any(query in str(e["payload"].get(f) or "").casefold() for f in journal.SEARCH)]
+        elif kind == "opportunity":  # query order is newest first already
+            rows = [row(e) for e in store.query("opportunity")
+                    if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
         else:
             rows = [row(e) for e in reversed(store.query(kind))
                     if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
@@ -519,7 +522,8 @@ class Surface:
     def status(self):
         open_states = {"goal": ("active", "waiting"), "notice": ("drafted", "scheduled", "sending", "unknown"),
                        "finding": ("open",), "watch": ("active",), "interest": ("active",), "idea": ("active",),
-                       "commitment": ("open",), "annual_date": ("active",), "signal": ("new", "parked")}
+                       "commitment": ("open",), "annual_date": ("active",), "opportunity": ("open",),
+                       "signal": ("new", "parked")}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
         return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now())}
 

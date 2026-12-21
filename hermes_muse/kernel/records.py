@@ -28,8 +28,8 @@ def remember(k, kind, title, *, rationale="", expires=None, extra=None, now):
 
 def feedback(k, e, value, note="", *, now, choice=None):
     """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea, drops a commitment or
-    removes an annual date and withdraws an unsent notice. `answered` records the user's answer to a sent question
-    notice (choice and/or note) without changing its state."""
+    removes an annual date and withdraws an unsent notice, useful accepts and not_useful/stop dismiss an opportunity.
+    `answered` records the user's answer to a sent question notice (choice and/or note) without changing its state."""
     if value == "answered":
         note = str(note or "").strip()
         choice = str(choice or "").strip()
@@ -48,6 +48,13 @@ def feedback(k, e, value, note="", *, now, choice=None):
     if choice:
         raise ValueError("choice applies only to value=answered")
     mark = {"feedback": {"value": value, "note": note, "at": now}}
+    if e["kind"] == "opportunity":
+        if value not in ("useful", "not_useful", "stop"):
+            raise ValueError("value must be useful, not_useful or stop for an opportunity")
+        to = "accepted" if value == "useful" else "dismissed"
+        with k.store.atomic():
+            moved = patch(k.store, e["id"], to, expect=("open",), reason=f"feedback:{value}", payload=mark, now=now)
+        return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if e["kind"] == "notice" and value in notifier.FEEDBACK_VALUES:
         with k.store.atomic():
             current = k.store.get(e["id"])
@@ -110,10 +117,21 @@ def _forget_annual_date(k, e, now):
     dates.withdraw_notices(k, e["id"], "forget", now)
 
 
+def _forget_opportunity(k, e, now):
+    """Scrub one workflow opportunity (open -> dismissed, terminal rows patched in place) and leave its tombstone;
+    nothing was ever sent for it. Caller holds the Store transaction."""
+    store = k.store
+    store.create("tombstone", e["natural_key"], {"kind": "opportunity", "at": now}, now=now)
+    scrub = {"title": "", "suggestion": "", "reason": "", "evidence": [], "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "dismissed", expect=("open",), reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
+
+
 def forget(k, e, *, now):
-    """Scrub a signal, interest, idea, commitment or annual date and leave a tombstone so old evidence cannot
-    recreate it; forgetting a signal also scrubs the commitments and annual dates derived from it; a Feed item is
-    deleted."""
+    """Scrub a signal, interest, idea, commitment, annual date or opportunity and leave a tombstone so old evidence
+    cannot recreate it; forgetting a signal also scrubs the commitments, annual dates and opportunities derived from
+    it; a Feed item is deleted."""
     if e["kind"] == "feed":
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
@@ -124,6 +142,9 @@ def forget(k, e, *, now):
             return {"result": "forgotten", "id": e["id"]}
         if kind == "annual_date":
             _forget_annual_date(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
+        if kind == "opportunity":
+            _forget_opportunity(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
         store.create("tombstone", e["natural_key"], {"kind": kind, "at": now}, now=now)
         scrub = {"excerpt": "", "facts": [], "pointer": {}} if kind == "signal" else {"title": "", "rationale": "", "sources": []}
@@ -139,6 +160,9 @@ def forget(k, e, *, now):
             for derived in store.query("annual_date"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_annual_date(k, derived, now)
+            for derived in store.query("opportunity"):
+                if f"review:{e['natural_key']}" in (derived["payload"].get("evidence") or ()):
+                    _forget_opportunity(k, derived, now)
     return {"result": "forgotten", "id": e["id"]}
 
 

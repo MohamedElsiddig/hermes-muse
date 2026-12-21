@@ -106,11 +106,11 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date or review finding; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; answered records their answer to a sent question.
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding or workflow opportunity; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts and not_useful or stop dismisses an opportunity; answered records their answer to a sent question.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | notice / interest / idea / commitment / annual_date / finding |
+| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `value` | required | useful / not_useful / stop / answered |
 | `note` |  | string; ≤500 chars |
@@ -122,7 +122,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / feed / note / dream / goal_file |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -173,7 +173,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -307,6 +307,19 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `expected_end` |  | string; ≤40 chars — ISO 8601, only when the executor gave a new estimate |
 | `options` |  | array — waiting/failed/stalled question: 2–4 short choices to offer the user |
 | `recommendation` |  | string; ≤300 chars — waiting/failed/stalled question: your recommended choice and why |
+
+### opportunity
+
+| field | | type |
+|---|---|---|
+| `candidate_ref` | required | string — a ref from this packet |
+| `decision` | required | record / dismiss |
+| `title` |  | string; ≤200 chars — record: the improvement in a short phrase |
+| `suggestion` |  | string; ≤1000 chars — record: what to change and where it applies |
+| `area` |  | skill / rule / automation / preference |
+| `benefit` |  | low / medium / high |
+| `effort` |  | low / medium / high |
+| `reason` |  | string; ≤200 chars — dismiss: optional one-line reason |
 
 ## Content kinds
 
