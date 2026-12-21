@@ -146,14 +146,18 @@ def blocked_topics(k):
 
 def nightly_items(k, n, now, offered):
     """The whole queue, obligations first: due goals (earliest first), goal proposals (no more than cron may still
-    create today; the rest wait for the next period), then review candidates."""
+    create today; the rest wait for the next period), then review candidates oldest first up to the per-night cap
+    (review.REVIEW_PER_NIGHT; turns left over wait for the next night and may age out of the 72h window), then mined
+    workflow opportunities."""
     due = [goals.item(k, e) for e in k.store.due(now, kind="goal") if e["natural_key"] not in offered]
     proposals = [{**intake.item(e), "kind": "signal", "facts": e["payload"].get("facts", [])}
                  for e in reversed(k.store.query("signal", state="disposed", since=now - PROPOSE_WITHIN))
                  if e["payload"].get("goal_hint") == "new" and not e["payload"].get("proposed_at")
                  and not goals.read(k.home, goals.slug_for(e["natural_key"]))][:goals.cron_creates_left(k, now)]
-    return due + proposals + review.candidates(k, now, skip=offered) + [
-        i for i in opportunities.mine(k, now) if i["ref"] not in offered], {"memory_changes": upkeep.unreported(k, now)}
+    slots = max(0, review.REVIEW_PER_NIGHT - sum(1 for r in offered if r.startswith("review:")))
+    return due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
+        i for i in opportunities.mine(k, now) if i["ref"] not in offered], {
+        "memory_changes": upkeep.unreported(k, now), "review_results": review.unreported(k, now)}
 
 
 def feed_items(k, n, now, offered):
@@ -189,7 +193,7 @@ BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_i
 
 
 def empty(items, context):
-    return not items and not (context or {}).get("memory_changes")
+    return not items and not any((context or {}).get(key) for key in ("memory_changes", "review_results"))
 
 
 def view(e, spec):
@@ -271,6 +275,7 @@ def close(k, packet_id, outcome, now):
                       payload=lambda s: {"proposed_at": s["payload"].get("proposed_at") or now}, now=now)
         if not context.get("remaining"):
             upkeep.reported(k, context.get("memory_changes"))
+            review.reported(k, context.get("review_results"))
     elif e["state"] == "submitted":
         patch(k.store, packet_id, expect=("submitted",), reason=f"run:{outcome}", payload={"released": True}, now=now)
     patch(k.store, packet_id, "expired", expect=("issued",), reason=f"run:{outcome}", now=now)
@@ -336,7 +341,7 @@ def read(k, packet_id, ref, offset=0, now=None):
     allowed = min(READ_MAX, READ_TOTAL - packet["payload"]["reads"].get(ref, 0))
     if allowed <= 0:
         return {"ref": ref, "available": False, "reason": "read budget for this item is spent; dispose it from its excerpt"}
-    page = k.adapter.sessions.read(item["pointer"], offset, allowed)
+    page = k.adapter.sessions.read(item["pointer"], offset, allowed, **({"turn": True} if item["kind"] == "review" else {}))
     used = len(page.get("text") or "")
     patch(k.store, packet["id"], reason="read", now=now,
           payload=lambda e: {"reads": {**e["payload"]["reads"], ref: e["payload"]["reads"].get(ref, 0) + used}})
