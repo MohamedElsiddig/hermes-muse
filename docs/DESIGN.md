@@ -297,7 +297,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Muse owns no connectors and cannot tell a provider id, a comment URL and a news id apart; topic grouping was
    rejected because topics are free text that drifts. The gates are quiet hours and per-priority daily budgets; urgent may pass
    quiet hours only within `urgent_per_day` (default 2) and is gated as time-sensitive past it; blocked topics are
-   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
+   withdrawn (`muse-commitment` is reserved for code-drafted reminders, `muse-dates` for annual-date leads, `muse-brief` for the daily brief, and never requeued to patrol). Sources are `<kind>:<account>`; migrated 0.3.x per-resource check ids (`source-<hex>`) stay as history,
    never due and never counted. Only `sources.record` (through observe) writes source rows; legacy history is not
    converted automatically. The packet carries the registered-source count so discovery runs only when it is zero,
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`

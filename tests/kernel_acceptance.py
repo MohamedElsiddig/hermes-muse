@@ -3704,6 +3704,11 @@ def part_commitment(base):
     refiled = raises(ValueError, lambda: commitments.add(kf, fm2, kind="reminder", what="File the synthetic claim",
                                                          due_at=utc(2026, 10, 30, 12), now=clock_f[0]))
     check("K1 forgotten commitment natural key refuses old evidence", refiled, {})
+    cf2_v, cf2_ev = kf.store.get(cf2["id"])["version"], len(kf.store.events(cf2["id"]))
+    records.forget(kf, kf.store.get(cf2["id"]), now=clock_f[0] + 1)
+    check("K1 replaying forget on a forgotten commitment leaves version and event log unchanged",
+          kf.store.get(cf2["id"])["version"] == cf2_v and len(kf.store.events(cf2["id"])) == cf2_ev,
+          {"version": [cf2_v, kf.store.get(cf2["id"])["version"]], "events": [cf2_ev, len(kf.store.events(cf2["id"]))]})
 
     sig3 = kf.store.query("signal", natural_key=fm3)[0]
     forgotten3 = records.forget(kf, sig3, now=clock_f[0])
@@ -3718,6 +3723,11 @@ def part_commitment(base):
           and tomb3[0]["payload"] == {"kind": "commitment", "at": clock_f[0]}
           and fnotices(cf3["id"])[0]["state"] == "withdrawn",
           {"signal": sig3_s["payload"], "commitment": cf3_s["payload"], "tombstone": tomb3[0]["payload"] if tomb3 else None})
+    sig3_v, sig3_ev = kf.store.get(sig3["id"])["version"], len(kf.store.events(sig3["id"]))
+    records.forget(kf, kf.store.get(sig3["id"]), now=clock_f[0] + 1)
+    check("K1 replaying forget on a forgotten source signal leaves its version and event log unchanged",
+          kf.store.get(sig3["id"])["version"] == sig3_v and len(kf.store.events(sig3["id"])) == sig3_ev,
+          {"version": [sig3_v, kf.store.get(sig3["id"])["version"]], "events": [sig3_ev, len(kf.store.events(sig3["id"]))]})
     readd = raises(ValueError, lambda: commitments.add(kf, fm3, kind="reminder", what="Return the synthetic library book",
                                                        due_at=utc(2026, 10, 30, 15), now=clock_f[0]))
     forg_dropped = records.forget(kf, cf1_s, now=clock_f[0] + 1)
@@ -4434,6 +4444,11 @@ def part_annual_dates(base):
           and len(fon) == 1 and kfo.store.get(fon[0]["id"])["state"] == "withdrawn"
           and "forget" in [ev["reason"] for ev in kfo.store.events(fon[0]["id"])],
           {"result": forg, "payload": fo_s["payload"], "tombstone": tomb[0]["payload"] if tomb else None})
+    fo_v, fo_ev = kfo.store.get(fo["id"])["version"], len(kfo.store.events(fo["id"]))
+    records.forget(kfo, kfo.store.get(fo["id"]), now=clock_fo[0] + 1)
+    check("K3 replaying forget on a forgotten annual date leaves its version and event log unchanged",
+          kfo.store.get(fo["id"])["version"] == fo_v and len(kfo.store.events(fo["id"])) == fo_ev,
+          {"version": [fo_v, kfo.store.get(fo["id"])["version"]], "events": [fo_ev, len(kfo.store.events(fo["id"]))]})
     hfo.add("chat", "user", "My synthetic forget birthday is 11-12.", clock_fo[0] - 1)
     clock_fo[0] += H
     kfo.tick()
@@ -4929,6 +4944,36 @@ def part_brief(base):
           and "topic_blocked" in [ev["reason"] for ev in k_block.store.events(brows[0]["id"])]
           and blocked_second == 0,
           {"empty": empty, "blocked": brows[0]["state"] if brows else None, "again": blocked_second})
+
+    # stale brief deferred from quiet hours is withdrawn on the next local day, never delivered beside the new one
+    k_stale, host_stale, home_stale, clock_stale = new_kernel(
+        "stale", start_hour=9, end_hour=22, ordinary_per_day=None, time_sensitive_per_day=None, urgent_per_day=50)
+    due_goal(k_stale, "Stale brief goal", T)
+    day1 = datetime(2026, 12, 20, 10, 0, tzinfo=UTC).timestamp()
+    night = datetime(2026, 12, 20, 23, 0, tzinfo=UTC).timestamp()
+    next_morning = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
+    clock_stale[0] = day1
+    drafted_old = brief.due(k_stale, day1)
+    old_rows = k_stale.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-20"))
+    old_id = old_rows[0]["id"] if old_rows else None
+    clock_stale[0] = night
+    deferred = notifier.claim(k_stale, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-stale-night", night)
+    old_deferred = k_stale.store.get(old_id) if old_id else {}
+    new_due = brief.due(k_stale, next_morning)
+    clock_stale[0] = next_morning
+    claimed_brief = notifier.claim(k_stale, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-stale-morning", next_morning)
+    old_after = k_stale.store.get(old_id) if old_id else {}
+    new_rows = k_stale.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-21"))
+    new_after = k_stale.store.get(new_rows[0]["id"]) if new_rows else {}
+    check("K4 stale daily brief deferred by quiet hours is withdrawn on the next local day; only the new day's brief is claimed",
+          drafted_old == 1 and old_id is not None and deferred == []
+          and old_deferred.get("payload", {}).get("next_eligible") == next_morning and new_due == 1
+          and len(claimed_brief) == 1 and claimed_brief[0]["natural_key"] == store_keys.brief_notice_key("2026-12-21")
+          and old_after.get("state") == "withdrawn"
+          and "brief_stale" in [ev["reason"] for ev in k_stale.store.events(old_id)]
+          and new_after.get("state") == "sending",
+          {"drafted": drafted_old, "deferred": [c["id"] for c in deferred], "old": old_after.get("state"),
+           "new": new_after.get("state"), "claimed": [c["natural_key"] for c in claimed_brief]})
     return k
 
 
@@ -5282,6 +5327,23 @@ def part_quieting(base):
           and [ev["reason"] for ev in k.store.events(existing["id"])][-1] == "learned_quiet",
           {"claimed": [c["id"] for c in quiet_claim], "state": withdrawn["state"],
            "reasons": [ev["reason"] for ev in k.store.events(existing["id"])]})
+
+    # malformed meta.notice_feedback entries (non-numeric at, non-dict rows, non-list category) never raise
+    k, host, clock = new_kernel("malformed")
+    k.store.set_meta("notice_feedback", {"patrol": [{"at": "bad", "value": "stop"}, {"at": "bad", "value": "not_useful"}, 7],
+                                         "goal": "not-a-list"})
+    mal_learned = notifier.learned(k.store, T0, "patrol")
+    mal_summary = notifier.learned_summary(k.store, T0)
+    mal_draft = notifier.draft(k, text="Malformed meta ordinary", priority="ordinary", title="Malformed meta ordinary",
+                               notice_key="src:malformed-meta", now=T0)
+    mal_feedback = records.feedback(k, k.store.get(mal_draft["id"]), "useful", now=T0)
+    mal_meta = k.store.meta("notice_feedback", None)
+    pcounts = mal_summary.get("patrol", {})
+    check("K6 malformed meta.notice_feedback entries are ignored by learned, learned_summary and record_feedback and never raise",
+          mal_learned is None and pcounts.get("useful") == 0 and pcounts.get("not_useful") == 0 and pcounts.get("stop") == 0
+          and mal_draft["state"] == "scheduled" and mal_feedback["result"] == "recorded"
+          and mal_meta == {"patrol": [{"at": T0, "value": "useful"}]},
+          {"learned": mal_learned, "summary": pcounts, "draft": mal_draft["state"], "meta": mal_meta})
 
     # reset clears meta.notice_feedback, is idempotent, and removes cap/quiet effects
     k, host, clock = new_kernel("reset")

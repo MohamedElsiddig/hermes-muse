@@ -92,8 +92,9 @@ def _forget_commitment(k, e, now):
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "commitment", "at": now}, now=now)
     scrub = {"what": "", "quote": "", "forgotten": True}
-    patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
-        patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
     commitments.withdraw_notices(k, e["id"], "forget", now)
 
 
@@ -103,8 +104,9 @@ def _forget_annual_date(k, e, now):
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "annual_date", "at": now}, now=now)
     scrub = {"label": "", "quote": "", "forgotten": True}
-    patch(store, e["id"], "removed", expect=("active",), reason="forget", payload=scrub, now=now) or \
-        patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "removed", expect=("active",), reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
     dates.withdraw_notices(k, e["id"], "forget", now)
 
 
@@ -126,9 +128,10 @@ def forget(k, e, *, now):
         store.create("tombstone", e["natural_key"], {"kind": kind, "at": now}, now=now)
         scrub = {"excerpt": "", "facts": [], "pointer": {}} if kind == "signal" else {"title": "", "rationale": "", "sources": []}
         to = {"signal": "disposed", "interest": "stopped", "idea": "stopped"}[kind]
-        patch(store, e["id"], to, expect=("new", "parked") if kind == "signal" else ("active", "expired"),
-              reason="forget", payload={**scrub, "forgotten": True}, now=now) or \
-            patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
+        if not e["payload"].get("forgotten"):
+            patch(store, e["id"], to, expect=("new", "parked") if kind == "signal" else ("active", "expired"),
+                  reason="forget", payload={**scrub, "forgotten": True}, now=now) or \
+                patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
         if kind == "signal":
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:

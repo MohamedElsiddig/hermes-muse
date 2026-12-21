@@ -23,7 +23,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta
 
-from .common import D, H, clip, local_midnight, patch, preferences
+from .common import D, H, clip, local_day, local_midnight, patch, preferences
 from .store import keys
 
 PRIORITIES = ("urgent", "time_sensitive", "ordinary")
@@ -126,7 +126,7 @@ def learned(store, now, name):
     entries = entries if isinstance(entries, (list, tuple)) else ()
     counts = {"not_useful": 0, "stop": 0}
     for entry in entries:
-        if isinstance(entry, dict) and entry.get("at", 0) >= now - LEARN_WINDOW and entry.get("value") in counts:
+        if isinstance(entry, dict) and isinstance(entry.get("at"), (int, float)) and entry["at"] >= now - LEARN_WINDOW and entry.get("value") in counts:
             counts[entry["value"]] += 1
     if counts["not_useful"] >= 3 or counts["stop"] >= 2:
         return "quiet"
@@ -145,7 +145,7 @@ def learned_summary(store, now):
         entries = data.get(name, ()) or ()
         entries = entries if isinstance(entries, (list, tuple)) else ()
         for entry in entries:
-            if isinstance(entry, dict) and entry.get("value") in FEEDBACK_VALUES and entry.get("at", 0) >= now - LEARN_WINDOW:
+            if isinstance(entry, dict) and entry.get("value") in FEEDBACK_VALUES and isinstance(entry.get("at"), (int, float)) and entry["at"] >= now - LEARN_WINDOW:
                 counts[entry["value"]] += 1
         level = learned(store, now, name)
         out[name] = {**counts, "ceiling": "ordinary" if level in ("cap", "quiet") else None, "quiet": level == "quiet"}
@@ -162,7 +162,7 @@ def record_feedback(store, p, value, now):
         clean = {}
         for name, entries in data.items():
             entries = entries if isinstance(entries, (list, tuple)) else ()
-            kept = [e for e in entries if isinstance(e, dict) and e.get("at", 0) >= now - LEARN_WINDOW]
+            kept = [e for e in entries if isinstance(e, dict) and isinstance(e.get("at"), (int, float)) and e["at"] >= now - LEARN_WINDOW]
             if kept:
                 clean[name] = kept[-FEEDBACK_CAP:]
         name = category(p)
@@ -468,6 +468,9 @@ def claim(k, job, execution_id, now):
                        key=lambda e: (rank.get(e["payload"].get("priority"), 2), e["state_since"], e["id"]))
         for e in queue:
             p = e["payload"]
+            if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
+                patch(store, e["id"], "withdrawn", expect=UNSENT, reason="brief_stale", now=now)
+                continue
             if len(claimed) == PER_MESSAGE:
                 break
             level = learned(store, now, category(p))

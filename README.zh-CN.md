@@ -20,7 +20,7 @@
 
 ## 插件页面
 
-Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。页面只读，跟随宿主主题。“Cancel goal in chat”这类按钮会为你准备一条发给 Muse 的消息：在 Desktop 上，如果你在该 profile 最近使用的对话接受输入，消息会放进它的输入框；否则页面直接显示这条消息供复制。改动本身在对话里完成。
+Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。Manage 标签页读取该 profile 的设置，并提供写入 `muse/PROACTIVE_PREFERENCES.md` 的每日简报开关；页面其余部分是只读内容视图，全部跟随宿主主题。“Cancel goal in chat”这类按钮会为你准备一条发给 Muse 的消息：在 Desktop 上，如果你在该 profile 最近使用的对话接受输入，消息会放进它的输入框；否则页面直接显示这条消息供复制。除每日简报开关外的改动都在对话里完成。
 
 ![Muse 概览与 Feed 文章列表](docs/images/muse-dashboard-overview.png)
 *选择 profile，浏览或搜索 Feed 文章，切换到 Ideas 或 Goals。截图均为演示数据。*
@@ -78,7 +78,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ## 偏好
 
-在对话里说，或编辑 `muse/PROACTIVE_PREFERENCES.md`。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
+在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
 
 ## Hermes 配置
 

@@ -392,7 +392,7 @@ class Surface:
             except (KeyError, IndexError, ValueError) as exc:
                 raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
         notes = d.pop("notes", None)
-        if d or notes is not None or not reset:
+        if d or notes is not None:
             with self.lock():
                 current = preferences_kernel.snapshot(self.k.home)
                 preferences_kernel.update(self.k.home, d, expected_revision=current["revision"], body=notes)

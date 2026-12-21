@@ -214,6 +214,17 @@ def dynamic(base):
           and after_notes.partition("\n")[2] == "Replaced body only.\n",
           {"saved": saved_brief, "header": header_after, "invalid": invalid_brief, "notes": notes_only})
 
+    valid_raw = prefs_path.read_text(encoding="utf-8")
+    broken_raw = "<!-- hermes-muse not-json -->\n# Preferences\n"
+    prefs_path.write_text(broken_raw, encoding="utf-8")
+    paused_invalid = call("muse_manage", "preferences", {"pause_jobs": True})
+    broken_after = prefs_path.read_text(encoding="utf-8")
+    prefs_path.write_text(valid_raw, encoding="utf-8")
+    check("K7 preferences pause_jobs works with invalid PROACTIVE_PREFERENCES.md metadata and leaves the file untouched",
+          paused_invalid["ok"] and paused_invalid["result"].get("paused_jobs") == list(host.jobs)
+          and broken_after == broken_raw,
+          {"paused": paused_invalid, "unchanged": broken_after == broken_raw})
+
     # S7 dormancy question in the user's language (WP4 hook), watch create/stop, feedback, forget
     clock[0] = T0 + 9 * D
     k.tick()
