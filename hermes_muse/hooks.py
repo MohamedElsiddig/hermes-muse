@@ -1,8 +1,9 @@
 """Main-session hooks (design 2.1, 2.7): what a private user turn sees and what it starts.
 
 pre_llm_call injects the Health line while a high finding is open, a one-line Muse summary only when it changed
-for this session, failed/staged memory-write receipts once (a staged one again a day later), and one read-only
-line per pending suggestion whose notice is live (repeated each turn until the user accepts or dismisses it).
+for this session, failed/staged memory-write receipts once (a staged one again a day later), a read-only line for
+open commitments due today or reminded in the last 24 hours and one for active annual dates on a lead day, and one
+read-only line per pending suggestion whose notice is live (repeated each turn until the user accepts or dismisses it).
 post_llm_call runs one kernel tick in the background (captures the turn as a signal,
 reads delivery receipts; only the muse-deliver job sends) and arms the quiet wake: 5 minutes of silence may wake the intake job early.
 post_tool_call records failed/staged results of native memory writes. Saved and unconfirmed writes stay
@@ -20,7 +21,7 @@ from datetime import datetime
 from . import health
 from .host.sessions import memory_result, run_of
 from .install import migrating, owned
-from .kernel import intake, receipts, suggestions, upkeep
+from .kernel import commitments, dates, intake, receipts, suggestions, upkeep
 from .kernel.common import clip
 
 log = logging.getLogger(__name__)
@@ -72,6 +73,68 @@ def suggestion_line(row, tz):
     return f"{'; '.join(head)}. " + _suggestion_instruction(sid, "goal")
 
 
+def _stamp(at, tz):
+    return datetime.fromtimestamp(at, tz).strftime("%Y-%m-%d %H:%M")
+
+
+def commitments_line(rows, now, tz):
+    """One injected line for open commitments due today or reminded in the last 24 hours; read-only."""
+    today = datetime.fromtimestamp(now, tz).date()
+    picked = []
+    for e in rows:
+        p = e.get("payload") or {}
+        due, reminded = p.get("due_at"), p.get("reminded_at")
+        due_today = type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == today
+        reminded_recent = type(reminded) in (int, float) and now - 86400 <= reminded <= now
+        if not (due_today or reminded_recent):
+            continue
+        parts = []
+        if due_today:
+            parts.append(f"due {_stamp(due, tz)} profile time")
+        if reminded_recent:
+            parts.append(f"reminded {_stamp(reminded, tz)} profile time")
+        what = _one_line(p.get("what"), commitments.WHAT_MAX)
+        picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
+                       f'{e["id"]} "{what}" {", ".join(parts)}'))
+    if not picked:
+        return None
+    picked.sort(key=lambda item: item[:3])
+    head = "; ".join(item[3] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
+    return (f"[Muse open commitments] {head}. If the user's reply finishes, drops or reschedules one, call "
+            f'muse_manage commitment_update with its id (state="done" or "dropped", or the new due_at in profile time); '
+            f'"done" finishes it, "drop it" drops it; "forget this reminder" also means state="dropped"; '
+            f'use forget only when the user asks to delete the record.')
+
+
+def annual_date_line(rows, now, tz):
+    """One injected line for active annual dates on an exact lead day; read-only."""
+    today = datetime.fromtimestamp(now, tz).date()
+    picked = []
+    for e in rows:
+        p = e.get("payload") or {}
+        leads = dates.LEADS.get(p.get("kind"))
+        month, day = p.get("month"), p.get("day")
+        if not leads or type(month) is not int or type(day) is not int:
+            continue
+        try:
+            occ = next(occ for occ in (dates.occurrence(year, month, day)
+                                       for year in (today.year, today.year + 1))
+                       if (occ - today).days in leads)
+        except (StopIteration, ValueError):
+            continue
+        lead = (occ - today).days
+        when = "today" if lead == 0 else "in 1 day" if lead == 1 else f"in {lead} days"
+        label = _one_line(p.get("label"), dates.LABEL_MAX)
+        picked.append(((occ, e["id"]),
+                       f'{e["id"]} "{label}" ({p.get("kind")}) on {occ.isoformat()} ({when}, {lead}-day lead)'))
+    if not picked:
+        return None
+    picked.sort(key=lambda item: item[0])
+    head = "; ".join(item[1] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
+    return (f"[Muse annual dates] {head}. If the user's reply removes or stops one, call "
+            f'muse_manage feedback kind="annual_date" with its id and value="stop"; otherwise leave it.')
+
+
 def receipt_of(tool, args, result):
     """What a native memory write that did not save needs the user to know, or None (saved, unconfirmed)."""
     text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
@@ -100,7 +163,8 @@ class Hooks:
         self._cancel(session_id)
         now = self.clock()
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
-                 self.receipts(session_id, now), self.suggestion_hint()]
+                 self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
+                 self.suggestion_hint()]
         lines = [line for line in lines if line]
         return {"context": "\n".join(lines)} if lines else None
 
@@ -135,6 +199,14 @@ class Hooks:
         if not hits:
             return None
         return receipts.explain(hits)
+
+    def commitment_hint(self, now):
+        """One line for open commitments due today or reminded in the last day; read-only, repeated each turn."""
+        return commitments_line(self.k.store.query("commitment", state="open"), now, self.k.tz())
+
+    def annual_date_hint(self, now):
+        """One line for active annual dates on a lead day; read-only, repeated each turn."""
+        return annual_date_line(self.k.store.query("annual_date", state="active"), now, self.k.tz())
 
     def suggestion_hint(self):
         """One line per pending suggestion whose ask notice is live; read-only, repeated each turn until resolved."""

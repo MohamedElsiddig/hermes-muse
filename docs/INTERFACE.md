@@ -7,9 +7,9 @@ The field-level interface is generated from code and is not repeated here:
 
 Two tools, both in the `muse` toolset:
 
-- `muse_manage(action, data)`: 16 actions for the private main session, 13 writes (`goal_create`, `goal_update`,
+- `muse_manage(action, data)`: 17 actions for the private main session, 14 writes (`goal_create`, `goal_update`,
   `assignment_record`, `assignment_update`,
-  `interest_record`, `idea_add`, `preferences`, `feedback`, `forget`, `watch_create`, `watch_stop`, `feed_update`,
+  `interest_record`, `idea_add`, `preferences`, `feedback`, `commitment_update`, `forget`, `watch_create`, `watch_stop`, `feed_update`,
   `content_write`) and 3 reads (`read`, `calendar_view`, `installation_prepare`).
 - `muse_job(action, data)`: `read`, `observe` and `submit`, only for Muse's own job runs and only against the packet
   in that run's Script Output.

@@ -85,7 +85,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
    - 只有 `user` 构成授权，也只有 `user` 的轮次会收到注入。CLI/TUI 靠存储的 `sessions.source`（`cli`、`tui`）识别。
    - 拒绝 `other` 时报错为 `sessions.UNRECOGNIZED`，Health 的 `main_session` 在主会话的工具结果里找它。
    - `/muse` 斜杠命令用同一套私聊用户规则：`HostAdapter.command_caller()`（`host.sessions.command_caller`）按宿主传入的 source/platform 与会话行分类；共享/群聊会话（含 `shared_session` 和非 `dm` 的 chat_type）、bot、畸形 source、cron、未知平台和没有会话行的 `local` 一律拒绝，只有 `user` 可以评分，失败关闭。
-2. **`user`（私聊主会话）**：可以使用 `muse_manage` 的全部 16 个动作。Goal 的状态只能在这里修改；UI 可编辑的偏好字段（`surface.PREFERENCES_UI`）也可经 Dashboard 带宿主令牌的 `PUT /preferences` 修改（chat-only 字段仍只能在主会话改）；例外只有规则建的目标（`goals.create(by="rule")`）：用户写的规则构成授权，分派 `done` 带证据后由代码置 `done`。`status=done` 必须带 `evidence`（链接、提交、文件路径或一句可核对的观测），由代码校验。`feedback` 的 `value=answered`（记录用户对已送达询问的回答，`choice` 和/或 `note`）也只能由 `user` 记录；`feedback(value=stop)` 可停止 interest/idea、丢弃 commitment 或移除 annual_date 并撤回其未投递通知；`feedback` 对 opportunity 的 `useful` 置 `accepted`，`not_useful`/`stop` 置 `dismissed`；`feedback(kind=suggestion)` 的 `useful` 接受建议（commitment 建承诺，project 建目标），`not_useful`/`stop` 永久 dismiss，`answered` 或其他值被拒绝；`preferences` 的 `reset_learning=true`（清空 `meta.notice_feedback`，chat-only，不进 `PREFERENCES_UI`）也只有 `user` 能用；`cron`、`child`、`automation`、`group`、`other` 一律拒绝。
+2. **`user`（私聊主会话）**：可以使用 `muse_manage` 的全部 17 个动作。Goal 的状态只能在这里修改；UI 可编辑的偏好字段（`surface.PREFERENCES_UI`）也可经 Dashboard 带宿主令牌的 `PUT /preferences` 修改（chat-only 字段仍只能在主会话改）；例外只有规则建的目标（`goals.create(by="rule")`）：用户写的规则构成授权，分派 `done` 带证据后由代码置 `done`。`status=done` 必须带 `evidence`（链接、提交、文件路径或一句可核对的观测），由代码校验。`feedback` 的 `value=answered`（记录用户对已送达询问的回答，`choice` 和/或 `note`）也只能由 `user` 记录；`feedback(value=stop)` 可停止 interest/idea、丢弃 commitment 或移除 annual_date 并撤回其未投递通知；`feedback` 对 opportunity 的 `useful` 置 `accepted`，`not_useful`/`stop` 置 `dismissed`；`feedback(kind=suggestion)` 的 `useful` 接受建议（commitment 建承诺，project 建目标），`not_useful`/`stop` 永久 dismiss，`answered` 或其他值被拒绝；`commitment_update` 也只能由 `user` 调用：把 commitment 置为 `state=done`/`dropped`，或改 `due_at`/`what`（至少给一项，`state` 不能与 `due_at`/`what` 同时给；同一终态重复提交返回 `unchanged` 不写入；改 `due_at` 清空 `reminded_at`；改 `due_at`/`what` 撤回未投递的旧提醒（改 `what` 实际撤回提醒时也清空 `reminded_at`，下一次 tick 按新文本重新起草））；`preferences` 的 `reset_learning=true`（清空 `meta.notice_feedback`，chat-only，不进 `PREFERENCES_UI`）也只有 `user` 能用；`cron`、`child`、`automation`、`group`、`other` 一律拒绝。
 3. **`cron`（job run）** 只能做这些：
    - `muse_job` 的 read/observe/submit，ref 必须属于本 run 拿到的 packet（`packets.packet_of` 校验，packet ID 不可猜）；
    - `muse_manage` 中只允许 `read`、`calendar_view`，以及用 `content_write` 写 note/dream/alignment；
@@ -195,7 +195,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - 可选的 `health_deliver` 备用路由：安装时追加为 health job 的第二个路由（`cron.add_route`，逗号分隔，Hermes 投递到每一个），不为告警单独建 job。
    - **接手通路**：Health 仍只写 `health.json`。medium/high item 开放超过 1 天，tick 里的 `notifier.health_followup` 读这个文件，把它们合成一条通知交给主对话（topic `muse-health`，每个 incident（`id`+`first_seen`）一次；发出前恢复就由代码撤回；patrol 不复核也不能重用这个 topic）；health job 启用模型整理时，代码撤回这条原始通知（reason `health_wording`），改由该 job 最多每天重发一次，并按投递结果重试（failed 下次检查重试；queued/suppressed/unknown 等到次日）；不可用时保留原始通路；周报列出全部开放 item。
 8. **主会话 hooks**（`hooks.Hooks`，只对 `user` 调用方生效）：
-   - `pre_llm_call`（`hooks.pre_turn`）最多注入 3 项：Health 的 high 告警；只在有变化时出现的一行摘要；`receipts.due` 给出的 memory_receipt，每条只提示一次；另外为每条 `suggestions.live_pending`（最多 3 条）追加一行（含 suggestion id、kind、标题/what、due/schedule 和 commitment 的 quote，不缓存、每轮重复直到处理）：若用户本轮消息已回答，用 `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)` 记录；否则在本轮回复里用原生 `clarify`（选项 `Yes`/`No`）问一次并同样记录，`clarify` 不可用或被取消时改问一句纯文本问题、收到回复后同样记录；从不直接建承诺或目标，不向用户提内部 id，不依赖 `/muse`；
+   - `pre_llm_call`（`hooks.pre_turn`）最多注入 3 项：Health 的 high 告警；只在有变化时出现的一行摘要；`receipts.due` 给出的 memory_receipt，每条只提示一次；另外最多追加两行只读提示：`[Muse open commitments]`（今天 profile 本地日期到期或最近 24 小时已提醒的 open 承诺，含 id、what、profile 本地时间，提示用 `muse_manage commitment_update` 回应）和 `[Muse annual dates]`（今天处于提前天数的 active 年日，含 id、label、kind、发生日期，提示移除用 `muse_manage feedback` kind=`annual_date` value=`stop`）；不缓存、只对用户实时私聊轮次注入；另外为每条 `suggestions.live_pending`（最多 3 条）追加一行（含 suggestion id、kind、标题/what、due/schedule 和 commitment 的 quote，不缓存、每轮重复直到处理）：若用户本轮消息已回答，用 `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)` 记录；否则在本轮回复里用原生 `clarify`（选项 `Yes`/`No`）问一次并同样记录，`clarify` 不可用或被取消时改问一句纯文本问题、收到回复后同样记录；从不直接建承诺或目标，不向用户提内部 id，不依赖 `/muse`；
    - `post_tool_call` 把原生 memory 写入的 failed/staged 结果交给 `receipts.record`：`host.sessions.memory_result` 区分待批（staged，含 `pending_id` 和审批命令）、容量已满（capacity）、参数错误（invalid）、配置关闭（disabled）和其他；`receipts.explain` 说清原因和下一步，staged 要说明怎么批准、整理后是否仍有效（add 有空间就能批准；patch/remove 钉在匹配时的条目上，条目变了就被拒绝）；
    - 例外：`pre_tool_call` 和 `post_tool_call` 对 Muse 自己的 intake run（hook 的 `task_id` 以 `cron:<memory-upkeep 的 job id>:` 开头，`host.sessions.run_of`；不读会话行）执行流程 1 的记忆整理守卫和记录；
    - `post_llm_call` 在后台运行一次 tick；用户静默 5 分钟后，满足 `intake.quiet_wake` 时唤醒 `memory-upkeep`，每天最多 3 次。
@@ -506,7 +506,7 @@ Hermes 宿主
 4. exit 为空，或需要告警时，在 `health/invariants.py` 加检查，测试数据用 kernel 函数产生。
 5. 更新第 2.1 节的表。
 
-**新增 `muse_manage` 动作**：16 个动作是设计契约，动手前先确认设计（见下文“不能碰”）。确认后按顺序改：
+**新增 `muse_manage` 动作**：17 个动作是设计契约，动手前先确认设计（见下文“不能碰”）。确认后按顺序改：
 1. 在 `kernel/` 中实现状态写入函数（通常放进 `records.py`，Goal/Watch 放进 `goals.py`，Notice 放进 `notifier.py`）；
 2. 在 `surface.MAIN` 加一行；
 3. 实现 `Surface.muse_manage_<action>`，只做参数映射（S11 会拦直接写入）；
@@ -554,7 +554,7 @@ Hermes 宿主
 - Hermes 核心；用户的 SOUL、`memories/` 和用户编辑过的模板；
 - `muse/state.db`：迁移后只读，只有 bridge 可写；
 - 生成的 `interface.md`；
-- 设计契约：16+3 个动作、7 种 submit schema、第 2.1 节的状态机与 TTL、第 2.2 节的授权规则、第 2.3 节的门控规则、`install.JOBS` 的 cron key。要改契约，先提出，由维护者拍板，并同步更新本文件。
+- 设计契约：17+3 个动作、7 种 submit schema、第 2.1 节的状态机与 TTL、第 2.2 节的授权规则、第 2.3 节的门控规则、`install.JOBS` 的 cron key。要改契约，先提出，由维护者拍板，并同步更新本文件。
 
 ### 6.2 评审与验收清单
 运行前先设置隔离目录：`export TMPDIR=$(mktemp -d) HERMES_HOME=$(mktemp -d)`。下表中 `<hermes-agent>` 是 Hermes 源码路径，`<py>` 是 Hermes venv 的 python。没有 Hermes 时，store_v2、kernel、surface 三个验收可用系统 python 运行，native 部分为 SKIP；health、wp6 和宿主契约需要 Hermes。CI（`.github/workflows/test.yml`）在无 Hermes 的 Linux/macOS 上跑前者（Windows 上跑 kernel、surface），在钉住的 Hermes 上跑下表全部检查。

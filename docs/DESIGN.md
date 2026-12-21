@@ -131,7 +131,7 @@ must resolve to a private user producer, and without a row only an explicit non-
 (never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user
 row allows the literal transport `local` for local gateway sessions.
 
-- `user` (the private main session) may use all 16 `muse_manage` actions; only it changes goal status or settings. A
+- `user` (the private main session) may use all 17 `muse_manage` actions; only it changes goal status or settings. A
   rule in `muse/RULES.md` is the user's own authority: a matching event may make a goal, and that goal closes by code when
   its assignment comes back done with evidence. Done always needs evidence, checked by code.
 - `cron` may use `muse_job` read/observe/submit against its own packet, and from `muse_manage` only `read`,
@@ -228,7 +228,11 @@ in `[now - 1d, now + 1y]`); `kind` is commitment or reminder, and a reminder nee
 text built from `what` and `quote`. It then sets `reminded_at` even if the draft already exists or `blocked_topics`
 withdraws it; invalid preferences fail the step before anything is marked. Updating `due_at` clears `reminded_at`, and
 undated commitments never notify. The main session reads them (`read(kind="commitment")`, `status` open counts) and
-ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdrawn); `forget` scrubs `what`/`quote`,
+ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdrawn) or updates/closes it directly with
+`muse_manage commitment_update` (user-only: `state` done/dropped closes it; `due_at` or `what` edits it; at least one
+is given and `state` cannot be combined with them; a same-state terminal replay returns `unchanged` without writing;
+changing `due_at` clears `reminded_at` and withdraws unsent reminders; changing `what` withdraws an unsent reminder and then clears `reminded_at` so the next tick drafts the new wording; `due_at` comes back in profile-local ISO
+with offset); `forget` scrubs `what`/`quote`,
 writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs and drops the commitments
 derived from it (with their tombstones and reminders).
 
@@ -458,7 +462,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a future deadline, an active watch, a live
    assignment, a running owner or `no_fade` hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
 8. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
-   one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No` and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. A receipt names its cause (waiting for
+   one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No` and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. It also appends at most two uncached read-only hint lines for live user turns: `[Muse open commitments]` for open commitments due today (profile-local) or reminded in the last 24h, with id, what and profile-local time, pointing to `muse_manage commitment_update`; and `[Muse annual dates]` for active annual dates on a lead day today, with id, label, kind and occurrence date, pointing to `muse_manage feedback` kind `annual_date` value `stop`. A receipt names its cause (waiting for
    approval, store full, wrong arguments, turned off) and for a staged write how to approve it and whether a memory
    cleanup invalidates it: an add applies if it still fits; a patch or remove is pinned to the entry it matched.
    `post_tool_call` records those receipts. `post_llm_call` runs a background tick and, after 5 quiet minutes, may

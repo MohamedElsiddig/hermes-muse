@@ -4,8 +4,13 @@
   `criteria` as what done looks like in the user's terms. Before creating one, check `read(kind=goal, query=…)`.
   The same title in the same conversation returns the existing goal.
 - **Commitment / reminder**: an explicit promise or "remind me" from a saved private message, captured by intake
-  (reminders respect quiet hours and daily budgets and may arrive after the exact due time; end one with feedback
-  `stop`, or scrub it with `forget`).
+  (reminders respect quiet hours and daily budgets and may arrive after the exact due time). In this private
+  conversation the user's natural reply updates it with `muse_manage commitment_update`: "done" or "finished"
+  closes it as `state=done`; "drop it" or "forget this reminder" as `state=dropped`; a snooze or new time
+  ("snooze 30m", "snooze 1 hour", "tomorrow 9", "make it 10am", "remind me Friday instead") changes `due_at`
+  computed from profile-local now. `state` cannot be combined with `due_at` or `what`, and a terminal replay
+  returns unchanged. "Stop", notice ratings and answers keep their `feedback` paths, and `forget` scrubs it.
+  There is no command syntax.
 - **Soft intention or project**: a hedged intention ("I should…", "maybe…") or a venture/business/product the user
   runs or is building is not a commitment or goal yet. Muse stores it as a suggestion and asks once; record the
   user's yes or no with `feedback(kind=suggestion)`.

@@ -1,7 +1,7 @@
 """Model surface (design 2.6): one action table from which the tool schemas, argument validation, dispatch
 and the skill's interface reference are all generated; there is no second, hand-written field list.
 
-muse_manage: the main session's 16 user-semantic actions (13 writes, 3 reads). A cron run may use only
+muse_manage: the main session's 17 user-semantic actions (14 writes, 3 reads). A cron run may use only
 read, calendar_view and content_write of notes/dreams/alignment; a delegated child only reads.
 muse_job: a Muse job run's read / observe / submit against the packet in its Script Output; the submit
 result shapes are kernel.packets.SCHEMAS. Code fills every ID, key, next_check and managed revision;
@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, goals, journal, notifier, packets, preferences as preferences_kernel, records, why
+from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, why
 from .kernel.common import one
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -98,6 +98,8 @@ MAIN = {  # action: (kind, summary, data schema)
                  obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
+    "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.",
+                          obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX))),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
                obj(["kind", "id"], kind=enum(*FORGETTABLE), id=ID, expected_revision=text(80))),
     "watch_create": ("write", "Watch something for an open goal on a schedule; the run reports only when the stop condition is met or something changed.",
@@ -404,6 +406,31 @@ class Surface:
 
     def muse_manage_feedback(self, d, call):
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
+
+    def muse_manage_commitment_update(self, d, call):
+        if not ({"state", "due_at", "what"} & set(d)):
+            raise bad("data.state", "give at least one of state, due_at or what")
+        if "state" in d and ({"due_at", "what"} & set(d)):
+            raise bad("data.state", "state cannot be combined with due_at or what")
+        e = self.entity("commitment", d["id"])
+        now = self.now()
+        if e["state"] != "open":
+            if d.get("state") != e["state"]:
+                raise ValueError(f"commitment is {e['state']}, not open")
+            result = "unchanged"
+        elif "state" in d:
+            commitments.close(self.k, e["id"], d["state"], now)
+            result = d["state"]
+        else:
+            commitments.update(self.k, e["id"], what=d.get("what"),
+                               due_at=self.time(d["due_at"]) if "due_at" in d else commitments.UNSET, now=now)
+            result = "updated"
+        row = self.k.store.get(e["id"])
+        p = row["payload"]
+        due_at = (datetime.fromtimestamp(p["due_at"], self.k.tz()).isoformat()
+                  if type(p.get("due_at")) in (int, float) else None)
+        return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
+                "what": p.get("what") or ""}
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]
