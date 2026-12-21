@@ -500,7 +500,8 @@ def part_hooks(home, ids):
           and "Send the synthetic proposal" in s_text and "send the synthetic proposal" in s_text
           and local_due in s_text and "muse_manage feedback" in s_text and 'kind="suggestion"' in s_text
           and "useful" in s_text and "not_useful" in s_text and "clarify" in s_text
-          and '["Yes","No"]' in s_text and "never create" in s_text and "Do not ask twice" in s_text
+          and '["Yes","No","Change time"]' in s_text and "never create" in s_text and "Do not ask twice" in s_text
+          and "muse_manage commitment_update" in s_text and "due_at" in s_text and "plain-text" in s_text
           and "/muse" not in s_text and "asked_at" not in hk.store.get(sug["id"])["payload"]
           and after_versions == before_versions
           and f"[Muse suggestion {sug['id']}]" in second_text,
@@ -588,6 +589,11 @@ def part_hooks(home, ids):
               and "Plan the synthetic offsite" not in c_line
               and c_old_rem["id"] not in c_line and "Archive the synthetic minutes" not in c_line
               and "muse_manage commitment_update" in c_line and 'state="done"' in c_line and "dropped" in c_line
+              and '["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"]' in c_line
+              and '"Done" -> state="done"' in c_line and '"Drop" -> state="dropped"' in c_line
+              and '"Snooze 1 hour" -> due_at now + 1 hour' in c_line
+              and '"Snooze until tomorrow 9" -> due_at tomorrow 09:00' in c_line
+              and "plain-text" in c_line and "without clarify" in c_line
               and "<id>" not in c_line and "/muse" not in c_line
               and sum(ln.startswith("[Muse open commitments]") for ln in h_lines) == 1,
               {"line": c_line, "today": due_today_local, "reminded": reminded_local})
@@ -598,6 +604,8 @@ def part_hooks(home, ids):
               and f"on {renew_occ.isoformat()} (in 7 days, 7-day lead)" in d_line
               and d_ctrl["id"] not in d_line and "Synthetic birthday control" not in d_line
               and "muse_manage feedback" in d_line and 'kind="annual_date"' in d_line and 'value="stop"' in d_line
+              and '["Keep","Stop"]' in d_line and "writes nothing" in d_line
+              and "plain-text" in d_line and "without clarify" in d_line
               and "<id>" not in d_line and "/muse" not in d_line
               and sum(ln.startswith("[Muse annual dates]") for ln in h_lines) == 1,
               {"line": d_line, "today": today.isoformat(), "renew": renew_occ.isoformat()})
@@ -656,6 +664,26 @@ def part_hooks(home, ids):
             hook_commitments.close(hk, c_row["id"], "dropped", now_h + 2)
         for d_row in (d_renew, d_ctrl, d_leap):
             hook_records.feedback(hk, hk.store.get(d_row["id"]), "stop", now=now_h + 2)
+        # T16: prompts and skills carry the exact quick-action labels, same-action mapping and plain-text fallback.
+        prompt_files = [ROOT / "prompts" / "system.md", *(ROOT / "prompts" / "jobs").glob("*.md")]
+        prompt_counts = {p.name: len(p.read_text(encoding="utf-8").strip().splitlines()) for p in prompt_files}
+        flat = lambda t: " ".join(t.split())
+        comm_f = flat((ROOT / "skills" / "companion" / "references" / "communication.md").read_text(encoding="utf-8"))
+        proc_f = flat((ROOT / "skills" / "companion" / "references" / "proactivity.md").read_text(encoding="utf-8"))
+        sys_f = flat((ROOT / "prompts" / "system.md").read_text(encoding="utf-8"))
+        labels16 = ("Done", "Snooze 1 hour", "Snooze until tomorrow 9", "Drop", "Keep", "Stop", "Yes", "No", "Change time")
+        check("T16 docs: every prompt <=15 lines; communication/proactivity/system carry exact quick-action labels, same-action mapping, clarify fallback and passive-notice plain text (no /muse requirement)",
+              max(prompt_counts.values()) <= 15
+              and all(label in comm_f and label in proc_f and label in sys_f for label in labels16)
+              and all(term in comm_f and term in proc_f for term in
+                      ("commitment_update", "annual_date", "writes nothing", "plain-text", "clarify"))
+              and all(term in sys_f for term in ("commitment_update", "clarify", "plain-text", "same action"))
+              and "passive notices stay plain text with no buttons" in comm_f
+              and "passive notices stay plain text with no buttons" in proc_f
+              and "never use `/muse`" in comm_f and "never needs `/muse`" in proc_f
+              and "/muse" not in sys_f,
+              {"prompt_lines": prompt_counts, "labels": {t: [x for x in labels16 if x not in v]
+                                                         for t, v in (("comm", comm_f), ("proc", proc_f), ("sys", sys_f))}})
     finally:
         hooks.clock = orig_hook_clock
         hooks.close()

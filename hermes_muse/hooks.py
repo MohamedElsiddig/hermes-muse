@@ -4,6 +4,8 @@ pre_llm_call injects the Health line while a high finding is open, a one-line Mu
 for this session, failed/staged memory-write receipts once (a staged one again a day later), a read-only line for
 open commitments due today or reminded in the last 24 hours and one for active annual dates on a lead day, and one
 read-only line per pending suggestion whose notice is live (repeated each turn until the user accepts or dismisses it).
+These lines tell the model to offer live replies native clarify quick actions (plain text when clarify is unavailable
+or cancelled); passive notices stay plain text.
 post_llm_call runs one kernel tick in the background (captures the turn as a signal,
 reads delivery receipts; only the muse-deliver job sends) and arms the quiet wake: 5 minutes of silence may wake the intake job early.
 post_tool_call records failed/staged results of native memory writes. Saved and unconfirmed writes stay
@@ -34,11 +36,11 @@ def _one_line(value, limit):
     return " ".join(str(value or "").split())[:limit]
 
 
-def _suggestion_instruction(sid, target):
+def _suggestion_instruction(sid, target, choices='["Yes","No"]', change=""):
     return (f'If the user\'s message already answers it, record it now with muse_manage feedback kind="suggestion" '
             f'id="{sid}" value="useful" (yes) or "not_useful" (no); never create the {target} directly. '
-            f'Otherwise ask once in this reply with native clarify choices ["Yes","No"] and record the answer the '
-            f"same way at once. If clarify is unavailable or cancelled, ask one plain-text question and record the "
+            f'Otherwise ask once in this reply with native clarify choices {choices} and record the answer the '
+            f"same way at once{change}. If clarify is unavailable or cancelled, ask one plain-text question and record the "
             f"user's reply the same way. Do not ask twice and do not mention the id to the user; ask and record "
             f"without mentioning the id to the user.")
 
@@ -55,7 +57,11 @@ def suggestion_line(row, tz):
             head.append(f"due {datetime.fromtimestamp(due, tz).strftime('%Y-%m-%d %H:%M')} profile time")
         if quote:
             head.append(f'quote: "{quote}"')
-        return f"{'; '.join(head)}. " + _suggestion_instruction(sid, "commitment or reminder")
+        change = (' ("Yes" -> value="useful"; "No" -> value="not_useful"; "Change time" -> value="useful" then '
+                  "move the created commitment's due time with muse_manage commitment_update due_at, asking the "
+                  "user for the new time first if unknown)")
+        return f"{'; '.join(head)}. " + _suggestion_instruction(
+            sid, "commitment or reminder", '["Yes","No","Change time"]', change)
     name = _one_line(row.get("name") or row.get("title"), suggestions.NAME_MAX)
     summary = _one_line(row.get("summary"), suggestions.SUMMARY_MAX)
     weekday = row.get("weekday")
@@ -70,7 +76,8 @@ def suggestion_line(row, tz):
     questions = [q for q in (row.get("questions") or []) if isinstance(q, str) and q.strip()]
     if questions:
         head.append("open questions: " + "; ".join(_one_line(q, suggestions.QUESTION_MAX) for q in questions[:suggestions.QUESTIONS_MAX]))
-    return f"{'; '.join(head)}. " + _suggestion_instruction(sid, "goal")
+    return f"{'; '.join(head)}. " + _suggestion_instruction(
+        sid, "goal", '["Yes","No"]', ' ("Yes" -> value="useful"; "No" -> value="not_useful")')
 
 
 def _stamp(at, tz):
@@ -100,10 +107,15 @@ def commitments_line(rows, now, tz):
         return None
     picked.sort(key=lambda item: item[:3])
     head = "; ".join(item[3] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
-    return (f"[Muse open commitments] {head}. If the user's reply finishes, drops or reschedules one, call "
-            f'muse_manage commitment_update with its id (state="done" or "dropped", or the new due_at in profile time); '
-            f'"done" finishes it, "drop it" drops it; "forget this reminder" also means state="dropped"; '
-            f'use forget only when the user asks to delete the record.')
+    return (f"[Muse open commitments] {head}. In this reply, for a due reminder or item the user is answering, ask once "
+            f'with native clarify choices ["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"] and apply the answer '
+            f'with muse_manage commitment_update: "Done" -> state="done"; "Drop" -> state="dropped"; '
+            f'"Snooze 1 hour" -> due_at now + 1 hour in profile time; "Snooze until tomorrow 9" -> due_at tomorrow '
+            f'09:00 profile time. If clarify is unavailable or cancelled, ask one plain-text question instead and '
+            f'apply the reply the same way. If the user already answered in their message, apply it directly '
+            f'without clarify: "done" or "finished" -> state="done", "drop it" or "forget this reminder" -> '
+            f'state="dropped", a new time -> due_at in profile time; use forget only when the user asks to delete '
+            f'the record.')
 
 
 def annual_date_line(rows, now, tz):
@@ -131,8 +143,12 @@ def annual_date_line(rows, now, tz):
         return None
     picked.sort(key=lambda item: item[0])
     head = "; ".join(item[1] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
-    return (f"[Muse annual dates] {head}. If the user's reply removes or stops one, call "
-            f'muse_manage feedback kind="annual_date" with its id and value="stop"; otherwise leave it.')
+    return (f"[Muse annual dates] {head}. If the user is answering one in this reply, ask once with native clarify "
+            f'choices ["Keep","Stop"] and apply the answer with muse_manage feedback kind="annual_date" with its id '
+            f'and value="stop" for "Stop" ("Keep" or a cancelled clarify writes nothing; a plain-text keep also '
+            f'writes nothing). If clarify is unavailable or cancelled, ask one plain-text question and apply the '
+            f'reply the same way; if the user already answered in their message, apply it directly without clarify. '
+            f'Otherwise leave it.')
 
 
 def receipt_of(tool, args, result):

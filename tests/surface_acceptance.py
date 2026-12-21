@@ -1358,6 +1358,101 @@ def dynamic(base):
           and k10b_after["payload"]["due_at"] == k10b_aware_epoch,
           {"naive": k10b_naive, "aware": k10b_aware})
 
+    # T16: clarify quick-action labels map to the same kernel writes as T15/K9 direct calls (idempotent, no-op Keep, user-only).
+    from hermes_muse import hooks as t16_hooks
+    from hermes_muse.kernel import commitments as t16_commitments, dates as t16_dates, suggestions as t16_suggestions
+    t16_clock = [T0]
+    t16_host = Host(lambda: t16_clock[0])
+    t16_home = make_home(base / "t16-surface", {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    t16 = Kernel(t16_home, adapter=t16_host, clock=lambda: t16_clock[0])
+    t16_host.home = t16.home
+    t16_ui = s.Surface(t16)
+
+    def t16_call(action, data, caller=MAIN_CALL):
+        return t16_ui.handle("muse_manage", {"action": action, "data": data}, caller)
+
+    t16_seed_due = T0 + 7200
+    c_done = t16_commitments.add(t16, "chat:t16-done", kind="commitment", what="Send the synthetic report", due_at=t16_seed_due, now=T0)
+    c_drop = t16_commitments.add(t16, "chat:t16-drop", kind="reminder", what="Call the synthetic plumber", due_at=t16_seed_due, now=T0)
+    c_hour = t16_commitments.add(t16, "chat:t16-hour", kind="reminder", what="Water the synthetic plants", due_at=t16_seed_due, now=T0)
+    c_tom = t16_commitments.add(t16, "chat:t16-tomorrow", kind="reminder", what="File the synthetic form", due_at=t16_seed_due, now=T0)
+    t16_local = datetime.fromtimestamp(T0, t16.tz())
+    t16_plus1 = datetime.fromtimestamp(T0 + 3600, t16.tz()).isoformat()
+    t16_tom9_dt = (t16_local + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    t16_tom9 = t16_tom9_dt.isoformat()
+    c_hint = t16_hooks.commitments_line([t16.store.get(c_done["id"])], T0, t16.tz())
+    r_done = t16_call("commitment_update", {"id": c_done["id"], "state": "done"})
+    r_drop = t16_call("commitment_update", {"id": c_drop["id"], "state": "dropped"})
+    r_hour = t16_call("commitment_update", {"id": c_hour["id"], "due_at": t16_plus1})
+    r_tom = t16_call("commitment_update", {"id": c_tom["id"], "due_at": t16_tom9})
+    r_replay = t16_call("commitment_update", {"id": c_done["id"], "state": "done"})
+    check("T16 clarify commitment mappings (Done/Drop/Snooze 1 hour/Snooze until tomorrow 9) via commitment_update: done, dropped, due_at now+1h and tomorrow 09:00 profile-local; terminal replay unchanged",
+          c_hint is not None and '["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"]' in c_hint
+          and r_done["ok"] and r_done["result"]["state"] == "done" and t16.store.get(c_done["id"])["state"] == "done"
+          and r_drop["ok"] and r_drop["result"]["state"] == "dropped" and t16.store.get(c_drop["id"])["state"] == "dropped"
+          and r_hour["ok"] and r_hour["result"]["due_at"] == t16_plus1
+          and t16.store.get(c_hour["id"])["payload"]["due_at"] == T0 + 3600
+          and r_tom["ok"] and r_tom["result"]["due_at"] == t16_tom9
+          and t16.store.get(c_tom["id"])["payload"]["due_at"] == t16_tom9_dt.timestamp()
+          and r_replay["ok"] and r_replay["result"] == {**r_done["result"], "result": "unchanged"},
+          {"hint": c_hint, "done": r_done, "drop": r_drop, "hour": r_hour, "tomorrow": r_tom, "replay": r_replay})
+
+    d16 = t16_dates.add(t16, "chat:t16-date", label="Synthetic passport deadline", month=t16_local.month,
+                        day=t16_local.day, kind="deadline", now=T0)
+    d16_before = (t16.store.get(d16["id"])["version"], len(t16.store.events(d16["id"])))
+    d16_line = t16_hooks.annual_date_line([t16.store.get(d16["id"])], T0, t16.tz())
+    d16_after_hint = (t16.store.get(d16["id"])["version"], len(t16.store.events(d16["id"])))
+    r_stop = t16_call("feedback", {"kind": "annual_date", "id": d16["id"], "value": "stop"})
+    check("T16 clarify annual-date mapping (Keep/Stop): hint offers Keep/Stop; Keep/cancel writes nothing; Stop removes via feedback",
+          d16_line is not None and '["Keep","Stop"]' in d16_line and "writes nothing" in d16_line
+          and d16_after_hint == d16_before
+          and r_stop["ok"] and r_stop["result"]["state"] == "removed"
+          and t16.store.get(d16["id"])["state"] == "removed"
+          and t16.store.get(d16["id"])["payload"]["feedback"]["value"] == "stop",
+          {"hint": d16_line, "versions": [d16_before, d16_after_hint], "stop": r_stop})
+
+    s_yes = t16_suggestions.add(t16, "commitment", "chat:t16-yes",
+                                fields={"what": "Send the synthetic proposal", "due_at": t16_seed_due, "due_kind": "reminder"}, now=T0)
+    s_no = t16_suggestions.add(t16, "commitment", "chat:t16-no",
+                               fields={"what": "Book the synthetic room", "due_at": t16_seed_due, "due_kind": "reminder"}, now=T0)
+    s_change = t16_suggestions.add(t16, "commitment", "chat:t16-change",
+                                   fields={"what": "Order the synthetic parts", "due_at": t16_seed_due, "due_kind": "reminder"}, now=T0)
+    t16_suggestions.due(t16, T0)
+    t16_live = {r["id"]: r for r in t16_suggestions.live_pending(t16)}
+    s_line = t16_hooks.suggestion_line(t16_live[s_yes["id"]], t16.tz()) if s_yes["id"] in t16_live else None
+    r_yes = t16_call("feedback", {"kind": "suggestion", "id": s_yes["id"], "value": "useful"})
+    r_no = t16_call("feedback", {"kind": "suggestion", "id": s_no["id"], "value": "not_useful"})
+    r_change = t16_call("feedback", {"kind": "suggestion", "id": s_change["id"], "value": "useful"})
+    change_row = t16.store.get(s_change["id"])
+    change_cid = change_row["payload"].get("commitment_id")
+    r_move = t16_call("commitment_update", {"id": change_cid, "due_at": t16_plus1}) if change_cid else None
+    r_yes_again = t16_call("feedback", {"kind": "suggestion", "id": s_yes["id"], "value": "useful"})
+    yes_commits = [c for c in t16.store.query("commitment") if c["payload"].get("signal_ref") == "chat:t16-yes"]
+    check("T16 clarify suggestion mappings (Yes/No/Change time): useful accepts and creates one commitment, not_useful dismisses, Change time accepts then moves the created commitment due_at; Yes replay idempotent",
+          s_line is not None and '["Yes","No","Change time"]' in s_line and "muse_manage commitment_update" in s_line
+          and r_yes["ok"] and r_yes["result"]["state"] == "accepted" and len(yes_commits) == 1
+          and r_yes_again["ok"] and r_yes_again["result"]["state"] == "accepted"
+          and len([c for c in t16.store.query("commitment") if c["payload"].get("signal_ref") == "chat:t16-yes"]) == 1
+          and r_no["ok"] and r_no["result"]["state"] == "dismissed" and t16.store.get(s_no["id"])["state"] == "dismissed"
+          and r_change["ok"] and r_change["result"]["state"] == "accepted"
+          and bool(change_cid) and r_move["ok"]
+          and t16.store.get(change_cid)["payload"]["due_at"] == T0 + 3600,
+          {"hint": s_line, "yes": r_yes, "no": r_no, "change": r_change, "move": r_move})
+
+    d16b = t16_dates.add(t16, "chat:t16-date-auth", label="Synthetic renewal auth", month=t16_local.month,
+                         day=t16_local.day, kind="renewal", now=T0)
+    t16_callers = (CRON_CALL, {"kind": "child", "session_id": "child"}, {"kind": "automation", "session_id": "auto"},
+                   {"kind": "group", "session_id": "group"}, {"kind": "other", "session_id": "other"})
+    t16_auth = [t16_call("commitment_update", {"id": c_hour["id"], "state": "done"}, c) for c in t16_callers]
+    t16_auth += [t16_call("feedback", {"kind": "annual_date", "id": d16b["id"], "value": "stop"}, c) for c in t16_callers]
+    t16_auth += [t16_call("feedback", {"kind": "suggestion", "id": s_no["id"], "value": "useful"}, c) for c in t16_callers]
+    check("T16 clarify-answer mappings are user-only: commitment_update and annual_date/suggestion feedback are refused for cron/child/automation/group/other and rows stay unchanged",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in t16_auth)
+          and t16.store.get(c_hour["id"])["state"] == "open"
+          and t16.store.get(d16b["id"])["state"] == "active"
+          and t16.store.get(s_no["id"])["state"] == "dismissed",
+          {"codes": [r.get("code") for r in t16_auth]})
+
 def native(base):
     try:
         from tools.schema_sanitizer import sanitize_tool_schemas
