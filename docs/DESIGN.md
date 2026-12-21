@@ -554,12 +554,18 @@ tab loads settings and offers a Daily brief switch plus a Proactive delivery car
 blank nullable caps as unlimited and 0 off, urgent cap, and removable blocked-topic chips), both built from the
 server field schemas and `capabilities.writes`. Numeric inputs, chips and the switch share one revision; the card
 shows an Unsaved changes badge, Discard resets drafts, and Save sends only changed fields with that revision.
+When brief is on and `next_brief` is present, the Daily brief card shows a plain `Next brief: YYYY-MM-DD HH:MM`
+line; a save response that carries `next_brief` updates it and one that omits it keeps the current line.
 A 409 conflict shows Changed elsewhere with Reload (which clears drafts), and invalid or unparseable preferences
 never render guessed controls. Below the settings card the Manage tab has a Recent notices card (sent
 model-category rows rateable Useful / Not useful / Stop with an inline stop confirm; code-category rows
-read-only), a Commitments card (Done / Drop, an inline Forget confirm, optional finished fold via `state=all`), a
-Learned quieting card (inline reset confirm) and a read-only browser with a labelled list picker over the six
-read-only lists and Load more. Each card loads per profile, shows its own loading and error states with Retry,
+read-only; a rated row shows plain `Rated: Useful` / `Rated: Not useful` / `Rated: Stopped` text), a Commitments
+card (Done / Drop, an inline Forget confirm, optional finished fold via `state=all`), a Learned quieting card
+(inline reset confirm), a read-only browser with a labelled list picker over the six read-only lists and Load
+more, and a static expanded `What can Muse do?` help card mirroring `help.md` (no extra API call, rendered
+independently of settings loading or error). Recent notices, Commitments, ideas and findings rows (and their
+button labels) show `(untitled)` instead of the internal id when a title or `what` is missing; the read-only
+browser rows are unchanged. Each card loads per profile, shows its own loading and error states with Retry,
 ignores late responses after a profile change, and hides write controls the capabilities do not include; the
 page parses structured errors and, on Desktop where only the message carries status and JSON, the status/body
 from the message too.
@@ -570,9 +576,11 @@ the streamed request body at 32 KiB (413, Content-Length or chunked), and accept
 `{expected_revision, <one or more changed UI fields>}`. Missing, unknown, chat-only or invalid fields are 400
 naming the field; a stale revision is 409 `revision_conflict` with `current_revision`; invalid or unparseable
 metadata is 409 `invalid_metadata`; a migration marker answers 503 and an unavailable profile 404; every write
-response and error carries `Cache-Control: no-store`. The router calls kernel and surface helpers only
-(`kernel.preferences`, `surface.preferences_fields`, `surface.check_preferences_changes`), never reads or writes
-the Store or files directly and never initializes `state-v2.db`. `/capabilities` reports write capabilities and
+response and error carries `Cache-Control: no-store`. A successful write returns `{preferences, next_brief}` with
+`next_brief` computed the same way as `GET /settings` (never failing the write). The router calls kernel and
+surface helpers only (`kernel.preferences`, `kernel.brief.next_brief`, `surface.preferences_fields`,
+`surface.check_preferences_changes`), never reads or writes the Store or files directly and never initializes
+`state-v2.db`. `/capabilities` reports write capabilities and
 the `settings` feature instead of a read-only flag. Rollback to older code ignores the additive `brief` header key
 and preserves unknown keys and body.
 

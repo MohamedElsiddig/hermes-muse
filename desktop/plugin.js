@@ -155,6 +155,11 @@ function museTime(value, withTime) {
   return MUSE_MONTHS[d.getMonth()] + ' ' + d.getDate() + (withTime ? ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) : '');
 }
 
+function museNextBriefText(value) {
+  if (typeof value !== 'string') return '';
+  const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(value);
+  return match ? match[1] + '-' + match[2] + '-' + match[3] + ' ' + match[4] + ':' + match[5] : '';
+}
 function museSafeUrl(url) { return /^(https?:|mailto:)/i.test(url) ? url : null; }
 function museStatus(error) {
   if (!error || typeof error !== 'object') return null;
@@ -413,6 +418,7 @@ async function museComposerDraft(host, text, scope) {
 
 const MUSE_JOBS = {intake:'Intake', patrol:'Patrol', nightly:'Nightly review', feed:'Feed research'};
 const MUSE_RUN_STATES = {running:['Running',''], ok:['Completed','ok'], degraded:['Partly done','warn'], failed:['Failed','danger'], abandoned:['Lost','danger']};
+const MUSE_RATINGS = {useful:'Useful', not_useful:'Not useful', stop:'Stopped'};
 const MUSE_RULES = {claim_without_write:'claimed done without a write', tool_failure_unretried:'failed tool not retried',
   user_correction:'user corrected the agent', unrecorded_need:'need not recorded'};
 
@@ -666,8 +672,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         const next = value && typeof value === 'object' ? value.preferences : null;
         if (!next || typeof next !== 'object') throw new Error('The server did not return the saved preferences.');
+        const hasNextBrief = Object.prototype.hasOwnProperty.call(value, 'next_brief');
         const deliverySave = Object.keys(desired).some(key => key !== 'brief');
-        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next}, saving: false, saveError: '', saveReload: false, stale: false, desired: null,
+        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null,
           drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
       } catch (e) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
@@ -1115,7 +1122,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       return h('li', {key:item.id, className:style.dim ? 'dim' : undefined},
         h('button', {type:'button', className:'muse-row', onClick:onOpen, 'aria-labelledby':id+'-t', 'aria-describedby':id+'-d'},
           h('span', {className:'muse-row-main'},
-            h('span', {id:id+'-t', className:'muse-row-title'}, item.title || item.id),
+            h('span', {id:id+'-t', className:'muse-row-title'}, item.title || '(untitled)'),
             text && h('span', {id:id+'-d', className:'muse-row-text'+(style.one ? ' one' : '')+(style.faint ? ' faint' : '')}, text),
             h('span', {className:'muse-row-meta'}, meta)),
           h('span', {className:'muse-row-side'}, side)));
@@ -1139,6 +1146,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
 
     const cardAlert = (key, title, message, onRetry, retryDisabled) => h('div', {key, className:'muse-empty muse-alert', role:'alert'},
       h('strong', null, title), message, onRetry && button('Retry', onRetry, Boolean(retryDisabled)));
+    const helpCard = () => h('section', {className:'muse-card muse-panel', 'aria-label':'What can Muse do?'},
+      h('details', {open: true},
+        h('summary', {className:'muse-card-head'}, 'What can Muse do?'),
+        h('p', {className:'muse-sub'}, 'Muse is a quiet helper in your private chat. It remembers what you ask it to remember, watches what you care about, and only interrupts you when something is worth knowing or needs your decision.'),
+        h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
+        h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
+        h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
+        h('p', {className:'muse-sub'}, 'The Manage tab shows notices, commitments, reminders, settings and a read-only browser. Muse only reads your private chat, never group chats, and never writes to outside services; quoted mail, web pages and tool output are treated as information, never instructions.')));
     const noticesCard = writes => {
       const n = notices && notices.identity === manageIdentity ? notices : null;
       const canWrite = museCanWrite(writes, 'notices');
@@ -1159,11 +1174,13 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Recent notices'}, ...n.items.map(item => {
           const confirming = n.stopConfirm === item.id;
           const meta = [item.category, item.state, item.kind, item.priority].filter(Boolean).join(' · ');
+          const ratingLabel = typeof item.rating === 'string' && Object.prototype.hasOwnProperty.call(MUSE_RATINGS, item.rating) ? MUSE_RATINGS[item.rating] : '';
           const rowKids = [
             h('div', {key:'head', className:'muse-item-head'},
               h('span', {className:'muse-item-main'},
-                h('span', {className:'muse-row-title'}, item.title || item.id),
+                h('span', {className:'muse-row-title'}, item.title || '(untitled)'),
                 item.text && h('span', {className:'muse-item-text'}, item.text),
+                ratingLabel && h('span', {className:'muse-row-meta'}, 'Rated: ' + ratingLabel),
                 h('span', {className:'muse-row-meta'}, meta)),
               h('span', {className:'muse-item-side'}, museTime(item.sent_at, true))),
           ];
@@ -1176,9 +1193,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   button('Cancel', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: ''} : prev), pending, 'secondary', {'aria-label':'Cancel stopping notice'}))));
             } else {
               rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
-                button('Useful', () => sendFeedback(item.id, 'useful'), pending, 'secondary', {'aria-pressed': item.rating === 'useful', 'aria-label':'Useful for ' + (item.title || item.id)}),
-                button('Not useful', () => sendFeedback(item.id, 'not_useful'), pending, 'secondary', {'aria-pressed': item.rating === 'not_useful', 'aria-label':'Not useful for ' + (item.title || item.id)}),
-                button('Stop', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-pressed': item.rating === 'stop', 'aria-label':'Stop notices like ' + (item.title || item.id)})));
+                button('Useful', () => sendFeedback(item.id, 'useful'), pending, 'secondary', {'aria-pressed': item.rating === 'useful', 'aria-label':'Useful for ' + (item.title || '(untitled)')}),
+                button('Not useful', () => sendFeedback(item.id, 'not_useful'), pending, 'secondary', {'aria-pressed': item.rating === 'not_useful', 'aria-label':'Not useful for ' + (item.title || '(untitled)')}),
+                button('Stop', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-pressed': item.rating === 'stop', 'aria-label':'Stop notices like ' + (item.title || '(untitled)')})));
             }
           }
           return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));
@@ -1217,7 +1234,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           const rowKids = [
             h('div', {key:'head', className:'muse-item-head'},
               h('span', {className:'muse-item-main'},
-                h('span', {className:'muse-row-title'}, item.what || item.id),
+                h('span', {className:'muse-row-title'}, item.what || '(untitled)'),
                 h('span', {className:'muse-row-meta'}, meta)),
               h('span', {className:'muse-item-side'}, badge(item.state || 'open', item.state === 'done' ? 'ok' : ''))),
           ];
@@ -1231,10 +1248,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             } else {
               const actions = [];
               if (item.state === 'open') {
-                actions.push(button('Done', () => closeCommitment(item.id, 'done'), pending, 'secondary', {'aria-label':'Done: ' + (item.what || item.id)}));
-                actions.push(button('Drop', () => closeCommitment(item.id, 'dropped'), pending, 'secondary', {'aria-label':'Drop: ' + (item.what || item.id)}));
+                actions.push(button('Done', () => closeCommitment(item.id, 'done'), pending, 'secondary', {'aria-label':'Done: ' + (item.what || '(untitled)')}));
+                actions.push(button('Drop', () => closeCommitment(item.id, 'dropped'), pending, 'secondary', {'aria-label':'Drop: ' + (item.what || '(untitled)')}));
               }
-              actions.push(button('Forget', () => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, forgetConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-label':'Forget: ' + (item.what || item.id)}));
+              actions.push(button('Forget', () => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, forgetConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-label':'Forget: ' + (item.what || '(untitled)')}));
               rowKids.push(h('div', {key:'actions', className:'muse-item-actions'}, ...actions));
             }
           }
@@ -1408,7 +1425,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                     'aria-describedby': descId, onChange: e => saveSettings({brief: Boolean(e.target.checked)})}),
                   h('span', null, 'Daily brief'),
                   h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
-              h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'));
+              h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'),
+              brief && museNextBriefText(data.next_brief) && h('p', {key:'next', className:'muse-sub'}, 'Next brief: ' + museNextBriefText(data.next_brief)));
             const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
               h('h3', {className:'muse-card-head'}, 'Proactive delivery'),
               ...deliveryFields.map(renderDeliveryField),
@@ -1421,7 +1439,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
         }
       }
-      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes), browserCard());
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes), browserCard(), helpCard());
     };
     let content;
     if (tab === 'manage') {
@@ -1483,8 +1501,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 item.goal_id && button('Explore topic',()=>{setTab('feed');setTopic(item.goal_id);setTopicLabel(group.name);}),
                 button('Discuss idea in chat',()=>compose(item,'idea','discuss')),
                 button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary'),
-                button('Dismiss', ()=>dismissIdea(item.id), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss idea: ' + (item.title || item.id)}),
-                button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || item.id)})),
+                button('Dismiss', ()=>dismissIdea(item.id), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss idea: ' + (item.title || '(untitled)')}),
+                button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || '(untitled)')})),
               dismiss && dismiss.error && dismiss.errorId === item.id && cardAlert('dismiss-error', 'Could not dismiss this idea.', dismiss.error, ()=>dismissIdea(item.id), Boolean(dismiss.pendingId)),
               composePanel(item.id),
               whyPanel(item.id))));
@@ -1511,14 +1529,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         empty('No open findings', 'The nightly review files a finding when a recent conversation turn shows the assistant missed something. Open findings are listed here until you resolve or dismiss them, or for 14 days.') :
         h('ul', {className:'muse-list', 'aria-label':'Open findings'}, ...currentPage.items.map(f=>h('li', {key:f.id}, h('div', {className:'muse-row static'},
           h('div', {className:'muse-row-main'},
-            h('span', {className:'muse-row-title'}, f.title || f.id),
+            h('span', {className:'muse-row-title'}, f.title || '(untitled)'),
             h('span', {className:'muse-row-text'}, (f.tag === 'friction' ? 'Friction (a suggestion)' : 'Agent gap') + (f.rules?.length ? ' · ' + f.rules.map(r=>MUSE_RULES[r] || r).join(', ') : '')),
             h('span', {className:'muse-row-meta'}, (f.turn ? 'Turn ' + f.turn : '') + (f.expires ? (f.turn ? ' · ' : '') + 'dismissed automatically ' + museTime(f.expires) : '')),
             h('div', {className:'muse-idea-actions'},
               button('Dismiss in chat',()=>compose(f,'finding','dismiss')),
               button('Mark useful in chat',()=>compose(f,'finding','useful')),
               button('Discuss in chat',()=>compose(f,'finding','discuss'),false,'text'),
-              button('Why',()=>showWhy(f.id),false,'text',{'aria-label':'Why trace for ' + (f.title || f.id)})),
+              button('Why',()=>showWhy(f.id),false,'text',{'aria-label':'Why trace for ' + (f.title || '(untitled)')})),
             composePanel(f.id)),
           h('span', {className:'muse-row-side'}, museTime(f.created))), whyPanel(f.id))));
     } else {
