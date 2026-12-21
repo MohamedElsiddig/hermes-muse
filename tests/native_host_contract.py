@@ -177,7 +177,15 @@ def main():
         assert len(host.sessions.read(attachment["ref"], length=50000)["text"]) == 12000
         with closing(sqlite3.connect(home / "state.db")) as db:
             once = db.execute("SELECT id FROM messages WHERE session_id='once'").fetchone()[0]
+            first_user = db.execute("SELECT id FROM messages WHERE session_id='chat' AND role='user' "
+                                    "ORDER BY timestamp, id LIMIT 1").fetchone()[0]
+            assistant_row = db.execute("SELECT id FROM messages WHERE session_id='chat' AND role='assistant' "
+                                       "ORDER BY timestamp, id LIMIT 1").fetchone()[0]
         assert host.sessions.read(f"once:{once}") == {"ref": f"once:{once}", "available": False}
+        turn = host.sessions.read(f"chat:{first_user}", turn=True)
+        assert turn["available"] and "Remind me Friday" in turn["text"] and "Done, saved." in turn["text"], turn
+        assert "hunter2xyz" not in turn["text"] and "[Cronjob" not in turn["text"] and "Attachment:" not in turn["text"], turn
+        assert host.sessions.read(f"chat:{assistant_row}", turn=True)["available"] is False
         assert host.sessions.job_of("local-run") == job["id"]
         assert host.sessions.job_of(f"cron_{job['id']}_20261029_120000") == job["id"]
         assert host.sessions.job_of("other-run") is None and host.sessions.job_of("chat") is None

@@ -79,9 +79,18 @@ class FakeHost:
                             "attachment": len(clean) > 8000, "text": excerpt(clean)})
         return out[:limit]
 
-    def read(self, ref, offset=0, length=12000):
+    def read(self, ref, offset=0, length=12000, *, turn=False):
         row = next(r for r in self.rows if f"{r['session_id']}:{r['id']}" == ref)
         text = redact(row["text"])
+        if turn:
+            parts = []
+            for r in self.rows:
+                if r["session_id"] != row["session_id"] or r["id"] < row["id"] or r["role"] not in ("user", "assistant"):
+                    continue
+                if parts and r["role"] == "user":
+                    break
+                parts.append(f"{r['role']}: {redact(r['text'])}")
+            text = "\n\n".join(parts)
         part = text[offset:offset + min(length, 12000)]
         return {"ref": ref, "available": True, "offset": offset, "total": len(text), "text": part, "more": offset + len(part) < len(text)}
 
@@ -636,10 +645,9 @@ def part_goals(base):
     packet = seen(k.build_packet("nightly"))
     kinds = [i["kind"] for i in packet["items"]]
     reviews = [i for i in packet["items"] if i["kind"] == "review"]
-    check("R1 nightly batch: goals, then proposals, then review candidates oldest first; rules claim/tool failure/correction/need",
+    check("R1 nightly batch: goals, then proposals, then every private turn oldest first; tool failures are hints",
           kinds == sorted(kinds, key=["goal", "signal", "review"].index) and reviews and reviews[0]["at"] <= reviews[-1]["at"]
-          and packet["context"]["remaining"] > 0
-          and every_rule == {"claim_without_write", "tool_failure_unretried", "user_correction", "unrecorded_need"},
+          and packet["context"]["remaining"] > 0 and every_rule == {"tool_failure_unretried"},
           {"kinds": kinds, "rules_all_candidates": sorted(every_rule)})
     results = [{"candidate_ref": i["ref"], "verdict": "agent_gap" if n == 0 else "fine", "reason": "claimed without evidence"}
                for n, i in enumerate(reviews)]
@@ -817,7 +825,7 @@ def part_intake_drain(base):
 
 
 def part_reviews(base):
-    """Every flagged turn is judged the same night in batches; proposals are made once and look back 7 days."""
+    """At most REVIEW_PER_NIGHT turns are judged a night in fixed batches; proposals are made once and look back 7 days."""
     clock = [T0 - 2 * D]
     host = FakeHost(lambda: clock[0])
     home = make_home(base)
@@ -825,17 +833,20 @@ def part_reviews(base):
     old = host.add("chat", "user", "Let us repaint the shed this weekend", clock[0])
     k.tick()
     intake.dispose(k, old, "saved", ["repaint the shed"], "new", clock[0])
+    review.record(k, "review:" + old, "fine", "Already reviewed; this scenario covers the proposal and review cap", clock[0])
     clock[0] = T0
+    refs = []
     for i in range(40):
-        host.add(f"s{i}", "user", f"deploy service {i}", T0 - 40 * H + i * H)
+        refs.append(host.add(f"s{i}", "user", f"deploy service {i}", T0 - 40 * H + i * H))
         host.add(f"s{i}", "assistant", f"Done, deployed service {i}.", T0 - 40 * H + i * H + 1)
-    judged, kinds, sizes = 0, [], []
+    judged, kinds, sizes, judged_refs = 0, [], [], []
     for n in range(30):
         packet = seen(k.build_packet("nightly"))
         if packet["id"] is None:
             break
         kinds += [i["kind"] for i in packet["items"]]
         sizes.append(len(packet["items"]))
+        judged_refs += [i["ref"] for i in packet["items"] if i["kind"] == "review"]
         k.start_run("nightly", job_id="job-n", execution_id=f"r{n}", packet_id=packet["id"])
         out = k.submit(packet["id"], [{"candidate_ref": i["ref"], "verdict": "fine", "reason": "verified the deploy"}
                                       if i["kind"] == "review" else {"decline": {"signal_ref": i["ref"], "reason": "a chore"}}
@@ -847,11 +858,16 @@ def part_reviews(base):
     proposed = k.store.query("signal", natural_key=old)[0]["payload"].get("proposed_at")
     clock[0] = T0 + D
     second = k.build_packet("nightly")
-    check("N4 no review cap: all 40 flagged turns judged tonight in fixed batches of JOBS.nightly.items, none left for the "
-          "next night; a proposal disposed two days ago is offered once; Health's drain jobs are the kernel's",
-          sizes[:4] == [packets.JOBS["nightly"]["items"]] * 4 and
-          invariants.DRAINS == tuple(j for j, spec in packets.JOBS.items() if spec.get("drain"))
-          and judged == 40 and kinds.count("review") == 40 and kinds.count("signal") == 1 and proposed == T0 and second["id"] is None,
+    check("N4 review cap: at most REVIEW_PER_NIGHT turns judged tonight in fixed batches of JOBS.nightly.items, oldest first, "
+          "slots shared with the proposal in the first batch; the rest are offered the next night; a proposal disposed "
+          "two days ago is offered once; Health's drain jobs are the kernel's",
+          sizes == [packets.JOBS["nightly"]["items"]] * 2 + [1]
+          and invariants.DRAINS == tuple(j for j, spec in packets.JOBS.items() if spec.get("drain"))
+          and judged == review.REVIEW_PER_NIGHT and kinds.count("review") == review.REVIEW_PER_NIGHT
+          and kinds.count("signal") == 1 and kinds[0] == "signal" and judged_refs == ["review:" + r for r in refs[:review.REVIEW_PER_NIGHT]]
+          and proposed == T0 and second["id"] is not None and second["context"]["remaining"] > 0
+          and [i["ref"] for i in second["items"] if i["kind"] == "review"]
+          == ["review:" + r for r in refs[review.REVIEW_PER_NIGHT:review.REVIEW_PER_NIGHT + packets.JOBS["nightly"]["items"]]],
           {"judged": judged, "kinds": len(kinds), "second": second["id"], "sizes": sizes})
     return k
 
@@ -973,7 +989,8 @@ def part_upkeep(base):
     home = make_home(base)
     k = Kernel(home, adapter=host, clock=lambda: clock[0])
     host.stores = {"user": {"entries": ["x"], "chars": 1789, "limit": 1800}, "memory": {"entries": [], "chars": 10, "limit": 3600}}
-    host.add("chat", "user", "I moved to Lisbon", T0 - 60)
+    reviewed = host.add("chat", "user", "I moved to Lisbon", T0 - 60)
+    review.record(k, "review:" + reviewed, "fine", "Already reviewed; this scenario covers memory-only synthesis", T0)
     k.tick()
     packet = k.build_packet("intake")
     asks = [bool(upkeep.full(k, T0)) for _ in range(3)]
@@ -1101,6 +1118,14 @@ def part_findings(base):
     check("F5 sweep respects deadlines: rows past their deadline are left for the TTL exit",
           expired == {"dismissed": 0} and all(k.store.get(x)["state"] == "open" for x in (c, fr, other)),
           {"expired": expired})
+    ruleless_a = review.record(k, "review:s2:6", "agent_gap", "ruleless one", clock[0] + 30, rules=())["entity"]
+    ruleless_b = review.record(k, "review:s2:7", "agent_gap", "ruleless two", clock[0] + 40, rules=())["entity"]
+    k.tick()
+    fingerprints = [review.fingerprint(k.store.get(x)) for x in (ruleless_a, ruleless_b)]
+    check("F5 ruleless findings fingerprint by their natural key: sweep keeps both open",
+          fingerprints[0] != fingerprints[1]
+          and all(k.store.get(x)["state"] == "open" for x in (ruleless_a, ruleless_b)),
+          {"fingerprints": fingerprints})
     return k
 
 
