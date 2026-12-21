@@ -24,8 +24,9 @@ def main():
     if os.name != "nt":
         print("SKIP native Windows contract requires Windows")
         return
+    from cron.scheduler_script import _run_job_script
     from hermes_state import SessionDB
-    from hermes_muse.host import HostAdapter, resolve_home
+    from hermes_muse.host import HostAdapter, profile_scope, resolve_home
     from hermes_muse.install import install
     from hermes_muse.kernel import Kernel
     from hermes_muse.kernel.goals import read as read_goal
@@ -150,9 +151,12 @@ def main():
 
         # Execute every generated owned launcher, with actual host APIs but no scheduler or transport.
         for key in ("memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse", "weekly-governance-review", "ponder-1", "ponder-2", "health"):
-            script = home / "scripts" / f"hermes-muse-{key}.py"
+            script = home / "scripts" / "hermes-muse" / f"hermes-muse-{key}.py"
             run = subprocess.run([sys.executable, str(script)], env=os.environ, cwd=base, capture_output=True, text=True, encoding="utf-8", timeout=60)
             assert run.returncode == 0, (key, run.stderr)
+        with profile_scope(home):
+            ok, out = _run_job_script("hermes-muse/hermes-muse-health.py")
+        assert ok, (ok, out)
         report = json.loads((home / "muse/health.json").read_text(encoding="utf-8"))
         highs = [item["id"] for item in report["invariants"] if item["level"] == "high"]
         assert not highs, highs
