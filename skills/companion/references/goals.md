@@ -36,8 +36,14 @@ still want the goal; `goal_fade_days` (default 3) after that question was really
 the goal. Activity means the user or an executor moved it, or you worked on it for them: any `goal_update` from this
 conversation (a progress note is enough), writing its goal file, a user message intake ties to it, an assignment's report.
 A nightly assessment or a passed-on event does not count.
-Goals waiting on the user fade too. A future deadline, an active watch, a live assignment, a running owner or `no_fade`
+Goals waiting on the user fade too. A future deadline, an active watch, a live assignment, a running owner, `no_fade` or a research track
 holds a goal. A cancelled goal revives with `goal_update(status=active)`. Set
 `no_fade` only on the user's explicit wish for a standing goal. The question's text is the `fade_question`
 preference: when the user does not write in English, set it once in their language with `{title}`, `{days}` and
 `{date}`. If the user mentions a dormant goal, update it with a note; that revives it.
+
+A project goal can carry a research track, recorded in its GOAL.md header. Set or change it with
+`goal_create(..., research={weekday, hour})` or `goal_update(goal_id, research={weekday, hour})` (weekday 0–6, Monday 0)
+or `research={every_days, hour}` (1–30); `hour` 0–23 defaults to 9 (profile time), and at most one of `weekday` or
+`every_days` is given. `research={run_now: true}` tests it now on an existing track without changing the cadence, and `research=null` stops
+the track while the goal stays. Only the user can set or change it; cron and executor turns cannot.

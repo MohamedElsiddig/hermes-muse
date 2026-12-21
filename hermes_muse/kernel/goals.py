@@ -30,7 +30,7 @@ WATCH_RENEW = 30 * D
 OPEN = ("active", "waiting")
 CLOSED_ASK = ("withdrawn", "expired", "failed", "closed_unknown", "superseded")
 ASSESSMENTS = ("on_track", "stalled", "blocked", "done_suggested")
-USER_FIELDS = {"title", "status", "waiting_user", "deadline", "no_fade", "owner", "next_check_at", "progress_note", "evidence"}
+USER_FIELDS = {"title", "status", "waiting_user", "deadline", "no_fade", "owner", "next_check_at", "progress_note", "evidence", "research"}
 CRON_FIELDS = {"progress_note", "assessment"}
 # by -> (fields, statuses it may set); anyone else appends progress and assessments only
 WRITERS = {"user": (USER_FIELDS, ("active", "done", "cancelled")), "fade": (CRON_FIELDS | {"status"}, ("cancelled",)),
@@ -133,9 +133,12 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
         raise ValueError(f"assessment must be one of {', '.join(ASSESSMENTS)}")
 
     def mutate(record, body):
-        for field in allowed - {"progress_note", "assessment"}:
+        for field in allowed - {"progress_note", "assessment", "research"}:
             if field in changes:
                 record[field] = changes[field]
+        if "research" in changes:
+            from . import research as research_kernel
+            record["research"] = research_kernel.normalize(changes["research"], now, k.tz(), record.get("research"))
         if "next_check_at" not in changes:
             record["next_check_at"] = now + check_in
         if by in ACTIVITY:

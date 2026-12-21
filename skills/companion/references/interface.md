@@ -18,6 +18,7 @@ Create a goal the user accepted in this conversation; same title twice returns t
 | `deadline` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
 | `parent_id` |  | string; ≤200 chars — an id returned by Muse |
 | `no_fade` |  | boolean — only on the user's explicit request |
+| `research` |  | object/null — research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track |
 
 ### `goal_update` (write)
 
@@ -35,6 +36,7 @@ Change a goal for the user: status, waiting, deadline, owner or a progress note.
 | `owner` |  | string/null; ≤200 chars — native delegation handle now working on it |
 | `next_check_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
 | `progress_note` |  | string; ≤1000 chars |
+| `research` |  | object/null — research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track |
 
 ### `assignment_record` (write)
 
