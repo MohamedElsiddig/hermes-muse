@@ -74,24 +74,43 @@ def exclusive(fd):
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 
-def unlocked(fd):
-    """Whether fd's lock is free right now; never waits and leaves it free."""
+def try_exclusive(fd):
+    """Take fd's exclusive lock without waiting; False when another holder has it."""
     if os.name != "nt":
         import fcntl
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
-        fcntl.flock(fd, fcntl.LOCK_UN)
         return True
+    import errno
     import msvcrt
     os.lseek(fd, 0, os.SEEK_SET)
     try:
         msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-    except OSError:
-        return False
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EDEADLOCK, errno.EDEADLK):
+            return False
+        raise
+    return True
+
+
+def unlock(fd):
+    """Release this process's exclusive lock on fd."""
+    if os.name != "nt":
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return
+    import msvcrt
     os.lseek(fd, 0, os.SEEK_SET)
     msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+def unlocked(fd):
+    """Whether fd's lock is free right now; never waits and leaves it free."""
+    if not try_exclusive(fd):
+        return False
+    unlock(fd)
     return True
 
 
