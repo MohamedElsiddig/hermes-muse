@@ -47,7 +47,8 @@ CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TO
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
-CODE_CATEGORIES = ("health", "fade", "brief", "dates", "commitment")
+TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment"}
+CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "patrol")
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
@@ -105,9 +106,8 @@ def topic_prefs(prefs, topic):
 
 def category(p):
     """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/patrol."""
-    code = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment"}
-    if p.get("topic") in code:
-        return code[p["topic"]]
+    if p.get("topic") in TOPIC_CATEGORIES:
+        return TOPIC_CATEGORIES[p["topic"]]
     if p.get("assignment_id"):
         return "assignment"
     if p.get("goal_id"):
@@ -123,6 +123,7 @@ def learned(store, now, name):
         return None
     data = store.meta("notice_feedback", {}) or {}
     entries = data.get(name, ()) if isinstance(data, dict) else ()
+    entries = entries if isinstance(entries, (list, tuple)) else ()
     counts = {"not_useful": 0, "stop": 0}
     for entry in entries:
         if isinstance(entry, dict) and entry.get("at", 0) >= now - LEARN_WINDOW and entry.get("value") in counts:
@@ -141,7 +142,9 @@ def learned_summary(store, now):
     out = {}
     for name in (*MODEL_CATEGORIES, *(c for c in CODE_CATEGORIES if c in data)):
         counts = {value: 0 for value in FEEDBACK_VALUES}
-        for entry in data.get(name, ()) or ():
+        entries = data.get(name, ()) or ()
+        entries = entries if isinstance(entries, (list, tuple)) else ()
+        for entry in entries:
             if isinstance(entry, dict) and entry.get("value") in FEEDBACK_VALUES and entry.get("at", 0) >= now - LEARN_WINDOW:
                 counts[entry["value"]] += 1
         level = learned(store, now, name)
@@ -158,7 +161,8 @@ def record_feedback(store, p, value, now):
         data = data if isinstance(data, dict) else {}
         clean = {}
         for name, entries in data.items():
-            kept = [e for e in entries or () if isinstance(e, dict) and e.get("at", 0) >= now - LEARN_WINDOW]
+            entries = entries if isinstance(entries, (list, tuple)) else ()
+            kept = [e for e in entries if isinstance(e, dict) and e.get("at", 0) >= now - LEARN_WINDOW]
             if kept:
                 clean[name] = kept[-FEEDBACK_CAP:]
         name = category(p)

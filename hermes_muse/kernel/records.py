@@ -49,13 +49,17 @@ def feedback(k, e, value, note="", *, now, choice=None):
         raise ValueError("choice applies only to value=answered")
     mark = {"feedback": {"value": value, "note": note, "at": now}}
     if e["kind"] == "notice" and value in notifier.FEEDBACK_VALUES:
-        if (e["payload"].get("feedback") or {}).get("value") == value:
-            return {"result": "recorded", "id": e["id"], "state": e["state"]}
         with k.store.atomic():
+            current = k.store.get(e["id"])
+            if current is None:
+                raise KeyError(f"unknown notice {e['id']!r}")
+            old = current["payload"].get("feedback")
+            if isinstance(old, dict) and old.get("value") == value:
+                return {"result": "recorded", "id": current["id"], "state": current["state"]}
             if value == "stop":
                 notifier.withdraw(k, e["id"], reason="user_feedback", now=now)
             moved = patch(k.store, e["id"], reason=f"feedback:{value}", payload=mark, now=now)
-            notifier.record_feedback(k.store, e["payload"], value, now)
+            notifier.record_feedback(k.store, current["payload"], value, now)
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if e["kind"] == "commitment" and value == "stop":
         with k.store.atomic():
