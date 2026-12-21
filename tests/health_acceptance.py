@@ -127,6 +127,28 @@ def main():
         db_file = store.path
         before = digest(db_file)
 
+        def failing_item():
+            return next(f for f in health.check(host, now) if f["id"] == "sources_failing")
+        disabled_path = home / "muse" / "disabled-sources.txt"
+        item = failing_item()
+        check("sources_failing reports calendar:home when no disabled-sources.txt exists",
+              item["level"] == "medium" and item["value"] == 1, {"level": item["level"], "value": item["value"]})
+        try:
+            disabled_path.write_text("calendar:home\n", encoding="utf-8")
+            item = failing_item()
+            check("disabled-sources.txt excludes a listed source from sources_failing",
+                  item["level"] == "ok" and item["value"] == 0, {"level": item["level"], "value": item["value"]})
+            disabled_path.unlink()
+            item = failing_item()
+            check("removing disabled-sources.txt restores sources_failing",
+                  item["level"] == "medium" and item["value"] == 1, {"level": item["level"], "value": item["value"]})
+            disabled_path.write_text("\n  calendar:home  \n\n   \n", encoding="utf-8")
+            item = failing_item()
+            check("disabled-sources.txt ignores blank lines and surrounding whitespace",
+                  item["level"] == "ok" and item["value"] == 0, {"level": item["level"], "value": item["value"]})
+        finally:
+            disabled_path.unlink(missing_ok=True)
+
         text = health.run(home, now=now)
         report = health.load(home)
         levels = {f["id"]: f["level"] for f in report["invariants"]}

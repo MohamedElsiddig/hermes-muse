@@ -502,6 +502,7 @@ turned by a kernel tick step (`notifier.health_followup`, reading `health.json`)
 once per incident and withdrawn if it clears before delivery; the weekly digest lists every open item.
 `deliver_stalled` reports notices left unclaimed for three `muse-deliver` periods (its `next_run_at − last_run_at`).
 `packet_expiry` also appends the sizes of expired packets that recorded one.
+`sources_failing` ignores source natural keys listed one per line in `muse/disabled-sources.txt` (a missing file means none).
 `main_session` reports a Bot Chat with recent user turns whose row is not the user's, where a Muse tool call was refused as an
 unrecognized caller, or that yielded no signal, reading those
 turns past the authorization predicate. Probes judge capability and semantics, not version ranges; a missing capability degrades
