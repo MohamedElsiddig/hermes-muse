@@ -777,6 +777,15 @@ before an event), then waits passively and is dropped 14 days later; a passed ev
 or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on the Manage tab (`GET /loops`,
 `POST /loops/{id}`, `POST /loops/{id}/forget`). Forget also blanks the notices drafted from it.
 
+## Task deck
+
+`kernel/deck.py` (K13-T28): a patrol or ponder `send` may carry `start`, one instruction to prepare or draft. It is kept as
+`payload.card` on the notice (no new entity), at most three live at once. In chat the user starts it (once, within 72
+hours of delivery; the reply is the instruction plus a prepare-only policy for the user's own turn), hides it (the topic
+rests 7, then 30 days; the same development never gets a card again) or undoes a hide within 10 minutes. The Manage tab
+lists cards and can hide or undo, not start. Muse executes nothing. The read-only guarantee for a started card is the
+instruction and the word check on it, not a tool fence.
+
 ## What the main session receives
 
 A Muse delivery on the `bot-chat` route (the default, and the only one for a Desktop-only profile) reaches the

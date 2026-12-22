@@ -433,7 +433,7 @@ def forget_notices(k, notices, now):
             continue
         if e["state"] in notifier.UNSENT:
             notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
-        blank = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None,
+        blank = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None, "card": None,
                  "forgotten": True}
         if p.get("topic") not in notifier.TOPIC_CATEGORIES:  # a code topic is Muse's own enum, and names its category
             blank.update(topic="", topic_key="")

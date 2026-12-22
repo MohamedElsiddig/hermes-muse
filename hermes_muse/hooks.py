@@ -30,7 +30,7 @@ from .host import ingress
 from .host.cron import key_of
 from .host.sessions import job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import commitments, dates, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
+from .kernel import commitments, dates, deck, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
 from .kernel import usage as kernel_usage
 from .kernel.common import D, clip, local_day, preferences
 
@@ -220,7 +220,7 @@ class Hooks:
         self._mark(session_id, now, True)
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
                  self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
-                 self.suggestion_hint(), self.card_hint(now)]
+                 self.suggestion_hint(), self.card_hint(now), self.deck_hint(now)]
         lines = [line for line in lines if line]
         return {"context": "\n".join(lines)} if lines else None
 
@@ -281,6 +281,13 @@ class Hooks:
             return ""
         return "[Muse cards] posted to the user in Bot Chat: " + "; ".join(
             f'{e["id"]} "{_one_line(redact(notifier.text_of(e["payload"])), 200)}"' for e in rows[:SHOWN_TITLES])
+
+    def deck_hint(self, now):
+        """One line per live Start card, so the user's "start" or "hide" reaches the right notice; repeated each turn."""
+        lines = [f'[Muse card {e["id"]}] "{clip(" ".join(str(e["payload"].get("title") or "").split()), 80)}": if the user '
+                 'asks to start it call muse_manage feedback(kind=notice, value=start) with this id and only prepare what '
+                 'it returns; to hide it use value=hide, and value=undo takes a hide back.' for e in deck.live(self.k.store, now)]
+        return "\n".join(lines[:deck.MAX]) or None
 
     # -- pre_tool_call / post_tool_call ---------------------------------------------------------------
     def intake_run(self, task_id):

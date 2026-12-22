@@ -43,6 +43,7 @@ REASONS = (
     "native_unavailable", "native_duplicate", "native_unknown",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
+HIDDEN_AFTER = (7 * D, 30 * D, 30 * D)  # a topic rests after its first, second and later hidden card (K13-T28)
 TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered
 ENTITY_AFTER = 2 * D
 IGNORES, IGNORES_AFTER = 3, 7 * D  # this many ignored of one type and category pause it
@@ -183,7 +184,9 @@ def sent_at(e):
 
 def ignored(e, now, reset=0, window=IGNORE_WINDOW):
     p = e["payload"]
+    card = p.get("card") or {}  # starting or hiding a card is an answer
     return (e["state"] == "sent" and not p.get("feedback") and not p.get("answer")
+            and not card.get("started") and not card.get("hidden")
             and max(now - window, reset) < sent_at(e) <= now - IGNORE_AFTER)
 
 
@@ -224,7 +227,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
     topic = p.get("topic_key") if p.get("topic") != DONE_TOPIC else None  # one code topic for every goal
     loose = p.get("priority") != "urgent" and not p.get("supersedes") and not p.get("deadline_fire")
     offer = p.get("kind") == "ask" or p.get("decision_needed")
-    found, unread = [], []
+    found, unread, hidden = [], [], []
     for e in rows:
         if e["id"] == own:
             continue
@@ -236,6 +239,8 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
         if not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
             continue
         if same:
+            if at := (q.get("card") or {}).get("hidden"):
+                hidden.append(at)
             found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
             if ignored(e, now, reset, window=float("inf")):
                 unread.append(sent_at(e))
@@ -243,6 +248,8 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
                 found.append((sent_at(e) + TOPIC_IGNORED, "already_offered_ignored"))
         if soft and any(p.get(name) and p.get(name) == q.get(name) for name in ENTITIES):
             found.append((sent_at(e) + ENTITY_AFTER, "cooldown_active"))
+    if hidden:
+        found.append((max(hidden) + HIDDEN_AFTER[min(len(hidden), len(HIDDEN_AFTER)) - 1], "cooldown_active"))
     if end := topic_pause(unread, rule):
         found.append((end, "cooldown_active"))
     if loose and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it

@@ -239,7 +239,7 @@ def offerable(k):
 NOTICE_IDS = ("kind", "priority", "requested_priority", "type", "generation", "goal_id", "interest_id", "assignment_id",
               "next_eligible", "verified_at", "generated_at", "dispatched_at", "sent_at", "delivery_key")
 NOTICE_WORDS = ("title", "text", "message", "topic", "claim", "rationale", "novelty_basis", "decision_needed",
-                "urgent_reason", "recommendation", "options", "sources", "upstream_id")
+                "urgent_reason", "recommendation", "options", "sources", "upstream_id", "card")
 
 
 def veil(k):

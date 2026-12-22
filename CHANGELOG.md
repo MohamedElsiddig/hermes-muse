@@ -572,6 +572,9 @@ arriving after the rollback may still be notified twice. Details: [docs/CUTOVER.
 
 ## Behavior changes
 
+- **Start cards (K13-T28, decision D20).** A delivered notice may offer to prepare something. Say "start" (once, prepare
+  or draft only), "hide" (the topic rests 7, then 30 days) or "undo" within 10 minutes; at most three cards are live, and
+  the Manage tab can hide them (new route `POST /notices/{id}/card`). No new action, entity or preference.
 - **Source whitelist.** Only private messages from user surfaces in `USER_SOURCES` (CLI, TUI, desktop, phone,
   messaging DMs) are captured as signals and authorize changes. The stored `sessions.source` decides; cron,
   delegated, group and unclassified sources (including empty values) are neither read nor authorizing.

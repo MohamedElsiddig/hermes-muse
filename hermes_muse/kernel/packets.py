@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -96,6 +96,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                   freshness={**enum(*candidates.FRESHNESS), "description": "send: how fast the evidence ages"},
                   urgent_reason={"type": "string", "maxLength": candidates.TEXTS["urgent_reason"], "description": "priority=urgent: the concrete harm of waiting; required"},
                   score=obj(candidates.COMPONENTS, **{c: {"type": "number", "minimum": 0, "maximum": 1} for c in candidates.COMPONENTS}),
+                  start={"type": "string", "maxLength": deck.PROMPT_MAX, "description": "send: offer a Start card; one English instruction to draft, prepare, summarize, research or check something, never to send, pay, book or delete"},
                   prepared={**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artifacts.KINDS),
                                   title={"type": "string", "maxLength": artifacts.TITLE_MAX},
                                   body={"type": "string", "maxLength": artifacts.BODY_MAX, "description": "the draft, options or findings themselves, in markdown"},
@@ -613,6 +614,8 @@ def observed_result(k, item, r, now):
         raise ValueError(f"{', '.join(f for f in candidates.FIELDS if r.get(f) is not None)} apply only to send or supersede")
     if r.get("prepared") is not None and verdict != "send":
         raise ValueError("prepared applies only to send")
+    if r.get("start") is not None and (verdict != "send" or rule.get("do") == "ask"):
+        raise ValueError("start applies only to send, not to a question")
     if verdict in ASSIGNED and (options is not None or recommendation is not None):
         raise ValueError("options and recommendation apply only to a question (do=ask)")
     if verdict == "dispatch":
@@ -626,12 +629,15 @@ def observed_result(k, item, r, now):
             raise ValueError("an executor has this thread; pass it on and answer `forwarded`, or skip")
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
                            kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item),
-                           options=options, recommendation=recommendation, contract=contract, prepared=r.get("prepared"), now=now)
+                           options=options, recommendation=recommendation, contract=contract, prepared=r.get("prepared"),
+                           start=r.get("start"), now=now)
 
 
 def due_notice_result(k, i, r, now):
     if r.get("prepared") is not None:
         raise ValueError("prepared applies only to send of an observed item")
+    if r.get("start") is not None:
+        raise ValueError("start applies only to send of an observed item")
     return notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
                            options=r.get("options"), recommendation=r.get("recommendation"), now=now)
 

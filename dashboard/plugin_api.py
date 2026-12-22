@@ -33,6 +33,7 @@ _prefs = __import__(_package + ".kernel.preferences", fromlist=["snapshot", "upd
 _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
 _checkins = __import__(_package + ".kernel.checkins", fromlist=["request"])
+_deck = __import__(_package + ".kernel.deck", fromlist=["ACTIONS", "state"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
@@ -269,6 +270,11 @@ def _notice_answer_action(home_dir, card, body):
     except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return JSONResponse(result, headers=NO_STORE)
+def _notice_card_action(home_dir, entity_id, action):
+    k, now = _kernel_for(home_dir), time.time()
+    result = _kernel_call(_deck.ACTIONS[action], k, entity_id, now)
+    state = _deck.state(k.store.get(entity_id), now)
+    return JSONResponse({"result": result["result"], "id": entity_id, "state": state}, headers=NO_STORE)
 
 
 def _commitment_close_action(home_dir, entity_id, state):
@@ -595,6 +601,20 @@ async def _notice_feedback(request: Request, entity_id):
     home_dir = _write_prelude(request)
     value = _one_field(await _read_body(request), "value", _notifier.FEEDBACK_VALUES)
     return await run_in_threadpool(_notice_feedback_action, home_dir, entity_id, value)
+
+
+@router.post("/notices/{id}/card")
+async def notice_card(id: str, request: Request):
+    """Hide a Start card or undo that; Start belongs to the user's own chat turn."""
+    try:
+        home_dir = _write_prelude(request)
+        action = _one_field(await _read_body(request), "action", ("hide", "undo"))
+        return await run_in_threadpool(_notice_card_action, home_dir, id, action)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse notice card write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the card")
 
 
 @router.post("/commitments/{id}/close")

@@ -189,7 +189,7 @@ def main(base):
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
-                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST")}
+                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
@@ -630,6 +630,31 @@ def main(base):
           and oserr_get.status_code == 503 and detail(oserr_get).get("code") == "host_unavailable"
           and detail(oserr_get).get("message") == "Stored Muse data unavailable; no repair performed",
           {"denied": detail(denied_get), "invalid": detail(invalid_get), "os": detail(oserr_get)})
+
+    # -- K13-T28: the deck's Hide and Undo ------------------------------------------------
+    now = time.time()
+    home_c, kc = seed_home(base, "profile-cards", now)
+    plain = make_sent(kc, now - 2 * 86400, "src:plain", text="Plain", title="Plain")
+    card = make_sent(kc, now - 3600, "src:card", text="Lease news", title="Lease")
+    common.patch(kc.store, card["id"], reason="test", payload={"card": {"prompt": "Draft a reply"}}, now=now)
+    with patched(home=lambda selected_profile=None: home_c, write_home=lambda: home_c, authorize=lambda request: None):
+        rows = {i["id"]: i for i in client.get("/notices").json()["items"]}
+        hid = client.post(f"/notices/{card['id']}/card", json={"action": "hide"})
+        hidden_row = next(i for i in client.get("/notices").json()["items"] if i["id"] == card["id"])
+        undone = client.post(f"/notices/{card['id']}/card", json={"action": "undo"})
+        again = client.post(f"/notices/{card['id']}/card", json={"action": "undo"})
+        no_card = client.post(f"/notices/{plain['id']}/card", json={"action": "hide"})
+        unknown = client.post("/notices/notice:forged/card", json={"action": "hide"})
+        start = client.post(f"/notices/{card['id']}/card", json={"action": "start"})
+    check("K13-T28 the dashboard lists a card, hides it and undoes the hide; it never starts one",
+          rows[card["id"]].get("card") == {"state": "ready", "prompt": "Draft a reply", "undo": False}
+          and "card" not in rows[plain["id"]]
+          and hid.json() == {"result": "hidden", "id": card["id"], "state": "hidden"} and hid.headers.get("cache-control") == "no-store"
+          and hidden_row["card"]["state"] == "hidden" and hidden_row["card"]["undo"] is True
+          and undone.json() == {"result": "restored", "id": card["id"], "state": "ready"}
+          and again.status_code == 409 and no_card.status_code == 404 and unknown.status_code == 404
+          and start.status_code == 400 and detail(start).get("field") == "action",
+          [rows.get(card["id"]), hid.json(), undone.json(), again.status_code, no_card.status_code, start.status_code])
 
     # -- T10b: GET /notices and POST /notices/{id}/feedback ------------------------------
     now = time.time()

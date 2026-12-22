@@ -3162,3 +3162,39 @@ test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confi
   assert.deepEqual(calls[3].options.body, {what: 'draft contract'});
   page.unmount();
 });
+
+test('Start cards: a notice row shows what Start would do, Hide and Undo POST to the card route, and Start stays in chat', async () => {
+  const calls = [];
+  const row = {id: 'notice-1', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'lease', category: 'patrol', rateable: true,
+    rating: null, sent_at: 1700000000, title: 'Lease renewal', text: 'The lease ends soon.',
+    card: {state: 'ready', prompt: 'Draft a reply to the landlord', undo: false}};
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.endsWith('/card')) {
+      calls.push({path, options});
+      return {result: 'ok', id: row.id, state: options.body.action === 'hide' ? 'hidden' : 'ready'};
+    }
+    if (path.startsWith('/notices')) return {items: [row], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const item = () => rowWith(tree, 'Recent notices', 'Lease renewal');
+  const labelled = label => nodes(item()).find(n => n.props['aria-label'] === label);
+  assert.match(text(item()), /Draft a reply to the landlord/);
+  assert.match(text(item()), /reply "start" in chat/);
+  assert.equal(buttonIn(item(), 'Start'), undefined);
+  assert.ok(labelled('Hide card: Lease renewal'));
+  await click(item(), 'Hide card');
+  tree = await page.settle();
+  assert.ok(labelled('Undo hiding card: Lease renewal'));
+  await click(item(), 'Undo');
+  tree = await page.settle();
+  assert.ok(labelled('Hide card: Lease renewal'));
+  assert.deepEqual(calls.map(c => c.path), ['/notices/notice-1/card', '/notices/notice-1/card']);
+  assert.deepEqual(calls.map(c => c.options.body), [{action: 'hide'}, {action: 'undo'}]);
+  page.unmount();
+});

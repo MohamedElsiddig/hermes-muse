@@ -11,7 +11,7 @@ from pathlib import Path
 from .content_io import Files, revision
 from .host import HostAdapter
 from .host.sessions import redact
-from .kernel import cards, checkins, commitments, dates, funnel, goals, journal, loops, notifier, why as kernel_why
+from .kernel import cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -157,7 +157,10 @@ class Views:
                           "rateable": bool(e["state"] == "sent" and cat not in notifier.CODE_CATEGORIES),
                           "rating": rating, "sent_at": sent_at,
                           "title": clip(p.get("title") or "", NOTICE_TITLE_MAX),
-                          "text": clip(p.get("text") or "", NOTICE_TEXT_MAX)})
+                          "text": clip(p.get("text") or "", NOTICE_TEXT_MAX),
+                          **({"card": {"state": card, "prompt": p["card"]["prompt"],
+                                       "undo": card == "hidden" and now - p["card"]["hidden"] <= deck.UNDO}}
+                             if (card := deck.state(e, now)) else {})})
         items.sort(key=lambda r: (-(r["sent_at"] or 0), r["id"]))
         return page(items, cursor, limit)
 

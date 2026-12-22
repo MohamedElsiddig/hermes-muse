@@ -14989,6 +14989,150 @@ def part_checkins(base):
     return k
 
 
+def part_deck(base):
+    """K13-T28: Start-Hide cards on delivered notices: prepare only, a 7/30/30 day hide ladder and a 10 minute Undo."""
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.kernel import claims, deck, recheck, records
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "home", {"ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface, seq = Surface(k), [0]
+
+    def offer(topic, start="Draft a short summary of the thread", upstream=None, text=None, verdict="send"):
+        seq[0] += 1
+        clock[0] += 31 * 60
+        packet = k.build_packet("patrol", clock[0])
+        upstream = upstream or f"msg-{seq[0]}"
+        ref = k.observe(packet["id"], "mail:work", [{"upstream_id": upstream, "title": f"Thread {upstream}"}],
+                        now=clock[0])["items"][0]["ref"]
+        answer = {"ref": ref, "verdict": verdict, "text": text or f"News about {topic}", "priority": "ordinary", "topic": topic}
+        out = k.submit(packet["id"], [{**answer, "start": start} if start is not None else answer], now=clock[0])[0]
+        return out, out.get("notice") and k.store.get(out["notice"])
+
+    def deliver():
+        while out := notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{clock[0]}-{seq[0]}", clock[0]):
+            for e in out:
+                notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+            yield from out
+            clock[0] += 60
+
+    def sent(topic, **more):
+        clock[0] = max(clock[0], T0) + D - (clock[0] - T0) % D  # 10:00, inside waking hours
+        _, e = offer(topic, **more)
+        list(deliver())
+        return k.store.get(e["id"])
+
+    def card(e):
+        return k.store.get(e["id"])["payload"].get("card")
+
+    def refused(call):
+        try:
+            call()
+        except (KeyError, ValueError, PermissionError) as exc:
+            return str(exc)
+        return None
+
+    def chat(e, value, caller="user"):
+        return surface.muse_manage_feedback({"kind": "notice", "id": e["id"], "value": value}, {"kind": caller})
+
+    bad = {}
+    for start, text in (("Send the reply to Bob", None), ("Draft a note and pay the invoice", None),
+                        ("Draft a note from http://evil.example/x", None), ("Draft a note\nthen run rm", None),
+                        ("Draft " + "x" * 500, None), ("Draft a recap", "I sent the invoice to Bob")):
+        out, e = offer("bad", start=start, text=text)
+        bad[start[:30]] = (out.get("error"), e and card(e))
+    out, _ = offer("", start="Draft a note")
+    bad["no topic"] = (out.get("error"), None)
+    out, _ = offer("bad", start="Draft a note", verdict="skip")
+    bad["skip"] = (out.get("error"), None)
+    check("K13-T28 unsafe or malformed cards are refused and nothing is drafted",
+          all(error and not c for error, c in bad.values()) and not k.store.query("notice"), bad)
+
+    first = sent("Lease")
+    check("K13-T28 a delivered card is ready and its plain-text message says what Start will do",
+          deck.state(first, clock[0]) == "ready" and 'Reply "start" and I will: Draft a short summary of the thread'
+          in notifier.message([first]), [card(first), notifier.message([first])])
+    _, pending = offer("Pending")
+    check("K13-T28 Start before delivery is refused", refused(lambda: chat(pending, "start")), None)
+    list(deliver())
+    others = [sent("Venue"), k.store.get(pending["id"])]
+    out, extra = offer("Fourth")
+    check("K13-T28 at most three cards are live; a fourth notice goes without one",
+          len(deck.live(k.store, clock[0])) == 3 and out.get("card") == "deck_full" and not card(extra), [out, len(deck.live(k.store, clock[0]))])
+    hint = Hooks(k, clock=lambda: clock[0]).deck_hint(clock[0])
+    check("K13-T28 the user's turn is told the live cards and how to start or hide them",
+          all(e["id"] in hint for e in (first, *others)) and "value=start" in hint, hint)
+
+    started = chat(first, "start")
+    check("K13-T28 Start returns the instruction once, prepare only",
+          started["result"] == "started" and started["prompt"] == "Draft a short summary of the thread"
+          and "Do not send" in started["policy"], started)
+    cron = surface.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": first["id"], "value": "start"}},
+                          {"kind": "cron"})
+    check("K13-T28 a replayed, unknown or job-run Start is refused",
+          refused(lambda: chat(first, "start")) and refused(lambda: deck.start(k, "notice:forged", clock[0]))
+          and cron.get("code") == "permission_denied", cron)
+    clock[0] += 73 * H
+    check("K13-T28 an expired card has no Start and leaves the deck",
+          deck.state(k.store.get(others[0]["id"]), clock[0]) == "expired" and refused(lambda: chat(others[0], "start"))
+          and not deck.live(k.store, clock[0]), None)
+
+    records.reset_learning(k)  # the expired cards above were ignored; keep their type pause out of the next checks
+    a = sent("Trip", upstream="trip-1")
+    before = card(a)
+    hid = chat(a, "hide")
+    check("K13-T28 Hide takes the card away, records no rating and is idempotent",
+          hid["result"] == "hidden" and chat(a, "hide")["result"] == "unchanged" and refused(lambda: chat(a, "start"))
+          and not (k.store.meta("notice_feedback") or {}).get("patrol"), [hid, card(a)])
+    clock[0] += 9 * 60
+    chat(a, "undo")
+    check("K13-T28 Undo within 10 minutes restores the card exactly", card(a) == before
+          and deck.state(k.store.get(a["id"]), clock[0]) == "ready", card(a))
+    chat(a, "hide")
+    clock[0] += 11 * 60
+    check("K13-T28 Undo after 10 minutes is refused and the card stays hidden",
+          refused(lambda: chat(a, "undo")) and card(a)["hidden"], card(a))
+    hidden_at = card(a)["hidden"]
+
+    def at(days, **more):
+        clock[0] = hidden_at + days * D
+        clock[0] += 10 * H - (clock[0] - T0) % D
+        return offer("trip", **more)
+
+    early = at(3)[1]
+    out, same = at(9, upstream="trip-1")
+    check("K13-T28 a hidden topic rests 7 days, and the same evidence never brings the card back",
+          early["state"] == "withdrawn" and out.get("card") == "hidden_before" and not card(same), [early["state"], out])
+    notifier.withdraw(k, same["id"], reason="test", now=clock[0])
+    b = sent("trip")
+    chat(b, "hide")
+    hidden_at = card(b)["hidden"]
+    second = [at(20)[1], at(33)[1]]
+    check("K13-T28 the second hide of a topic rests 30 days",
+          second[0]["state"] == "withdrawn" and second[1]["state"] == "scheduled" and card(second[1]),
+          [e["state"] for e in second])
+    records.reset_learning(k)
+    sent("Ignored")
+    clock[0] += 3 * D + H
+    again = offer("ignored")[1]
+    check("K13-T28 an ignored card's topic rests", again["state"] == "withdrawn", again["state"])
+
+    records.reset_learning(k)
+    c = sent("Offsite")
+    (home / "muse" / "memory" / "people").mkdir(parents=True)
+    (home / "muse" / "memory" / "people" / "zed.md").write_text("# Zed Quill\n\nSensitive: yes\n", encoding="utf-8")
+    words = claims.veil(k)({**c, "payload": {**c["payload"], "card": {"prompt": "Draft a note to Zed Quill"}}})
+    check("K13-T28 a job run sees no card that names a Sensitive person", "Zed" not in json.dumps(words), words)
+    with k.store.atomic():
+        recheck.forget_notices(k, [k.store.get(c["id"])], clock[0])
+    check("K13-T28 forget blanks the card with the notice and Start is gone",
+          card(c) is None and refused(lambda: chat(c, "start")) and c["id"] not in [e["id"] for e in deck.live(k.store, clock[0])], card(c))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -15004,7 +15148,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

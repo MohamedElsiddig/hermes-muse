@@ -132,13 +132,13 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question.
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it and undo takes a hide back within 10 minutes.
 
 | field | | type |
 |---|---|---|
 | `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion / open_loop |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
-| `value` | required | useful / not_useful / stop / answered |
+| `value` | required | useful / not_useful / stop / answered / start / hide / undo |
 | `note` |  | string; ≤500 chars |
 | `choice` |  | string; ≤200 chars — answered: the option the user chose; one of the notice's options when it listed them |
 
@@ -309,6 +309,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `freshness` |  | volatile / schedule / research / standard — send: how fast the evidence ages |
 | `urgent_reason` |  | string; ≤200 chars — priority=urgent: the concrete harm of waiting; required |
 | `score` |  | object |
+| `start` |  | string; ≤500 chars — send: offer a Start card; one English instruction to draft, prepare, summarize, research or check something, never to send, pay, book or delete |
 | `prepared` |  | object — send of an observed item: work you already did for it, kept as a file that goes with the notice |
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |

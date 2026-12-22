@@ -799,6 +799,24 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (noticesRequest.current === requestId && manageActive.current === captured) noticesPending.current = false;
       }
     }
+    async function writeCard(id, action) {
+      if (noticesPending.current) return;
+      const captured = manageIdentity, token = noticesToken.current, requestId = ++noticesRequest.current;
+      noticesPending.current = true;
+      setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, cardError: '', cardFocus: ''} : prev);
+      try {
+        const value = await request('/notices/' + encodeURIComponent(id) + '/card', scope, {method: 'POST', body: {action}});
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const state = value && typeof value.state === 'string' ? value.state : action === 'hide' ? 'hidden' : 'ready';
+        setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: '', cardFocus: action === 'hide' ? id : '',
+          items: prev.items.map(item => item.id === id ? {...item, card: {...item.card, state, undo: action === 'hide'}} : item)} : prev);
+      } catch (e) {
+        if (noticesToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setNotices(prev => prev && prev.identity === captured ? {...prev, pendingId: '', cardError: museErrorText(e)} : prev);
+      } finally {
+        if (noticesRequest.current === requestId && manageActive.current === captured) noticesPending.current = false;
+      }
+    }
     async function loadCommitments(all, cursor) {
       const captured = manageIdentity, token = ++commitmentsToken.current, mode = all ? 'all' : 'open';
       setCommitments(prev => {
@@ -1249,6 +1267,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       } else {
         if (n.actionError) kids.push(cardAlert('action', 'Could not record your rating.', n.actionError,
           n.actionRetry ? () => sendFeedback(n.actionRetry.id, n.actionRetry.value) : null, pending));
+        if (n.cardError) kids.push(cardAlert('card-error', 'Could not change the card.', n.cardError, null, pending));
         if (n.error) kids.push(cardAlert('more-error', 'Could not load more notices.', n.error,
           n.retryCursor ? () => loadNotices(n.retryCursor) : null, pending));
         if (n.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, empty('No recent notices', 'Sent notices from the last 14 days appear here.')));
@@ -1278,6 +1297,17 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 button('Not useful', () => sendFeedback(item.id, 'not_useful'), pending, 'secondary', {'aria-pressed': item.rating === 'not_useful', 'aria-label':'Not useful for ' + (item.title || '(untitled)')}),
                 button('Stop', () => setNotices(prev => prev && prev.identity === manageIdentity ? {...prev, stopConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-pressed': item.rating === 'stop', 'aria-label':'Stop notices like ' + (item.title || '(untitled)')})));
             }
+          }
+          const card = item.card, name = item.title || '(untitled)';
+          if (card) {
+            const note = card.state === 'ready' ? 'reply "start" in chat to have it prepared.'
+              : card.state === 'hidden' ? 'hidden.' : card.state + '.';
+            rowKids.push(h('p', {key:'card', className:'muse-row-meta'}, 'Card: ' + card.prompt + ' (' + note + ')'));
+            if (canWrite && card.state !== 'hidden') rowKids.push(h('div', {key:'card-hide', className:'muse-item-actions'},
+              button('Hide card', () => writeCard(item.id, 'hide'), pending, 'secondary', {'aria-label':'Hide card: ' + name})));
+            else if (canWrite && card.undo) rowKids.push(h('div', {key:'card-undo', className:'muse-item-actions'},
+              button('Undo', () => writeCard(item.id, 'undo'), pending, 'secondary', {'aria-label':'Undo hiding card: ' + name,
+                ref: n.cardFocus === item.id ? focusRef('card:' + item.id) : undefined})));
           }
           return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));
         })));

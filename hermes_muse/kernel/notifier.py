@@ -501,7 +501,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "card", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -524,7 +524,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
 
 
 def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None,
-           origin=None, options=None, recommendation=None, contract=None, prepared=None, now):
+           origin=None, options=None, recommendation=None, contract=None, prepared=None, start=None, now):
     """One patrol verdict on an observed item (send/skip/supersede, `about` a notified event) or a due notice
     (send/skip/withdraw). Options and a recommendation belong only to a question being created."""
     if verdict not in VERDICTS:
@@ -558,13 +558,21 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
                       topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
                       sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
                       origin=origin, options=options, recommendation=recommendation, now=now)
+        offered = {}
+        if start is not None:
+            from . import deck
+            card, why = deck.attach(k.store, deck.check(start, text, topic), key, contract["development_hash"], now)
+            offered = {"card": why or "attached"}
+            if card:
+                notice["extra"] = {"card": card}
         if prepared is None:
             e = draft(k, **notice)
         else:
             from . import artifacts
             contract.setdefault("decision_needed", artifacts.clean(prepared)["decision_needed"])
             e = artifacts.draft(k, key, prepared, **notice)
-        return {"result": "existing" if e["existing"] else "drafted", "notice": e["id"], "state": e["state"]}
+        return {"result": "existing" if e["existing"] else "drafted", "notice": e["id"], "state": e["state"],
+                **({} if e["existing"] else offered)}
     if fields:
         raise ValueError("options and recommendation apply only to a new question, not a due notice")
     if verdict == "supersede":
@@ -802,6 +810,15 @@ def media_route(deliver):
                for t in (t.strip().lower() for t in deliver.split(",")))
 
 
+def _card_line(p):
+    """The plain-text form of a Start card: what Start would do, and both replies."""
+    card = p.get("card") or {}
+    if not card or card.get("hidden") or card.get("started"):
+        return ""
+    return (f'\nReply "start" and I will: {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). '
+            'Reply "hide" to drop it.')
+
+
 def message(notices, *, home=None, media_ok=False):
     """The run's stdout: each claimed notice's own text and sources, separated by a rule ('' is silent). It is the
     assistant speaking, so there is no signature; the first delivery carries a one-time reply hint line, and a
@@ -810,7 +827,7 @@ def message(notices, *, home=None, media_ok=False):
     File: line elsewhere.
     shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
     root; the File: fallback covers bot-chat and any route not known to accept media."""
-    text = SEPARATOR.join(render(e["payload"]) for e in notices)
+    text = SEPARATOR.join(render(e["payload"]) + _card_line(e["payload"]) for e in notices)
     if not text:
         return ""
     if any(e["payload"].get("reply_hint") for e in notices):
