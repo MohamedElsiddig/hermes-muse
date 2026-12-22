@@ -1,11 +1,12 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
-sources, interests, annual dates and narrow writes (PUT /preferences, notice feedback, commitment close/forget,
-idea dismiss, learning reset)."""
+sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
+feedback, a notice card's button, commitment close/forget, idea dismiss, learning reset)."""
 
 import importlib.util
 import json
 import logging
+import re
 import sqlite3
 import sys
 import time
@@ -32,6 +33,7 @@ _prefs = __import__(_package + ".kernel.preferences", fromlist=["snapshot", "upd
 _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
+_cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
@@ -40,6 +42,7 @@ router = APIRouter()
 log = logging.getLogger(__name__)
 NO_STORE = {"Cache-Control": "no-store"}
 BODY_LIMIT = 32768
+CARD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DOMAIN_STATUS = {"invalid_argument": 400, "permission_denied": 403, "revision_conflict": 409,
                  "size_limit": 413, "host_unavailable": 503, "outcome_unknown": 503}
 
@@ -243,6 +246,29 @@ def _notice_feedback_action(home_dir, entity_id, value):
     return JSONResponse({"result": "recorded", "id": entity_id, "value": value}, headers=NO_STORE)
 
 
+def _card_id(value):
+    if not CARD_ID.fullmatch(value):
+        fail(404, "not_found", "no such notice")
+    return value
+
+
+def _notice_answer_action(home_dir, card, body):
+    k = _kernel_for(home_dir)
+    try:
+        result = _cards.press(k, card, now=time.time(), **body)
+    except PermissionError as exc:
+        fail(403, "permission_denied", str(exc))
+    except _cards.Refused as exc:
+        fail(409, "conflict", str(exc))
+    except _content.DomainError as exc:
+        map_domain(exc)
+    except KeyError as exc:
+        fail(404, "not_found", str(exc.args[0] if exc.args else exc))
+    except (OSError, sqlite3.Error):
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    return JSONResponse(result, headers=NO_STORE)
+
+
 def _commitment_close_action(home_dir, entity_id, state):
     k = _kernel_for(home_dir)
     e = _kernel_call(lambda: k.store.get(entity_id))
@@ -400,6 +426,34 @@ def notices(selected_profile: str | None = None, cursor: str | None = None, limi
     home_dir = home(selected_profile)
     limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
     return read(_views.Views(home_dir).notices, cursor=cursor_v, limit=limit_n)
+
+
+@router.get("/notices/{id}")
+def notice(id: str, selected_profile: str | None = None):
+    card = _card_id(id)
+    return JSONResponse(read(_views.Views(home(selected_profile)).notice, card), headers=NO_STORE)
+
+
+@router.post("/notices/{id}/answer")
+async def notice_answer(id: str, request: Request):
+    try:
+        return await _notice_answer(request, id)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse notice card write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the notice card")
+
+
+async def _notice_answer(request: Request, card):
+    home_dir = _write_prelude(request)
+    body = _json_object(await _read_body(request))
+    for key, value in body.items():
+        if key not in ("action", "choice", "note"):
+            fail(400, "invalid_argument", f"{key} is not accepted here; only action, choice and note", field=key)
+        if not isinstance(value, str):
+            fail(400, "invalid_argument", f"{key} must be a string", field=key)
+    return await run_in_threadpool(_notice_answer_action, home_dir, _card_id(card), body)
 
 
 @router.get("/commitments")

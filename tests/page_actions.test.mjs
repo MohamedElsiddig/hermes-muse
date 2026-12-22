@@ -10,7 +10,7 @@ const {makeMusePage, museDraftText, museComposerDraft} =
   new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft};')();
 
 // Just enough React to render MusePage, run its effects and click its buttons.
-function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}, profileAdmin = null) {
+function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}, profileAdmin = null, component = null) {
   const states = [], refs = [], effects = [];
   let index = 0, refIndex = 0, effectIndex = 0, dirty = true, tree = null;
   const React = {
@@ -30,7 +30,7 @@ function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection:
       }
     },
   };
-  const Page = makeMusePage(React, () => scope, request, draft, profileAdmin);
+  const Page = component ? component(React, () => scope) : makeMusePage(React, () => scope, request, draft, profileAdmin);
   async function settle() {
     for (let round = 0; round < 50 && dirty; round++) {
       dirty = false; index = refIndex = effectIndex = 0;
@@ -2923,4 +2923,76 @@ test('Rows without a title or what render (untitled), never the raw internal id,
   for (const b of buttons(commitRow))
     assert.ok(!String(b.props['aria-label'] || '').includes('commit-raw-7'), 'commitment id leaked in ' + b.props['aria-label']);
   page.unmount();
+});
+
+// K13-T22: the Desktop notice card.
+const directive = read('../ui/directive.js');
+const {makeMuseNoticeCard, museNoticeId, museNoticeActions} = new Function(source + directive
+  + '\nreturn {makeMuseNoticeCard, museNoticeId, museNoticeActions};')();
+const card = (request, attrs = {notice_id: 'notice-abc'}) => mount(request, null, undefined, null,
+  (React, useScope) => { const Card = makeMuseNoticeCard(React, useScope, request); return () => Card({attrs}); });
+
+test('notice card takes only a card id from its attributes and only the route bodies from actions', () => {
+  assert.equal(museNoticeId({notice_id: 'notice-abc'}), 'notice-abc');
+  for (const bad of [undefined, {}, {notice_id: '../x'}, {notice_id: 'a'.repeat(65)}, {notice_id: 3}])
+    assert.equal(museNoticeId(bad), null);
+  assert.deepEqual(museNoticeActions([{label: 'Yes', body: {choice: 'Yes'}}, {label: 'x', body: {action: 'stop', note: 'n'}},
+    {label: 'y', body: {url: 'http://x'}}, null, {body: {action: 'stop'}}]).map(a => a.label), ['Yes']);
+});
+
+test('notice card shows text as text, presses once while busy, and reports a refusal', async () => {
+  const calls = [];
+  let release, state = {status: 'sent', text: '<b>Merge?</b>', actions: [{label: 'Merge', body: {choice: 'Merge'}}]};
+  const request = async (path, scope, options) => {
+    calls.push([path, options?.method, options?.body]);
+    if (!options) return state;
+    await new Promise(resolve => { release = resolve; });
+    state = {...state, answer: 'Merge', actions: [{label: 'Stop', body: {action: 'stop'}}]};
+    return {result: 'recorded'};
+  };
+  const page = card(request);
+  let tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.tag === 'p' && text(n) === '<b>Merge?</b>'));
+  assert.ok(!nodes(tree).some(n => n.props.dangerouslySetInnerHTML));
+  assert.equal(nodes(tree).find(n => n.props.role === 'group').props['aria-label'], 'Muse notice');
+  const first = click(tree, 'Merge');
+  tree = await page.settle();
+  assert.ok(buttons(tree).every(b => b.props.disabled && b.props.type === 'button'));
+  click(tree, 'Merge');
+  assert.equal(calls.filter(c => c[1] === 'POST').length, 1);
+  assert.deepEqual(calls[1], ['/notices/notice-abc/answer', 'POST', {choice: 'Merge'}]);
+  release(); await first; page.rerender();
+  tree = await page.settle();
+  assert.ok(nodes(tree).some(n => text(n) === 'Saved.'));
+  assert.ok(nodes(tree).some(n => text(n) === 'Your answer: Merge'));
+  page.unmount();
+
+  const refused = card(async (path, scope, options) => {
+    if (!options) return {status: 'sent', text: 'T', actions: [{label: 'Done', body: {action: 'done'}}]};
+    throw Object.assign(new Error('409'), {detail: {code: 'conflict', message: 'That commitment is already dropped.'}});
+  });
+  tree = await refused.settle();
+  await click(tree, 'Done');
+  refused.rerender();
+  tree = await refused.settle();
+  assert.equal(text(alerts(tree)[0]), 'That commitment is already dropped.');
+  refused.unmount();
+});
+
+test('notice card that cannot load says why and offers a retry; a bad id asks for nothing', async () => {
+  const page = card(async () => { throw Object.assign(new Error('x'), {detail: 'no such notice'}); });
+  const tree = await page.settle();
+  assert.equal(text(alerts(tree)[0]), 'no such notice');
+  assert.ok(buttons(tree).some(b => text(b) === 'Retry'));
+  page.unmount();
+  const calls = [];
+  const bad = card(async path => calls.push(path), {notice_id: '../profiles'});
+  await bad.settle();
+  assert.equal(calls.length, 0);
+  bad.unmount();
+});
+
+test('the built Desktop bundle claims the muse-notice directive and the dashboard bundle does not', () => {
+  assert.ok(read('../desktop/plugin.js').includes("name:'muse-notice'"));
+  assert.ok(!read('../dashboard/dist/index.js').includes('muse-notice'));
 });

@@ -77,8 +77,11 @@ def result(k, notice_id, answer, now):
 
 
 def card(k, e):
-    """The card of one claimed notice: the same text muse-deliver would print, through the same redaction."""
-    return {"id": keys.card_id(e["id"]), "text": clean(notifier.message([e], home=k.home))}
+    """The card of one claimed notice: the same text muse-deliver would print, through the same redaction. A
+    re-post must be identical, or Hermes refuses it as a conflict."""
+    card_id = keys.card_id(e["id"])
+    return {"id": card_id, "text": clean(notifier.message([e], home=k.home)),
+            "directive": {"name": "muse-notice", "attrs": {"notice_id": card_id}}}  # Desktop draws the buttons
 
 
 def uncertain(k, chat, now):

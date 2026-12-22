@@ -7,6 +7,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 page = (root / "ui/page.js").read_text()
+directive = (root / "ui/directive.js").read_text()  # Desktop only: the dashboard has no chat transcript
 (root / "dashboard/dist/index.js").write_text(
     """(function () {
 const SDK = window.__HERMES_PLUGIN_SDK__;
@@ -34,6 +35,7 @@ const profileAdmin={list:()=>SDK.fetchJSON('/api/plugins/hermes-muse/profiles?pr
 import {host, useValue, ROUTES_AREA, SIDEBAR_NAV_AREA} from '@hermes/plugin-sdk';
 """
     + page
+    + directive
     + """
 export default {
  id:'hermes-muse',name:'Muse',
@@ -59,6 +61,10 @@ export default {
   const Page=makeMusePage(React,useScope,request,draft);
   ctx.register({id:'page',area:ROUTES_AREA,data:{path:'/muse'},render:()=>React.createElement(Page)});
   ctx.register({id:'nav',area:SIDEBAR_NAV_AREA,data:{path:'/muse',label:'Muse',codicon:'sparkle'}});
+  // The literal of TRANSCRIPT_DIRECTIVE_AREA: importing a name an older Desktop lacks would break the whole plugin.
+  const Card=makeMuseNoticeCard(React,useScope,request);
+  ctx.register({id:'notice',area:'transcript.directives',data:{name:'muse-notice',
+   render:({attrs})=>React.createElement(Card,{attrs})}});
  }
 };
 """

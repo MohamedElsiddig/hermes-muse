@@ -628,6 +628,13 @@ sends nothing to a messaging platform. Requirements: the `conversation.cards` gr
 and the Bot Chat loaded in the gateway (otherwise that notice goes as text). After a gateway restart the next turn,
 including a cron agent turn, starts the task again; until then text delivery runs.
 
+The card also carries the directive `muse-notice` with one attribute, the card id. Desktop's plugin claims it and
+draws the notice with buttons the server offers: the question's options, the three ratings, Done/Drop on a commitment
+reminder, Yes/No on a suggestion. `GET /notices/{id}` reads it and `POST /notices/{id}/answer` presses, through the
+existing feedback and commitment writers. A press is authorized by the conversation the card was posted into, never by
+the request; on a notice that is unconfirmed, replaced, answered or closed it writes nothing and says why. Where no
+client claims the directive the card stays plain text. There are no buttons on messaging platforms.
+
 ## Health
 
 `health_entry.py` runs `health.run()` every 30 minutes and atomically writes `muse/health.json`: the 7 host probes

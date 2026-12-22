@@ -9,8 +9,9 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
+from .host import HostAdapter
 from .host.sessions import redact
-from .kernel import commitments, dates, goals, journal, notifier, why as kernel_why
+from .kernel import cards, commitments, dates, goals, journal, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -159,6 +160,14 @@ class Views:
                           "text": clip(p.get("text") or "", NOTICE_TEXT_MAX)})
         items.sort(key=lambda r: (-(r["sent_at"] or 0), r["id"]))
         return page(items, cursor, limit)
+
+    def notice(self, card):
+        """One notice card's text and the buttons it offers now (K13-T22)."""
+        store = self.store()
+        found = cards.view(store, HostAdapter(self.home), card, home=self.home) if store else None
+        if found is None:
+            raise NotFound("no such notice")
+        return found
 
     def commitments(self, state="open", cursor=None, limit=25):
         """Commitments: open first by due/created, `all` appends terminal rows newest first; forgotten omitted."""

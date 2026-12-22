@@ -114,19 +114,87 @@ def read_store(home):
     return api._views.Views(home).store()
 
 
+def cards_part(base):
+    """K13-T22 routes: one notice card and its buttons."""
+    keys = __import__(api._package + ".kernel.store.keys", fromlist=["card_id"])
+    common = __import__(api._package + ".kernel.common", fromlist=["patch"])
+    home = make_home(base, "profile-cards", {"ordinary_per_day": None})
+    with sqlite3.connect(home / "state.db") as db:
+        db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, chat_type TEXT, title TEXT)")
+        db.execute("INSERT INTO sessions VALUES ('bot', 'desktop', 'dm', 'Bot Chat'), ('room', 'telegram', 'group', 'x')")
+    k = api._kernel_mod.Kernel(home)
+
+    def sent(n, chat="bot"):
+        e = api._notifier.draft(k, text=f"Route card {n}", kind="ask", options=["Yes", "No"],
+                                upstream_id=f"gmail:message:route{n}", now=time.time())
+        if e["state"] == "drafted":
+            common.patch(k.store, e["id"], "scheduled", reason="test", now=time.time())
+        common.patch(k.store, e["id"], "sending", reason="test", payload={"ui_chat": chat}, now=time.time())
+        common.patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": time.time()}, now=time.time())
+        return keys.card_id(e["id"])
+
+    one, two, group = sent(1), sent(2), sent(3, "room")
+    blank = make_home(base, "profile-cards-blank")
+    with patched(home=lambda selected_profile=None: home, write_home=lambda: home):
+        shown = client.get(f"/notices/{one}")
+        body = shown.json() if shown.status_code == 200 else {}
+        check("K13-T22 GET /notices/{id}: the card's text and offered buttons, no-store, nothing raw",
+              shown.headers.get("cache-control") == "no-store" and body.get("status") == "sent"
+              and body.get("text", "").startswith("Route card 1") and {"label": "Yes", "body": {"choice": "Yes"}} in body.get("actions", [])
+              and not {"payload", "evidence", "ui_chat"} & set(body), body)
+        check("K13-T22 unknown and malformed ids are 404",
+              [client.get(f"/notices/{n}").status_code for n in ("notice-ffffffffffffffff", "x" * 65, "a.b")] == [404, 404, 404])
+        url = f"/notices/{one}/answer?profile=cards"
+        bad = [client.post(url, content=c).status_code for c in (b"nope", b"[]", b'{"state":"done"}', b'{"choice":1}', b"{}",
+                                                                 b'{"choice":"Maybe"}', b'{"action":"useful","choice":"Yes"}')]
+        big = client.post(url, content=b"x" * 40000).status_code
+        selected = client.post(f"/notices/{one}/answer?selected_profile=cards", json={"choice": "Yes"}).status_code
+        untouched = k.store.get(keys.notice_of_card(one))["payload"].get("answer")
+        check("K13-T22 invalid bodies, the body limit and selected_profile write nothing",
+              bad == [400] * 7 and big == 413 and selected == 400 and untouched is None, {"bad": bad, "big": big, "selected": selected})
+        first, replay = client.post(url, json={"choice": "Yes"}), client.post(url, json={"choice": "Yes"})
+        other = client.post(url, json={"choice": "No"})
+        version = k.store.get(keys.notice_of_card(one))["version"]
+        check("K13-T22 an answer records once, replays unchanged and refuses another choice with 409",
+              (first.status_code, first.json().get("result"), replay.json().get("result"), other.status_code)
+              == (200, "recorded", "unchanged", 409) and first.headers.get("cache-control") == "no-store"
+              and other.json()["detail"]["message"] == "This question was already answered."
+              and k.store.get(keys.notice_of_card(one))["version"] == version, (first.text, other.text))
+        refused = client.post(f"/notices/{group}/answer?profile=cards", json={"choice": "Yes"})
+        check("K13-T22 a card in a group conversation is refused with 403 and offers nothing",
+              refused.status_code == 403 and client.get(f"/notices/{group}").json().get("actions") == []
+              and k.store.get(keys.notice_of_card(group))["payload"].get("answer") is None, refused.text)
+        def require_bad_token(request):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
+        old_require = api._host.require_token
+        api._host.require_token = require_bad_token
+        try:
+            denied = client.post(f"/notices/{two}/answer?profile=cards", json={"choice": "Yes"}).status_code
+        finally:
+            api._host.require_token = old_require
+        check("K13-T22 the answer route needs the host token",
+              denied == 401 and k.store.get(keys.notice_of_card(two))["payload"].get("answer") is None, denied)
+    with patched(home=lambda selected_profile=None: blank, write_home=lambda: blank):
+        codes = [client.get(f"/notices/{one}").status_code,
+                 client.post(f"/notices/{one}/answer?profile=blank", json={"choice": "Yes"}).status_code]
+    check("K13-T22 without state-v2.db both routes are 404 and never create it",
+          codes == [404, 404] and not (blank / "muse" / "state-v2.db").exists(), codes)
+
+
 def main(base):
     common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
     routes = [(r.path, sorted(r.methods)) for r in api.router.routes]
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
-                    ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST")}
+                    ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the six write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the seven write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -1529,6 +1597,11 @@ if HAVE_FASTAPI:
     with tempfile.TemporaryDirectory(prefix="muse-management-") as tmp:
         base = Path(tmp).resolve()
         main(base)
+        old_require, api._host.require_token = api._host.require_token, lambda request: None
+        try:
+            cards_part(base)
+        finally:
+            api._host.require_token = old_require
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 else:

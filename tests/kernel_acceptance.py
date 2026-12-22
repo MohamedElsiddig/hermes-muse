@@ -23,6 +23,7 @@ from hermes_muse import health, hooks, rules  # noqa: E402
 import hermes_muse.host.sessions as host_sessions  # noqa: E402
 from hermes_muse.host.sessions import SECRETS, Sessions, excerpt, memory_result, redact  # noqa: E402
 from hermes_muse.health import invariants  # noqa: E402
+from hermes_muse.host import HostAdapter  # noqa: E402
 from hermes_muse.kernel import Kernel, assignments, goals, intake, notifier, packets, ponder, receipts, records, review, runs, sources, upkeep  # noqa: E402
 from hermes_muse.kernel.common import patch, render  # noqa: E402
 
@@ -63,6 +64,9 @@ class FakeHost:
 
     def now(self):
         return datetime.fromtimestamp(self.clock(), UTC)
+
+    def command_caller(self, session_id="", **kwargs):
+        return HostAdapter.command_caller(self, session_id, **kwargs)
 
     def add(self, session, role, text, at, source="cli", tool=None):
         self.rows.append({"id": len(self.rows) + 1, "session_id": session, "role": role, "text": text, "at": at,
@@ -9692,6 +9696,126 @@ def part_lookback(base):
     return k
 
 
+def part_cards(base):
+    """K13-T22: what a delivered card offers, and that a press changes only what it offers."""
+    from hermes_muse.content_io import DomainError
+    from gateway import plugin_cards
+    from hermes_muse.kernel import cards, commitments, native, suggestions
+    from hermes_muse.kernel.store import keys
+    noon = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
+    host = FakeHost(lambda: noon)
+    host.sessions.user_source_of = lambda sid: {"bot": "desktop", "other-bot": "desktop"}.get(sid, "other")
+    host.sessions.source_of = lambda sid: "desktop"
+    home = make_home(base, {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None})
+    k = Kernel(home, adapter=host, clock=lambda: noon)
+    seq = [0]
+
+    def sent(chat="bot", **draft):
+        seq[0] += 1
+        draft.setdefault("upstream_id", f"gmail:message:card{seq[0]}")
+        e = notifier.draft(k, text=f"Card {seq[0]}", now=noon, **draft)
+        return mark_sent(k.store.get(e["id"]), chat)
+
+    def mark_sent(e, chat="bot"):
+        if e["state"] == "drafted":
+            e = patch(k.store, e["id"], "scheduled", reason="test", now=noon)
+        patch(k.store, e["id"], "sending", reason="test", payload={"ui_chat": chat} if chat else {}, now=noon)
+        return patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": noon}, now=noon)["id"]
+
+    def view(n):
+        return cards.view(k.store, k.adapter, keys.card_id(n), home=home)
+
+    def bodies(n):
+        return [a["body"] for a in view(n)["actions"]]
+
+    def press(n, **body):
+        try:
+            return cards.press(k, keys.card_id(n), now=noon, **body)["result"]
+        except (PermissionError, cards.Refused, DomainError) as exc:
+            return f"{type(exc).__name__}: {exc}"
+
+    def row(n):
+        e = k.store.get(n)
+        return e["state"], e["version"], e["payload"].get("answer"), e["payload"].get("feedback")
+
+    ratings = [{"action": v} for v in ("useful", "not_useful", "stop")]
+    ask = sent(kind="ask", options=["Merge", "Wait"], recommendation="Merge")
+    card = native.card(k, k.store.get(ask))
+    check("CARD the posted card is one Hermes admits, naming the buttons' directive by card id only",
+          plugin_cards.validate(card, "hermes-muse")[1] is None
+          and card["directive"]["attrs"] == {"notice_id": keys.card_id(ask)}, card)
+    v = view(ask)
+    check("CARD an open question offers its options and the ratings, with the card's own text",
+          bodies(ask) == [{"choice": "Merge"}, {"choice": "Wait"}, *ratings] and v["text"].startswith("Card 1")
+          and v["recommendation"] == "Merge" and v["status"] == "sent" and v["note"] is None, v)
+    before = row(ask)
+    check("CARD a choice the notice does not offer changes nothing",
+          press(ask, choice="Delete").startswith("DomainError") and press(ask, action="done").startswith("Refused")
+          and row(ask) == before)
+    first = press(ask, choice="Merge")
+    answered = row(ask)
+    check("CARD an answer is recorded once; a replay is unchanged and another choice is refused",
+          first == "recorded" and answered[2]["choice"] == "Merge" and press(ask, choice="Merge") == "unchanged"
+          and "already answered" in press(ask, choice="Wait") and row(ask) == answered
+          and bodies(ask) == ratings and view(ask)["answer"] == "Merge", (first, answered))
+    check("CARD a rating is recorded once and not changed from the card",
+          press(ask, action="useful") == "recorded" and press(ask, action="useful") == "unchanged"
+          and "already rated" in press(ask, action="stop") and bodies(ask) == [] and row(ask)[3]["value"] == "useful")
+
+    for label, chat in (("no card", None), ("a machine session's row", "machine")):
+        stray = sent(chat=chat)
+        before = row(stray)
+        check(f"CARD a notice with {label} has no buttons and a press writes nothing",
+              bodies(stray) == [] and view(stray)["note"] and press(stray, action="useful").startswith("PermissionError")
+              and row(stray) == before, view(stray))
+    try:
+        cards.press(k, "notice-" + "0" * 16, action="useful", now=noon)
+        forged = "pressed"
+    except KeyError:
+        forged = "unknown"
+    check("CARD a forged id is unknown", forged == "unknown"
+          and cards.view(k.store, k.adapter, "notice-" + "0" * 16, home=home) is None
+          and cards.view(k.store, k.adapter, "goal-x", home=home) is None, forged)
+
+    pending = notifier.draft(k, text="Not delivered yet", upstream_id="gmail:message:pending", now=noon)["id"]
+    check("CARD an unconfirmed delivery offers nothing", bodies(pending) == []
+          and press(pending, action="useful").startswith(("Refused", "PermissionError")) and row(pending)[3] is None)
+
+    old = sent(kind="ask", options=["Yes", "No"])
+    supersede = notifier.supersede(k, old, text="A new development", evidence=["mail:2"], now=noon)
+    before = row(old)
+    check("CARD a press on a replaced notice changes nothing and says why",
+          supersede["state"] != "withdrawn" and bodies(old) == [] and "newer update" in view(old)["note"]
+          and "newer update" in press(old, choice="Yes") and row(old) == before, (supersede["state"], view(old)))
+
+    due = commitments.add(k, "signal:c1", what="send the report", due_at=noon - 60, now=noon)
+    commitments.due(k, noon)
+    reminder = next(n for n in k.store.query("notice") if f"commitment:{due['id']}" in (n["payload"].get("evidence") or ()))
+    reminder = mark_sent(reminder)
+    offered = bodies(reminder)
+    done = press(reminder, action="done")
+    check("CARD a reminder offers Done and Drop, closes the commitment once and refuses the other after",
+          offered == [{"action": "done"}, {"action": "dropped"}] and done == "recorded"
+          and k.store.get(due["id"])["state"] == "done" and press(reminder, action="done") == "unchanged"
+          and press(reminder, action="dropped").startswith("Refused") and k.store.get(due["id"])["state"] == "done",
+          (offered, done))
+
+    for action, state_after in (("accept", "accepted"), ("dismiss", "dismissed")):
+        suggestions.add(k, "commitment", f"signal:s-{action}", now=noon, fields={"what": f"call the bank ({action})",
+                                                  "quote": "maybe", "due_at": None, "due_kind": "commitment"})
+        suggestions.due(k, noon)
+        row_ = next(e for e in k.store.query("suggestion", state="pending"))
+        note_ = next(n for n in k.store.query("notice") if f"suggestion:{row_['id']}" in (n["payload"].get("evidence") or ()))
+        note_ = mark_sent(note_)
+        offered = bodies(note_)
+        result = press(note_, action=action)
+        check(f"CARD a suggestion's {action} button goes through the suggestion writer once",
+              offered == [{"action": "accept"}, {"action": "dismiss"}] and result == "recorded"
+              and k.store.get(row_["id"])["state"] == state_after and press(note_, action=action) == "unchanged",
+              (offered, result, k.store.get(row_["id"])["state"]))
+    return k
+
+
 def part_ui(base):
     """K13-T21: the gateway UI worker claims for Bot Chat, classifies every card answer and yields to text delivery."""
     import asyncio
@@ -9755,7 +9879,8 @@ def part_ui(base):
     card = ui.posted[0][0]
     check("UI card: posted to the Bot Chat route with the delivered text, sent with its receipt",
           ok is True and s == "sent" and p["sent_at"] == noon and p["ui_receipt"] == card["id"] and ui.posted[0][1] == "agent:local:bot"
-          and card["text"].startswith("Card check 1") and set(card) == {"id", "text"}
+          and card["text"].startswith("Card check 1") and set(card) == {"id", "text", "directive"}
+          and card["directive"] == {"name": "muse-notice", "attrs": {"notice_id": card["id"]}}
           and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", card["id"]) and keys.notice_of_card(card["id"]) == one, (s, card))
     two = note(k, 2)
     silent = text_run(k, host)
@@ -10194,7 +10319,7 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback), ("ui", part_ui)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

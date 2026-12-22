@@ -452,6 +452,17 @@ def withdraw(k, notice_id, *, reason, now, by_code=False):
     return moved
 
 
+def replaced(store, old):
+    """Whether a newer generation of this notice is live, or may have reached the user."""
+    descendants = {old["id"]}
+    for e in sorted(store.query("notice", natural_key=old["natural_key"]), key=lambda e: e["payload"].get("generation", 0)):
+        if e["payload"].get("supersedes") in descendants:
+            descendants.add(e["id"])
+            if e["state"] in LIVE | {"unknown", "closed_unknown"}:
+                return True
+    return False
+
+
 def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
     """A new notice for the same source key with new evidence; the old one is superseded if still unsent."""
     if not evidence:
@@ -465,12 +476,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
     with k.store.atomic():
         old = k.store.get(old_id)
         history = k.store.query("notice", natural_key=old["natural_key"])
-        descendants = {old_id}
-        for e in sorted(history, key=lambda e: e["payload"].get("generation", 0)):
-            if e["payload"].get("supersedes") in descendants:
-                descendants.add(e["id"])
-        if any(e["id"] != old_id and e["id"] in descendants
-               and e["state"] in LIVE | {"unknown", "closed_unknown"} for e in history):
+        if replaced(k.store, old):
             raise ValueError("this notice has already been superseded; use the latest notice for a new development")
         if old["payload"].get("topic") in CODE_TOPICS:
             raise PermissionError("a dormancy question or health follow-up cannot be superseded")
