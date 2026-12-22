@@ -3,7 +3,7 @@ Muse did as ids, enums and times. Nothing here builds or issues a packet, sends 
 route or pause state: `wake` only asks the host to run an enabled Muse-owned job now (host/cron.py), and every write
 is logged in meta.ops_log. The read functions take a read-only Store.
 """
-from . import candidates, packets, sources, usage, why
+from . import candidates, fence, packets, sources, usage, why
 from .common import D, clip, local_day
 from ..host.sessions import redact
 from .store import paused
@@ -137,7 +137,8 @@ def preview(store, now):
 
 def activity(store, now, days, tz):
     """What happened in the last `days` days, newest first: runs, sources checked, deliveries, ratings,
-    decisions (skipped and held reasons) and the controls used. Ids, enums and times only."""
+    decisions (skipped and held reasons), the tool calls a job run was refused or allowed (names and counts only) and the
+    controls used. Ids, enums and times only."""
     start = now - days * D
     rows = []
 
@@ -162,6 +163,8 @@ def activity(store, now, days, tz):
             add(p["feedback"].get("at"), "feedback", id=e["id"], value=p["feedback"].get("value"))
     for r in why.decisions(store, start):
         add(r["at"], "decision", id=r["id"], stage=r["stage"], reason=r["reason"], verdict=r["verdict"], category=r["category"])
+    for r in store.meta(fence.AUDIT) or []:  # what a job run was allowed or refused (T25): job, tool name, reason, count
+        add(r["at"], "fence", job=r["job"], tool=r["tool"], reason=r["reason"], count=r["count"])
     for r in store.meta(LOG) or []:
         add(r["at"], "ops", action=r["action"], target=clip(redact(str(r["target"])), TOPIC_MAX), result=r["result"])
     rows = sorted(rows, key=lambda r: (-r["at"], r["type"], str(r.get("id") or "")))[:ACTIVITY_MAX]

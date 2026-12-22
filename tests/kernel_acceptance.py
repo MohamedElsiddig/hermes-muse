@@ -15538,6 +15538,14 @@ def part_ops(base):
           and [r["at"] for r in rows] == sorted((r["at"] for r in rows), reverse=True)
           and not any(w in json.dumps(rows) for w in ("Notice 1", "N1", "Visa")) and {"allow_again"} <= {r.get("action") for r in rows},
           sorted(kinds))
+    from hermes_muse.kernel import fence
+    fence.audit(k.store, "patrol", "terminal", "denied", clock[0], UTC)
+    fence.audit(k.store, "patrol", "terminal", "denied", clock[0], UTC)
+    fence.audit(k.store, "patrol", "rm -rf /tmp/secret path", "denied", clock[0], UTC)
+    rows = [r for r in ops.activity(k.store, clock[0], 7, UTC) if r["type"] == "fence"]
+    check("K13-T30 the fence audit is in the timeline as job, tool name, reason and count only; a bad name is not echoed",
+          {(r["job"], r["tool"], r["reason"], r["count"]) for r in rows} == {("patrol", "terminal", "denied", 2), ("patrol", "invalid", "denied", 1)}
+          and "secret" not in json.dumps(rows), rows)
     return k
 
 

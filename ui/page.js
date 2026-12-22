@@ -1515,7 +1515,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           if (!days.length || days[days.length - 1].day !== row.day) days.push({day: row.day, rows: []});
           days[days.length - 1].rows.push(row);
         }
-        const line = r => new Date(r.at * 1000).toLocaleTimeString() + ' ' + r.type + ' ' + [r.job, r.action, r.stage, r.reason, r.verdict, r.category, r.value, r.kind, r.state, r.result].filter(Boolean).join(' ');
+        const line = r => new Date(r.at * 1000).toLocaleTimeString() + ' ' + r.type + ' ' + [r.job, r.tool, r.action, r.stage, r.reason, r.verdict, r.category, r.value, r.kind, r.state, r.result].filter(Boolean).join(' ');
         kids.push(days.length ? h('div', {key:'activity', role:'region', 'aria-label':'Activity timeline', 'aria-live':'polite', tabIndex:-1, ref: focusRef('ops:activity:' + o.activitySeq)},
           ...days.map(d => h('section', {key:d.day}, h('h4', null, d.day), h('ul', {className:'muse-list'}, ...d.rows.map((r, i) => h('li', {key:i}, line(r)))))))
           : h('p', {key:'activity', className:'muse-sub'}, 'No activity in the last 7 days.'));

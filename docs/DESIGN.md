@@ -818,8 +818,8 @@ lets a topic resting after a send or ignored notices be raised again: what was s
 counting. A not-useful or stop rating keeps holding (the card says so and offers no button), and category pauses and
 learned offsets do not change. The wake runs at most 6 times a day (intake is never held by the cost breaker or the token cap). Check In Now is the check-in card's one button (`POST /checkin`). Preview packets shows the packet each job has out and the queues behind the next one; it builds
 and issues nothing and carries no message or notice text. Show activity lists the last days, grouped by local day:
-runs, sources checked (kind only), deliveries, ratings, decisions (the reasons something was held or skipped) and the
-controls used, as ids, enums and times. Not built (D22): source-read toggle, slash or CLI commands, a small-model slot.
+runs, sources checked (kind only), deliveries, ratings, decisions (the reasons something was held or skipped), the
+fence audit (job, tool name, reason, count; K13-T25) and the controls used, as ids, enums and times. Not built (D22): source-read toggle, slash or CLI commands, a small-model slot.
 
 ## What the main session receives
 

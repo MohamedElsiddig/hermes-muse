@@ -581,7 +581,7 @@ arriving after the rollback may still be notified twice. Details: [docs/CUTOVER.
   heads-up as its rating. No new action, entity or preference; `proactive: false` turns the open-item lines off; plain
   replies to a heads-up are still recorded.
 - **Ops controls and activity (K13-T30).** The Manage tab can wake the intake job now, let a resting topic be
-  raised again, preview the packets out and show a day-grouped activity timeline (new routes `POST /ops/scan`,
+  raised again, preview the packets out and show a day-grouped activity timeline, fence refusals included (new routes `POST /ops/scan`,
    `/ops/topics/allow`, `GET /ops`, `/preview`, `/activity`). Nothing is sent, scheduled or issued by them.
 - **Source whitelist.** Only private messages from user surfaces in `USER_SOURCES` (CLI, TUI, desktop, phone,
   messaging DMs) are captured as signals and authorize changes. The stored `sessions.source` decides; cron,
