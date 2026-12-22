@@ -1,6 +1,6 @@
 """Store v2 public API: create/transition/due/query/tick, plus v1 migration and rollback bridge."""
 from .keys import notice_key, signal_key, title_key
-from .machines import MACHINES, machine, stale_after
+from .machines import MACHINES, machine, paused, stale_after
 from .store import Store
 
-__all__ = ["Store", "MACHINES", "machine", "stale_after", "notice_key", "signal_key"]
+__all__ = ["Store", "MACHINES", "machine", "paused", "stale_after", "notice_key", "signal_key"]

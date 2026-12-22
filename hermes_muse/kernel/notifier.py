@@ -390,6 +390,12 @@ def drop(k, e, why, now, stage="schedule"):
     return moved or k.store.get(e["id"])
 
 
+def shadowed(prefs, p):
+    """Shadow mode holds back only what Muse raised on its own: never a code notice, or a question or result about work
+    the user handed out. Withdrawn for good, so turning it off releases nothing old."""
+    return bool(prefs.get("shadow")) and candidates.learns(p)
+
+
 def interest_closed(k, p):
     """A Feed notice lives only while its interest is active (expired, stopped or forgotten withdraws it)."""
     return bool(p.get("interest_id")) and (k.store.get(p["interest_id"]) or {}).get("state") != "active"
@@ -416,6 +422,12 @@ def schedule(k, e, now, prefs=None):
     eligible = cooled(k.store, p, e["natural_key"], priority, opens)
     if p.get("topic") and p["topic"] in prefs["blocked_topics"] or eligible is None:
         return drop(k, e, "topic_blocked" if eligible is not None else "priority_off", now)
+    if shadowed(prefs, p):
+        with k.store.atomic():
+            if k.store.get(e["id"])["state"] in UNSENT:
+                state = k.store.meta("shadow") or {"since": now, "withheld": 0}
+                k.store.set_meta("shadow", {**state, "withheld": state["withheld"] + 1})
+            return drop(k, e, "shadow", now, stage="shadow")
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
     with k.store.atomic():
         moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
@@ -595,7 +607,7 @@ def claim(k, job, execution_id, now, presence=False):
             if len(claimed) == PER_MESSAGE:
                 break
             level = learned(store, now, category(p))
-            if stopped(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
+            if stopped(prefs, p) or shadowed(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
                 schedule(k, e, now, prefs)
                 continue
             if p.get("kind") == "ask":

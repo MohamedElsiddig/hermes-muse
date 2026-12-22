@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import artifacts, assignments, brief, commitments, dates, goals, intake, journal, notifier, packets, ponder, recheck, review, runs, suggestions
+from . import artifacts, assignments, brief, commitments, dates, funnel, goals, intake, journal, notifier, packets, ponder, recheck, review, runs, suggestions
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -93,6 +93,8 @@ class Kernel:
         step("ponder_times", lambda: ponder.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))
         step("runs_closed", lambda: runs.check(self, now))
+        step("shadow", lambda: packets.shadow_tick(self, now))
+        step("funnel", lambda: funnel.rollup(self, now))
         return {**report, **({"errors": errors} if errors else {})}
 
     def _pause(self, watch, reason):

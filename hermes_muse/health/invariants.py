@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .. import rules
-from ..kernel.store import MACHINES, stale_after
+from ..kernel.store import MACHINES, paused, stale_after
 from ..kernel.store.keys import SOURCE_ID
 
 H, D = 3600, 86400
@@ -286,7 +286,34 @@ def rules_file(home):
     return item("rules", "ok", len(table["rules"]), "parses", f"{len(table['rules'])} rules, {len(table['executors'])} executors")
 
 
-STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests, assignments)
+PAUSE = {"failed_runs": ("its last 3 runs failed", "Read the job's last runs and fix the model or provider error"),
+         "daily_cap": ("daily packet limit reached", "The re-check reached its limit for the day; nothing is broken. "
+                       "If this is common, set the recheck preference to shadow or off")}
+SHADOW_REMIND = 7 * D
+
+
+def circuit_breaker(store, now):
+    """A cost breaker holds a job back until the next local day (kernel.packets.trip)."""
+    held = {job: v for job, v in (store.meta("circuit") or {}).items() if paused(v["until"], now)}
+    fixes = sorted({PAUSE[v["why"]][1] for v in held.values()})
+    return item("circuit_breaker", "medium" if held else "ok", len(held), 0,
+                "; ".join(f"{job} paused until {v['local']}: {PAUSE[v['why']][0]}" for job, v in sorted(held.items()))
+                or "no job paused", sorted(held),
+                ". ".join(fixes) + ". It resumes by itself then; reminders and delivery are not affected")
+
+
+def shadow_forgotten(store, now):
+    """Shadow mode left on: what Muse raises on its own has not reached the user for a week."""
+    state = store.meta("shadow")
+    old = bool(state) and now - state["since"] >= SHADOW_REMIND
+    return item("shadow_forgotten", "low" if old else "ok", state["withheld"] if state else 0, "<7 days",
+                f"shadow mode on for {(now - state['since']) / D:.0f} days; {state['withheld']} notices withheld"
+                if state else "shadow mode off", (), "Set the shadow preference to false, or keep it if you meant to")
+
+
+STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
+                assignments, circuit_breaker,
+                shadow_forgotten)
 
 
 # -- Host --------------------------------------------------------------------------------------------

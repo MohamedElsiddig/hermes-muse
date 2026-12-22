@@ -15,6 +15,14 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   also reports a source that has been failing for 30h, whatever its streak. No Store change. `docs/GRANTS.md` is a design only: Muse
   executes no grants.
 
+- **Funnel, shadow mode and cost breaker (K13-T11).** New chat preference `shadow` (default false): the notices Muse
+  raises on its own are recorded and withdrawn instead of sent; code notices and assignment questions still arrive,
+  and turning it off releases nothing old (an item that still matters can be raised again). Status shows it is on and
+  how many it withheld, Health reminds after 7 days, and the funnel's `would_send_at_most` is an upper bound. New read-only `GET /funnel` (counts and enums, per-day rollups kept a year).
+  A packet job whose last 3 runs in a day failed, or `recheck` after 48 packets in a day, is paused until the next local
+  day (Health `circuit_breaker`); intake, reminders and delivery are never paused. New offline
+  `tests/proactivity_eval.py`. No Store schema change, no new action or cron key.
+
 - **Candidate contract, decision log and pacing (K13-T1/T2).** **Behaviour change on upgrade:** notices Muse raises on its own (patrol, goal, assignment, Feed) are now limited to `daily_max` 3 a day (one kept back until 18:00), `min_gap_minutes` 180 between messages and `bundle_max` 3 per message, and wait 10 minutes while the user is writing. Reminders, dates, the brief, suggestions, research briefs and health are exempt; urgent notices skip pacing within `urgent_per_day` and borrow from the next day. Set `daily_max` to null and `min_gap_minutes` to 0 for the old behaviour; all three are on the Manage tab. The patrol result schema gains optional `type`, `claim`, `rationale`, `novelty_basis`, `decision_needed`, `freshness`, `urgent_reason` (required with `priority=urgent`) and `score`; code drops a model notice with no evidence, a passed expiry, a score under its type's threshold or nothing to decide, and treats the same topic about the same link as one event. A typed notice's lifetime counts from when it may first be sent (at most 3 days in total, or its own longer lifetime); an explicit expiry is unchanged. New Store kind `decision` (90 days, no text) appears in `read(kind=trace)` and records: duplicates and gate refusals at draft, a refused unchanged supersede, the holds and withdrawals of scheduling and claiming, patrol and code withdrawals, and urgent claims. Expiry, superseding, a supersede that fails a hard gate, bundle overflow and delivery failures are not recorded there. No Store schema change, no new action or cron key.
 - **Cooldowns, final re-check and prepared work (K13-T3/T4/T6).** **Behaviour change on upgrade:** topics, types and
   goals Muse raises on its own now cool down after delivery, being ignored or a bad rating (history from before the

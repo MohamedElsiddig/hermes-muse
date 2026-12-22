@@ -9174,6 +9174,232 @@ def part_w1_review(base):
     return k
 
 
+def part_funnel(base):
+    """K13-T11: the funnel, its daily rollup, shadow mode and the cost breaker."""
+    from hermes_muse.kernel import candidates, funnel
+    day = datetime(2026, 11, 9, tzinfo=UTC).timestamp()
+    clock = [day + 10 * H]
+    host = FakeHost(lambda: clock[0])
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    on = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "daily_max": None, "min_gap_minutes": 0, "bundle_max": 5}
+    k = Kernel(make_home(base, {**on, "shadow": True}), adapter=host, clock=lambda: clock[0])
+    secret = "Zebra-marker text"
+
+    def add(name, model=True, **extra):
+        return notifier.draft(k, text=f"{secret} {name}", title=f"{secret} {name}", notice_key=f"src:{name}", evidence=["o1"],
+                              sources=[f"https://example.org/{name}"], contract={"urgent_reason": "synthetic harm"},
+                              model_text=model, now=clock[0], **extra)
+
+    def claim():
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{clock[0]}", clock[0])
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+        return sorted(e["id"] for e in out)
+
+    news, urgent = add("news"), add("urgent", priority="urgent")
+    code = add("code", model=False, topic="muse-commitment")
+    plain = add("older", model=False)  # an older or code-written notice carries no model_text
+    question = add("question", kind="ask", assignment_id="assignment:synthetic")
+    states = {n: e["state"] for n, e in (("news", news), ("urgent", urgent), ("code", code), ("plain", plain), ("question", question))}
+    delivered = claim()
+    check("K13-T11 shadow withdraws what Muse raised on its own, urgent too, and nothing else",
+          states == {"news": "withdrawn", "urgent": "withdrawn", "code": "scheduled", "plain": "scheduled", "question": "scheduled"}
+          and delivered == sorted([code["id"], plain["id"], question["id"]])
+          and [d["reason"] for d in candidates.decisions_of(k.store, news["id"])] == ["shadow"], [states, delivered])
+
+    make_home_prefs = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+    clock[0] = day + 3 * H  # quiet hours
+    make_home_prefs.write_text("<!-- hermes-muse " + json.dumps(on) + " -->\n", encoding="utf-8")
+    held = add("held")
+    make_home_prefs.write_text("<!-- hermes-muse " + json.dumps({**on, "shadow": True}) + " -->\n", encoding="utf-8")
+    clock[0] = day + 10 * H + 60
+    at_claim = claim()
+    make_home_prefs.write_text("<!-- hermes-muse " + json.dumps(on) + " -->\n", encoding="utf-8")
+    after = claim()
+    check("K13-T11 a notice scheduled before shadow is withdrawn at claim, and turning shadow off releases nothing old",
+          at_claim == [] and after == [] and k.store.get(held["id"])["state"] == "withdrawn"
+          and k.store.get(news["id"])["state"] == "withdrawn", [at_claim, after])
+
+    sent = add("later")
+    claim()
+    records.feedback(k, k.store.get(sent["id"]), "useful", now=clock[0] + 100)
+    quiet = add("unread")
+    claim()
+    clock[0] += 2 * D + 60
+    k.tick()
+    first = k.store.meta("funnel")
+    k.tick()
+    r = funnel.report(k.store, clock[0], 7)
+    today = first[datetime.fromtimestamp(day, UTC).date().isoformat()]
+    check("K13-T11 funnel: counts, rates and the day rollup from the Store, with no notice text",
+          r["would_send_at_most"] == 3 and r["delivered"] == {"assignment": 1, "commitment": 1, "patrol": 3} and r["feedback"] == {"useful": 1}
+          and r["ignored"] == 1 and r["delivered_unprompted"] == 2 and r["rates"]["ignored"] == 0.5 and r["seconds_to_act"] == 100
+          and r["decisions"]["shadow/shadow"] == 3 and today["ignored"] == 1 and today["would_send_at_most"] == 3
+          and k.store.meta("funnel") == first and r["daily"] == first
+          and quiet["id"] not in json.dumps(r) and secret not in json.dumps([r, first]), {"report": r, "today": today})
+
+    k.store.set_meta("funnel", {**first, "2020-01-01": {"ignored": 1}})
+    funnel.rollup(k, clock[0])
+    check("K13-T11 rollup prunes days over a year old", "2020-01-01" not in k.store.meta("funnel"), list(k.store.meta("funnel")))
+
+    def fail_run(job, n, status="failed"):
+        execution = f"{job}-{n}-{clock[0]}"
+        host.outcomes[execution] = {"status": status}
+        k.start_run(job, job_id=f"job-{job}", execution_id=execution, now=clock[0])
+        clock[0] += 60
+        runs.check(k, clock[0])
+
+    def paused():
+        return sorted(k.store.meta("circuit") or {})
+
+    clock[0] = day + 4 * D + 10 * H
+    fail_run("patrol", 1), fail_run("patrol", 2), fail_run("patrol", 3, "host_error")
+    unread = paused()
+    fail_run("patrol", 4)
+    for n in range(3):
+        fail_run("intake", n)
+    blocked = k.build_packet("patrol")
+    reminder = add("reminder", model=False, topic="muse-commitment")
+    approved = claim()
+    reported = invariants.circuit_breaker(k.store, clock[0])
+    clock[0] = day + 5 * D + 10 * H
+    resumed = k.build_packet("patrol")
+    check("K13-T11 three failed runs pause that job for the local day; never intake or delivery, and it resumes by itself",
+          unread == [] and paused() == ["patrol"] and blocked["id"] is None and reminder["id"] in approved
+          and reported["level"] == "medium" and reported["evidence"] == ["patrol"] and resumed["id"] is not None
+          and invariants.circuit_breaker(k.store, clock[0])["level"] == "ok", [unread, paused(), blocked["id"], reported])
+
+    for n in range(packets.PACKET_CAPS["recheck"]):
+        packets.count_packet(k, "recheck", clock[0])
+    check("K13-T11 the daily packet cap trips the same breaker",
+          k.store.meta("circuit")["recheck"]["why"] == "daily_cap"
+          and invariants.circuit_breaker(k.store, clock[0])["evidence"] == ["recheck"]
+          and k.store.meta("packet_counts")["recheck"] == {datetime.fromtimestamp(clock[0], UTC).date().isoformat(): 48},
+          k.store.meta("circuit"))
+    return k
+
+
+def part_funnel_review(base):
+    """K13-T11 review: breaker across midnight, DST and a wrong clock; visible shadow mode; re-check timeouts."""
+    from zoneinfo import ZoneInfo
+    from hermes_muse import surface
+    from hermes_muse.kernel import funnel
+    berlin = ZoneInfo("Europe/Berlin")
+    on = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "daily_max": None, "min_gap_minutes": 0, "bundle_max": 5}
+
+    def at(*when):
+        return datetime(*when, tzinfo=berlin).timestamp()
+
+    def world(name, start, **prefs):
+        (base / name).mkdir()
+        clock = [start]
+        host = FakeHost(lambda: clock[0])
+        host.now = lambda: datetime.fromtimestamp(clock[0], berlin)
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        return Kernel(make_home(base / name, {**on, **prefs}), adapter=host, clock=lambda: clock[0]), clock, host
+
+    def run(k, clock, host, status="failed", job="patrol"):
+        execution = f"{job}-{clock[0]}"
+        host.outcomes[execution] = {"status": status}
+        k.start_run(job, job_id=f"job-{job}", execution_id=execution, now=clock[0])
+        clock[0] += 60
+        runs.check(k, clock[0])
+
+    def until(k, job="patrol"):
+        return ((k.store.meta("circuit") or {}).get(job) or {}).get("until")
+
+    k, clock, host = world("dst", at(2026, 10, 24, 20))
+    for _ in range(3):
+        run(k, clock, host)
+    first = until(k)
+    clock[0] = at(2026, 10, 25, 0, 1)
+    run(k, clock, host)
+    one = until(k), k.build_packet("patrol")["id"]
+    run(k, clock, host)
+    run(k, clock, host)
+    again = until(k)
+    check("K13-T11 after a pause only new failures count: one does not pause the next day, three do, also across a DST change",
+          first == at(2026, 10, 25) and one[0] == first and one[1] is not None and again == at(2026, 10, 26)
+          and again - first == 25 * H, [first, one, again])
+
+    k, clock, host = world("skew", at(2027, 11, 9, 10))
+    for _ in range(3):
+        run(k, clock, host)
+    clock[0] = at(2026, 11, 9, 10)
+    issued = k.build_packet("patrol")["id"]
+    wrong = invariants.circuit_breaker(k.store, clock[0])["level"]
+    run(k, clock, host)
+    check("K13-T11 a pause or run dated by a wrong clock is ignored",
+          issued is not None and wrong == "ok" and until(k) > clock[0] + 300 * D, [issued, wrong])
+
+    k, clock, host = world("health", at(2026, 11, 9, 10))
+    for n in range(packets.PACKET_CAPS["recheck"]):
+        packets.count_packet(k, "recheck", clock[0])
+    capped = invariants.circuit_breaker(k.store, clock[0])
+    for _ in range(3):
+        run(k, clock, host)
+    both = invariants.circuit_breaker(k.store, clock[0])
+    check("K13-T11 Health says when each pause ends and why, and a daily cap is not blamed on the model",
+          "2026-11-10T00:00:00+01:00" in capped["detail"] and "daily packet limit" in capped["detail"]
+          and "model" not in capped["fix"] and "failed" in both["detail"] and "model" in both["fix"], [capped, both])
+
+    k, clock, host = world("status", at(2026, 11, 9, 10), shadow=True, daily_max=1)
+    prefs = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+
+    def switch(shadow):
+        prefs.write_text("<!-- hermes-muse " + json.dumps({**on, "daily_max": 1, "shadow": shadow}) + " -->\n", encoding="utf-8")
+
+    def patrol(*names):
+        packet = k.build_packet("patrol")
+        seen = k.observe(packet["id"], "mail:work", [{"upstream_id": n, "title": f"Sign {n}", "url": f"https://example.org/{n}"} for n in names])
+        return packet, seen["items"]
+
+    packet, items = patrol("one", "two", "skipped")
+    k.submit(packet["id"], [{"ref": i["ref"], "verdict": "send", "text": f"Sign {i['ref']}", "type": "alert"} for i in items[:2]]
+             + [{"ref": items[2]["ref"], "verdict": "skip"}])
+    k.tick()
+    status = surface.Surface(k).status().get("shadow")
+    early = invariants.shadow_forgotten(k.store, clock[0] + 6 * D)["level"]
+    late = invariants.shadow_forgotten(k.store, clock[0] + 7 * D)
+    check("K13-T11 status says shadow is on, since when and how many it withheld; Health reminds after 7 days",
+          status == {"on": True, "since": "2026-11-09T10:00:00+01:00", "withheld": 2} and early == "ok"
+          and late["level"] == "low" and late["value"] == 2, [status, late])
+
+    r = funnel.report(k.store, clock[0], 7)
+    check("K13-T11 the shadow count is named as an upper bound",
+          r.get("would_send_at_most") == 2 and "would_send" not in r, sorted(r))
+
+    switch(False)
+    clock[0] += H
+    k.tick()
+    packet, items = patrol("one", "two", "skipped")
+    for i in items:
+        k.submit(packet["id"], [{"ref": i["ref"], "verdict": "send", "text": f"Sign {i['ref']}", "type": "alert"}])
+    sent = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-off", clock[0])
+    check("K13-T11 shadow off: what it withheld can be raised again, under the normal caps; other seen items stay seen",
+          len(items) == 2 and len(sent) == 1 and "shadow" not in surface.Surface(k).status()
+          and invariants.shadow_forgotten(k.store, clock[0] + 30 * D)["level"] == "ok", [items, len(sent)])
+
+    k, clock, host = world("timeouts", at(2026, 11, 9, 10), recheck="on")
+    e = notifier.draft(k, text="news", title="t", sources=["https://example.org/r"], evidence=["o1"], model_text=True,
+                       notice_key="src:r", now=clock[0])
+    k.build_packet("recheck")
+    clock[0] += 301
+    k.tick()
+    clock[0] = k.store.get(e["id"])["payload"]["next_eligible"]
+    packet = k.build_packet("recheck")
+    k.submit(packet["id"], [{"notice_ref": e["id"], "verdict": "send", "reason": "still_true"}])
+    r = funnel.report(k.store, clock[0], 7, berlin)
+    check("K13-T11 a timeout is still counted after a later verdict replaced it",
+          r["recheck_timeouts"] == 1 and r["rechecked"] == {"send": 1} and r["rates"]["recheck_timeout"] == 0.5
+          and r["recheck_fallbacks"] == 0, r)
+
+    k.store.set_meta("funnel", {"2026-11-08": {}, "2026-11-09": {}})
+    r = funnel.report(k.store, at(2026, 11, 10, 0, 30), 1, berlin)
+    check("K13-T11 the stored days are cut by the local date", list(r["daily"]) == ["2026-11-09"], list(r["daily"]))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -9185,7 +9411,8 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review),
+                           ("funnel", part_funnel), ("funnel_review", part_funnel_review)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

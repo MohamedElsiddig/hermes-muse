@@ -101,6 +101,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
+| `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |

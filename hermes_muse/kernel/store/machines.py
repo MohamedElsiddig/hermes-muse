@@ -15,6 +15,11 @@ ANY = None
 FRESHNESS = {"volatile": 6 * H, "schedule": 24 * H, "research": 7 * D, "standard": 24 * H}
 
 
+def paused(until, now):
+    """Whether a cost-breaker pause (kernel.packets.trip) holds; one ending over 2 days ahead came from a wrong clock."""
+    return now < until <= now + 2 * 86400
+
+
 def stale_after(p):
     return FRESHNESS.get(p.get("freshness"), FRESHNESS["standard"])
 

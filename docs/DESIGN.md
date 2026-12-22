@@ -457,6 +457,19 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    twice and then sends, logged. A submitted or expired packet keeps no transcript or signal clips.
    A patrol `send` may bring `prepared` work, written by code to `artifacts/<hex>.md` and attached; its sha256 is
    checked at claim, and a missing or changed file is left off, never announced. A delivered file is never written over.
+   With `shadow: true` (default false) the notices Muse raises on its own (model-written goal, Feed and patrol ones,
+   urgent too) are withdrawn with reason `shadow` once they pass the other gates; code notices and assignment questions
+   and results still go out, and nothing withdrawn is sent when shadow is turned off. Turning it off does clear the
+   patrol's seen marks of the withheld items, so one that still matters can be raised again under the normal caps.
+   Status says it is on, since when and how many it withheld; Health reminds after 7 days (`shadow_forgotten`, low).
+   The count (`would_send_at_most`) is an upper bound: cooldowns, dedupe, budgets and bundles are not applied to it.
+   `GET /funnel` shows what happened from runs to reactions, as counts and enums read from the Store (never notice
+   text), with per-day counts kept in `meta.funnel` for a year. Three runs of a packet job failing in a row within a
+   day, or 48 recheck packets in one day, stop new packets for that job until the next local day (Health
+   `circuit_breaker`); after a pause only new failures count. Intake, reminders and delivery are never stopped.
+   Release bar before any change that raises how much Muse sends: no hard-gate regression in
+   `tests/proactivity_eval.py`, and an ignore rate not worse over 7 live days (shadow off: only a delivered notice can
+   be ignored), both recorded here. Shadow shows volume only. The eval checks the code's gates only; the quality of the model's judgment is not evaluated offline.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
@@ -630,7 +643,7 @@ into the 0.3.x database so the old version neither resends nor reprocesses them.
 
 ## Dashboard and settings
 
-The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/feed`,
+The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/funnel`, `/feed`,
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,

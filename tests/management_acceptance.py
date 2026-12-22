@@ -154,6 +154,15 @@ def main(base):
           "hunter2xyz" not in shown.get("body", "hunter2xyz") and len(shown.get("body", "")) == 12000 and codes == [404, 404, 404]
           and big == 422 and not (home_art / "muse" / "state-v2.db").exists(), {"status": found.status_code, "codes": codes, "big": big})
 
+    home_funnel = make_home(base, "profile-funnel")
+    with patched(home=lambda selected_profile=None: home_funnel):
+        empty = client.get("/funnel")
+        bad = [client.get("/funnel", params={"days": n}).status_code for n in (0, 366)]
+    check("K13-T11 GET /funnel: empty counts without a Store, which it does not create; no-store; days 1..365",
+          empty.status_code == 200 and empty.json()["delivered"] == {} and empty.json()["days"] == 7
+          and empty.headers.get("cache-control") == "no-store" and bad == [422, 422]
+          and not (home_funnel / "muse" / "state-v2.db").exists(), {"status": empty.status_code, "bad": bad})
+
     # -- GET /settings -------------------------------------------------------------------------
     home_a = make_home(base, "profile-a")
     with patched(home=lambda selected_profile=None: home_a):

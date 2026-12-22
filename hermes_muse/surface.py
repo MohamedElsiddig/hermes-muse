@@ -18,7 +18,7 @@ from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
 from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
-from .kernel.common import one
+from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .locks import file_lock
 from . import rules
@@ -97,6 +97,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
+                        shadow={**BOOL, "description": "true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive"},
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
@@ -571,7 +572,20 @@ class Surface:
                        "commitment": ("open",), "annual_date": ("active",), "opportunity": ("open",),
                        "signal": ("new", "parked"), "suggestion": ("pending",)}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
-        return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now())}
+        return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now()),
+                **self.shadow_status()}
+
+    def shadow_status(self):
+        try:
+            on = read_preferences(self.k.home)["shadow"]
+        except ValueError:  # Health and the settings view report it
+            return {}
+        if not on:
+            return {}
+        state = self.k.store.meta("shadow") or {}
+        since = state.get("since")
+        return {"shadow": {"on": True, "since": since and datetime.fromtimestamp(since, self.k.tz()).isoformat(),
+                           "withheld": state.get("withheld", 0)}}
 
     def muse_manage_calendar_view(self, d, call):
         from . import calendar
