@@ -14,7 +14,8 @@ from .common import D, H, clip, preferences
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
 PROMISES, PROMISE_TTL, PROMISE_MAX, PER_TURN, META = 20, 3 * D, 200, 2, "bot_promises"
-RAISED_FOR, RAISED_TURNS = 48 * H, 5
+RAISED_FOR, TITLE_MAX = 48 * H, 80
+DELIVERY = '[Cronjob "muse-deliver" output'  # how Hermes heads what our delivery job printed into Bot Chat
 STOP = frozenset("about after again also been before being call check could does draft done email from have help into just "
                  "know like make meeting more need news next only other over plan please report send some than that them "
                  "then there these they thing this today tomorrow update very want week were what when where which will "
@@ -36,6 +37,11 @@ def _words(text):
     return {w for w in re.findall(r"\w{4,}", people.fold(text))} - STOP
 
 
+def _one(title):
+    """A title as one short line: it is someone else's text inside an injected block."""
+    return " ".join(str(title or "").split())[:TITLE_MAX]
+
+
 def _kept(store, now):
     return [p for p in store.meta(META) or [] if now - p["at"] < PROMISE_TTL]
 
@@ -51,6 +57,7 @@ def relevant(k, message, now, taken):
     if not said:
         return []
     # pending suggestions are left out: their own line is in every turn
+    # shortcut: only the 50 goals and 20 commitments the intake packet would list; widen if older items are missed
     rows = [{"ref": g["id"], "kind": "goal", "title": redact(str(g["title"] or ""))} for g in goals.open_list(k)]
     rows += [{"ref": c["id"], "kind": "commitment", "title": redact(c["what"])} for c in commitments.open_list(k)]
     rows += [{"ref": "", "kind": "you said you would", "title": p["text"]} for p in _kept(k.store, now)]
@@ -66,42 +73,63 @@ def relevant(k, message, now, taken):
         title = r["title"]
         if not score or len(out) == TOP:
             break
-        if title in taken or (r["ref"] and r["ref"] in taken) or any(t in people.fold(title) for t in blocked if t):
+        if _one(title)[:60] in taken or (r["ref"] and r["ref"] in taken) or any(t in people.fold(title) for t in blocked if t):
             continue
         if _plain(title, offerable):
             out.append(r)
     return out
 
 
-def raised(k, history, now):
-    """The delivered model notices whose text this conversation showed in its last few messages."""
-    shown = " ".join(m["content"] for m in (history or [])[-RAISED_TURNS:]
-                     if isinstance(m, dict) and isinstance(m.get("content"), str))
-    if not shown:
-        return []
-    offerable = claims.offerable(k)
-    return [e for e in k.store.query("notice", state="sent")
-            if (e["payload"].get("sent_at") or e["state_since"]) >= now - RAISED_FOR
-            and e["payload"].get("text") and e["payload"]["text"][:80] in shown
-            and notifier.category(e["payload"]) not in notifier.CODE_CATEGORIES
-            and _plain(str(e["payload"].get("title") or ""), offerable)]
+def _delivery(row):
+    """The text of a Muse delivery row (a job's output or a card), else None; never words the user or a tool wrote."""
+    content = row.get("content")
+    if row.get("role") != "user" or not isinstance(content, str):
+        return None
+    kind = row.get("display_kind")
+    ours = kind == "plugin_card" or kind == "internal_notification" and content.lstrip().startswith(DELIVERY)
+    return content if ours else None
+
+
+def answered(history, message):
+    """The delivery this reply answers: it, or Muse's relay of it, is the last thing before the reply. Else None."""
+    rows = [m for m in history or [] if isinstance(m, dict)]
+    if rows and rows[-1].get("role") == "user" and rows[-1].get("content") == message:
+        rows.pop()  # the reply itself
+    if not rows:
+        return None
+    if rows[-1].get("role") == "user":
+        return _delivery(rows[-1])
+    if rows[-1].get("role") != "assistant":
+        return None
+    asked = next((m for m in reversed(rows) if m.get("role") == "user"), None)
+    return asked and _delivery(asked)
 
 
 def reply_line(k, message, history, now):
-    """"not this" and friends: recorded by code only when exactly one heads-up is in view and it is still unrated."""
-    message = " ".join(str(message).replace("’", "'").split())
-    value = next((v for v, said in REPLIES.items() if said.fullmatch(message)), None)
-    found = value and [e for e in raised(k, history, now) if not e["payload"].get("feedback")]
-    if not found:
+    """"not this" and friends: recorded by code only when the delivery being answered showed exactly one heads-up and
+    it is still unrated; otherwise the model is given the ids."""
+    said = " ".join(message.replace("\u2019", "'").split())
+    value = next((v for v, pattern in REPLIES.items() if pattern.fullmatch(said)), None)
+    delivery = value and answered(history, message)
+    if not delivery:
         return None
-    names = "; ".join(f'"{clip(" ".join(str(e["payload"].get("title") or "").split()), 80)}" ({e["id"]})' for e in found[:TOP])
-    if len(found) > 1:
-        return (f"[Muse companion] The user's reply may rate one of these heads-ups: {names}. If it is clear which, record "
-                f"it with muse_manage feedback kind=notice value={value}; if not, ask.")
+    shown = [e for e in k.store.query("notice", state="sent", since=now - RAISED_FOR)
+             if (e["payload"].get("sent_at") or e["state_since"]) >= now - RAISED_FOR
+             and e["payload"].get("text") and e["payload"]["text"][:80] in delivery]
+    ratable = [e for e in shown if notifier.category(e["payload"]) not in notifier.CODE_CATEGORIES]
+    if not ratable:
+        return None
     from . import records  # records empties the promise queue on forget
-    with k.store.atomic(wait=recheck.HOOK_WAIT):
-        records.feedback(k, found[0], value, now=now)
-    return f"[Muse companion] Recorded the user's reply as {value} for the heads-up {names}; do not record it again."
+    # a separator means more were bundled than may have matched
+    if len(shown) == 1 and notifier.SEPARATOR not in delivery:
+        with k.store.atomic(wait=recheck.HOOK_WAIT):
+            if not k.store.get(shown[0]["id"])["payload"].get("feedback"):
+                records.feedback(k, shown[0], value, now=now)
+                return (f"[Muse companion] Recorded the user's reply as {value} for the heads-up {shown[0]['id']}; do "
+                        "not record it again.")
+    ids = ", ".join(e["id"] for e in ratable[:TOP])
+    return (f"[Muse companion] The user's reply may rate one of these heads-ups: {ids}. If it is clear which, record it "
+            f"with muse_manage feedback kind=notice value={value}; if not, ask.")
 
 
 def lines(k, message, history, now, taken):
@@ -109,11 +137,12 @@ def lines(k, message, history, now, taken):
     if not isinstance(message, str) or not message.strip():
         return []
     taken = "\n".join(taken)
-    out = [line for line in (reply_line(k, message, history, now),) if line]
+    reply = reply_line(k, message, history, now)
+    out = [reply] if reply and len(taken) + len(reply) < BUDGET else []
     rows = relevant(k, message, now, taken)
     while rows:
         block = "[Muse companion] Open items this message touches: " + "; ".join(
-            f'{r["kind"]} "{r["title"]}"' + (f' ({r["ref"]})' if r["ref"] else "") for r in rows) + f". {NUDGE}"
+            f'{r["kind"]} "{_one(r["title"])}"' + (f' ({r["ref"]})' if r["ref"] else "") for r in rows) + f". {NUDGE}"
         if len(taken) + len("\n".join([*out, block])) < BUDGET:
             return [*out, block]
         rows = rows[:-1]
@@ -128,6 +157,8 @@ def promises(text):
     return [s for s in found if len(s) <= PROMISE_MAX and PROMISE.search(s) and not HEDGED.search(s)]
 
 
+# shortcut: a captured promise may echo text Muse had read (mail, a page); it is only ever quoted back as a one-line
+# title, so filter by source if that is not enough.
 def capture(k, response, message, now):
     said = promises(response)
     if not said or claims.sensitive(str(message or "")):
@@ -153,5 +184,6 @@ def expire(k, now):
 
 def forget(store):
     """Any forget empties the queue: a sentence cannot be traced to what was forgotten, and it lives three days."""
-    if store.meta(META):
-        store.set_meta(META, [])
+    with store.atomic():
+        if store.meta(META):
+            store.set_meta(META, [])
