@@ -11,11 +11,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 
 - **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a
   `saved` message: the quote must be in your own lines of the message and contain the value (pasted text without a
-  `>` mark or a mail header can still pass). A newer value replaces
+  `>` mark or a mail header can still pass). A claim whose quote fails this is dropped on its own (`claim: refused`)
+  and the message is handled as usual. Forgetting a message also removes it from stored patrol packets. A newer value replaces
   the current one and keeps it as history. Health, money, beliefs and similar topics are not stored (a word list, so it
   can miss a paraphrase). No expiry and no count cap. New additive Store kind `claim`, readable and forgettable; the
   re-check sees `claims_changed`; job runs are not shown a claim that names a person
-  on a `Sensitive` page (or whose subject is their first name), also after that page is forgotten, for claims that
+  on a `Sensitive` page (or whose subject or value holds their first name), also after that page is forgotten, for claims that
   existed then. A forgotten claim returns only when you state it again. Native memory is not
   touched.
 - **People ranking and nightly maintenance (K13-T9).** Code ranks your `memory/people` and `memory/groups` pages
