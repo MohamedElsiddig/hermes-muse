@@ -1575,16 +1575,20 @@ def native(base):
     try:
         from tools.schema_sanitizer import sanitize_tool_schemas
         from agent.anthropic_message_convert import _normalize_tool_input_schema
-        from agent.gemini_schema import sanitize_gemini_schema
     except ImportError as exc:
         print(f"S10 SKIP Hermes not importable: {exc}")
         return
+    try:
+        from agent.gemini_schema import sanitize_gemini_schema
+    except ImportError as exc:  # not every Hermes release ships it
+        print(f"S10 NOTE Gemini schema sanitizer missing, not checked: {exc}")
+        sanitize_gemini_schema = None
     import os
     schemas = [s.tool_schema(t) for t in s.TOOLS]
     sanitized = sanitize_tool_schemas([{"type": "function", "function": sc} for sc in schemas])
     kept = all(len(f["function"]["parameters"]["properties"]["data"]["anyOf"]) == len(s.TOOLS[f["function"]["name"]]) for f in sanitized)
     anthropic = [_normalize_tool_input_schema(sc["parameters"]) for sc in schemas]
-    gemini = [sanitize_gemini_schema(sc["parameters"]) for sc in schemas]
+    gemini = [sanitize_gemini_schema(sc["parameters"]) for sc in schemas] if sanitize_gemini_schema else []
     home = base / "native-home"
     (home / "muse").mkdir(parents=True)
     os.environ["HERMES_HOME"] = str(home)
