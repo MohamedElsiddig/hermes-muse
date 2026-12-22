@@ -35,6 +35,7 @@ VERDICTS = ("send", "skip", "withdraw", "supersede")
 UNSENT = frozenset({"drafted", "scheduled"})
 LIVE = frozenset({"drafted", "scheduled", "sending", "sent"})
 SPENT = ("sending", "sent", "unknown")
+COUNTED = LIVE | {"unknown"}  # states in which a question has reached, or is on its way to, the user
 STUCK_AFTER = 6 * H   # eligible this long and still unsent: forced into the next patrol packet
 RETRY_REASONS = ("run_failed",)  # a failed delivery run may be retried; host_config, transport and unknown are final
 MAX_DELIVERY_RETRIES = 2

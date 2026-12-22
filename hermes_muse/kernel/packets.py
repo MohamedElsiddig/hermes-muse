@@ -153,7 +153,12 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                        title={"type": "string", "maxLength": maintenance.TITLE_MAX, "description": "record: a short heading"},
                        summary={"type": "string", "maxLength": maintenance.SUMMARY_MAX, "description": "record: the whole summary; it replaces the file"},
                        source_refs={"type": "array", "items": {"type": "string", "maxLength": maintenance.REF_MAX},
-                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"}),
+                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"},
+                       flags={"type": "array", "maxItems": maintenance.INPUTS, "description": "record, area goals: at most one per goal input",
+                              "items": obj(["goal_id", "flag"], goal_id=REF, flag=enum(*maintenance.FLAGS),
+                                           evidence={"type": "string", "maxLength": maintenance.EVIDENCE_MAX,
+                                                     "description": "possibly_complete: the checkable observation from the inputs"})},
+                       propose={"type": "boolean", "description": "record, area skills: also keep title and summary as a skill suggestion"}),
     "edition": obj(["slot_ref", "verdict"], slot_ref=REF, verdict=enum(*editions.VERDICTS),
                    order={"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 5,
                           "description": "candidate refs, the most important first; at most context.bundle_max"},
@@ -629,7 +634,7 @@ HANDLERS = {
     "interest": feed_result,
     "research": research.record,
     "recheck": recheck.apply,
-    "maintenance": maintenance.record,
+    "maintenance": lambda k, i, r, now: maintenance.record(k, i, {**r, "origin": origin_of(i)}, now),
     "edition": editions.editor_result,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref", "slot_ref")

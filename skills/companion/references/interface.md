@@ -384,11 +384,13 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | field | | type |
 |---|---|---|
 | `candidate_ref` | required | string — a ref from this packet |
-| `area` | required | alignment / relationships |
+| `area` | required | alignment / relationships / goals / skills / domains |
 | `decision` | required | record / no_change |
 | `title` |  | string; ≤120 chars — record: a short heading |
 | `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
 | `source_refs` |  | array — record: ids from this item's inputs |
+| `flags` |  | array; of {goal_id*, flag*, evidence} — record, area goals: at most one per goal input |
+| `propose` |  | boolean — record, area skills: also keep title and summary as a skill suggestion |
 
 ### edition
 

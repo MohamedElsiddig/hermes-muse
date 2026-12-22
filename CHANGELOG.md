@@ -25,6 +25,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   on a `Sensitive` page (or whose subject or value holds their first name), also after that page is forgotten, for claims that
   existed then. A forgotten claim returns only when you state it again. Native memory is not
   touched.
+- **Goals, skills and domain maintenance (K13-T14-T16).** Three more nightly maintenance areas: `goals` can flag a goal that
+  looks complete or past its date and raise at most one question about it (never a second voice when another notice about
+  that goal is live or was answered, never again for the same activity); `skills` can keep one skill suggestion as a
+  workflow opportunity; `domains` summarizes what you stated about shopping, travel and the like (claims with subject
+  `domain:<name>`). They only write `dreams/alignment/derived/*.md`, `meta.goal_flags` and that one question or
+  suggestion; goals, preferences, rules, decisions and skills are never changed, and any forget deletes the derived files.
 - **People ranking and nightly maintenance (K13-T9).** Code ranks your `memory/people` and `memory/groups` pages
   (recent private mentions and open items; `Aliases:` adds names; `Sensitive: yes` or a `## Sensitive` heading, or a page that cannot be read, keeps
   its names out of the ranking, `context.people` and maintenance inputs and outputs; your recent messages, goals and
