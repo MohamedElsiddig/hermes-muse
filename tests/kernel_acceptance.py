@@ -9194,9 +9194,10 @@ def part_w1_review(base):
     k, clock = world("aged")
     first = add(k, clock[0], kind="ask")
     verdict(k, k.build_packet("recheck"), first)
-    claim(k, clock[0])
     parked = add(k, clock[0], kind="ask")
     verdict(k, k.build_packet("recheck"), parked)
+    if claim(k, clock[0]) != [first["id"]]:  # one question per message; ids break the tie, so take whichever went
+        first, parked = parked, first
     clock[0] += 8 * H
     records.feedback(k, k.store.get(first["id"]), "answered", now=clock[0], choice="yes")
     stale = claim(k, clock[0])
@@ -9204,9 +9205,10 @@ def part_w1_review(base):
     check("W1-9 an approval ages while the notice waits behind something that does not move it",
           stale == [] and [i["ref"] for i in packet["items"]] == [parked["id"]], [stale, packet["items"][:1]])
     verdict(k, packet, parked)  # answered; then it waits behind another open question and the machine goes off
-    add(k, clock[0], kind="ask", priority="urgent")
+    urgent = add(k, clock[0], kind="ask", priority="urgent")
     claim(k, clock[0])
     clock[0] += 2 * H
+    records.feedback(k, k.store.get(urgent["id"]), "answered", now=clock[0], choice="yes")
     k.tick()
     check("W1-9 after a gap with no runs, the first tick leaves the job its turn instead of releasing at once",
           parked["id"] not in claim(k, clock[0]) and [i["ref"] for i in k.build_packet("recheck")["items"]] == [parked["id"]], reasons(k, parked))
@@ -9247,6 +9249,47 @@ def part_w1_review(base):
         clock[0] += 0 if verdict_ == "defer" else 1800
         got = verdict(k, packet, a, verdict_, reason, **extra)["result"]
         check(f"W1-9 a {verdict_} too close to expiry sends instead", got == "approved" and claim(k, clock[0]) == [a["id"]], got)
+
+    for name, alive in (("parked_alive", True), ("parked_dead", False)):
+        k, clock = world(name, min_gap_minutes=0)
+        blocker = add(k, clock[0], kind="ask")
+        verdict(k, k.build_packet("recheck"), blocker)
+        claim(k, clock[0])
+        waiting = add(k, clock[0], kind="ask", expires=clock[0] + 3 * D)
+        news = add(k, clock[0])
+        deadline, offers, sent = waiting["deadline"], [], []
+        for _ in range(48):
+            clock[0] += 600
+            k.tick()
+            if alive or not offers:
+                packet = k.build_packet("recheck")
+                for i in packet["items"]:
+                    offers.append(i["ref"])
+                    verdict(k, packet, news)
+            sent += claim(k, clock[0])
+        now = k.store.get(waiting["id"])
+        check(f"W1-10 {name}: nothing offered, deferred or released in 8h behind an open question; other notices unaffected",
+              set(offers) == {news["id"]} and sent == [news["id"]] and now["deadline"] == deadline
+              and not now["payload"].get("recheck_defers") and set(reasons(k, waiting)) == {"open_question"},
+              [offers, sent, reasons(k, waiting)])
+        records.feedback(k, k.store.get(blocker["id"]), "answered", now=clock[0], choice="yes")
+        k.tick()
+        first = claim(k, clock[0])
+        if alive:
+            packet = k.build_packet("recheck")
+            offered = [i["ref"] for i in packet["items"]]
+            verdict(k, packet, waiting)
+            sent = claim(k, clock[0])
+            check("W1-10 once the question is answered the parked one is offered in the next run and only then sent",
+                  first == [] and offered == [waiting["id"]] and sent == [waiting["id"]], [first, offered, sent])
+        else:
+            sent = []
+            for _ in range(3):
+                clock[0] += 600
+                k.tick()
+                sent += claim(k, clock[0])
+            check("W1-10 with the job dead the freed question still gets the job's turn, then goes by a logged timeout",
+                  first == [] and sent == [waiting["id"]] and "recheck_fallback" in reasons(k, waiting), [first, sent, reasons(k, waiting)])
 
     k, clock = world("late_quiet")
     clock[0] = day + 21.5 * H

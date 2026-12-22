@@ -70,6 +70,11 @@ def scheduled(k, now):
                    and not notifier.stale(e["payload"], now)), key=pacing.order)
 
 
+def parked(p, open_ask):
+    """claim() keeps this model question back while another is open, so checking it now would be wasted."""
+    return open_ask is not None and p.get("kind") == "ask" and not p.get("goal_id") and not p.get("assignment_id")
+
+
 def log(k, e, reason, verdict, now, *, stage="recheck", until=None):
     candidates.record_decision(k.store, e, stage=stage, reason=reason, verdict=verdict, now=now, tz=k.tz(), until=until)
 
@@ -147,10 +152,10 @@ def items(k, n, now, offered):
     prefs, live = preferences(k.home), current == "on"
     marks = k.store.meta("live_turn", {}) or {}  # written by the live-turn hook (K13-T23)
     busy = any(now - (m.get("at") or 0) < LIVE_TURN_TTL for m in marks.values())
-    out = []
+    out, open_ask = [], notifier.open_model_ask(k.store, now)
     for e in scheduled(k, now):
         p = e["payload"]
-        if answered(p, now, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
+        if parked(p, open_ask) or answered(p, now, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
             continue
         if live and busy and p.get("priority") == "ordinary":
             defer(k, e, now + LIVE_DEFER, now, reason="active_user", record={})
@@ -277,9 +282,19 @@ def timeouts(k, now):
     is waiting for it, it was deferred MAX_DEFERS times or it would expire first. Both are logged."""
     if mode(k) != "on":
         return 0
-    done = 0
+    done, open_ask = 0, notifier.open_model_ask(k.store, now)
     for e in scheduled(k, now):
         p = e["payload"]
+        if parked(p, open_ask) != bool(p.get("recheck_parked")):
+            # an offer made before it was parked no longer counts; once free, the job's turn starts again
+            change = {"recheck_parked": False, "recheck_freed_at": now} if p.get("recheck_parked") else {
+                "recheck_parked": True, "recheck_offered_at": None}
+            p = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:parked", now=now, payload=change)
+            if p is None:
+                continue
+            e, p = p, p["payload"]
+        if p.get("recheck_parked"):
+            continue
         offered = p.get("recheck_offered_at") or 0
         # an offer made before the evidence was re-verified, or already answered, no longer counts
         offered = offered if offered >= (p.get("verified_at") or 0) and (p.get("recheck") or {}).get("at", 0) < offered else 0
@@ -294,8 +309,9 @@ def timeouts(k, now):
             due = offered + TIMEOUT
         else:
             # once let through and then held, it is not made to wait for a silent job again
-            held = r.get("reason") == "timeout_fallback" and ne > r.get("at", 0)
-            due = ne if held else max(ne, r.get("lapsed_at", 0)) + UNOFFERED
+            freed = p.get("recheck_freed_at") or 0
+            held = r.get("reason") == "timeout_fallback" and ne > r.get("at", 0) >= freed
+            due = ne if held else max(ne, r.get("lapsed_at", 0), freed) + UNOFFERED
             due = max(ne, min(due, e["deadline"] - UNOFFERED))  # while a deliver run can still send it
         if now < due:
             continue
