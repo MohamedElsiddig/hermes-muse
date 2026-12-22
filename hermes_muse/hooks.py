@@ -11,6 +11,8 @@ reads delivery receipts; only the muse-deliver job sends) and arms the quiet wak
 post_tool_call records failed/staged results of native memory writes. Saved and unconfirmed writes stay
 silent. Only `user` callers count; cron runs, delegated children, turns Hermes injected into the conversation (cron
 output, background process and delegation results) and group chats are ignored.
+pre_gateway_dispatch takes a webhook delivery instead of a turn (preference `ingest`, default off): it is skipped only
+after it is recorded for the patrol, and everything else is left to Hermes.
 The one exception is Muse's own intake run (cron key memory-upkeep): pre_tool_call refuses a native memory
 write that deletes an entry outright and snapshots the stores, post_tool_call records what changed (upkeep).
 """
@@ -21,9 +23,10 @@ import time
 from datetime import datetime
 
 from . import health
+from .host import ingress
 from .host.sessions import memory_result, run_of
 from .install import migrating, owned
-from .kernel import commitments, dates, intake, receipts, suggestions, upkeep
+from .kernel import commitments, dates, detectors, intake, receipts, suggestions, upkeep
 from .kernel.common import clip
 
 log = logging.getLogger(__name__)
@@ -171,6 +174,21 @@ class Hooks:
         self.timers, self.shown = {}, {}  # shortcut: per-process memory; a restart re-injects the summary once
         self.snapshots = {}  # tool_call_id -> memory stores before an intake write (pre and post run in one process)
         self.closed = False
+
+    # -- pre_gateway_dispatch --------------------------------------------------------------------------
+    def pre_dispatch(self, event=None, **kwargs):
+        """Runs inline on the gateway's loop, so it is quick and never raises. None, not "allow", when the event is
+        Hermes's: an explicit allow would also overrule other plugins."""
+        try:
+            item = None if self.closed else ingress.webhook_event(event)
+            if item is None or migrating(self.k.home):
+                return None
+            outcome = detectors.ingest(self.k, item, self.clock())
+            log.info("Muse webhook ingest: %s", outcome)
+            return {"action": "skip", "reason": "muse_ingest"} if outcome in ("recorded", "duplicate") else None
+        except Exception as exc:  # the event must reach Hermes whatever went wrong; no text in the log
+            log.warning("Muse left a webhook event to Hermes: %s", type(exc).__name__)
+            return None
 
     # -- pre_llm_call ---------------------------------------------------------------------------------
     def pre_turn(self, session_id="", **kwargs):

@@ -10,7 +10,7 @@ transaction with the fire, so concurrent ticks evaluate once. A change the user 
 absorbed; one about a goal the user heard of lately, or within 6h of the last fire, waits and keeps the baseline.
 With the daily brief on, a reached deadline waits a day for a sent brief that lists the goal.
 A pending fire is offered to patrol until answered with send or skip; an unanswered one is dropped after FIRE_TTL
-(DEADLINE_TTL for a deadline) with a logged decision, and a deadline that moved drops its old fire.
+(LONG_TTL for a deadline or a pushed event) with a logged decision, and a deadline that moved drops its old fire.
 """
 import hashlib
 import json
@@ -20,7 +20,7 @@ from datetime import datetime
 from ..host.sessions import redact
 from . import brief, candidates, goals, notifier, sources
 from .common import D, H, clip, one, patch, preferences
-from .store import keys
+from .store import Store, keys
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,9 @@ WRITER_REASONS = (*USER_REASONS, *MUSE_REASONS, "sync", "goal_file_removed")
 BUILTIN_TTL = 30 * D
 COOLDOWN = 6 * H
 FIRE_TTL = D
-DEADLINE_TTL = 3 * D   # outlasts a paused or failing patrol
+LONG_TTL = 3 * D       # deadlines and pushed events (nobody else holds them): outlasts a paused or failing patrol
+INGEST_WAIT = 0.2      # seconds the gateway hook waits for another writer, per transaction
+PATROL_SEEN = 3 * H    # shortcut: a patrol scheduled rarer than this leaves every webhook event to Hermes
 NOTICE_LIFE = 3 * D
 MAX_FIRES = 2          # pending per detector
 PER_PACKET = 2
@@ -205,7 +207,7 @@ def shown(value, tz):
 
 
 def ttl(p):
-    return DEADLINE_TTL if p["detector_type"] == "goal_deadline" else FIRE_TTL
+    return LONG_TTL if p["detector_type"] in ("goal_deadline", "push") else FIRE_TTL
 
 
 def live(fires, now, life=FIRE_TTL):
@@ -358,7 +360,7 @@ def items(k, now):
     rows = sorted(((f["offers"], f["at"], d["id"], f) for d in k.store.query("detector", state="active")
                    for f in current(k, d, now)), key=lambda r: r[:3])
     return [{"kind": "detector", "ref": f"{i}/{f['key']}", "title": f["title"], "summary": f["summary"], "diff": f["diff"],
-             "at": f["at"]} for _, _, i, f in rows[:PER_PACKET]]
+             "at": f["at"], **{n: f[n] for n in ("source_id", "untrusted") if n in f}} for _, _, i, f in rows[:PER_PACKET]]
 
 
 def offered(k, packet_items, now):
@@ -427,7 +429,7 @@ def push(store, source_id, event, now):
     source_id = sources.check_id(source_id)
     if not isinstance(event, dict):
         raise ValueError("a pushed event is an object")
-    text = clip(redact(str(event.get("text") or "").strip()), 2000)
+    text = clip(redact(str(event.get("text") or "").strip()), 1960)  # 2000 with the omission mark
     title = clip(redact(str(event.get("title") or "").strip()), 200) or clip(text, 200)
     if not title:
         raise ValueError("a pushed event needs a title or text")
@@ -443,10 +445,11 @@ def push(store, source_id, event, now):
         seen = [s for s in old.get("seen_keys", ()) if s[1] > now - SEEN_TTL]
         if key in {s[0] for s in seen}:
             return "duplicate"
-        fires = live(old.get("fires", []), now)
+        fires = live(old.get("fires", []), now, LONG_TTL)
         if len(fires) >= MAX_FIRES:
             return "full"
-        fire = {"key": key, "at": now, "title": title, "summary": text or title, "diff": {}, "url": url, "offers": 0}
+        fire = {"key": key, "at": now, "title": title, "summary": text or title, "diff": {}, "url": url, "offers": 0,
+                "source_id": source_id, "untrusted": True}
         payload = {"detector_type": "push", "spec": {"source_id": source_id, "route": route}, "owner": "user",
                    "scope": source_id, "stop_condition": "target_closed", "destination": "patrol",
                    "expires": now + BUILTIN_TTL, "seen_keys": [*seen, [key, now]][-SEEN_MAX:], "last_change_at": now,
@@ -457,3 +460,46 @@ def push(store, source_id, event, now):
         else:  # new, or expired after 30 quiet days: a new event arms it again
             _arm(store, d, natural_key, payload, deadline=payload["expires"], now=now)
     return "recorded"
+
+
+def ingest(k, event, now):
+    """push() for the gateway hook, which may skip the event only on "recorded" or "duplicate". "off" or "no_patrol"
+    when nobody would tell the user about it. A busy Store raises after INGEST_WAIT."""
+    prefs = preferences(k.home)
+    path = k.home / "muse" / "state-v2.db"
+    if not (prefs["ingest"] and prefs["proactive"] and path.exists()):
+        return "off"
+    store = Store(path, clock=k.clock, wait=INGEST_WAIT)
+    with store.atomic():
+        if not any(p["natural_key"].startswith("patrol:") for p in store.query("packet", since=now - PATROL_SEEN)):
+            return "no_patrol"
+        return push(store, f"{event['platform']}:{event['route_hash']}", event, now)
+
+
+def forget(k, e, now):
+    """Drop the text a detector holds: its pending fires, the notices drafted from them and the copies of both in packets.
+    `seen_keys` (hashes) stay, so a retried delivery is not recorded again. Caller holds the Store transaction."""
+    patch(k.store, e["id"], reason="forget", payload={"fires": []}, now=now)
+    notes = [n for n in k.store.query("notice")
+             if e["id"] == n["payload"].get("topic_target") or e["id"] in (n["payload"].get("evidence") or ())]
+    for note in notes:
+        if note["state"] in notifier.UNSENT:
+            notifier.withdraw(k, note["id"], reason="forget", now=now, by_code=True)
+        patch(k.store, note["id"], reason="forget", now=now, payload={
+            "text": "", "title": "", "sources": [], "claim": "", "rationale": "", "novelty_basis": "",
+            "decision_needed": "", "forgotten": True})
+    refs = {n["id"] for n in notes}
+
+    def blank(row):
+        ref = str(row.get("ref"))
+        if ref not in refs and not ref.startswith(f"{e['id']}/"):
+            return row
+        return {**row, **{n: "" for n in ("title", "summary", "text") if n in row}}
+
+    for packet in k.store.query("packet"):
+        p = packet["payload"]
+        context = p.get("context") or {}
+        changed = {"items": [blank(i) for i in p.get("items", ())],
+                   "context": {**context, **{n: [blank(r) for r in context[n]] for n in ("notified", "notices") if n in context}}}
+        if changed != {"items": list(p.get("items", ())), "context": context}:
+            patch(k.store, packet["id"], reason="forget", payload=changed, now=now)

@@ -493,7 +493,41 @@ def main():
         with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
             assert host.sessions.recent_outcomes(t - 3600) == []
         assert host.fault_count == count + 1 and host.faults[-1]["call"] == "sessions.recent_outcomes"
+        ingress_contract()
     print("PASS native_host_contract")
+
+
+def ingress_contract():
+    """K13-T24: the hook's signature and the webhook event as the installed Hermes builds it."""
+    import asyncio
+    from hermes_cli.plugins import VALID_HOOKS
+    from gateway.config import PlatformConfig
+    from gateway.platforms.event import MessageEvent
+    from gateway.platforms.webhook import WebhookAdapter
+    from gateway.run_inbound_hooks import GatewayInboundHooksMixin
+    from gateway.relay.ws_transport import _event_from_wire
+    from hermes_muse.host import ingress
+
+    assert "pre_gateway_dispatch" in VALID_HOOKS
+    adapter = WebhookAdapter(PlatformConfig(enabled=True, extra={"routes": {}}))
+    event = MessageEvent(text="Synthetic build failed", source=adapter._admission_source("ci", None, "d1"),
+                         message_id="d1", allow_gateway_control=False)
+    seen = []
+
+    async def invoke(name, **kwargs):
+        seen.append((name, sorted(kwargs), kwargs["event"] is event))
+        return [{"action": "skip", "reason": "muse_ingest"}]
+
+    with mock.patch("hermes_cli.lifecycle.ainvoke_hook", invoke):
+        hooks = GatewayInboundHooksMixin()
+        assert asyncio.run(hooks._hm_pre_gateway_dispatch_hook(event, event.source)) is None, "skip must drop"
+    assert seen == [("pre_gateway_dispatch", ["event", "gateway", "session_store"], True)], seen
+    item = ingress.webhook_event(event)
+    other = MessageEvent(text="x", source=adapter._admission_source("ci", None, "d2"), message_id="d2")
+    assert item and item["message_id"] == "d1" and item["platform"] == "webhook"
+    assert ingress.webhook_event(other)["route_hash"] == item["route_hash"], "the chat id changes, the route does not"
+    relayed = _event_from_wire({"text": "hi", "source": {"platform": "telegram", "chat_id": "1", "chat_type": "dm"}})
+    assert ingress.webhook_event(relayed) is None, "a relayed chat stays Hermes's"
 
 
 if __name__ == "__main__":

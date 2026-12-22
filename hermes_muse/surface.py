@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "detector")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "detector")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -102,6 +102,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
+                        ingest={**BOOL, "description": "true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route that would start one)"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),

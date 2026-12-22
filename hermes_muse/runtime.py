@@ -37,6 +37,7 @@ def register(ctx, *, plugin_root):
     ctx.register_hook("post_llm_call", hooks.post_turn)
     ctx.register_hook("pre_tool_call", hooks.pre_tool)
     ctx.register_hook("post_tool_call", hooks.post_tool)
+    ctx.register_hook("pre_gateway_dispatch", hooks.pre_dispatch)  # an older Hermes warns and never calls it
     ctx.on_unload(hooks.close)
     adapter.loaded(not getattr(ctx, "_load_abandoned", False))  # set by Hermes when the load passed its deadline
     # not a daemon: a short-lived process (a CLI command loads plugins too) finishes install before it exits,

@@ -476,8 +476,15 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    lives at least 3 days, and cools down per target; a deadline notice is not paused for ignored ones. Moving a deadline
    or closing the goal drops the pending fire and withdraws the unsent notice. Detectors run before fade, so a deadline is
    told before the dormant question. Failing detectors back off and appear in Health only. `detectors.push` records
-   events delivered by someone else; nothing calls it yet, and polling an external source still needs the user's own
+   events delivered by someone else (kept 3 days while unanswered); polling an external source still needs the user's own
    webhook or tool.
+   With `ingest: true` (default false, main session only) the `pre_gateway_dispatch` hook takes a webhook delivery
+   Hermes already authorized (`chat_type` webhook; never a chat, group, other platform, internal or media message) and
+   records it for the patrol instead of an agent turn. It returns `skip` only for a recorded or already seen delivery;
+   anything else (preference off or invalid, `proactive: false`, no patrol in 3 hours, two events of the route pending,
+   stopped detector, a busy or failing Store) leaves the event to Hermes. Only a route hash and redacted text of at most
+   2000 characters are stored, marked untrusted. It covers every webhook route that would start a turn; those routes then
+   no longer reply themselves. `forget(kind=detector)` removes the text.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;

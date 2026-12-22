@@ -10279,6 +10279,135 @@ def part_detectors(base):
     return k, clock, host
 
 
+def part_ingest(base):
+    """K13-T24: a webhook delivery is skipped only once it is recorded; every other message is Hermes's."""
+    import logging
+    import sqlite3
+    import time as _time
+    from types import SimpleNamespace as NS
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.kernel import detectors, records
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+
+    def world(name, patrolled=True, **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        k = Kernel(make_home(base / name, {"urgent_per_day": 50, **prefs}), adapter=host, clock=lambda: clock[0])
+        if patrolled:
+            k.build_packet("patrol")
+        return k, clock, Hooks(k, clock=lambda: clock[0])
+
+    def event(n=1, platform="webhook", chat_type="webhook", text=None, relay=False, **extra):
+        source = NS(platform=NS(value=platform), chat_type=chat_type, chat_id=f"webhook:v2:secretchat{n}",
+                    user_id="webhook:ci-route", user_name="ci-route", delivered_via_upstream_relay=relay)
+        fields = {"source": source, "text": text or f"Synthetic build {n} failed\ntoken: abcd1234efgh", "message_id": f"d{n}",
+                  "internal": False, "media_urls": [], **extra}
+        return NS(**fields)
+
+    def rows(k):
+        return k.store.query("detector")
+
+    def dump(k):
+        with sqlite3.connect(k.home / "muse" / "state-v2.db") as db:
+            return json.dumps([db.execute(f"SELECT * FROM {t}").fetchall() for t in ("entity", "event", "meta")])
+
+    skip = {"action": "skip", "reason": "muse_ingest"}
+    k, clock, hooks = world("off")
+    check("K13-T24 ingest is off by default: the event is left to Hermes and nothing is written",
+          hooks.pre_dispatch(event=event()) is None and rows(k) == [], rows(k))
+
+    k, clock, hooks = world("on", ingest=True)
+    seen_log = []
+    handler = logging.Handler()
+    handler.emit = lambda r: seen_log.append(r.getMessage())
+    logging.getLogger("hermes_muse").addHandler(handler)
+    logging.getLogger("hermes_muse").setLevel(logging.INFO)
+    first, replay = hooks.pre_dispatch(event=event()), hooks.pre_dispatch(event=event())
+    logging.getLogger("hermes_muse").removeHandler(handler)
+    pk = k.build_packet("patrol") if not k.store.query("packet", state="issued") else None
+    clock[0] += 31 * 60
+    pk = k.build_packet("patrol")
+    items = [i for i in pk["items"] if i["kind"] == "detector"]
+    check("K13-T24 a webhook delivery is recorded once and skipped, its replay too",
+          first == skip and replay == skip and len(rows(k)) == 1 and len(rows(k)[0]["payload"]["fires"]) == 1, [first, replay])
+    check("K13-T24 patrol sees it as untrusted pushed text, redacted; no chat id is stored and logs hold no text",
+          len(items) == 1 and items[0]["untrusted"] is True and items[0]["source_id"].startswith("webhook:")
+          and "ci-route" in items[0]["title"] and "Synthetic build 1 failed" in items[0]["summary"]
+          and "abcd1234" not in dump(k) and "secretchat" not in dump(k) and "Synthetic build" not in "".join(seen_log),
+          [items, seen_log])
+    long = hooks.pre_dispatch(event=event(2, text="word " * 2000))
+    check("K13-T24 pushed text is at most 2000 characters",
+          long == skip and max(len(f["summary"]) for f in rows(k)[0]["payload"]["fires"]) <= 2000, long)
+    check("K13-T24 a third pending event of one route is full: left to Hermes", hooks.pre_dispatch(event=event(3)) is None, None)
+
+    k, clock, hooks = world("others", ingest=True)
+    foreign = [event(platform="telegram", chat_type="dm"), event(platform="telegram", chat_type="group"),
+               event(platform="telegram", chat_type="dm", relay=True), event(platform="relay", chat_type="dm", relay=True),
+               event(platform="relay", relay=False), event(platform="local", chat_type="dm"), event(internal=True),
+               event(media_urls=["/tmp/synthetic.png"]), event(text="   "), NS(source=None), None]
+    check("K13-T24 chats, groups, other platforms, internal, media, empty and malformed messages pass untouched",
+          [hooks.pre_dispatch(event=e) for e in foreign] == [None] * len(foreign) and rows(k) == [], rows(k))
+    check("K13-T24 a webhook the relay connector forwarded is ingested",
+          hooks.pre_dispatch(event=event(platform="relay", relay=True)) == skip, rows(k))
+
+    for name, kwargs in (("proactive", {"ingest": True, "proactive": False}), ("invalid", {"ingest": "yes"}),
+                         ("nopatrol", {"ingest": True, "patrolled": False})):
+        k, clock, hooks = world(name, **kwargs)
+        check(f"K13-T24 {name}: the event is left to Hermes and nothing is written",
+              hooks.pre_dispatch(event=event()) is None and rows(k) == [], rows(k))
+    k, clock, hooks = world("stale", ingest=True)
+    clock[0] += 4 * H
+    check("K13-T24 with no patrol for 3 hours nobody would read it: left to Hermes",
+          hooks.pre_dispatch(event=event()) is None and rows(k) == [], rows(k))
+
+    k, clock, hooks = world("stopped", ingest=True)
+    hooks.pre_dispatch(event=event())
+    detectors.stop(k.store, rows(k)[0]["id"], now=clock[0])
+    check("K13-T24 a stopped route's events are Hermes's", hooks.pre_dispatch(event=event(2)) is None, rows(k))
+
+    k, clock, hooks = world("busy", ingest=True)
+    started = _time.monotonic()
+    ok = hooks.pre_dispatch(event=event())
+    free = _time.monotonic() - started
+    writer = sqlite3.connect(k.home / "muse" / "state-v2.db", isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    started = _time.monotonic()
+    held = hooks.pre_dispatch(event=event(2))
+    waited = _time.monotonic() - started
+    writer.execute("ROLLBACK")
+    writer.close()
+    print(f"INFO K13-T24 hook: {free * 1000:.0f}ms free, {waited * 1000:.0f}ms with another writer")
+    check("K13-T24 with another writer holding the Store the hook gives up fast and leaves the event to Hermes",
+          ok == skip and held is None and waited < 1 and len(rows(k)[0]["payload"]["fires"]) == 1, [ok, held, waited])
+    real = detectors.push
+    detectors.push = lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("disk I/O error"))
+    try:
+        failed = hooks.pre_dispatch(event=event(3))
+    finally:
+        detectors.push = real
+    check("K13-T24 a failed write never raises and leaves the event to Hermes", failed is None, failed)
+
+    k, clock, hooks = world("forget", ingest=True)
+    hooks.pre_dispatch(event=event(1))
+    clock[0] += 31 * 60
+    pk = k.build_packet("patrol")
+    item = next(i for i in pk["items"] if i["kind"] == "detector")
+    k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "topic": "ci",
+                         "type": "alert", "text": "Synthetic build 1 failed"}])
+    hooks.pre_dispatch(event=event(2))
+    clock[0] += 31 * 60
+    k.build_packet("patrol")
+    out = records.forget(k, rows(k)[0], now=clock[0])
+    note = next(e for e in k.store.query("notice") if e["natural_key"].startswith("detector:"))
+    check("K13-T24 forgetting a detector clears its pushed text from fires, packets and the unsent notice",
+          out["result"] == "forgotten" and rows(k)[0]["payload"]["fires"] == [] and "Synthetic build" not in dump(k)
+          and note["state"] == "withdrawn" and note["payload"]["text"] == "", [out, note["state"], [x[-700:] for x in dump(k).split("Synthetic build")[:-1]]])
+    check("K13-T24 the forgotten delivery, retried, is not recorded again",
+          hooks.pre_dispatch(event=event(2)) == skip and rows(k)[0]["payload"]["fires"] == [], rows(k))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -10290,7 +10419,7 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback), ("detectors", part_detectors)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback), ("detectors", part_detectors), ("ingest", part_ingest)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

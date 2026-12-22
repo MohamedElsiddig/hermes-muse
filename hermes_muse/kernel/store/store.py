@@ -39,8 +39,9 @@ def dumps(value):
 class Store:
     """One profile's state-v2.db. Every write is a BEGIN IMMEDIATE transaction; transitions are CAS."""
 
-    def __init__(self, path, *, readonly=False, clock=time.time):
+    def __init__(self, path, *, readonly=False, clock=time.time, wait=15):
         self.path, self.readonly, self.clock = Path(path), readonly, clock
+        self.wait = wait  # seconds for another writer
         self._local = threading.local()
         if readonly:
             return
@@ -70,11 +71,11 @@ class Store:
             yield self
             return
         if self.readonly:
-            db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=15, isolation_level=None)
+            db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=self.wait, isolation_level=None)
         else:
-            db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
+            db = sqlite3.connect(self.path, timeout=self.wait, isolation_level=None)
         try:
-            db.execute("PRAGMA busy_timeout=15000")
+            db.execute(f"PRAGMA busy_timeout={int(self.wait * 1000)}")
             if not self.readonly:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.execute("PRAGMA synchronous=FULL")
