@@ -14668,6 +14668,17 @@ def part_loops(base):
     check("K13-T29 a woken loop reminds and gets a 14-day passive window",
           woken["state"] == "open" and len(reminders(e)) == 1
           and abs(woken["deadline"] - woken["payload"]["check_at"] - 14 * D) < 5, woken)
+    clock[0] += 30 * D
+    k.tick(clock[0])  # whatever is left from before is raised or dropped first
+    made = [loops.add(k, f"chat:cap{i}", kind="waiting_on", what=f"cap item {i}", quote="cap quote", counterparty="Pat", now=clock[0])[0]
+            for i in range(5)]
+    clock[0] += 4 * D
+    k.tick(clock[0])
+    first = sum(bool(reminders(e)) for e in made)
+    clock[0] += D
+    k.tick(clock[0])
+    check("K13-T29 at most three loop reminders are raised a day, the rest wait for the next day",
+          first == 3 and sum(bool(reminders(e)) for e in made) == 5, [first, [len(reminders(e)) for e in made]])
     said("I need the posters ready, the fair is in ten days",
          {"kind": "pre_event", "what": "fair posters", "due": _iso(clock[0] + 10 * D, k)})
     e = the("fair posters")
@@ -15279,6 +15290,9 @@ def part_deck(base):
     check("K13-T28 a delivered card is ready and its plain-text message says what Start will do",
           deck.state(first, clock[0]) == "ready" and 'Reply "start" and I will: Draft a short summary of the thread'
           in notifier.message([first]), [card(first), notifier.message([first])])
+    plain = notifier.message([first], deck=False)
+    check("K13-T28 off a private route the Start line is left out (the instruction stays out of group and shared chats)",
+          'Reply "start"' not in plain and "Draft a short summary" not in plain and first["payload"]["text"] in plain, plain)
     _, pending = offer("Pending")
     check("K13-T28 Start or Hide before delivery is refused (a pending card cannot be hidden)",
           refused(lambda: chat(pending, "start")) and refused(lambda: chat(pending, "hide")), None)

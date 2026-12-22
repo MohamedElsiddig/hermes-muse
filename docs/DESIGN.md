@@ -808,7 +808,7 @@ Muse to come back to it). One owner per case: an explicit promise or reminder is
 suggestion, a birthday or renewal an annual date; a loop is not added, or reminded, for a message or wording one of
 those or an open goal holds (a reworded duplicate from another message is not detected), look-back sees loops in `context.open_loops`, and detectors do not read them. Privacy follows claims (own
 words, sensitive word list, no one on a Sensitive page; a page that turns Sensitive later hides the loop from job runs
-and stops its reminder; forgetting that page keeps it hidden). Each open loop raises one code notice (`muse-loops`) at its due time, else after 3 days (a day
+and stops its reminder; forgetting that page keeps it hidden). Each open loop raises one code notice (`muse-loops`), at most three a local day (the rest wait for the next day), at its due time, else after 3 days (a day
 before an event), then waits passively and is dropped 14 days later; a passed event resolves itself. The user resolves
 or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on the Manage tab (`GET /loops`,
 `POST /loops/{id}`, `POST /loops/{id}/forget`). Forget also blanks the notices drafted from it.

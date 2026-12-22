@@ -14,7 +14,7 @@ runs and stops their reminders.
 from datetime import datetime
 
 from . import claims, commitments, notifier
-from .common import D, one, patch, preferences
+from .common import D, local_midnight, one, patch, preferences
 from .store import keys
 
 KINDS = {"waiting_on": "external", "follow_up": "user", "pre_event": "user", "bot_followup": "bot"}
@@ -25,6 +25,7 @@ EVE = D          # an event is raised this long before it
 PASSIVE = 14 * D  # kept, silently, this long past its reminder
 SNOOZE_MAX = 366 * D
 LISTED = 20
+DAILY = 3        # reminders raised per local day; the rest wait for the next day
 UNSET = commitments.UNSET
 
 
@@ -201,6 +202,8 @@ def due(k, now):
     or that names a Sensitive person, is marked without a notice; while the people pages cannot be read it is left for a
     later tick. Invalid preferences raise before anything is marked."""
     handled, visible = 0, None
+    midnight = local_midnight(now, k.tz())
+    today = sum((e["payload"].get("reminded_at") or 0) >= midnight for e in k.store.query("open_loop"))
     for candidate in k.store.query("open_loop", state="open"):
         p = candidate["payload"]
         passed = p["kind"] == "pre_event" and p["due_at"] <= now
@@ -209,6 +212,8 @@ def due(k, now):
             candidate = patch(k.store, candidate["id"], expect=("open",), reason="loop:woken", deadline=deadline,
                               now=now) or candidate
         if not passed and (p.get("reminded_at") is not None or p["check_at"] > now):
+            continue
+        if not passed and today >= DAILY:
             continue
         if visible is None:
             preferences(k.home)
@@ -229,6 +234,7 @@ def due(k, now):
                                kind="tell", evidence=[f"open_loop:{e['id']}"], now=now)
                 handled += 1
             patch(k.store, e["id"], reason="loop:reminded", payload={"reminded_at": now}, now=now)
+            today += 1
     return handled
 
 

@@ -19,7 +19,7 @@ retried, ignores `proactive`/`shadow` and the quiet hours (urgent, within `urgen
 Whose case it is: the daily brief, detectors, maintenance questions, fade questions and reminders write notices that
 cite a goal or commitment; a check-in leaves out anything such a notice already named in the last 2 days, and when
 today's brief exists it leaves out everything the brief is made of. It never reads conversations (the look-back owns
-those); open loops (T29) will own what was raised in a chat. No external action is ever taken.
+those); open loops (T29) own what was raised in a chat and are not listed here. No external action is ever taken.
 """
 import json
 import logging

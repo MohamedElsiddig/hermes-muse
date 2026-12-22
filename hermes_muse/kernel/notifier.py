@@ -823,15 +823,15 @@ def _card_line(p):
             'Reply "hide" to drop it.')
 
 
-def message(notices, *, home=None, media_ok=False):
+def message(notices, *, home=None, media_ok=False, deck=True):
     """The run's stdout: each claimed notice's own text and sources, separated by a rule ('' is silent). It is the
     assistant speaking, so there is no signature; the first delivery carries a one-time reply hint line, and a
     last line that could parse as Hermes' {"wakeAgent": false} gate gets a closing rule, so no notice text can
     silence its own delivery. A notice with an attachment adds a MEDIA: line on an explicit platform route and a
-    File: line elsewhere.
+    File: line elsewhere. `deck` False (the route is not the user's private surface) leaves out the Start card's reply line.
     shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
     root; the File: fallback covers bot-chat and any route not known to accept media."""
-    text = SEPARATOR.join(render(e["payload"]) + _card_line(e["payload"]) for e in notices)
+    text = SEPARATOR.join(render(e["payload"]) + (_card_line(e["payload"]) if deck else "") for e in notices)
     if not text:
         return ""
     if any(e["payload"].get("reply_hint") for e in notices):

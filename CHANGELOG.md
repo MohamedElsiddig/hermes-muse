@@ -35,7 +35,7 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   can block. No schema change.
 - **Open loops (K13-T29, decision D21).** A new additive Store kind `open_loop` keeps what is still hanging (waiting on
   someone, to follow up, preparation for an event, or something you asked Muse to come back to), captured from your own
-  private words, reminded once, and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,
+  private words, reminded once (at most three reminders a day, the rest wait for the next day), and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,
   `POST /loops/{id}/forget`) or in chat with `feedback`. No new action and no schema change; older code ignores the rows.
 
 - **Check-ins (K13-T26, decision D18). Upgrade note:** a new owned job `daily-checkin` (every 15 minutes, a `checkin` packet
@@ -583,7 +583,7 @@ arriving after the rollback may still be notified twice. Details: [docs/CUTOVER.
 - **Start cards (K13-T28, decision D20).** A delivered notice may offer to prepare something. Say "start" (once, prepare
   or draft only), "hide" (the topic rests 7, then 30 days) or "undo" within 10 minutes; at most three cards are live, and
   the Manage tab and a Desktop notice card can hide them and take it back (new route `POST /notices/{id}/card`). The instruction is one ASCII, prepare-only clause
-  (no sending, paying, booking, merging or chaining); only a delivered card can be hidden. No new action, entity or preference.
+  (no sending, paying, booking, merging or chaining); only a delivered card can be hidden. The "Reply start" line appears in text deliveries only on a private route. No new action, entity or preference.
 - **In-turn companion (K13-T27, decision D19).** In your private chat Muse now mentions up to three open items (goals, commitments, open loops) your
   message touches, remembers for three days what it said it would do, and records a plain "not this" about the last
   heads-up as its rating. No new action, entity or preference; `proactive: false` turns the open-item lines off; plain
