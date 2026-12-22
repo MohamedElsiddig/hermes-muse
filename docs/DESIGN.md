@@ -712,6 +712,38 @@ never heard about, a patrol run's own output, or something already said in the c
 delivery, mentions checking it or looking at data, calls it a duplicate or a repeat, or names a job, a sender or Muse. Notices themselves are written in the assistant's
 voice and carry no Muse signature, so the delivered text also reads as the assistant's.
 
+### Native cards (`native_ui`, default off)
+
+With the preference on, a single supervised task in the gateway process posts due notices as cards in Bot Chat
+(`ctx.apost_card`, no model turn) instead of `muse-deliver` printing them. The card is the plain delivery text: no
+buttons yet. It uses the same claim and gates, and additionally holds the non-urgent notices Muse raised on its own for
+15 minutes while a client had input in the last 5 (timing only, and at most four times per notice, about an hour). One
+sender at a time: the worker writes a heartbeat only while it can deliver (grant, one Bot Chat, `bot-chat` route, job
+enabled) and is not backing off, and only a fresh heartbeat makes `muse-deliver` leave notices alone. It claims one
+notice at a time, so a hung post or a crash strands one; a post that takes over 35 s counts as uncertain. Cards claimed
+in one poll still pace as one message. The card text passes the same redaction as text delivery; over 2000 characters
+the notice goes as text instead. A card Hermes surely did not show returns to text delivery without being paced again.
+
+A card that may have landed is `unknown` and is never sent as text (Health `native_delivery`). The worker re-posts it,
+same id and same text, when it starts and before it claims anything after a failure: Hermes dedupes a card id within a
+conversation, so this settles most of them as `sent` without showing a card twice. It only re-posts into the
+conversation the card was claimed for (not after a newer one took the route), at most five times, waiting out quiet
+hours; a refused re-post releases nothing. The backoff doubles from a minute to ten and only a card that succeeds
+resets it, not an idle poll. A refusal about one card (`invalid_card`) does not stand the worker down.
+Messaging routes keep text delivery, because a Hermes card
+sends nothing to a messaging platform. Requirements: the `conversation.cards` grant, `plugins.isolation: in_process`,
+and the Bot Chat loaded in the gateway (otherwise that notice goes as text). After a gateway restart the next turn,
+including a cron agent turn, starts the task again; until then text delivery runs.
+
+The card also carries the directive `muse-notice` with the card id and the card's redacted text (clipped to Hermes'
+2048-character attribute limit), because Desktop draws the component in place of the text. Desktop's plugin claims it,
+shows that text at once, keeps it when the read fails, and adds the buttons the server offers: the question's options, the three ratings, Done/Drop on a commitment
+reminder, Yes/No on a suggestion. `GET /notices/{id}` reads it and `POST /notices/{id}/answer` presses, through the
+existing feedback and commitment writers. A press is authorized by the conversation the card was posted into, never by
+the request; on a notice that is unconfirmed, replaced, answered or closed it writes nothing and says why. Where no
+client claims the directive the card stays plain text. A press still works after `native_ui` is turned off, since it
+records the user's own choice. Not done: why and artifact buttons, and buttons on Telegram or Slack.
+
 ## Health
 
 `health_entry.py` runs `health.run()` every 30 minutes and atomically writes `muse/health.json`: the 7 host probes

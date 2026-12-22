@@ -11,7 +11,7 @@ from pathlib import Path
 from .content_io import Files, revision
 from .host import HostAdapter
 from .host.sessions import redact
-from .kernel import commitments, dates, funnel, goals, journal, notifier, why as kernel_why
+from .kernel import cards, commitments, dates, funnel, goals, journal, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -169,6 +169,14 @@ class Views:
         now = time.time() if now is None else now
         wanted = {f: v for f, v in (("stage", stage), ("reason", reason), ("category", category)) if v}
         return page([r for r in kernel_why.decisions(store, now - days * D) if wanted.items() <= r.items()], cursor, limit)
+
+    def notice(self, card):
+        """One notice card's text and the buttons it offers now (K13-T22)."""
+        store = self.store()
+        found = cards.view(store, HostAdapter(self.home), card, home=self.home) if store else None
+        if found is None:
+            raise NotFound("no such notice")
+        return found
 
     def commitments(self, state="open", cursor=None, limit=25):
         """Commitments: open first by due/created, `all` appends terminal rows newest first; forgotten omitted."""

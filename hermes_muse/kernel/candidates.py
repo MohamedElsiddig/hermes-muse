@@ -40,6 +40,7 @@ REASONS = (
     "recheck_timeout", "recheck_fallback", "artifact_missing",
     "open_question", "shadow", "edition_window", "lookback_daily_cap",
     "edition_drop", "edition_rewrite", "edition_editor_fallback", "detector_skip", "detector_dropped",
+    "native_unavailable", "native_duplicate", "native_unknown",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered

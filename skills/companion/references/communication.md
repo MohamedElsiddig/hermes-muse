@@ -54,7 +54,8 @@ profile-local time). Offer ["Keep","Stop"] for an annual date: Keep or a cancell
 records `muse_manage feedback` (kind `annual_date`, value `stop`). If clarify is unavailable or cancelled, ask one
 plain-text question and apply the reply the same way; if the user already answered in their message, apply it
 directly without clarify. Never mention internal ids, never use `/muse` for this, and passive notices stay plain
-text with no buttons.
+text with no buttons. The one exception: in Desktop with `native_ui` a notice card carries buttons (options, Yes/No,
+Done/Drop, ratings). A chat reply works either way.
 In this private conversation, a natural reply about a reminder or commitment maps to `muse_manage commitment_update`:
 "done" or "finished" is `state=done`, "drop it" or "forget this reminder" is `state=dropped`, and a snooze or new
 time ("snooze 30m", "tomorrow 9", "make it 10am", "remind me Friday instead") is `due_at` computed from

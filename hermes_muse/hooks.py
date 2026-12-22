@@ -27,11 +27,11 @@ from datetime import datetime
 from . import health
 from .host import ingress
 from .host.cron import key_of
-from .host.sessions import memory_result, run_of
+from .host.sessions import memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import commitments, dates, detectors, intake, receipts, recheck, suggestions, upkeep
+from .kernel import commitments, dates, detectors, intake, notifier, receipts, recheck, suggestions, upkeep
 from .kernel import usage as kernel_usage
-from .kernel.common import clip, local_day, preferences
+from .kernel.common import D, clip, local_day, preferences
 
 log = logging.getLogger(__name__)
 MEMORY_TOOLS = frozenset({"memory", "skill_manage", "hindsight_retain"})
@@ -175,14 +175,18 @@ def titles(goals):
 
 
 class Hooks:
-    def __init__(self, kernel, *, quiet_seconds=intake.QUIET_WAKE_AFTER, clock=time.time, execution=None):
+    def __init__(self, kernel, *, quiet_seconds=intake.QUIET_WAKE_AFTER, clock=time.time, execution=None, bridge=None):
         self.k, self.quiet, self.clock = kernel, quiet_seconds, clock
         self.execution = execution  # ctx.current_cron_execution; None on a Hermes without it: nothing is counted
         self.marked, self.jobs, self.pending, self.routes = set(), {}, {}, {}
         self.lock, self.ticking = threading.Lock(), threading.Lock()
         self.timers, self.shown = {}, {}  # shortcut: per-process memory; a restart re-injects the summary once
         self.snapshots = {}  # tool_call_id -> memory stores before an intake write (pre and post run in one process)
-        self.closed = False
+        self.closed, self.bridge = False, bridge
+
+    def _bridge(self):
+        if self.bridge and not self.closed:
+            self.bridge.ensure()  # pref native_ui; never raises
 
     # -- pre_gateway_dispatch --------------------------------------------------------------------------
     async def pre_dispatch(self, event=None, gateway=None, **kwargs):
@@ -206,6 +210,7 @@ class Hooks:
 
     # -- pre_llm_call ---------------------------------------------------------------------------------
     def pre_turn(self, session_id="", **kwargs):
+        self._bridge()  # cron turns count: they are what restarts the worker after a gateway restart
         if self.closed or not isinstance(session_id, str) or not session_id \
                 or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return None
@@ -214,7 +219,7 @@ class Hooks:
         self._mark(session_id, now, True)
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
                  self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
-                 self.suggestion_hint()]
+                 self.suggestion_hint(), self.card_hint(now)]
         lines = [line for line in lines if line]
         return {"context": "\n".join(lines)} if lines else None
 
@@ -266,6 +271,16 @@ class Hooks:
         tz = self.k.tz()
         return "\n".join(suggestion_line(r, tz) for r in rows) or None
 
+    def card_hint(self, now):
+        """The last day's notices posted as cards (pref native_ui): Hermes never shows a model a card's text, so
+        without this a reply like "done" has nothing to refer to."""
+        rows = [e for e in self.k.store.query("notice", state="sent", since=now - D)
+                if e["payload"].get("ui_receipt") and not e["payload"].get("forgotten")]
+        if not rows:
+            return ""
+        return "[Muse cards] posted to the user in Bot Chat: " + "; ".join(
+            f'{e["id"]} "{_one_line(redact(notifier.text_of(e["payload"])), 200)}"' for e in rows[:SHOWN_TITLES])
+
     # -- pre_tool_call / post_tool_call ---------------------------------------------------------------
     def intake_run(self, task_id):
         """Muse's own intake run, told by the hook's task_id alone: no session-row or schedule heuristics."""
@@ -298,6 +313,7 @@ class Hooks:
 
     # -- post_llm_call --------------------------------------------------------------------------------
     def post_turn(self, session_id="", **kwargs):
+        self._bridge()  # again: this turn may have switched native_ui on
         self.turn_end(session_id)
         if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return
@@ -425,6 +441,8 @@ class Hooks:
 
     def close(self):
         self.closed = True
+        if self.bridge:
+            self.bridge.close()
         with self.lock:
             for timer in self.timers.values():
                 timer.cancel()

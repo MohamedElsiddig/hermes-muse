@@ -1,0 +1,163 @@
+"""The buttons of one delivered notice card (K13-T22): what it offers now and what a press does.
+
+Every press goes through an existing writer (records.feedback, commitments.close, suggestions) and there is no state
+of its own. Authority comes from the conversation the card was posted into, judged by the host adapter, never from
+what the button sends. A forged, replayed or stale press writes nothing.
+"""
+from ..content_io import DomainError
+from ..host.sessions import clean
+from . import commitments, notifier, records, suggestions
+from .store import keys
+
+NOTE_MAX = 2000
+RATINGS = (("useful", "Useful"), ("not_useful", "Not useful"), ("stop", "Stop"))
+COMMITMENT = (("done", "Done"), ("dropped", "Drop"))
+SUGGESTION = (("accept", "Yes"), ("dismiss", "No"))
+DONE = {"done": "done", "dropped": "dropped", "accept": "accepted", "dismiss": "dismissed"}
+
+
+class Refused(ValueError):
+    """The press changes nothing; the message says why."""
+
+
+def _notice(store, card):
+    e = store.get(keys.notice_of_card(card))
+    return e if e and e["kind"] == "notice" and not e["payload"].get("forgotten") else None
+
+
+def _forgotten(store, card):
+    """A forgotten notice's card says so, so Desktop takes down the text it kept from the post."""
+    e = store.get(keys.notice_of_card(card))
+    if not e or e["kind"] != "notice" or not e["payload"].get("forgotten"):
+        return None
+    return {"id": keys.card_id(e["id"]), "status": e["state"], "kind": e["payload"].get("kind"), "forgotten": True,
+            "text": "", "recommendation": "", "answer": "", "rating": None, "actions": [],
+            "note": "This notice was forgotten."}
+
+
+def _subject(store, p, topic, kind):
+    """The commitment or suggestion a code notice is about, from its own evidence; only code writes these topics."""
+    if p.get("topic") != topic:
+        return None
+    ref = next((r for r in p.get("evidence") or () if str(r).startswith(kind + ":")), None)
+    e = store.get(str(ref).split(":", 1)[1]) if ref else None
+    return e if e and e["kind"] == kind else None
+
+
+def _blocked(store, adapter, e):
+    """Why this card may not be acted on, as (exception type, message); None when it may."""
+    chat = e["payload"].get("ui_chat")
+    if not chat or adapter.command_caller(session_id=chat) != "user":
+        return PermissionError, "Buttons work only on a card in your private Bot Chat."
+    if e["state"] != "sent":
+        if e["state"] in ("sending", "unknown"):
+            return Refused, "Delivery is not confirmed yet."
+        return Refused, f"This notice is {e['state']}."
+    if notifier.replaced(store, e):
+        return Refused, "A newer update replaced this notice."
+    return None
+
+
+def _offered(store, p):
+    """The request bodies the card's buttons send, with their labels."""
+    out = []
+    if p.get("kind") == "ask" and not p.get("answer"):
+        out += [{"label": str(o), "body": {"choice": str(o)}} for o in p.get("options") or () if str(o)]
+    suggestion = _subject(store, p, notifier.COMMITMENT_SUGGESTION_TOPIC, "suggestion") or \
+        _subject(store, p, notifier.RESEARCH_TOPIC, "suggestion")
+    commitment = _subject(store, p, notifier.COMMITMENT_TOPIC, "commitment")
+    actions = []
+    if suggestion and suggestion["state"] == "pending":
+        actions = SUGGESTION
+    elif commitment and commitment["state"] == "open":
+        actions = COMMITMENT
+    elif notifier.category(p) not in notifier.CODE_CATEGORIES and not p.get("feedback"):
+        actions = RATINGS
+    return out + [{"label": label, "body": {"action": action}} for action, label in actions]
+
+
+def view(store, adapter, card, *, home):
+    """Read-only projection for one card, or None when there is no such notice."""
+    e = _notice(store, card)
+    if e is None:
+        return _forgotten(store, card)
+    p = e["payload"]
+    blocked = _blocked(store, adapter, e)
+    answer = p.get("answer") or {}
+    return {"id": keys.card_id(e["id"]), "status": e["state"], "kind": p.get("kind"),
+            "text": clean(notifier.message([e], home=home)),
+            "recommendation": clean(p.get("recommendation")),
+            "answer": clean(answer.get("choice") or answer.get("note")),
+            "rating": (p.get("feedback") or {}).get("value"),
+            "actions": [] if blocked else clean(_offered(store, p)),
+            "note": blocked[1] if blocked else None}
+
+
+def press(k, card, *, action=None, choice=None, note=None, now):
+    """One button: an `action` id, or an answer (`choice` and/or `note`) to a question. Returns
+    {"result": "recorded" | "unchanged", "id"}; raises KeyError, PermissionError, Refused or DomainError."""
+    choice, note = str(choice or "").strip(), str(note or "").strip()
+    if bool(action) == bool(choice or note):
+        raise DomainError("invalid_argument", "send either action, or choice and/or note")
+    if len(note) > NOTE_MAX:
+        raise DomainError("invalid_argument", f"note must be at most {NOTE_MAX} characters")
+    e = _notice(k.store, card)
+    if e is None:
+        raise KeyError(f"unknown notice card {card!r}")
+    done = {"result": "recorded", "id": keys.card_id(e["id"])}
+    unchanged = {**done, "result": "unchanged"}
+    # The commitment and suggestion writers take their own locks and check the state themselves.
+    if action in DONE:
+        blocked = _blocked(k.store, k.adapter, e)
+        if blocked:
+            raise blocked[0](blocked[1])
+        p = e["payload"]
+        if action in ("done", "dropped"):
+            subject = _subject(k.store, p, notifier.COMMITMENT_TOPIC, "commitment")
+        else:
+            subject = _subject(k.store, p, notifier.COMMITMENT_SUGGESTION_TOPIC, "suggestion") or \
+                _subject(k.store, p, notifier.RESEARCH_TOPIC, "suggestion")
+        if subject is None:
+            raise Refused("This card does not offer that.")
+        if subject["state"] == DONE[action]:
+            return unchanged
+        if subject["state"] != ("open" if subject["kind"] == "commitment" else "pending"):
+            raise Refused(f"That {subject['kind']} is already {subject['state']}.")
+        try:
+            if subject["kind"] == "commitment":
+                commitments.close(k, subject["id"], action, now)
+            else:
+                records.feedback(k, subject, "useful" if action == "accept" else "not_useful", now=now)
+        except ValueError as exc:  # it moved between the check and the write
+            raise Refused(str(exc)) from exc
+        return done
+    with k.store.atomic():
+        e = k.store.get(e["id"])
+        blocked = _blocked(k.store, k.adapter, e)
+        if blocked:
+            raise blocked[0](blocked[1])
+        p = e["payload"]
+        offered = [a["body"] for a in _offered(k.store, p)]
+        if action:
+            if (p.get("feedback") or {}).get("value") == action:
+                return unchanged
+            if p.get("feedback"):
+                raise Refused("This notice is already rated.")
+            if {"action": action} not in offered:
+                raise Refused("This card does not offer that.")
+            records.feedback(k, e, action, now=now)
+            return done
+        given = p.get("answer")
+        if given:
+            if (given.get("choice"), given.get("note")) == (choice, note):
+                return unchanged
+            raise Refused("This question was already answered.")
+        if p.get("kind") != "ask":
+            raise Refused("This card does not ask a question.")
+        if choice and p.get("options") and {"choice": choice} not in offered:
+            raise DomainError("invalid_argument", "choice must be one of the offered options", field="choice")
+        try:
+            records.feedback(k, e, "answered", note, now=now, choice=choice)
+        except ValueError as exc:
+            raise DomainError("invalid_argument", str(exc), field="choice") from exc
+        return done

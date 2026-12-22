@@ -13,6 +13,7 @@ from .common import local_day, local_midnight
 DEBT = "pacing_debt"  # {local day: model notices already borrowed from that day}
 RESERVE_HOUR = 18
 ACTIVE, PRESENCE_DEFER = 600, 900
+PRESENCE_HOLDS = 4  # then presence no longer holds that notice: someone always at a client still hears it
 DELIVERED = (*notifier.SPENT, "closed_unknown")
 
 

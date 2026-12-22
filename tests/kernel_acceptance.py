@@ -24,6 +24,7 @@ from hermes_muse import health, hooks, rules  # noqa: E402
 import hermes_muse.host.sessions as host_sessions  # noqa: E402
 from hermes_muse.host.sessions import SECRETS, Sessions, excerpt, memory_result, redact  # noqa: E402
 from hermes_muse.health import invariants  # noqa: E402
+from hermes_muse.host import HostAdapter  # noqa: E402
 from hermes_muse.kernel import Kernel, assignments, goals, intake, notifier, packets, ponder, receipts, records, review, runs, sources, upkeep  # noqa: E402
 from hermes_muse.kernel.common import patch, render  # noqa: E402
 
@@ -66,6 +67,9 @@ class FakeHost:
 
     def now(self):
         return datetime.fromtimestamp(self.clock(), UTC)
+
+    def command_caller(self, session_id="", **kwargs):
+        return HostAdapter.command_caller(self, session_id, **kwargs)
 
     def add(self, session, role, text, at, source="cli", tool=None):
         self.rows.append({"id": len(self.rows) + 1, "session_id": session, "role": role, "text": text, "at": at,
@@ -2412,6 +2416,37 @@ def part_native(base):
     db.commit()
     db.close()
     k = Kernel(home)
+    db = sqlite3.connect(home / "state.db")
+    db.execute("INSERT INTO sessions (id, source, chat_type, title, session_key, started_at) VALUES (?,?,?,?,?,?)",
+               ("bot", "cli", "dm", "Bot Chat", "agent:local:bot", now - 90))
+    db.commit()
+    db.close()
+    check("NATIVE Bot Chat carries its gateway route key",
+          [(c["id"], c["session_key"], c["superseded"]) for c in k.adapter.sessions.bot_chats()] == [("bot", "agent:local:bot", 0)],
+          list(k.adapter.faults)[-2:])
+    db = sqlite3.connect(home / "state.db")  # an older row of the same route, then a newer conversation on it
+    for (index,) in db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='sessions' "
+                               "AND sql LIKE '%UNIQUE%title%'").fetchall():
+        db.execute(f"DROP INDEX {index}")  # Hermes keeps titles unique today; the dedupe does not lean on it
+    db.execute("INSERT INTO sessions (id, source, chat_type, title, session_key, started_at) VALUES (?,?,?,?,?,?)",
+               ("bot-old", "cli", "dm", "Bot Chat", "agent:local:bot", now - 900))
+    db.commit()
+    deduped = [(c["id"], c["superseded"]) for c in k.adapter.sessions.bot_chats()]
+    db.execute("INSERT INTO sessions (id, source, chat_type, title, session_key, started_at) VALUES (?,?,?,?,?,?)",
+               ("after-new", "cli", "dm", None, "agent:local:bot", now - 30))
+    db.commit()
+    moved = [(c["id"], c["superseded"]) for c in k.adapter.sessions.bot_chats()]
+    db.execute("DELETE FROM sessions WHERE id IN ('bot-old', 'after-new')")
+    db.commit()
+    db.close()
+    check("NATIVE Bot Chat rows are one per route key, and a newer conversation on the route is told",
+          deduped == [("bot", 0)] and moved == [("bot", 1)], (deduped, moved))
+    from gateway.plugin_cards import DISPLAY_KIND, model_line
+    db = sqlite3.connect(home / "state.db")  # a posted card is stored as a user row nobody typed
+    db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) VALUES (?,?,?,?,?,?)",
+               ("bot", "user", model_line("hermes-muse", "notice-1"), now - 5, "card", DISPLAY_KIND))
+    db.commit()
+    db.close()
     k.tick()
     signals = k.store.query("signal")
     packet = k.build_packet("intake")
@@ -8761,7 +8796,8 @@ def part_pacing(base):
                              contract={"type": "alert", "freshness": "research"}, now=start)["id"]
     while clock[0] < start + 4 * D:
         k.tick()
-        claim(k, clock[0], presence=True)
+        k.store.create("signal", f"chat:{int(clock[0])}", {"created": clock[0] - 30}, now=clock[0])
+        claim(k, clock[0])
         clock[0] += H
     e = k.store.get(held_on)
     check("K13-T2 repeated holds never keep a notice alive past 3 days",
@@ -13263,6 +13299,706 @@ def part_w2_together(base):
     return k
 
 
+def part_cards_gates(base):
+    """K13 merge: the card sender obeys what text delivery obeys, and a forgotten notice leaves its card."""
+    from hermes_muse.kernel import cards, detectors, native, recheck
+    from hermes_muse.kernel.store import keys
+    noon = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
+    host = FakeHost(lambda: noon)
+    host.sessions.user_source_of = lambda sid: "desktop"
+    host.sessions.source_of = lambda sid: "desktop"
+    job = {"id": "j", "deliver": "bot-chat"}
+
+    homes = []
+
+    def world(**prefs):
+        homes.append(base / f"w{len(homes)}")
+        homes[-1].mkdir()
+        home = make_home(homes[-1], {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None, "native_ui": True, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: noon)
+
+    def draft(k, **extra):
+        return notifier.draft(k, text="Cardword", title="Cardword", upstream_id="gmail:message:gate", evidence=["o1"], now=noon, **extra)
+
+    def claim(k, at=noon):
+        return notifier.claim(k, job, None, at, native="bot", message={})
+
+    def shadow(k):
+        (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"native_ui": true, "shadow": true} -->\n')
+
+    def proactive_off(k):
+        (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"native_ui": true, "proactive": false} -->\n')
+
+    for name, prefs, after, then in (("an edition not yet open", {"editions": True, "start_hour": 15}, None, "scheduled"),
+                                     ("a re-check not yet answered", {"recheck": "on"}, None, "scheduled"),
+                                     ("an edition editor that has not answered", {"editions": True, "edition_editor": "on", "start_hour": 15}, None, "scheduled"),
+                                     ("proactive switched off since the draft", {}, proactive_off, "withdrawn"),
+                                     ("shadow mode switched on since the draft", {}, shadow, "withdrawn")):
+        k = world(**prefs)
+        e = draft(k, model_text=True)
+        if after:
+            after(k)
+        check(f"CARD no card goes out past {name}",
+              e["state"] == "scheduled" and claim(k) == [] and k.store.get(e["id"])["state"] == then, k.store.get(e["id"]))
+
+    k = world()
+    e = draft(k, model_text=True)
+    claim(k)
+    check("CARD an unconfirmed card may be re-posted", len(native.uncertain(k, {"id": "bot"}, noon)) == 1)
+    shadow(k)
+    check("CARD shadow mode stops the re-post of a card it would hold back", native.uncertain(k, {"id": "bot"}, noon) == [])
+    with k.store.atomic():
+        recheck.forget_notices(k, [k.store.get(e["id"])], noon)
+    moved = native.result(k, e["id"], {"ok": False, "error": "no_conversation"}, noon)
+    check("CARD a forgotten card Hermes refused is not rescheduled as empty text", moved["state"] == "failed", moved)
+
+    k = world()
+    detectors.unreviewed(k, {"id": "detector:x", "payload": {"spec": {}}}, [{"key": "a", "title": "Cardword"}], noon)
+    note = claim(k)[0]
+    native.result(k, note["id"], {"ok": True, "card_id": keys.card_id(note["id"]), "status": "posted"}, noon)
+    seen = cards.view(k.store, k.adapter, keys.card_id(note["id"]), home=k.home)
+    check("CARD a code notice posts as a card without rating buttons", "Cardword" in seen["text"] and seen["actions"] == [], seen)
+    hinted = hooks.Hooks(k).card_hint(noon)
+    with k.store.atomic():
+        recheck.forget_notices(k, [k.store.get(note["id"])], noon)
+    seen = cards.view(k.store, k.adapter, keys.card_id(note["id"]), home=k.home)
+    try:
+        pressed = cards.press(k, keys.card_id(note["id"]), action="useful", now=noon)
+    except KeyError:
+        pressed = None
+    check("CARD a forgotten notice shows no text, takes no press and leaves the model's card list",
+          "Cardword" in hinted and seen["forgotten"] and "Cardword" not in json.dumps(seen) and seen["actions"] == []
+          and pressed is None and hooks.Hooks(k).card_hint(noon) == "", [hinted, seen, pressed])
+    return k
+
+
+def part_cards(base):
+    """K13-T22: what a delivered card offers, and that a press changes only what it offers."""
+    from hermes_muse.content_io import DomainError
+    from gateway import plugin_cards
+    from hermes_muse.kernel import cards, commitments, native, suggestions
+    from hermes_muse.kernel.store import keys
+    noon = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
+    host = FakeHost(lambda: noon)
+    host.sessions.user_source_of = lambda sid: {"bot": "desktop", "other-bot": "desktop"}.get(sid, "other")
+    host.sessions.source_of = lambda sid: "desktop"
+    home = make_home(base, {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None})
+    k = Kernel(home, adapter=host, clock=lambda: noon)
+    seq = [0]
+
+    def sent(chat="bot", **draft):
+        seq[0] += 1
+        draft.setdefault("upstream_id", f"gmail:message:card{seq[0]}")
+        e = notifier.draft(k, text=f"Card {seq[0]}", now=noon, **draft)
+        return mark_sent(k.store.get(e["id"]), chat)
+
+    def mark_sent(e, chat="bot"):
+        if e["state"] == "drafted":
+            e = patch(k.store, e["id"], "scheduled", reason="test", now=noon)
+        patch(k.store, e["id"], "sending", reason="test", payload={"ui_chat": chat} if chat else {}, now=noon)
+        return patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": noon}, now=noon)["id"]
+
+    def view(n):
+        return cards.view(k.store, k.adapter, keys.card_id(n), home=home)
+
+    def bodies(n):
+        return [a["body"] for a in view(n)["actions"]]
+
+    def press(n, **body):
+        try:
+            return cards.press(k, keys.card_id(n), now=noon, **body)["result"]
+        except (PermissionError, cards.Refused, DomainError) as exc:
+            return f"{type(exc).__name__}: {exc}"
+
+    def row(n):
+        e = k.store.get(n)
+        return e["state"], e["version"], e["payload"].get("answer"), e["payload"].get("feedback")
+
+    ratings = [{"action": v} for v in ("useful", "not_useful", "stop")]
+    ask = sent(kind="ask", options=["Merge", "Wait"], recommendation="Merge")
+    bare = native.card(k, k.store.get(ask))
+    check("CARD a card claimed before the directive existed is rebuilt without one, so a re-post stays identical",
+          set(bare) == {"id", "text"}, bare)
+    patch(k.store, ask, reason="test", payload={"ui_card": 2}, now=noon)
+    card = native.card(k, k.store.get(ask))
+    check("CARD the posted card is one Hermes admits, its directive carrying the card id and the card's own text",
+          plugin_cards.validate(card, "hermes-muse")[1] is None
+          and card["directive"]["attrs"] == {"notice_id": keys.card_id(ask), "text": card["text"]}, card)
+    for label, filler in (("newlines", "a\n" * 990), ("quotes", '"' * 1990), ("control characters", "\x01" * 1990)):
+        long = {**k.store.get(ask), "payload": {**k.store.get(ask)["payload"], "text": filler}}
+        card = native.card(k, long)
+        attrs = card["directive"]["attrs"]
+        check(f"CARD long {label} are clipped in the attributes only, to what Hermes admits",
+              plugin_cards.validate(card, "hermes-muse")[1] is None and attrs["text"].endswith("…")
+              and card["text"].startswith(attrs["text"][:-1]) and len(card["text"]) > len(attrs["text"]),
+              (len(card["text"]), len(attrs["text"])))
+    v = view(ask)
+    check("CARD an open question offers its options and the ratings, with the card's own text",
+          bodies(ask) == [{"choice": "Merge"}, {"choice": "Wait"}, *ratings] and v["text"].startswith("Card 1")
+          and v["recommendation"] == "Merge" and v["status"] == "sent" and v["note"] is None, v)
+    before = row(ask)
+    check("CARD a choice the notice does not offer changes nothing",
+          press(ask, choice="Delete").startswith("DomainError") and press(ask, action="done").startswith("Refused")
+          and row(ask) == before)
+    first = press(ask, choice="Merge")
+    answered = row(ask)
+    check("CARD an answer is recorded once; a replay is unchanged and another choice is refused",
+          first == "recorded" and answered[2]["choice"] == "Merge" and press(ask, choice="Merge") == "unchanged"
+          and "already answered" in press(ask, choice="Wait") and row(ask) == answered
+          and bodies(ask) == ratings and view(ask)["answer"] == "Merge", (first, answered))
+    check("CARD a rating is recorded once and not changed from the card",
+          press(ask, action="useful") == "recorded" and press(ask, action="useful") == "unchanged"
+          and "already rated" in press(ask, action="stop") and bodies(ask) == [] and row(ask)[3]["value"] == "useful")
+
+    for label, chat in (("no card", None), ("a machine session's row", "machine")):
+        stray = sent(chat=chat)
+        before = row(stray)
+        check(f"CARD a notice with {label} has no buttons and a press writes nothing",
+              bodies(stray) == [] and view(stray)["note"] and press(stray, action="useful").startswith("PermissionError")
+              and row(stray) == before, view(stray))
+    try:
+        cards.press(k, "notice-" + "0" * 16, action="useful", now=noon)
+        forged = "pressed"
+    except KeyError:
+        forged = "unknown"
+    check("CARD a forged id is unknown", forged == "unknown"
+          and cards.view(k.store, k.adapter, "notice-" + "0" * 16, home=home) is None
+          and cards.view(k.store, k.adapter, "goal-x", home=home) is None, forged)
+
+    pending = notifier.draft(k, text="Not delivered yet", upstream_id="gmail:message:pending", now=noon)["id"]
+    check("CARD an unconfirmed delivery offers nothing", bodies(pending) == []
+          and press(pending, action="useful").startswith(("Refused", "PermissionError")) and row(pending)[3] is None)
+
+    old = sent(kind="ask", options=["Yes", "No"])
+    supersede = notifier.supersede(k, old, text="A new development", evidence=["mail:2"], now=noon)
+    before = row(old)
+    check("CARD a press on a replaced notice changes nothing and says why",
+          supersede["state"] != "withdrawn" and bodies(old) == [] and "newer update" in view(old)["note"]
+          and "newer update" in press(old, choice="Yes") and row(old) == before, (supersede["state"], view(old)))
+
+    due = commitments.add(k, "signal:c1", what="send the report", due_at=noon - 60, now=noon)
+    commitments.due(k, noon)
+    reminder = next(n for n in k.store.query("notice") if f"commitment:{due['id']}" in (n["payload"].get("evidence") or ()))
+    reminder = mark_sent(reminder)
+    offered = bodies(reminder)
+    done = press(reminder, action="done")
+    check("CARD a reminder offers Done and Drop, closes the commitment once and refuses the other after",
+          offered == [{"action": "done"}, {"action": "dropped"}] and done == "recorded"
+          and k.store.get(due["id"])["state"] == "done" and press(reminder, action="done") == "unchanged"
+          and press(reminder, action="dropped").startswith("Refused") and k.store.get(due["id"])["state"] == "done",
+          (offered, done))
+
+    for action, state_after in (("accept", "accepted"), ("dismiss", "dismissed")):
+        suggestions.add(k, "commitment", f"signal:s-{action}", now=noon, fields={"what": f"call the bank ({action})",
+                                                  "quote": "maybe", "due_at": None, "due_kind": "commitment"})
+        suggestions.due(k, noon)
+        row_ = next(e for e in k.store.query("suggestion", state="pending"))
+        note_ = next(n for n in k.store.query("notice") if f"suggestion:{row_['id']}" in (n["payload"].get("evidence") or ()))
+        note_ = mark_sent(note_)
+        offered = bodies(note_)
+        result = press(note_, action=action)
+        check(f"CARD a suggestion's {action} button goes through the suggestion writer once",
+              offered == [{"action": "accept"}, {"action": "dismiss"}] and result == "recorded"
+              and k.store.get(row_["id"])["state"] == state_after and press(note_, action=action) == "unchanged",
+              (offered, result, k.store.get(row_["id"])["state"]))
+    return k
+
+
+def part_ui(base):
+    """K13-T21: the gateway UI worker claims for Bot Chat, classifies every card answer and yields to text delivery."""
+    import asyncio
+    import time
+    from hermes_muse.health import invariants
+    from hermes_muse.host.ui import UI
+    from hermes_muse.kernel import native
+    from hermes_muse.kernel.store import keys
+    from hermes_muse.ui import Bridge
+    noon = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
+
+    class Surfaces:
+        def __init__(self):
+            self.answers, self.posted, self.here, self.grant = [], [], False, True
+
+        def capable(self):
+            return self.grant
+
+        def present(self):
+            return self.here
+
+        async def card(self, card, session_key):
+            self.posted.append((card, session_key))
+            answer = self.answers.pop(0) if self.answers else {"ok": True, "card_id": card["id"], "status": "queued"}
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [noon]
+        host = FakeHost(lambda: clock[0])
+        host.chats = [{"id": "bot", "session_key": "agent:local:bot"}]
+        host.sessions.bot_chats = lambda: host.chats
+        host.sessions.user_source_of = lambda sid: "other" if sid == "machine" else "desktop"
+        host.config = SimpleNamespace(get=lambda: {}, enabled=lambda: True)
+        home = make_home(base / name, {"native_ui": True, "ordinary_per_day": None, **prefs})
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+        ui = Surfaces()
+        return k, host, ui, Bridge(k, ui), clock
+
+    def note(k, n, priority="ordinary"):
+        return notifier.draft(k, text=f"Card check {n}", priority=priority, upstream_id=f"gmail:message:ui{n}", title=f"T{n}",
+                              now=k.clock())["id"]
+
+    def step(bridge):
+        return asyncio.run(bridge.step())
+
+    def state(k, notice):
+        e = k.store.get(notice)
+        return e["state"], e["payload"]
+
+    def text_run(k, host):
+        return run_deliver(k, host)
+
+    # delivered once; the heartbeat hands every other notice to the worker
+    k, host, ui, bridge, clock = world("sent")
+    one = note(k, 1)
+    ok = step(bridge)
+    s, p = state(k, one)
+    card = ui.posted[0][0]
+    check("UI card: posted to the Bot Chat route with the delivered text, sent with its receipt",
+          ok is True and s == "sent" and p["sent_at"] == noon and p["ui_receipt"] == card["id"] and ui.posted[0][1] == "agent:local:bot"
+          and card["text"].startswith("Card check 1") and set(card) == {"id", "text", "directive"} and p["ui_card"] == 2
+          and card["directive"] == {"name": "muse-notice", "attrs": {"notice_id": card["id"], "text": card["text"]}}
+          and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", card["id"]) and keys.notice_of_card(card["id"]) == one, (s, card))
+    two = note(k, 2)
+    silent = text_run(k, host)
+    hint = hooks.Hooks(k, clock=k.clock).card_hint(k.clock())
+    check("UI the next turn is told what the card said (Hermes never gives the model a card's text)",
+          one in hint and "Card check 1" in hint and hooks.Hooks(k, clock=k.clock).card_hint(k.clock() + D + 1) == "", hint)
+    check("UI one sender: muse-deliver skips while the heartbeat is fresh", silent == "" and state(k, two)[0] == "scheduled")
+    step(bridge)
+    step(bridge)
+    check("UI sent cards are never posted again", [c["id"] for c, _ in ui.posted] == [keys.card_id(one), keys.card_id(two)])
+    three = note(k, 3)
+    clock[0] = noon + native.STALE
+    late = text_run(k, host)
+    check("UI stale heartbeat (worker gone, gateway restarted): text delivery takes over", "Card check 3" in late, late)
+    four = note(k, 4)
+    k.store.set_meta(native.WORKER, {"at": clock[0] + 3600, "owner": "dead"})
+    check("UI wrong clock: a heartbeat from the future does not hold delivery", "Card check 4" in text_run(k, host))
+    five = note(k, 5)
+    native.beat(k.store, "dead", clock[0])
+    bridge2 = Bridge(k, ui)
+    native.rest(k.store, bridge2.owner)
+    check("UI two processes: one cannot clear the other's heartbeat", k.store.meta(native.WORKER)["owner"] == "dead")
+
+    # cannot deliver: no grant, not exactly one Bot Chat, another route, paused job, host switch
+    for name, break_it in (("no_grant", lambda h, u: setattr(u, "grant", False)), ("no_chat", lambda h, u: h.chats.clear()),
+                           ("two_chats", lambda h, u: h.chats.append({"id": "bot2", "session_key": "agent:local:bot2"})),
+                           ("no_route_key", lambda h, u: h.chats[0].update(session_key="")),
+                           ("machine_chat", lambda h, u: h.chats[0].update(id="machine")),
+                           ("other_route", lambda h, u: h.cron_jobs.update(deliver={"id": "job-deliver", "deliver": "telegram", "enabled": True})),
+                           ("paused", lambda h, u: h.cron_jobs.update(deliver={"id": "job-deliver", "deliver": "bot-chat", "enabled": False}))):
+        k, host, ui, bridge, clock = world(name)
+        native.beat(k.store, bridge.owner, clock[0])
+        break_it(host, ui)
+        n = note(k, name)
+        ok = step(bridge)
+        check(f"UI cannot deliver ({name}): no claim, no heartbeat, text still goes",
+              ok is True and not ui.posted and k.store.meta(native.WORKER) is None
+              and (name == "paused" or "Card check" in text_run(k, host)), state(k, n)[0])
+
+    # a definite refusal goes back to text, whatever else the worker is doing
+    for code in native.NOT_SHOWN:
+        k, host, ui, bridge, clock = world(f"refused_{code}")
+        n = note(k, code, "urgent")
+        host.woken.clear()
+        ui.answers = [{"ok": False, "error": code}]
+        ok = step(bridge)
+        s, p = state(k, n)
+        first = (s == "scheduled" and p["text_only"] and p["ui_claim"] is None and host.woken == ["job-deliver"]
+                 and ok is (code == "invalid_card"))  # one bad card does not stand the worker down
+        step(bridge)  # a healthy poll must not take it again
+        sent_as_text = text_run(k, host)
+        host.receipts["exec-1"] = {"status": "sent", "outcome": "delivered"}
+        k.tick()
+        check(f"UI refusal {code}: scheduled for text only, sent once by muse-deliver under a fresh heartbeat",
+              first and len(ui.posted) == 1 and k.store.meta(native.WORKER) is not None and "Card check" in sent_as_text
+              and state(k, n)[0] == "sent" and text_run(k, host) == "", (first, s, state(k, n)[0]))
+
+    k, host, ui, bridge, clock = world("limited")
+    n = note(k, "rl")
+    ui.answers = [{"ok": False, "error": "rate_limited"}]
+    ok = step(bridge)
+    s, p = state(k, n)
+    held = ok is True and s == "scheduled" and p["next_eligible"] == noon + native.RATE_BACKOFF and not p["text_only"]
+    clock[0] = noon + native.RATE_BACKOFF
+    step(bridge)
+    check("UI rate_limited: kept for the worker and retried after a backoff", held and state(k, n)[0] == "sent" and len(ui.posted) == 2, s)
+
+    for label, answer in (("cancelled", {"ok": False, "error": "cancelled", "certain": False}),
+                          ("post_failed", {"ok": False, "error": "post_failed", "certain": False}),
+                          ("timeout", {"ok": False, "error": "timeout", "certain": False}),
+                          ("card_conflict", {"ok": False, "error": "card_conflict"}), ("new_code", {"ok": False, "error": "brand_new"}),
+                          ("garbage", {})):
+        k, host, ui, bridge, clock = world(f"unsure_{label}")
+        first, second = note(k, f"{label}a"), note(k, f"{label}b")
+        ui.answers = [answer]
+        ok = step(bridge)
+        states = sorted(state(k, x)[0] for x in (first, second))
+        check(f"UI uncertain {label}: unknown and never resent; the untried one goes to text",
+              ok is False and states == ["scheduled", "unknown"] and len(ui.posted) == 1, states)
+        native.rest(k.store, bridge.owner)
+        again = text_run(k, host)
+        check(f"UI uncertain {label}: text delivery carries only the untried notice",
+              again.count("Card check") == 1 and sorted(state(k, x)[0] for x in (first, second)) == ["sending", "unknown"], again)
+
+    k, host, ui, bridge, clock = world("crash")
+    first, second = note(k, "c1"), note(k, "c2")
+    ui.answers = [asyncio.CancelledError()]
+    try:
+        step(bridge)
+        cancelled = False
+    except asyncio.CancelledError:
+        cancelled = True
+    states = sorted(state(k, x)[0] for x in (first, second))
+    check("UI unload mid-post: the posted one waits for its answer, the untried one is released",
+          cancelled and states == ["scheduled", "sending"], states)
+    hung = next(x for x in (first, second) if state(k, x)[0] == "sending")
+    clock[0] = noon + 601
+    stuck = invariants.native_delivery(k.store, clock[0])
+    k.tick()
+    waiting = state(k, hung)[0]
+    clock[0] = noon + 2 * H + 1
+    k.tick()
+    again = text_run(k, host)
+    check("UI crash between claim and answer: no receipt is read, sending -> unknown, never resent, Health reports it",
+          waiting == "sending" and state(k, hung)[0] == "unknown" and stuck["level"] == "medium"
+          and invariants.native_delivery(k.store, clock[0])["level"] == "medium" and again.count("Card check") == 1,
+          (waiting, state(k, hung)[0], stuck))
+
+    k, host, ui, bridge, clock = world("cancel_claim")
+    n = note(k, "cc")
+    claim_now = bridge._claim
+    bridge._claim = lambda *a: time.sleep(0.2) or claim_now(*a)
+
+    async def unload():
+        task = asyncio.ensure_future(bridge.step())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return task.cancelled()
+
+    cancelled = asyncio.run(unload())
+    s, p = state(k, n)
+    check("UI unload mid-claim: nothing was posted, so the claim goes back to text", cancelled and not ui.posted
+          and s == "scheduled" and p["text_only"], (cancelled, s))
+    k, host, ui, bridge, clock = world("render")
+    n = note(k, "r")
+    original, native.card = native.card, lambda *a: (_ for _ in ()).throw(OSError("attachment"))
+    try:
+        step(bridge)
+    except OSError:
+        pass
+    finally:
+        native.card = original
+    check("UI a card that cannot be built goes to text, not to unknown", state(k, n)[0] == "scheduled", state(k, n)[0])
+
+    k, host, ui, bridge, clock = world("presence")
+    ui.here = True
+    later, now_ = note(k, "p1"), note(k, "p2", "urgent")
+    step(bridge)
+    s, p = state(k, later)
+    reasons = [d["payload"]["reason"] for d in k.store.query("decision")]
+    held = s == "scheduled" and p["next_eligible"] == noon + 900 and state(k, now_)[0] == "sent" and "presence_active" in reasons
+    ui.here, clock[0] = False, noon + 900
+    step(bridge)
+    check("UI presence: a non-urgent notice waits 15 minutes, urgent does not, and nobody there means no hold",
+          held and state(k, later)[0] == "sent", (s, reasons))
+
+    k, host, ui, bridge, clock = world("quiet")
+    clock[0] = noon + 11 * H  # 23:00, outside waking hours
+    n = note(k, "q")
+    step(bridge)
+    check("UI the worker claims through the same gates: quiet hours hold a card too", not ui.posted and state(k, n)[0] == "scheduled")
+
+    k, host, ui, bridge, clock = world("off", native_ui=False)
+    note(k, "off")
+    native.beat(k.store, "old", clock[0])
+    stopped = step(bridge)
+    check("UI pref off: the worker ends, and a leftover heartbeat holds nothing",
+          stopped is None and not ui.posted and "Card check" in text_run(k, host))
+
+    # the supervised task: started once from a hook, not at all with the pref off, cleared on unload
+    spawned = []
+    k, host, ui, bridge, clock = world("start")
+    ui.spawn = lambda run, done: spawned.append((run, done)) or True
+    bridge.ensure()
+    bridge.ensure()
+    once = len(spawned) == 1
+    spawned[0][1]()
+    bridge.ensure()
+    native.beat(k.store, bridge.owner, clock[0])
+    bridge.close()
+    bridge.ensure()
+    check("UI one worker; restarted after it ends; unload clears the heartbeat and stops starts",
+          once and len(spawned) == 2 and k.store.meta(native.WORKER) is None)
+    k, host, ui, bridge, clock = world("start_off", native_ui=False)
+    ui.spawn = lambda run, done: spawned.append(run)
+    before = len(spawned)
+    bridge.ensure()
+    check("UI pref off: no task and no heartbeat", len(spawned) == before and k.store.meta(native.WORKER) is None)
+    check("UI invalid preferences: ensure never raises into a turn",
+          (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {bad -->\n") > 0 and bridge.ensure() is None)
+
+    # -- review fixes: backoff, one notice at a time, recovery of uncertain cards --
+    from hermes_muse import ui as bridge_module
+    from hermes_muse.host.sessions import clean
+
+    uncertain = {"ok": False, "error": "post_failed", "certain": False}
+    k, host, ui, bridge, clock = world("probe")
+    one = note(k, "pr1")
+    ui.answers = [uncertain, uncertain]
+    step(bridge)
+    two = note(k, "pr2")
+    clock[0] += 60
+    second = step(bridge)
+    blocked = second is False and state(k, two)[0] == "scheduled" and bridge.delay == 120 and ui.posted[1] == ui.posted[0]
+    ui.answers = [{"ok": True, "card_id": keys.card_id(one), "status": "duplicate"}]
+    clock[0] += 120
+    third = step(bridge)
+    check("UI after an uncertain card nothing new is claimed until the same card, re-posted, succeeds",
+          blocked and third is True and state(k, one)[0] == "sent" and state(k, one)[1]["sent_at"] == noon
+          and state(k, two)[0] == "sent" and bridge.delay == bridge_module.POLL and len(ui.posted) == 4,
+          (blocked, third, state(k, one)[0], state(k, two)[0], bridge.delay, len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("cap")
+    one = note(k, "cap1")
+    ui.answers = [uncertain] * (1 + native.PROBES)
+    for _ in range(1 + native.PROBES):
+        step(bridge)
+        clock[0] += 600
+    two = note(k, "cap2")
+    idle_delay = bridge.delay
+    step(bridge)
+    check("UI probes are capped: an unresolved card stays unknown and new notices are claimed again",
+          idle_delay == bridge_module.MAX_BACKOFF and state(k, one)[0] == "unknown" and state(k, two)[0] == "sent"
+          and len(ui.posted) == 2 + native.PROBES, (idle_delay, state(k, one)[0], state(k, two)[0], len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("idle")
+    note(k, "idle")
+    ui.answers = [{"ok": False, "error": "no_conversation"}]
+    step(bridge)
+    native.rest(k.store, bridge.owner)
+    step(bridge)
+    check("UI an idle poll does not reset the backoff, and a failing worker writes no heartbeat",
+          bridge.delay == 60 and k.store.meta(native.WORKER) is None, (bridge.delay, k.store.meta(native.WORKER)))
+
+    k, host, ui, bridge, clock = world("one_card")
+    long = notifier.draft(k, text="x" * 1990, priority="urgent", upstream_id="gmail:message:long", title="L", now=noon)["id"]
+    two = note(k, "after-long")
+    host.woken.clear()
+    ok = step(bridge)
+    s, p = state(k, long)
+    check("UI a card over 2000 characters goes to text unposted and is not a worker failure",
+          ok is True and bridge.delay == bridge_module.POLL and s == "scheduled" and p["text_only"]
+          and state(k, two)[0] == "sent" and len(ui.posted) == 1 and host.woken == ["job-deliver"]
+          and k.store.meta(native.WORKER) is not None, (ok, s, state(k, two)[0], len(ui.posted)))
+    three = note(k, "refused-one")
+    ui.answers = [{"ok": False, "error": "invalid_card"}]
+    check("UI invalid_card for one notice does not stand the worker down",
+          step(bridge) is True and bridge.delay == bridge_module.POLL and state(k, three)[1]["text_only"])
+
+    k, host, ui, bridge, clock = world("secret")
+    notifier.draft(k, text="Deploy failed; token: sk-abcdefghijklmnopqrstuvwxyz0123456789 password=hunter2abc",
+                   priority="urgent", upstream_id="gmail:message:sec", title="S", now=noon)
+    step(bridge)
+    sent = k.store.query("notice", state="sent")
+    text = ui.posted[0][0]["text"]
+    check("UI card text leaves through the same redaction as text delivery",
+          "sk-abc" not in text and "hunter2abc" not in text and text == clean(notifier.message(sent, home=k.home)), text)
+
+    k, host, ui, bridge, clock = world("hang", min_gap_minutes=0)
+    ids = [note(k, f"h{i}", "urgent") for i in range(3)]
+
+    async def hung():
+        gate = asyncio.Event()
+
+        async def card(card, session_key):
+            ui.posted.append((card, session_key))
+            await gate.wait()
+            return {"ok": True, "card_id": card["id"], "status": "queued"}
+
+        ui.card = card
+        task = asyncio.ensure_future(bridge.step())
+        for _ in range(500):  # the tick and the claim run in a thread: wait for the post, not for a fixed time
+            if ui.posted:
+                break
+            await asyncio.sleep(0.01)
+        during = sorted(state(k, i)[0] for i in ids)
+        await asyncio.wait({task}, timeout=2)
+        done = task.done()
+        gate.set()
+        await asyncio.sleep(0.05)
+        return during, done
+
+    limit, bridge_module.CARD_TIMEOUT = getattr(bridge_module, "CARD_TIMEOUT", None), 0.2
+    try:
+        during, done = asyncio.run(hung())
+    finally:
+        bridge_module.CARD_TIMEOUT = limit
+    check("UI one claim at a time: a hung post strands one notice, and times out as uncertain",
+          during == ["scheduled", "scheduled", "sending"] and done and len(ui.posted) == 1
+          and sorted(state(k, i)[0] for i in ids) == ["scheduled", "scheduled", "unknown"], (during, done))
+
+    k, host, ui, bridge, clock = world("bundle", min_gap_minutes=180, bundle_max=3, daily_max=10)
+    ids = [note(k, f"b{i}") for i in range(4)]
+    step(bridge)
+    check("UI cards claimed one by one still pace as one message (bundle_max, not min_gap between them)",
+          sorted(state(k, i)[0] for i in ids) == ["scheduled", "sent", "sent", "sent"] and len(ui.posted) == 3,
+          [state(k, i)[0] for i in ids])
+
+    k, host, ui, bridge, clock = world("released_paced", min_gap_minutes=180)
+    first, second = note(k, "rp1"), note(k, "rp2")
+    ui.answers = [{"ok": True, "status": "queued", "card_id": "a"}, {"ok": False, "error": "consent_required"}]
+    step(bridge)
+    clock[0] += 30
+    out = text_run(k, host)
+    check("UI a notice released to text does not wait for min_gap again", "Card check" in out,
+          (out, state(k, first)[0], state(k, second)))
+
+    for status in ("duplicate", "queued"):
+        k, host, ui, bridge, clock = world(f"restart_{status}")
+        n = note(k, status)
+        notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})  # posted or not: unknown
+        clock[0] += 3 * H
+        k.tick()
+        was = state(k, n)[0]
+        ui.answers = [{"ok": True, "card_id": keys.card_id(n), "status": status}]
+        step(bridge)
+        check(f"UI a restarted worker re-posts an uncertain card with the same id ({status} -> sent)",
+              was == "unknown" and state(k, n)[0] == "sent" and ui.posted[0][0]["id"] == keys.card_id(n)
+              and ui.posted[0][0]["text"] == "Card check " + status + ui.posted[0][0]["text"][len("Card check " + status):],
+              (was, state(k, n)[0]))
+
+    for name, chats in (("moved_chat", [{"id": "bot9", "session_key": "agent:local:bot"}]),
+                        ("superseded_chat", [{"id": "bot", "session_key": "agent:local:bot", "superseded": 1}])):
+        k, host, ui, bridge, clock = world(name)
+        n = note(k, name)
+        notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})
+        host.chats[:] = chats
+        step(bridge)
+        check(f"UI no re-post into another conversation ({name}): Hermes would show the card twice",
+              not ui.posted and state(k, n)[0] == "sending", state(k, n)[0])
+
+    k, host, ui, bridge, clock = world("blocked_probe")
+    notifier.draft(k, text="Card check bl", priority="ordinary", upstream_id="gmail:message:bl", title="B", topic="noise", now=noon)
+    notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+        (k.home / "muse" / "PROACTIVE_PREFERENCES.md").read_text().replace('"native_ui": true', '"native_ui": true, "blocked_topics": ["noise"]')
+        .replace('"blocked_topics": [], ', "", 1))
+    two = note(k, "after-blocked")
+    step(bridge)
+    check("UI a blocked topic is not re-posted and does not keep the worker from new notices",
+          len(ui.posted) == 1 and state(k, two)[0] == "sent", (len(ui.posted), state(k, two)[0]))
+
+    k, host, ui, bridge, clock = world("probe_refused")
+    n = note(k, "prf")
+    ui.answers = [uncertain, {"ok": False, "error": "no_conversation"}, {"ok": False, "error": "card_conflict"}]
+    step(bridge)
+    step(bridge)
+    kept = state(k, n)[0]
+    step(bridge)
+    step(bridge)
+    check("UI a refused re-post proves nothing: the card is never released, and a conflict ends probing",
+          kept == "unknown" and state(k, n)[0] == "unknown" and len(ui.posted) == 3 and text_run(k, host) == "",
+          (kept, state(k, n)[0], len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("held_presence")
+    ui.here = True
+    n = note(k, "hp")
+    for i in range(5):
+        step(bridge)
+        if i < 4:
+            assert state(k, n)[0] == "scheduled", i
+            clock[0] += 900
+    check("UI presence stops holding a notice after four holds", state(k, n)[0] == "sent"
+          and state(k, n)[1]["presence_holds"] == 4, state(k, n))
+
+    k, host, ui, bridge, clock = world("warn_once")
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {bad -->\n")
+    with mock.patch.object(bridge_module.log, "warning") as warned:
+        bridge.ensure()
+        bridge.ensure()
+    check("UI invalid preferences are logged once", warned.call_count == 1, warned.call_count)
+
+    # host wrapper: plain answers on a Hermes without any of it, and presence by idle time only
+    bare = UI(SimpleNamespace(), base)
+    clients = [{"idle_seconds": None, "can_alert": True}, {"idle_seconds": 7200, "can_alert": True}]
+    idle = UI(SimpleNamespace(active_clients=lambda: clients), base)
+
+    async def boom(card, session_key=None):
+        raise RuntimeError("no")
+
+    broken = asyncio.run(UI(SimpleNamespace(apost_card=boom), base).card({"id": "a", "text": "t"}, "k"))
+    absent = bare.capable(), bare.present(), bare.spawn(None, None), broken
+    try:
+        import hermes_cli.plugins_capability_ctx  # noqa: F401
+    except ImportError:
+        print("UI SKIP hermes-agent not importable: host wrapper contract")
+        return k
+    away = idle.present()
+    clients.append({"idle_seconds": 12, "can_alert": None})
+    check("UI host: a Hermes without cards cannot; a raising post is uncertain; only recent input is presence",
+          absent == (False, False, False, {"ok": False, "error": "exception", "certain": False})
+          and not away and idle.present(), (absent, away))
+
+    # the worker really runs as a task on the gateway loop, started from another thread
+    from hermes_cli import plugin_messages
+    original, ran, ended = plugin_messages._gateway_loop, [], []
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        plugin_messages._gateway_loop = lambda: (object(), loop)
+        ctx = SimpleNamespace(spawn_task=lambda coro, name=None: loop.create_task(coro, name=name))
+
+        async def work():
+            ran.append(asyncio.get_running_loop() is loop)
+
+        ok = await asyncio.to_thread(UI(ctx, base).spawn, work, lambda: ended.append(True))
+        for _ in range(100):
+            if ended:
+                break
+            await asyncio.sleep(0.01)
+        return ok
+
+    try:
+        started = asyncio.run(main())
+    finally:
+        plugin_messages._gateway_loop = original
+    check("UI host: spawn starts the task on the gateway loop from a hook thread and reports its end",
+          started and ran == [True] and ended == [True], (started, ran, ended))
+
+    # contract with the installed Hermes: every result code has a class, the ctx calls exist, the grant is known
+    import inspect
+    from gateway import plugin_cards as admit
+    from hermes_cli import plugin_capabilities, plugin_cards, plugin_session
+    from hermes_cli.plugins_context import PluginContext
+    codes = set(re.findall(r'_err\("([a-z_]+)"', inspect.getsource(admit) + inspect.getsource(plugin_cards)))
+    unsure = {"cancelled", "post_failed", "timeout", "card_conflict"}
+    check("UI contract: every post_card refusal of this Hermes is classified",
+          codes == set(native.NOT_SHOWN) | unsure | {"rate_limited"}, sorted(codes ^ (set(native.NOT_SHOWN) | unsure | {"rate_limited"})))
+    check("UI contract: ctx methods, active_clients idle_seconds and the conversation.cards capability exist",
+          all(callable(getattr(PluginContext, n, None)) for n in ("apost_card", "spawn_task", "has_capability", "active_clients"))
+          and "session_key" in inspect.signature(PluginContext.apost_card).parameters
+          and "idle_seconds" in inspect.getsource(plugin_session.active_clients)
+          and plugin_capabilities.parse_declared_capabilities(["conversation.cards"]) == ["conversation.cards"]
+          and "capabilities: [conversation.cards]" in (ROOT / "plugin.yaml").read_text())
+    check("UI contract: a notice card id passes Hermes' own card validation",
+          admit.validate({"id": keys.card_id("notice:0123456789abcdef"), "text": "x"}, "hermes-muse")[1] is None)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -13275,7 +14011,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
                            ("detectors", part_detectors), ("ingest", part_ingest)):

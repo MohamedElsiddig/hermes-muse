@@ -161,7 +161,7 @@ def main():
             "probe.symbols": "ok", "probe.cron_sessions": "ok", "probe.delivery_semantics": "medium",
             "probe.delivery_target": "high", "probe.signal_purity": "high", "probe.config_location": "ok",
             "probe.home": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
-            "model_input": "medium", "jobs_late": "ok", "jobs_paused": "ok", "deliver_stalled": "high", "recheck_stalled": "ok", "edition_editor_stalled": "ok", "plugin_load": "ok", "circuit_breaker": "ok", "token_cap": "ok", "shadow_forgotten": "ok",
+            "model_input": "medium", "jobs_late": "ok", "jobs_paused": "ok", "deliver_stalled": "high", "recheck_stalled": "ok", "native_delivery": "ok", "edition_editor_stalled": "ok", "plugin_load": "ok", "circuit_breaker": "ok", "token_cap": "ok", "shadow_forgotten": "ok",
             "host_faults": "ok"}
         by = {f["id"]: f for f in report["invariants"]}
         check("H1 delivery failure is high within one run", levels["delivery"] == "high"

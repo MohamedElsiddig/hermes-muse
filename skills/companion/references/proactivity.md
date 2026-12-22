@@ -168,7 +168,8 @@ value `stop`), and Yes/No/Change time for a pending suggestion (Yes -> `useful`,
 -> accept `useful` then `commitment_update` `due_at`, asking for the time first if unknown). When clarify is
 unavailable or cancelled, ask one plain-text question and apply the reply the same way; if the user already
 answered in their message, apply it directly. This never needs `/muse`, and passive notices stay plain text with no
-buttons.
+buttons. The one exception: in Desktop with `native_ui` a notice card carries buttons (options, Yes/No, Done/Drop,
+ratings). A chat reply works either way.
 
 ## People
 
