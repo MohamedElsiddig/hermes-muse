@@ -6,6 +6,7 @@ correct: send, revise (no new links), suppress, or defer. Nothing waits for it f
 notice MAX_DEFERS times at most (not at all when the user is waiting for it) and then lets it through, logged.
 The notice and everything in the delta are untrusted data.
 """
+import hashlib
 import re
 import unicodedata
 from datetime import datetime
@@ -25,6 +26,7 @@ APPROVAL_TTL = LOOKAHEAD + UNOFFERED  # asked early, it must outlast a deliver r
 TIMEOUT_DEFER = 1800
 MAX_DEFERS = 2      # shortcut: then it goes out unchecked, as with recheck off; raise if the check is often slower
 LIVE_TURN_TTL, LIVE_DEFER = 600, 600
+HOOK_WAIT = 0.05     # the live-turn mark is written inside the user's turn: skipped rather than waited for
 DELTA, CLIP = 5, 500
 # what Hermes' extract_media turns into an attachment: a quoted or absolute path right after `media:`
 MEDIA = re.compile(r"""media:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|(?:~/|/|[a-z]:[/\\])\S*)""", re.I)
@@ -95,6 +97,19 @@ def sendable(k, p, at):
     return notifier.gate(p.get("priority", "ordinary"), preferences(k.home), at, k.tz()) or at
 
 
+# -- live turn ---------------------------------------------------------------------------------------
+def live_key(session_id):
+    return hashlib.sha256(session_id.encode()).hexdigest()[:12]
+
+
+def mark_live(store, key, now, *, on=True):
+    """meta.live_turn: a hashed session id and a time, no text. `on` False clears; entries past the TTL go too."""
+    with store.atomic(wait=HOOK_WAIT):
+        marks = {h: m for h, m in (store.meta("live_turn") or {}).items()
+                 if now - m.get("at", 0) < LIVE_TURN_TTL and h != key}
+        store.set_meta("live_turn", {**marks, **({key: {"at": now}} if on else {})})
+
+
 # -- packet ------------------------------------------------------------------------------------------
 def standing_rules(k):
     try:
@@ -158,8 +173,10 @@ def items(k, n, now, offered):
         p = e["payload"]
         if parked(p, open_ask) or answered(p, now, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
             continue
-        if live and busy and p.get("priority") == "ordinary":
-            defer(k, e, now + LIVE_DEFER, now, reason="active_user", record={})
+        waited = p.get("recheck_busy") or 0
+        # bounded apart from the model's two defers: a user who chats all day holds a notice twice at most
+        if live and busy and p.get("priority") == "ordinary" and waited < MAX_DEFERS:
+            defer(k, e, now + LIVE_DEFER, now, reason="active_user", record={"recheck_busy": waited + 1})
             continue
         out.append(item(k, e, prefs, now))
         if len(out) == n:

@@ -307,6 +307,7 @@ def people_pages(home):
 
 
 PAUSE = {"failed_runs": ("its last 3 runs failed", "Read the job's last runs and fix the model or provider error"),
+         "token_budget": ("daily token budget reached", "Raise the token_daily_max preference or set it to null"),
          "daily_cap": ("daily packet limit reached", "The re-check reached its limit for the day; nothing is broken. "
                        "If this is common, set the recheck preference to shadow or off")}
 SHADOW_REMIND = 7 * D

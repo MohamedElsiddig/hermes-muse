@@ -211,6 +211,8 @@ class HostAdapter:
         self.faults, self.fault_count = deque(maxlen=50), 0
         self.sessions, self.cron, self.deliver = Sessions(self), Cron(self), Deliver(self)
         self.owners, self.config, self.memory = Owners(self), Config(self), Memory(self)
+        from .usage import Account
+        self.account = Account(self)
 
     def cwd(self) -> Path:
         """Host directory for any host API that takes a cwd: `<home>/workspace` when it exists, else `<home>`."""

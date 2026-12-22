@@ -11,7 +11,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False,
-                       "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False}
+                       "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False,
+                       "usage_probe": False, "token_daily_max": None}
 
 
 def header(text):
@@ -41,7 +42,10 @@ def check_preferences(prefs):
              and isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
              and type(prefs.get("brief", False)) is bool and type(prefs.get("proactive", True)) is bool
              and type(prefs.get("shadow", False)) is bool and type(prefs.get("editions", False)) is bool
-             and type(prefs.get("lookback", False)) is bool and prefs.get("recheck", "off") in ("off", "shadow", "on"))
+             and type(prefs.get("lookback", False)) is bool and prefs.get("recheck", "off") in ("off", "shadow", "on")
+             and type(prefs.get("usage_probe", False)) is bool
+             and (prefs.get("token_daily_max") is None
+                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
     if not valid:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
     return prefs

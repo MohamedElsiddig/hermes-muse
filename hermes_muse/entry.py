@@ -16,7 +16,7 @@ from . import health
 from .host import HostAdapter
 from .host.sessions import clean
 from .install import JOBS, migrating, owned, upgrade
-from .kernel import Kernel, assignments, goals, notifier, opportunities
+from .kernel import Kernel, assignments, goals, notifier, opportunities, usage
 from .kernel.common import D, preferences
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +84,9 @@ def run(home, key, now=None):
 def output(k, key, now=None):
     now = k.clock() if now is None else now
     k.tick(now)
+    # the budget keeps a new agent turn from starting; a running one and users' own turns are never touched
+    if JOBS.get(key, ("watch",))[0] not in usage.EXEMPT and usage.over(k, now):
+        return silent("daily token budget reached")
     if key not in JOBS:
         return watch(k, key) if key.startswith("watch-") else silent(f"no Muse job {key!r}")
     job = JOBS[key][0]

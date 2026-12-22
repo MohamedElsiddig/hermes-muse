@@ -42,7 +42,7 @@ class Store:
     def __init__(self, path, *, readonly=False, clock=time.time):
         self.path, self.readonly, self.clock = Path(path), readonly, clock
         self._local = threading.local()
-        if readonly:
+        if readonly or self._current():
             return
         with self.atomic() as store:
             db = store._db
@@ -55,6 +55,17 @@ class Store:
                 db.execute(f"PRAGMA user_version={SCHEMA}")
         self.path.chmod(0o600)
 
+    def _current(self):
+        """An existing store at this schema needs no write to open, so opening never waits for another writer."""
+        try:
+            with Store(self.path, readonly=True).atomic() as reader:
+                current = reader._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA
+        except sqlite3.Error:
+            return False
+        if current:
+            self.path.chmod(0o600)
+        return current
+
     @classmethod
     def for_home(cls, home, **kwargs):
         return cls(Path(home) / "muse" / "state-v2.db", **kwargs)
@@ -64,20 +75,21 @@ class Store:
         return getattr(self._local, "db", None)
 
     @contextmanager
-    def atomic(self):
-        """Reentrant transaction; nested calls join the outer one."""
+    def atomic(self, wait=None):
+        """Reentrant transaction; nested calls join the outer one. `wait` (seconds) is for writes made inside a
+        user's turn: give up that soon on a busy writer and skip the fsync, instead of 15s and FULL."""
         if self._db is not None:
             yield self
             return
         if self.readonly:
             db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=15, isolation_level=None)
         else:
-            db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
+            db = sqlite3.connect(self.path, timeout=15 if wait is None else wait, isolation_level=None)
         try:
-            db.execute("PRAGMA busy_timeout=15000")
+            db.execute(f"PRAGMA busy_timeout={15000 if wait is None else int(wait * 1000)}")
             if not self.readonly:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.execute("PRAGMA synchronous=FULL")
+                db.execute(f"PRAGMA synchronous={'FULL' if wait is None else 'NORMAL'}")
             db.execute("BEGIN" if self.readonly else "BEGIN IMMEDIATE")
             self._local.db = db
             yield self

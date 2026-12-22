@@ -497,6 +497,14 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Release bar before any change that raises how much Muse sends: no hard-gate regression in
    `tests/proactivity_eval.py`, and an ignore rate not worse over 7 live days (shadow off: only a delivered notice can
    be ignored), both recorded here. Shadow shows volume only. The eval checks the code's gates only; the quality of the model's judgment is not evaluated offline.
+   **Live turns and usage (K13-T23, `kernel/usage.py`).** `pre_llm_call` marks the user's own turns in
+   `meta.live_turn` (a hashed session id and a time), cleared at turn end or after 10 minutes; the re-check holds an
+   ordinary notice for it twice at most. `post_api_request` counts requests and tokens of Muse's own cron runs (by job
+   ownership) into `meta.usage[day][job]`, numbers only, 90 days; delegated children and auxiliary calls are not
+   counted. With `token_daily_max` set, once the day's total reaches it no job except intake wakes the model until
+   local midnight (reminders and delivery still run; Health `circuit_breaker`). With `usage_probe: true` the provider's
+   account usage is read after a Muse run, at most once in 6 hours; a failed read is unknown. A Hermes without these
+   hooks leaves the fields absent.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the

@@ -440,8 +440,9 @@ def part_hooks(home, ids):
     check("register: registrations only (install in the background, no Store opened), this process marked loaded; a "
           "late abandoned load does not undo it", installs and took < 2 and marks.get(str(os.getpid())) == "ok"
           and kept == "ok" and not (home / "muse" / "migrating.json").exists(), {"took": took, "marks": marks})
-    check("register: Skill, prompt section, muse_manage + muse_job, four hooks and unload",
-          sorted(a[0] for n, a, _ in ctx.calls if n == "register_hook") == ["post_llm_call", "post_tool_call", "pre_llm_call", "pre_tool_call"]
+    check("register: Skill, prompt section, muse_manage + muse_job, six hooks and unload",
+          sorted(a[0] for n, a, _ in ctx.calls if n == "register_hook")
+          == ["on_session_end", "post_api_request", "post_llm_call", "post_tool_call", "pre_llm_call", "pre_tool_call"]
           and "register_skill" in names and "register_system_prompt_section" in names and "on_unload" in names
           and [k["name"] for n, _, k in ctx.calls if n == "register_tool"] == ["muse_manage", "muse_job"], names)
 
