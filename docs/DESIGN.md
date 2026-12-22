@@ -169,7 +169,7 @@ in [GRANTS.md](GRANTS.md).
 
 Prompts and toolsets are not enough to keep a model run from writing, so `pre_tool_call` refuses, in Muse's own cron runs
 only, every tool that is not proven to read (`kernel/fence.py`): `session_search`, lookups, a trusted MCP server's
-`readOnlyHint`, the Muse tools, native `memory` for intake, and, only for the research, feed, patrol and watch jobs,
+`readOnlyHint`, the Muse tools, native `memory` for intake, and, only for the research, feed, patrol, watch and check-in jobs,
 `web_search`, `web_extract` and `vision_analyze`/`video_analyze` of an `http(s)` URL. `read_file` and `search_files`
 are refused: Muse content comes from `muse_manage read` and skills from `skill_view`. A cron task whose run cannot be
 identified (identification throws or the job list is unreadable) gets the Muse tools only.
@@ -183,7 +183,7 @@ count. The price is stated plainly: beyond the commands below, sources read thro
 of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
 
-**Approved read commands.** Patrol and watch runs may also call `terminal` with exactly one of these (`fence.COMMANDS`).
+**Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these (`fence.COMMANDS`).
 `<G>` is `python <profile home>/skills/productivity/google-workspace/scripts` (`python3` also). Adding one takes a code
 change; the chat-only `fence_allow` preference can only drop entries (null keeps all, `[]` none).
 

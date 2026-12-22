@@ -54,7 +54,6 @@ JOBS = {
     "daily-checkin": ("checkin", "*/15 * * * *", False),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
-# shortcut: the check-in runs with the user's toolsets until the T25 fence merges; then add `checkin` to its WEB_JOBS/COMMAND_JOBS
 TOOLSETS = {"research": ["muse", "web"], "recheck": ["muse"], "edition": ["muse"]}  # other jobs keep the user's
 RETIRED = {"monthly-system-audit": "merged into the weekly digest"}
 ROLLED_BACK = "rolled back to 0.3.x"  # pause reason of scripts/cutover.py rollback; a reinstall undoes only that pause

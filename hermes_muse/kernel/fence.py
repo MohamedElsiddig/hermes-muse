@@ -1,8 +1,8 @@
 """The read-only fence of Muse's own cron runs (K13-T25): a tool runs only if it is proven to read, or is Muse's own.
 
 Refused everywhere else, unknown names included: shell, code, files, memory, cron, delegation, browser, messaging,
-connectors. There is no preference to switch it off. The one exception: patrol and watch runs may run the COMMANDS
-below, each one plain command matched word for word; the `fence_allow` preference can only narrow that list. Each run has a budget of reads and lookups, kept in the Store so
+connectors. There is no preference to switch it off. The one exception: patrol, watch and check-in runs may run the COMMANDS
+below, each one plain command matched word for word; the `fence_allow` preference can only narrow that list. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in the Store so
 it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job, tool name,
 reason and count: never arguments. A matched command is audited as `terminal:<entry>`.
 
@@ -24,7 +24,7 @@ from .common import D, local_day, preferences
 MUSE = frozenset({"muse_manage", "muse_job"})  # they authorize cron callers themselves
 READ = frozenset({"session_search"})
 WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
-WEB_JOBS = frozenset({"research", "feed", "patrol", "watch"})
+WEB_JOBS = frozenset({"research", "feed", "patrol", "watch", "checkin"})
 MEDIA_URL = {"vision_analyze": "image_url", "video_analyze": "video_url"}  # these also open local files
 LOOKUP = frozenset({"tool_search", "tool_describe", "skills_list", "skill_view"})
 # intake saves what the user said with the native memory tool; kernel.upkeep.guard still refuses a deletion
@@ -34,7 +34,8 @@ AUDIT, RUNS, AUDIT_MAX, AUDIT_DAYS = "fence_audit", "fence_runs", 100, 7
 NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has used its read budget",
        "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call"}
-COMMAND_JOBS = frozenset({"patrol", "watch"})  # the jobs that read sources
+COMMAND_JOBS = frozenset({"patrol", "watch", "checkin"})  # the jobs that read sources
+READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
 WORD = r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^']*'|"[^"$`\\!]*")"""
@@ -135,7 +136,7 @@ def message(tool, reason, home=None):
                                    "as the absolute path of this Hermes profile):\n" + "\n".join(lines))
 
 
-def spend(store, run, kind, now):
+def spend(store, run, kind, now, reads=READS):
     """Count one call of `run` against its budget; the reason when it is refused."""
     with store.atomic():
         runs = {r: c for r, c in (store.meta(RUNS) or {}).items() if now - c["at"] < D}
@@ -145,7 +146,7 @@ def spend(store, run, kind, now):
             reason = "not_read_only"
         elif used["blocked"] >= BLOCKS:
             reason = "blocked_too_often"
-        elif used[kind] >= (READS if kind == "read" else LOOKUPS):
+        elif used[kind] >= (reads if kind == "read" else LOOKUPS):
             reason = "budget"
         used["blocked" if reason else kind] += 1
         used["at"] = now
@@ -192,7 +193,7 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
         kind = "read" if entry or web or tool in READ or k.adapter.tool_info.read_only(tool) else None
     if not store:
         return None if kind else message(tool, "not_read_only", shell)
-    reason = spend(k.store, run, kind, now)
+    reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
     if reason is None:
         if entry:
             audit(k.store, job, label, "allowed", now, k.tz())

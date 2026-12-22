@@ -103,7 +103,7 @@ Settings in the profile's Hermes `config.yaml` that Muse reads or depends on. Qu
 | Bot Chat session `cwd` | an existing directory on this host | Hermes refuses Bot Chat delivery when that session's cwd does not exist (`invalid_params field=cwd`); Health shows `probe.delivery_target` missing. Do not change `terminal.cwd` to fix it. |
 | Gateway / cron scheduler | running | All Muse jobs and `muse-health` are Hermes cron jobs. Without a ticking scheduler nothing runs, and Health shows `jobs_late`. |
 
-Muse's own cron runs are read-only: shell, code, file writes, memory (except intake), messages, scheduling and connector tools are refused, and there is no switch for it. Your own chats and other cron jobs are not affected. The one exception: patrol and watch runs may run a fixed list of read commands for Google Workspace, Himalaya mail and Apple Reminders (the list is in [docs/DESIGN.md](docs/DESIGN.md); the `fence_allow` preference can shorten it). Other command-line or connector sources cannot be checked by a job run; an MCP server with tools it marks read-only can.
+Muse's own cron runs are read-only: shell, code, file writes, memory (except intake), messages, scheduling and connector tools are refused, and there is no switch for it. Your own chats and other cron jobs are not affected. The one exception: patrol, watch and check-in runs may run a fixed list of read commands for Google Workspace, Himalaya mail and Apple Reminders (the list is in [docs/DESIGN.md](docs/DESIGN.md); the `fence_allow` preference can shorten it). Other command-line or connector sources cannot be checked by a job run; an MCP server with tools it marks read-only can.
 
 ## Health
 

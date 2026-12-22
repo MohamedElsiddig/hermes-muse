@@ -14029,7 +14029,8 @@ def part_fence(base):
                  "j-watch": {"script": "hermes-muse/hermes-muse-watch-abc.py"},
                  "j-feed": {"script": "hermes-muse/hermes-muse-feed-pulse.py"},
                  "j-nightly": {"script": "hermes-muse/hermes-muse-nightly-review.py"},
-                 "j-recheck": {"script": "hermes-muse/hermes-muse-deliver-recheck.py"}}
+                 "j-recheck": {"script": "hermes-muse/hermes-muse-deliver-recheck.py"},
+                 "j-checkin": {"script": "hermes-muse/hermes-muse-daily-checkin.py"}}
     jobs = [dict(owned_job)]
     host.cron.jobs = lambda: dict(jobs[0])
 
@@ -14065,16 +14066,31 @@ def part_fence(base):
     web = (("web_search", {"query": "q"}), ("web_extract", {"urls": ["https://example.invalid"]}),
            ("vision_analyze", {"image_url": "https://example.invalid/a.png", "question": "q"}),
            ("video_analyze", {"video_url": "http://example.invalid/a.mp4", "question": "q"}))
-    reads_web = [(j, t) for j in ("j-patrol", "j-watch", "j-research", "j-feed") for t, a in web
+    reads_web = [(j, t) for j in ("j-patrol", "j-watch", "j-research", "j-feed", "j-checkin") for t, a in web
                  if denied(call(t, j, "web", a))]
     no_web = [(j, t) for j in ("j-intake", "j-nightly", "j-recheck") for t, a in web if not denied(call(t, j, "noweb", a))]
-    check("K13-T25 only research, feed, patrol and watch runs reach the web", not reads_web and not no_web,
+    check("K13-T25 only research, feed, patrol, watch and check-in runs reach the web", not reads_web and not no_web,
           [reads_web, no_web])
     local = [{}, {"image_url": "/home/u/.ssh/id_rsa.png"}, {"image_url": "file:///etc/passwd"}, {"image_url": "data:x"}]
     check("K13-T25 image and video analysis take a web URL only, never a local file",
           all(denied(call("vision_analyze", run="vis", args=a)) for a in local)
           and denied(call("video_analyze", run="vis", args={"video_url": "clip.mp4"})), None)
     check("K13-T25 a watch is fenced too", denied(call("terminal", "j-watch")), None)
+    status = {"command": "remindctl status --json"}
+    check("K13-T25 a check-in run may run an approved read command and nothing else in the shell",
+          call("terminal", "j-checkin", "cmd", status) is None and denied(call("terminal", "j-checkin", "cmd", {"command": "rm -rf x"}))
+          and denied(call("terminal", "j-nightly", "cmd", status)) and denied(call("write_file", "j-checkin", "cmd")), None)
+    spent = [call("session_search", "j-checkin", "cap") for _ in range(fence.READ_CAP["checkin"])]
+    check("K13-T25 a check-in run has 14 reads, other runs the full budget",
+          spent == [None] * 14 and denied(call("session_search", "j-checkin", "cap"))
+          and call("session_search", "j-checkin", "cap2") is None and fence.READ_CAP["checkin"] < fence.READS, None)
+    from hermes_muse.install import JOBS
+    every = {f"j-{key}": {"script": f"hermes-muse/hermes-muse-{key}.py"} for key in JOBS}
+    jobs[0] = every
+    open_jobs = [key for key in JOBS if key != "deliver" and not denied(call("terminal", f"j-{key}", "every"))
+                 and not denied(call("write_file", f"j-{key}", "every2"))]
+    jobs[0] = dict(owned_job)
+    check("K13-T25 every owned job is fenced, so a new job cannot be added open", not open_jobs, open_jobs)
     check("K13-T25 intake may still save to native memory (its job); the upkeep guard still refuses a deletion",
           call("memory", "j-intake", args={"action": "add", "content": "x"}) is None
           and denied(call("memory", "j-intake", args={"action": "remove", "old_text": "x"}))
