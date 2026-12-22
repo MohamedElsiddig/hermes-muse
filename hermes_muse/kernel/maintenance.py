@@ -479,7 +479,7 @@ def ask(k, slug, flag, evidence, goal, now):
     # one topic_key per goal, so a question about one goal never silences another; `topic` stays for blocked_topics
     p = {"topic": ASK_TOPIC, "topic_key": f"goal:{slug}", "kind": "ask", "priority": "ordinary", "goal_id": slug, "model_text": True}
     if candidates.cooling(candidates.history(k.store, now), p, now, rule=candidates.topic_rule(prefs),
-                          reset=k.store.meta(candidates.RESET_AT) or 0):
+                          reset=k.store.meta(candidates.RESET_AT) or 0, lifted=k.store.meta(candidates.ALLOWED)):
         return False  # held, and so no row: the goal stays unseen
     e = notifier.draft(k, text=text, title=title, topic=ASK_TOPIC, goal_id=slug, kind="ask", evidence=[f"goal:{slug}"],
                        notice_key=keys.goal_maintenance_notice_key(slug, event, stretch, tries + 1), model_text=True,

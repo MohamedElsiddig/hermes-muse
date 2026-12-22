@@ -170,21 +170,14 @@ def learns(p):
     return unprompted(p) and bool(p.get("model_text"))
 
 
-ALLOWED = "topic_allowed"  # meta {topic_key: at}: what was sent or rated on that topic by then no longer rests it (kernel/ops.py)
+ALLOWED = "topic_allowed"  # meta {topic_key: at}: sends and ignored notices up to then no longer rest that topic (kernel/ops.py)
 
 
-def touched(e):
-    return max(sent_at(e), (e["payload"].get("feedback") or {}).get("at") or 0)
-
-
-def history(store, now, *, allowed=True):
-    """The notices cooldowns are read from: those that may have reached the user, or were rated. `allowed=False` keeps
-    the topics the user let Muse raise again."""
+def history(store, now):
+    """The notices cooldowns are read from: those that may have reached the user, or were rated."""
     from .notifier import SPENT
-    rows = [e for e in store.query("notice") if learns(e["payload"])
+    return [e for e in store.query("notice") if learns(e["payload"])
             and (e["state"] in (*SPENT, "closed_unknown") or e["payload"].get("feedback"))]
-    lifted = (store.meta(ALLOWED) or {}) if allowed else {}
-    return [e for e in rows if touched(e) > lifted.get(e["payload"].get("topic_key"), -1)]
 
 
 def sent_at(e):
@@ -228,9 +221,12 @@ def type_cooldowns(rows, now, reset=0):
     return {key: end for key, end in ends.items() if end > now}
 
 
-def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
+def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
     """(reason, until) when notice `p` is in a cooldown against `rows` (see history), else None; the latest end wins.
-    A rated topic also stops updates and urgent notices; `soft` adds the per-entity pause, which only holds."""
+    A rated topic also stops updates and urgent notices; `soft` adds the per-entity pause, which only holds. `lifted` ({topic:
+    at}, meta ALLOWED) lets the topic's own sends and ignored notices up to `at` rest nothing; a rating and the category and
+    type pauses are unaffected."""
+    lifted = lifted or {}
     from .notifier import DONE_TOPIC, category
     if not learns(p):
         return None
@@ -248,7 +244,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
             found.append((rated["at"] + TOPIC_RATED, "cooldown_active"))
         if not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
             continue
-        if same:
+        if same and sent_at(e) > lifted.get(topic, -1):
             if at := (q.get("card") or {}).get("hidden"):
                 hidden.append(at)
             found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))

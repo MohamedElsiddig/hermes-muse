@@ -1957,7 +1957,8 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   const request = async (path, scope, options) => {
     if (path === '/settings') return settingsWrites(['preferences']);
     if (path === '/ops' && !options) return {jobs: [{key: 'proactive-watch', enabled: true, last_status: 'ok', last_end: 1700000000, paused_until: null}],
-      topics: [{topic: 'visa', reason: 'cooldown_active', until: 1700600000}]};
+      topics: [{topic: 'visa', reason: 'cooldown_active', until: 1700600000, rated: false},
+      {topic: 'stopped one', reason: 'cooldown_active', until: 1700600000, rated: true}]};
     if (path === '/ops/check-in') { posts.push([path, options]); return held.promise; }
     if (path === '/ops/topics/allow') { posts.push([path, options]); return {result: 'allowed', topic: 'visa'}; }
     if (path === '/preview') return {patrol: {issued: {id: 'p1', items: 2, until: 1700000900}, paused_until: null}, intake: {issued: null, paused_until: null},
@@ -1976,6 +1977,8 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   assert.ok(card());
   assert.match(text(card()), /proactive-watch: on, last ok/);
   assert.ok(buttonIn(card(), 'Allow again').props['aria-label'] === 'Allow again: visa');
+  assert.equal(buttons(card()).filter(b => text(b) === 'Allow again').length, 1, 'a rated topic has no Allow again');
+  assert.match(text(card()), /stopped one rests until .* because you rated it/);
   click(card(), 'Check in now');
   click(card(), 'Check in now');
   tree = await page.settle();
@@ -1997,6 +2000,8 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   tree = await page.settle();
   const region = nodes(card()).find(n => n.props['aria-label'] === 'Activity timeline');
   assert.ok(region);
+  assert.equal(region.props['aria-live'], 'polite');
+  assert.equal(typeof region.props.ref, 'function', 'the results region takes focus');
   assert.deepEqual(nodes(region).filter(n => n.tag === 'h4').map(text), ['2023-11-14', '2023-11-13']);
   assert.equal(posts.length, 2, 'preview and activity are reads only');
   page.unmount();

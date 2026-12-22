@@ -15342,7 +15342,7 @@ def part_companion(base):
 
 def part_ops(base):
     """K13-T30: Check In Now / scan wake, packet preview without side effects, Allow Again and the activity timeline."""
-    from hermes_muse.kernel import candidates, ops
+    from hermes_muse.kernel import candidates, ops, records
     day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
     clock = [day + 10 * H]
     host = FakeHost(lambda: clock[0])
@@ -15367,10 +15367,10 @@ def part_ops(base):
     check("K13-T30 Check In Now wakes the patrol job once; a repeat inside the gap is busy and wakes nothing",
           first == {"result": "woken", "job": "proactive-watch"} and again["result"] == "busy" and later["result"] == "woken"
           and host.woken == ["job-patrol", "job-patrol"], [first, again, later, host.woken])
-    check("K13-T30 a paused job is not woken, an absent job or an unknown action is an error, and each use is logged",
+    check("K13-T30 a paused job is not woken, an absent job or an unknown action is an error, and only a wake that happened is logged",
           ops.wake(k, "scan", clock[0])["result"] == "paused" and "job-intake" not in host.woken
           and raised(lambda: ops.wake(k, "other", clock[0])) and host.cron_jobs.pop("proactive-watch")
-          and raised(lambda: ops.wake(k, "check_in", clock[0])) and [r["result"] for r in k.store.meta(ops.LOG)] == ["woken", "busy", "woken", "paused"],
+          and raised(lambda: ops.wake(k, "check_in", clock[0])) and [r["result"] for r in k.store.meta(ops.LOG)] == ["woken", "woken"],
           k.store.meta(ops.LOG))
     host.cron_jobs["proactive-watch"] = {"id": "job-patrol", "enabled": True}
     clock[0] += ops.GAP + 1
@@ -15424,6 +15424,53 @@ def part_ops(base):
           and ops.allow_again(k, "visa", clock[0])["result"] == "unchanged"
           and raised(lambda: ops.allow_again(k, "never sent", clock[0])) and raised(lambda: ops.allow_again(k, "", clock[0])),
           [again["state"]])
+    # a rating is the user's word: Allow again refuses it, and what other topics learned does not move
+    clock[0] += D
+    sent_cool = add("passport")
+    send()
+    stopped = add("rated topic")
+    send()
+    clock[0] += 60
+    records.feedback(k, k.store.get(stopped["id"]), "stop", now=clock[0])
+    offset_before = candidates.learned_offset(k.store, clock[0], "patrol")
+    hold_before = ops.topics(k.store, clock[0], rule)
+    refused = raised(lambda: ops.allow_again(k, "rated topic", clock[0]))
+    probe = {"topic_key": "passport", "model_text": True, "priority": "ordinary"}
+    cooled = candidates.cooling(candidates.history(k.store, clock[0]), probe, clock[0], rule=rule,
+                                lifted=k.store.meta(candidates.ALLOWED))
+    check("K13-T30 a stopped topic stays held (Allow again refuses it and says rated); other topics' rests and learned offsets are unchanged",
+          refused and {t["topic"]: t["rated"] for t in hold_before} == {"rated topic": True, "passport": False}
+          and ops.topics(k.store, clock[0], rule) == hold_before and cooled and cooled[0] == "cooldown_active"
+          and candidates.learned_offset(k.store, clock[0], "patrol") == offset_before
+          and ops.allow_again(k, "passport", clock[0])["result"] == "allowed"
+          and [t["topic"] for t in ops.topics(k.store, clock[0], rule)] == ["rated topic"], [refused, hold_before])
+
+    # the host refusing a wake gives the slot back; the daily cap and the cost breaker stop a wake
+    host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": True}
+    saved = host.cron.wake
+    host.cron.wake = lambda job_id: False
+    clock[0] += D
+    failed = raised(lambda: ops.wake(k, "scan", clock[0]))
+    host.cron.wake = saved
+    reserved = (k.store.meta(ops.WAKE_AT) or {}).get("scan"), k.store.meta(ops.COUNTS)
+    got = []
+    for _ in range(ops.WAKES_PER_DAY + 1):
+        clock[0] += ops.GAP + 1
+        got.append(ops.wake(k, "scan", clock[0])["result"])
+    check("K13-T30 a refused wake releases its slot; at most six wakes a day, then limit",
+          failed and reserved[0] in (None, 0) and got == ["woken"] * ops.WAKES_PER_DAY + ["limit"], [failed, reserved, got])
+    clock[0] += D
+    k.store.set_meta("circuit", {"patrol": {"until": clock[0] + H, "why": "failed"}})
+    check("K13-T30 a wake is refused while the cost breaker holds the job; the token cap holds patrol but not intake",
+          ops.wake(k, "check_in", clock[0])["result"] == "blocked" and ops.held(k.store, "patrol", clock[0]) == clock[0] + H
+          and (k.store.set_meta("circuit", {"agent jobs": {"until": clock[0] + H}}) or True)
+          and ops.wake(k, "check_in", clock[0])["result"] == "blocked" and ops.wake(k, "scan", clock[0])["result"] == "woken",
+          k.store.meta("circuit"))
+    k.store.set_meta("circuit", {})
+    # a writer-made rating shows in the timeline; the topic target is clipped
+    rows = ops.activity(k.store, clock[0], 7, UTC)
+    check("K13-T30 ratings appear in the timeline as feedback with the id and value only",
+          any(r["type"] == "feedback" and r["id"] == stopped["id"] and r["value"] == "stop" and not r.get("text") for r in rows), None)
     rows = ops.activity(k.store, clock[0], 7, UTC)
     kinds = {r["type"] for r in rows}
     check("K13-T30 the activity timeline has days, runs-side decisions, deliveries and the controls used, ids and enums only",

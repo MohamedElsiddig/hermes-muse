@@ -391,7 +391,8 @@ def gates(k, p, deadline, now):
     rows = candidates.history(store, now)
     higher = LOOKBACK_OFFSET if category(p) == "lookback" else 0.0
     return candidates.precheck(p, deadline, now, offset=higher + candidates.learned_offset(store, now, category(p), rows),
-                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0))
+                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0,
+                                                           lifted=store.meta(candidates.ALLOWED)))
 
 
 def drop(k, e, why, now, stage="schedule"):
@@ -645,6 +646,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
         hint = store.meta("reply_hint") is None
         snap, paced, opened = m["snap"], m["paced"], m["opened"]
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
+        lifted = store.meta(candidates.ALLOWED)
         slot, slot_used = m["slot"], False
         rule = candidates.topic_rule(prefs)
         held = not native and ui.holds(store, prefs, job, now)
@@ -708,7 +710,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             if not pacing.code(p) and priority != "urgent" and paced >= prefs["bundle_max"]:
                 continue  # the next run gates it again; awaited work fills a bundle but is never held by the pacing below
             if not pacing.exempt(p):
-                wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
+                wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened,
                                        presence=presence and p.get("presence_holds", 0) < pacing.PRESENCE_HOLDS)

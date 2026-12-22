@@ -3,10 +3,14 @@ Muse did as ids, enums and times. Nothing here builds or issues a packet, sends 
 route or pause state: `wake` only asks the host to run an enabled Muse-owned job now (host/cron.py), and every write
 is logged in meta.ops_log. The read functions take a read-only Store.
 """
-from . import candidates, packets, sources, why
-from .common import D
+from . import candidates, packets, sources, usage, why
+from .common import D, clip, local_day
+from ..host.sessions import redact
+from .store import paused
+from .store.keys import SOURCE_ID
 
-LOG, WAKE_AT = "ops_log", "ops_wake"
+LOG, WAKE_AT, COUNTS = "ops_log", "ops_wake", "ops_counts"  # counts: {action: {local day: wakes}}, like packet_counts
+WAKES_PER_DAY = 6
 GAP, KEEP, LOG_MAX = 300, 90 * D, 200
 WAKE = {"check_in": ("patrol", "proactive-watch"), "scan": ("intake", "memory-upkeep")}  # action: (packet job, cron key)
 TOPIC_MAX = 100
@@ -18,42 +22,78 @@ def log(store, action, target, result, now):
     store.set_meta(LOG, [*rows, {"at": now, "action": action, "target": target, "result": result}])
 
 
+def held(store, job, now):
+    """When the cost breaker (packets.trip, or the token cap's `agent jobs`) stops packet job `job`, else None."""
+    circuit = store.meta(packets.CIRCUIT) or {}
+    ends = [(circuit.get(name) or {}).get("until", 0) for name in (job, *(() if job in usage.EXEMPT else (usage.BLOCKED,)))]
+    return next((until for until in ends if paused(until, now)), None)
+
+
 def wake(k, action, now):
     """Run the patrol (check_in) or intake (scan) job now. `busy` when it was woken in the last GAP seconds or its packet
-    is still out, `paused` when the job is disabled (a pause is the user's: it stays); nothing else changes."""
+    is still out, `limit` after WAKES_PER_DAY, `blocked` while the breaker holds the job, `paused` when the job is
+    disabled (a pause is the user's: it stays). The slot is reserved in one transaction, the host is called outside it,
+    and a refusal gives the slot back in a second one; only a wake that happened is logged."""
     if action not in WAKE:
         raise ValueError(f"action must be one of {', '.join(WAKE)}")
     job, cron_key = WAKE[action]
     row = k.adapter.cron.job(cron_key)
     if row is None:
         raise ValueError(f"the {cron_key} job is not installed, or the host could not be read")
+    day = local_day(now, k.tz())
     with k.store.atomic():
         last = (k.store.meta(WAKE_AT) or {}).get(action, 0)
+        counts = k.store.meta(COUNTS) or {}
+        used = (counts.get(action) or {}).get(day, 0)
         if not row.get("enabled"):
-            result = "paused"
-        elif now - last < GAP or any(e["payload"].get("job") == job for e in k.store.query("packet", state="issued")):
-            result = "busy"
-        elif not k.adapter.cron.wake(row["id"]):
-            raise ValueError("the host did not start the job; try again")
-        else:
-            result = "woken"
-            k.store.set_meta(WAKE_AT, {**(k.store.meta(WAKE_AT) or {}), action: now})
-        log(k.store, action, cron_key, result, now)
-    return {"result": result, "job": cron_key}
+            return {"result": "paused", "job": cron_key}
+        if held(k.store, job, now):
+            return {"result": "blocked", "job": cron_key}
+        if used >= WAKES_PER_DAY:
+            return {"result": "limit", "job": cron_key}
+        if now - last < GAP or any(e["payload"].get("job") == job for e in k.store.query("packet", state="issued")):
+            return {"result": "busy", "job": cron_key}
+        k.store.set_meta(WAKE_AT, {**(k.store.meta(WAKE_AT) or {}), action: now})
+        k.store.set_meta(COUNTS, {**counts, action: {day: used + 1}})
+    try:
+        started = k.adapter.cron.wake(row["id"])
+    except BaseException:
+        started = False
+        raise
+    finally:
+        with k.store.atomic():
+            if started:
+                log(k.store, action, cron_key, "woken", now)
+            else:
+                k.store.set_meta(WAKE_AT, {**(k.store.meta(WAKE_AT) or {}), action: last})
+                counts = k.store.meta(COUNTS) or {}
+                k.store.set_meta(COUNTS, {**counts, action: {day: max(0, (counts.get(action) or {}).get(day, 1) - 1)}})
+    if not started:
+        raise ValueError("the host did not start the job; try again")
+    return {"result": "woken", "job": cron_key}
+
+
+def rated(rows, now, reset):
+    """Whether a not_useful or stop rating on one of `rows` (a topic's notices) still rests the topic."""
+    return any((r := e["payload"].get("feedback") or {}).get("value") in ("not_useful", "stop")
+               and r.get("at", 0) >= max(reset, now - candidates.TOPIC_RATED) for e in rows)
 
 
 def allow_again(k, topic, now):
-    """Let a topic that is resting (7/30 days after a send, a rating or ignored notices) be raised again: what was sent
-    or rated on it so far stops counting; later notices count as usual."""
+    """Let a topic that is resting after a send or ignored notices be raised again: what was sent on it so far stops
+    counting. A rating (not_useful, stop) is the user's word and keeps holding; the category and type pauses and what
+    other topics learned stay as they are."""
     topic = " ".join(str(topic or "").split())
     if not topic or len(topic) > TOPIC_MAX:
         raise ValueError(f"topic must be 1 to {TOPIC_MAX} characters")
     with k.store.atomic():
-        rows = [e for e in candidates.history(k.store, now, allowed=False) if e["payload"].get("topic_key") == topic]
+        rows = [e for e in candidates.history(k.store, now) if e["payload"].get("topic_key") == topic]
         if not rows:
             raise KeyError(f"no recent notice on topic {topic!r}")
+        if rated(rows, now, k.store.meta(candidates.RESET_AT) or 0):
+            raise ValueError("you rated this topic not useful or stopped it; reset learning to lift that")
         lifted = k.store.meta(candidates.ALLOWED) or {}
-        if lifted.get(topic, -1) >= max(candidates.touched(e) for e in rows):
+        if lifted.get(topic, -1) >= max(candidates.sent_at(e) for e in rows):
             return {"result": "unchanged", "topic": topic}
         k.store.set_meta(candidates.ALLOWED, {**lifted, topic: now})
         log(k.store, "allow_again", topic, "allowed", now)
@@ -61,15 +101,16 @@ def allow_again(k, topic, now):
 
 
 def topics(store, now, rule):
-    """Topics resting now, soonest to end first: {topic, reason, until}; only what the topic's own notices cause."""
+    """Topics resting now, soonest to end first: {topic, reason, until, rated}; `rated` is true when the user's own rating
+    holds the topic (Allow again refuses it). Only what the topic's own notices cause."""
     rows = candidates.history(store, now)
-    reset = store.meta(candidates.RESET_AT) or 0
+    reset, lifted = store.meta(candidates.RESET_AT) or 0, store.meta(candidates.ALLOWED)
     out = []
     for topic in sorted({e["payload"].get("topic_key") for e in rows} - {None, ""}):
         mine = [e for e in rows if e["payload"].get("topic_key") == topic]
         if hold := candidates.cooling(mine, {"topic_key": topic, "model_text": True, "priority": "ordinary"}, now,
-                                      rule=rule, reset=reset):
-            out.append({"topic": topic[:TOPIC_MAX], "reason": hold[0], "until": hold[1]})
+                                      rule=rule, reset=reset, lifted=lifted):
+            out.append({"topic": topic[:TOPIC_MAX], "reason": hold[0], "until": hold[1], "rated": rated(mine, now, reset)})
     return sorted(out, key=lambda r: (r["until"], r["topic"]))
 
 
@@ -78,11 +119,10 @@ def preview(store, now):
     nothing and issues nothing (a builder records offers and attempts), so it shows the packet already out and the
     queues behind the next one; no text from messages, notices or people is included."""
     out = {}
-    circuit = store.meta(packets.CIRCUIT) or {}
     issued = store.query("packet", state="issued")
     for job in packets.JOBS:
         mine = next((e for e in issued if e["payload"].get("job") == job), None)
-        row = {"issued": None, "paused_until": (circuit.get(job) or {}).get("until")}
+        row = {"issued": None, "paused_until": held(store, job, now)}
         if mine:
             p = mine["payload"]
             kinds = {}
@@ -98,7 +138,7 @@ def preview(store, now):
 
 
 def activity(store, now, days, tz):
-    """What happened in the last `days` days, newest first: runs, sources checked, deliveries, ratings, card actions,
+    """What happened in the last `days` days, newest first: runs, sources checked, deliveries, ratings,
     decisions (skipped and held reasons) and the controls used. Ids, enums and times only."""
     start = now - days * D
     rows = []
@@ -109,10 +149,12 @@ def activity(store, now, days, tz):
 
     for e in store.query("run", since=start):
         add(e["state_since"], "run", id=e["id"], job=e["payload"].get("job"), state=e["state"])
-    for e in store.query("source"):
-        add(e["payload"].get("last_checked"), "source", source_id=e["natural_key"], state=e["state"])
+    for e in store.query("source"):  # the kind only (mail, calendar), never the account; migrated rows and forgotten ones are skipped
+        if SOURCE_ID.fullmatch(e["natural_key"]) and not e["payload"].get("forgotten"):
+            add(e["payload"].get("last_checked"), "source", kind=e["natural_key"].partition(":")[0], state=e["state"])
     from .notifier import category
-    for e in store.query("notice"):
+    # shortcut: a rating older than 14 days on a notice that has not moved since is not listed; no index on feedback time
+    for e in store.query("notice", since=start - 14 * D):
         p = e["payload"]
         if p.get("forgotten"):
             continue
@@ -120,14 +162,10 @@ def activity(store, now, days, tz):
             add(p.get("sent_at") or e["state_since"], "delivery", id=e["id"], category=category(p), priority=p.get("priority"))
         if isinstance(p.get("feedback"), dict):
             add(p["feedback"].get("at"), "feedback", id=e["id"], value=p["feedback"].get("value"))
-        if p.get("card"):
-            for ev in store.events(e["id"]):
-                if str(ev["reason"]).startswith("card:"):
-                    add(ev["at"], "card", id=e["id"], action=ev["reason"][5:])
     for r in why.decisions(store, start):
         add(r["at"], "decision", id=r["id"], stage=r["stage"], reason=r["reason"], verdict=r["verdict"], category=r["category"])
     for r in store.meta(LOG) or []:
-        add(r["at"], "ops", action=r["action"], target=r["target"], result=r["result"])
+        add(r["at"], "ops", action=r["action"], target=clip(redact(str(r["target"])), TOPIC_MAX), result=r["result"])
     rows = sorted(rows, key=lambda r: (-r["at"], r["type"], str(r.get("id") or "")))[:ACTIVITY_MAX]
     from datetime import datetime
     return [{**r, "day": datetime.fromtimestamp(r["at"], tz).date().isoformat()} for r in rows]

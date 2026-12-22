@@ -804,10 +804,11 @@ are kept three days in meta `bot_promises`, emptied by any forget. Nothing is se
 `kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Check in now and Scan open items now ask the
 host to run the patrol or intake job immediately (`host/cron.py` `wake`; schedule, route and pause state are untouched,
 a paused job is reported, not woken; a repeat inside 5 minutes or while that job's packet is out is `busy`). Allow again
-lets a resting topic be raised again: notices sent or rated on it before that moment stop counting toward its cooldown,
-nothing else changes. Preview packets shows the packet each job has out and the queues behind the next one; it builds
+lets a topic resting after a send or ignored notices be raised again: what was sent on it before that moment stops
+counting. A not-useful or stop rating keeps holding (the card says so and offers no button), and category pauses and
+learned offsets do not change. Each wake action runs at most 6 times a day and is refused while the cost breaker or token cap holds the job. Preview packets shows the packet each job has out and the queues behind the next one; it builds
 and issues nothing and carries no message or notice text. Show activity lists the last days, grouped by local day:
-runs, sources checked, deliveries, ratings, card actions, decisions (the reasons something was held or skipped) and the
+runs, sources checked (kind only), deliveries, ratings, decisions (the reasons something was held or skipped) and the
 controls used, as ids, enums and times. Not built (D22): source-read toggle, slash or CLI commands, a small-model slot.
 
 ## What the main session receives

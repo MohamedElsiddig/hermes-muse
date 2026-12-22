@@ -1012,7 +1012,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       try {
         const value = await request(path, scope);
         if (opsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
-        setOps(prev => ({...(prev && prev.identity === captured ? prev : {}), identity: captured, error: '', [field]: value}));
+        setOps(prev => ({...(prev && prev.identity === captured ? prev : {}), identity: captured, error: '', [field]: value, [field + 'Seq']: ((prev && prev[field + 'Seq']) || 0) + 1}));
       } catch (e) {
         if (opsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         setOps(prev => ({...(prev && prev.identity === captured ? prev : {}), identity: captured, error: museErrorText(e)}));
@@ -1516,14 +1516,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         ...jobs.map(j => h('li', {key:j.key || '?'}, (j.key || '?') + ': ' + (j.enabled ? 'on' : 'paused') + ', last ' + (j.last_status || 'no run') +
           (j.paused_until ? ', stopped until ' + when(j.paused_until) : '')))));
       if (topics.length) kids.push(h('ul', {key:'topics', className:'muse-list', 'aria-label':'Resting topics'},
-        ...topics.map(t => h('li', {key:t.topic}, h('span', null, t.topic + ' rests until ' + when(t.until) + ' '),
-          button('Allow again', () => opsWrite('/ops/topics/allow', {topic: t.topic}, v => v.result === 'allowed' ? 'Topic allowed again.' : 'Nothing to change.'),
+        ...topics.map(t => h('li', {key:t.topic}, h('span', null, t.topic + ' rests until ' + when(t.until) + (t.rated ? ' because you rated it; use Reset learning to lift that.' : ' ')),
+          t.rated ? null : button('Allow again', () => opsWrite('/ops/topics/allow', {topic: t.topic}, v => v.result === 'allowed' ? 'Topic allowed again.' : 'Nothing to change.'),
             Boolean(o.pending), 'secondary', {'aria-label':'Allow again: ' + t.topic})))));
       else kids.push(h('p', {key:'none', className:'muse-sub'}, 'No topic is resting.'));
       kids.push(h('div', {key:'views', className:'muse-item-actions'},
         button('Preview packets', () => opsLoad('/preview', 'preview'), Boolean(o.pending), 'secondary', {'aria-label':'Preview packets without issuing any'}),
         button('Show activity', () => opsLoad('/activity?limit=50', 'activity'), Boolean(o.pending), 'secondary', {'aria-label':'Show recent activity'})));
-      if (o.preview) kids.push(h('ul', {key:'preview', className:'muse-list', 'aria-label':'Packet preview'},
+      if (o.preview) kids.push(h('ul', {key:'preview', className:'muse-list', 'aria-label':'Packet preview', 'aria-live':'polite', tabIndex:-1, ref: focusRef('ops:preview:' + o.previewSeq)},
         ...Object.entries(o.preview).filter(([name]) => name !== 'waiting').map(([name, p]) => h('li', {key:name},
           name + ': ' + (p.issued ? p.issued.items + ' items out until ' + when(p.issued.until) : 'no packet out') + (p.paused_until ? ' (stopped until ' + when(p.paused_until) + ')' : ''))),
         ...(o.preview.waiting ? [h('li', {key:'waiting'}, 'Waiting: ' + o.preview.waiting.signals + ' messages, ' + o.preview.waiting.notices + ' notices, ' + o.preview.waiting.sources_due + ' sources due')] : [])));
@@ -1533,8 +1533,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           if (!days.length || days[days.length - 1].day !== row.day) days.push({day: row.day, rows: []});
           days[days.length - 1].rows.push(row);
         }
-        const line = r => new Date(r.at * 1000).toLocaleTimeString() + ' ' + r.type + ' ' + [r.job, r.action, r.stage, r.reason, r.verdict, r.category, r.value, r.source_id, r.state, r.result].filter(Boolean).join(' ');
-        kids.push(days.length ? h('div', {key:'activity', role:'region', 'aria-label':'Activity timeline'},
+        const line = r => new Date(r.at * 1000).toLocaleTimeString() + ' ' + r.type + ' ' + [r.job, r.action, r.stage, r.reason, r.verdict, r.category, r.value, r.kind, r.state, r.result].filter(Boolean).join(' ');
+        kids.push(days.length ? h('div', {key:'activity', role:'region', 'aria-label':'Activity timeline', 'aria-live':'polite', tabIndex:-1, ref: focusRef('ops:activity:' + o.activitySeq)},
           ...days.map(d => h('section', {key:d.day}, h('h4', null, d.day), h('ul', {className:'muse-list'}, ...d.rows.map((r, i) => h('li', {key:i}, line(r)))))))
           : h('p', {key:'activity', className:'muse-sub'}, 'No activity in the last 7 days.'));
       }

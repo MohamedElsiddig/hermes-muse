@@ -9,8 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
-from .host import HostAdapter
-from .host import cron as host_cron
+from . import install
+from .host import HostAdapter, cron as host_cron
 from .host.sessions import redact
 from .kernel import candidates, cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, ops, why as kernel_why
 from .kernel.common import D, clip, preferences
@@ -389,14 +389,14 @@ class Views:
         if store is None:
             return {"jobs": [], "topics": []}
         now = time.time() if now is None else now
-        cron, circuit = HostAdapter(self.home).cron, store.meta("circuit") or {}
+        cron = HostAdapter(self.home).cron
         jobs = []
         for job_id, job in sorted(cron.jobs().items(), key=lambda kv: str(kv[1].get("script"))):
             last = cron.outcome(job_id) or {}
             key = host_cron.key_of(job.get("script"))
             jobs.append({"key": key, "enabled": bool(job.get("enabled")), "last_status": last.get("status"),
                          "last_end": last.get("end") if last.get("status") != "host_error" else None,
-                         "paused_until": (circuit.get(key) or {}).get("until")})
+                         "paused_until": ops.held(store, install.JOBS.get(key, ("watch",))[0], now)})
         try:
             rule = candidates.topic_rule(preferences(self.home))
         except ValueError:
