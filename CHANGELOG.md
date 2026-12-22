@@ -17,6 +17,11 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
   are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
 
+- **Conversation-quiet look-back (K13-T7).** New chat-only preference `lookback` (default false): 30 minutes after a
+  private conversation goes quiet the patrol may review its last turn and raise one thing not yet handled. New additive
+  Store kind `lookback`, host read `conversation_activity` (ids and times), notice category `lookback`; its notices are
+  withheld from shared delivery routes. No Store schema change, no new action, job or schema.
+
 - **Source backoff, rate limits and grants design (K13-T10a/T12).** A source that keeps failing is checked less often
   (2x, 4x, ... capped at 24h plus 10% jitter, 6h for `not connected:`); an `error` starting `rate_limit:` stops that source for 24h. A
   successful or partial read restores the interval. Patrol packets gain `context.sources_paused`. Health now

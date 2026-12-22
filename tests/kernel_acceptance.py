@@ -4783,9 +4783,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision", "edition"}
-    check("T28b no Store migration: 21 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 21 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback"}
+    check("T28b no Store migration: 22 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 22 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -7757,7 +7757,7 @@ def part_quieting(base):
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
           and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research"}
-          and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "patrol")
+          and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
           {"mapped": mapped})
@@ -9456,6 +9456,210 @@ def part_editions(base):
     return k
 
 
+def part_lookback(base):
+    """K13-T7: one slot per quiet episode, what patrol sees, what it may say, and forgetting."""
+    from hermes_muse.kernel import candidates, lookback
+    seq = [0]
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+
+    def world(name, on=True, **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        host.down = False
+
+        def activity(since):
+            if host.down:
+                return None
+            out = {}
+            for r in sorted(host.rows, key=lambda r: (r["at"], r["id"])):
+                if r["at"] <= since or sources.classify(r["source"]) != "user":
+                    continue
+                a = out.setdefault(r["session_id"], {"session_id": r["session_id"], "last_user_message_id": None, "last_user_at": None})
+                a.update(last_at=r["at"], last_message_id=r["id"], last_role=r["role"])
+                if r["role"] == "user":
+                    a.update(last_user_message_id=r["id"], last_user_at=r["at"])
+            return list(out.values())
+
+        host.sessions.conversation_activity = activity
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "lookback": on}
+        return Kernel(make_home(base / name, {**off, **prefs}), adapter=host, clock=lambda: clock[0]), clock, host
+
+    def chat(host, clock, session="s1", text="Can you find why the synthetic build of the quarterly widget report keeps failing on the runner?"):
+        ref = host.add(session, "user", text, clock[0])
+        host.add(session, "assistant", "I will look at the runner later.", clock[0] + 1)
+        return ref
+
+    def slots(k):
+        return sorted((e["state"] for e in k.store.query("lookback")))
+
+    def ready(k, clock, host, **kw):
+        ref = chat(host, clock, **kw)
+        k.tick()
+        clock[0] += 31 * 60
+        k.tick()
+        return ref
+
+    def packet(k):
+        got = k.build_packet("patrol")
+        return got, [i for i in got["items"] if i["kind"] == "lookback"]
+
+    def send(k, pk, item, **extra):
+        seq[0] += 1
+        given = {"verdict": "send", "type": "followup", "decision_needed": "rerun or drop it", "topic": f"widget report {seq[0]}",
+                 "text": f"The runner behind your report ran out of disk; freeing it is the next step ({seq[0]}).", **extra}
+        return k.submit(pk["id"], [{"candidate_ref": item["ref"], **given}])[0]
+
+    def notices(k):
+        return [e for e in k.store.query("notice") if e["payload"].get("lookback_session")]
+
+    k, clock, host = world("off", on=False)
+    ready(k, clock, host)
+    got, items = packet(k)
+    check("K13-T7 off: no slot, no item and no new packet context",
+          slots(k) == [] and items == [] and not {"open_loops", "prior_offers"} & set(got["context"]) and k.tick()["lookback"] == 0,
+          [slots(k), sorted(got["context"])])
+
+    k, clock, host = world("cycle")
+    chat(host, clock)
+    k.tick()
+    first = slots(k)
+    clock[0] += 10 * 60
+    chat(host, clock, text="Also check the synthetic dashboard token: abcd1234efgh")
+    k.tick()
+    k.tick()
+    replaced = slots(k)
+    clock[0] += 31 * 60
+    k.tick()
+    quiet = slots(k)
+    check("K13-T7 a new message supersedes, the debounce readies one slot, a replay adds none and no text is stored",
+          first == ["armed"] and replaced == ["armed", "superseded"] and quiet == ["ready", "superseded"]
+          and "synthetic" not in json.dumps([e["payload"] for e in k.store.query("lookback")]), [first, replaced, quiet])
+    clock[0] += 30 * 60  # one patrol period later
+    k.tick()
+    got, items = packet(k)
+    check("K13-T7 a ready slot survives a patrol period and reaches patrol redacted and bounded, with what is open",
+          len(items) == 1 and "dashboard" in items[0]["excerpt"] and "abcd1234efgh" not in items[0]["excerpt"]
+          and len(items[0]["excerpt"]) <= lookback.EXCERPT and got["context"]["open_loops"] == [] and got["context"]["prior_offers"] == [],
+          [items, got["context"].get("open_loops")])
+    bad = [send(k, got, items[0], **extra).get("error") for extra in (
+        {"verdict": "supersede"}, {"priority": "urgent", "urgent_reason": "harm"}, {"type": "alert"})]
+    quoted = k.submit(got["id"], [{"candidate_ref": items[0]["ref"], "verdict": "send", "type": "followup", "decision_needed": "x",
+                                   "text": "You said: " + items[0]["excerpt"][:120]}])[0]
+    result = send(k, got, items[0])
+    stored = k.store.get(got["id"])["payload"]["items"]
+    made = notices(k)
+    check("K13-T7 only send or skip, ordinary or time_sensitive, three types and no quote; a send drafts one private notice",
+          all(bad) and "quote" in quoted.get("error", "") and result["result"] == "drafted" and slots(k) == ["done", "superseded"]
+          and len(made) == 1 and made[0]["state"] == "scheduled" and made[0]["payload"]["private"]
+          and notifier.category(made[0]["payload"]) == "lookback"
+          and not any("excerpt" in i for i in stored if i["kind"] == "lookback"), [bad, quoted, result])
+    check("K13-T7 the notice never goes to a room or an unknown route, only to the user's own",
+          all(notifier.private_route(r) for r in ("bot-chat", "local", "telegram:123", ["bot-chat", "local"]))
+          and not any(notifier.private_route(r) for r in ("room:team", "all", "origin", "", None, "bot-chat,room:x")))
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "room:team"}, "exec-room", clock[0])
+    check("K13-T7 on a shared route it is withdrawn with a logged reason",
+          out == [] and k.store.get(made[0]["id"])["state"] == "withdrawn"
+          and candidates.decisions_of(k.store, made[0]["id"])[-1]["reason"] == "private_context_wrong_channel")
+
+    k, clock, host = world("daily")
+    ready(k, clock, host)
+    got, items = packet(k)
+    send(k, got, items[0])
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-1", clock[0])
+    pacing_counts = __import__("hermes_muse.kernel.pacing", fromlist=["x"]).snapshot(k.store, notifier.preferences(k.home), clock[0], UTC)["count"]
+    clock[0] += H
+    ready(k, clock, host)
+    got, items = packet(k)
+    again = send(k, got, items[0])
+    check("K13-T7 one per conversation a day, counting a sent one, and it counts toward daily_max",
+          len(out) == 1 and pacing_counts == 1 and again["result"] == "daily_cap" and len(notices(k)) == 1
+          and "silent" in slots(k), [len(out), pacing_counts, again, slots(k)])
+
+    k, clock, host = world("skip")
+    ready(k, clock, host)
+    got, items = packet(k)
+    skipped = k.submit(got["id"], [{"candidate_ref": items[0]["ref"], "verdict": "skip", "why": "nothing to add"}])[0]
+    check("K13-T7 skip leaves the slot silent and drafts nothing", skipped["result"] == "skipped" and slots(k) == ["silent"] and not notices(k),
+          [skipped, slots(k)])
+
+    k, clock, host = world("elsewhere")
+    ready(k, clock, host)
+    got, items = packet(k)
+    host.add("s2", "user", "Another synthetic chat", clock[0])
+    k.tick()
+    first_try = send(k, got, items[0])
+    clock[0] += 20 * 60
+    waiting = packet(k)[1]
+    clock[0] += 15 * 60
+    host.add("s2", "user", "Still chatting elsewhere", clock[0])
+    k.tick()
+    got, items = packet(k)
+    second = send(k, got, items[0]) if items else None
+    check("K13-T7 the user active in another private chat defers once, by 30 minutes",
+          first_try["result"] == "deferred" and waiting == [] and second and second["result"] == "drafted", [first_try, waiting, second])
+
+    k, clock, host = world("back")
+    ready(k, clock, host)
+    got, items = packet(k)
+    send(k, got, items[0])
+    clock[0] += 60
+    host.add("s1", "user", "Never mind, I fixed the runner", clock[0])
+    stale = send(k, got, items[0])
+    k.tick()
+    check("K13-T7 when the user returns to the conversation the unsent notice is withdrawn",
+          stale["result"] == "not_pending" and [e["state"] for e in notices(k)] == ["withdrawn"], [stale, [e["state"] for e in notices(k)]])
+    ready(k, clock, host, session="s3", text="Which synthetic venue did we shortlist for the offsite?")
+    got, items = packet(k)
+    items = [i for i in items if "venue" in i["excerpt"]]
+    clock[0] += 60
+    host.add("s3", "user", "Solved already", clock[0])
+    late = send(k, got, items[0])
+    check("K13-T7 a verdict after a new message says nothing, even before the next tick",
+          late["result"] == "not_pending" and len(notices(k)) == 1, [late])
+
+    k, clock, host = world("down")
+    chat(host, clock)
+    k.tick()
+    clock[0] += 31 * 60
+    host.down = True
+    k.tick()
+    held = slots(k)
+    check("K13-T7 an unreadable host advances nothing and creates no item", held == ["armed"] and packet(k)[1] == [], [held])
+
+    k, clock, host = world("forget")
+    ref = ready(k, clock, host)
+    got, items = packet(k)
+    signal = k.store.query("signal", natural_key=lookback.signal_of("s1", int(ref.split(":")[1])))[0]
+    send(k, got, items[0])
+    chat(host, clock, session="s4")
+    k.tick()
+    clock[0] += 31 * 60
+    k.tick()
+    pending, waiting = packet(k)
+    other = k.store.query("signal", natural_key=lookback.signal_of("s4", int(host.rows[-2]["id"])))[0]
+    records.forget(k, other, now=clock[0])
+    issued = k.store.get(pending["id"])["payload"]["items"]
+    records.forget(k, signal, now=clock[0])
+    note = notices(k)[0]
+    clock[0] += 30 * 60
+    check("K13-T7 forgetting a signal ends its episode, clips the packet and scrubs what came of it",
+          len(waiting) == 1 and not any("excerpt" in i for i in issued if i["kind"] == "lookback")
+          and note["state"] == "withdrawn" and note["payload"]["text"] == "" and "ready" not in slots(k) and "armed" not in slots(k)
+          and packet(k)[1] == [], [len(waiting), note["state"], slots(k)])
+
+    k, clock, host = world("edition", editions=True, lookback=True)
+    ready(k, clock, host)
+    got, items = packet(k)
+    send(k, got, items[0])
+    note = notices(k)[0]
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-e", clock[0])
+    check("K13-T7 with editions on a look-back waits for its window",
+          out == [] and candidates.decisions_of(k.store, note["id"])[-1]["reason"] == "edition_window",
+          [out, candidates.decisions_of(k.store, note["id"])[-1]])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -9467,7 +9671,7 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

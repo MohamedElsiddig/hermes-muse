@@ -810,7 +810,7 @@ def dynamic(base):
     status6 = k6_call("muse_manage", "read", {"kind": "status"})
     learned = status6["result"].get("learned", {}) if status6["ok"] else {}
     check("T7 read(kind=status) includes learned summary with 30-day counts, ceiling and quiet per category",
-          fb_goal["ok"] and status6["ok"] and list(learned) == ["assignment", "goal", "feed", "patrol"]
+          fb_goal["ok"] and status6["ok"] and list(learned) == ["assignment", "goal", "feed", "lookback", "patrol"]
           and learned["patrol"] == {"useful": 0, "not_useful": 1, "stop": 2, "ceiling": "ordinary", "quiet": True,
                                     "offset": 0.1, "ignored": 0, "cooldown_until": None}
           and learned["goal"] == {"useful": 0, "not_useful": 0, "stop": 1, "ceiling": "ordinary", "quiet": False,

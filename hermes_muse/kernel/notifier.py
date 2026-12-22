@@ -56,7 +56,8 @@ LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment",
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
-MODEL_CATEGORIES = ("assignment", "goal", "feed", "patrol")
+MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
+LOOKBACK_OFFSET = 0.15  # a finished conversation is interrupted only for something well above the usual bar
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
 OPTIONS_MIN, OPTIONS_MAX, OPTION_MAX = 2, 4, 120
@@ -130,7 +131,7 @@ def topic_prefs(prefs, topic):
 
 
 def category(p):
-    """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/patrol."""
+    """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/lookback/patrol."""
     if p.get("topic") in TOPIC_CATEGORIES:
         return TOPIC_CATEGORIES[p["topic"]]
     if p.get("assignment_id"):
@@ -139,7 +140,7 @@ def category(p):
         return "goal"
     if p.get("interest_id"):
         return "feed"
-    return "patrol"
+    return "lookback" if p.get("lookback_session") else "patrol"
 
 
 def learned(store, now, name):
@@ -314,7 +315,7 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, artifact=None, contract=None, model_text=False, now):
+          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, artifact=None, contract=None, model_text=False, extra=None, now):
     """Create (or return the live) notice for this notice key and schedule it. A notice a model wrote (`origin`, or
     `model_text`) carries its candidate contract and must pass the hard gates (kernel.candidates): one that fails is
     withdrawn at once with a logged reason."""
@@ -340,7 +341,7 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         payload = {"text": check_text(text), "priority": priority, "title": str(title or "")[:200], "upstream_id": upstream_id,
                    "sources": [str(s)[:500] for s in sources or ()][:20], "source_id": source_id, "topic": topic or "",
                    "goal_id": goal_id, "interest_id": interest_id, "evidence": list(evidence)[:20], "strong_key": strong, "generation": 0, "verified_at": now,
-                   "kind": kind, "assignment_id": assignment_id}
+                   "kind": kind, "assignment_id": assignment_id, **(extra or {})}
         if origin:
             payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
         if options is not None:
@@ -382,7 +383,8 @@ def gates(k, p, deadline, now):
         rule = [0, 0]
     store = k.store
     rows = candidates.history(store, now)
-    return candidates.precheck(p, deadline, now, offset=candidates.learned_offset(store, now, category(p), rows),
+    higher = LOOKBACK_OFFSET if category(p) == "lookback" else 0.0
+    return candidates.precheck(p, deadline, now, offset=higher + candidates.learned_offset(store, now, category(p), rows),
                                cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0))
 
 
@@ -614,6 +616,9 @@ def claim(k, job, execution_id, now, presence=False):
                 continue
             if len(claimed) == PER_MESSAGE:
                 break
+            if p.get("private") and not private_route(job.get("deliver")):
+                drop(k, e, "private_context_wrong_channel", now, stage="claim")
+                continue
             level = learned(store, now, category(p))
             if stopped(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
                 schedule(k, e, now, prefs)
@@ -744,6 +749,15 @@ def media_route(deliver):
         return False
     return all(t not in ("local", "origin", "all", "inbox") and not t.startswith("bot-chat") and not t.startswith("room:")
                for t in targets)
+
+
+def private_route(deliver):
+    """True only when every target of a job's deliver route is the user's own: not a room, `all`, or anything that
+    cannot be told. shortcut: a platform target may be a group chat; ask the host for its chat type when it can say."""
+    if isinstance(deliver, (list, tuple)):
+        deliver = ",".join(str(t) for t in deliver)
+    targets = [t.strip().lower() for t in str(deliver or "").split(",")]
+    return all(t and t not in ("all", "origin", "inbox") and not t.startswith("room:") for t in targets)
 
 
 def message(notices, *, home=None, media_ok=False):

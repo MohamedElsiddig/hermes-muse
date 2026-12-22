@@ -77,6 +77,9 @@ MACHINES = {
                        edges({"pending_notice": "noticed", "noticed": "pending_notice"})),
     # One delivery window of one day (kernel.editions); deadline = window end + grace.
     "edition": Machine("pending", {"pending": (None, "skipped_missed")}, edges({"pending": "delivered silent skipped_missed"})),
+    # One quiet episode of a private conversation (kernel.lookback): armed until the debounce passed, then ready.
+    "lookback": Machine("armed", {"armed": (None, "expired"), "ready": (None, "expired")},
+                        edges({"armed": "ready superseded expired", "ready": "done silent superseded expired"})),
     "packet": Machine("issued", {"issued": (None, "expired")}, edges({"issued": "submitted expired"})),
     "run": Machine("running", {"running": (2 * H, None)}, edges({"running": "ok degraded failed abandoned"})),
     # One piece of work handed to an executor. `running` is due at min(expected end, last check + 2h) and the patrol or

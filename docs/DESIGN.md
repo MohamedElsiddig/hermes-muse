@@ -82,6 +82,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
 | tombstone | forgotten | — |
 | edition | pending → delivered / silent / skipped_missed (only with the `editions` preference) | window end + 60 min → skipped_missed |
+| lookback | armed → ready → done / silent; superseded / expired (only with the `lookback` preference) | armed: last message + 40 min; ready: 60 min → expired |
 
 Rules: every timed state has a deadline, and expiry either moves to its exit in `Store.tick()` or is handled by
 its module with a Health check. A natural_key is derived by code (`kernel/store/keys.py`, goal slugs and watch
@@ -458,6 +459,11 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    transaction. Missed windows are not caught up; a notice that would expire first, or waking hours that meet no window,
    are not held. The holds apply in one order, each only moving `next_eligible` later: quiet hours and budgets, edition
    window, final check, cooldown then pacing.
+   With `lookback: true` (default false, `kernel/lookback.py`) a private conversation that has been quiet for 30 minutes
+   gives one slot; patrol sees its last turn (redacted, at most 2000 characters, never stored in the entity) with what
+   is already open, and may only `skip` or `send` one followup, connection or prepared item without quoting it. One per
+   conversation a day. A new message supersedes the slot and withdraws the unsent notice; forgetting the signal scrubs
+   both. These notices are `private`: on a room, `all` or unknown delivery route they are withdrawn.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach;

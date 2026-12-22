@@ -94,6 +94,13 @@ A topic, type or goal the user just heard about, ignored or rated down rests for
 rather than rephrase. An ignored topic pauses after `topic_pause_after` ignored notices (default 2) for
 `topic_pause_days`; change them with `preferences` when the user asks. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
 
+## Looking back at a quiet conversation
+
+With the `lookback` preference on, patrol gets `lookback` items: the last turn of a private conversation that went quiet.
+Raise only something concrete that changes what the user does next and that `open_loops` and `prior_offers` do not hold.
+No recap, no asking again, no new topic, no encouragement. Say it in your own words. A sensitive matter, or doubt, is a
+`skip`.
+
 ## Prepare to yes
 
 When you can do the reversible part of the work now, do it and send it as `prepared` with the `send`: the draft, two or

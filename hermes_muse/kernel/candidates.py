@@ -38,7 +38,7 @@ REASONS = (
     "cooldown_active", "already_offered_ignored", "proactive_off",
     "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
     "recheck_timeout", "recheck_fallback", "artifact_missing",
-    "open_question", "edition_window",
+    "open_question", "edition_window", "lookback_daily_cap", "private_context_wrong_channel",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered
