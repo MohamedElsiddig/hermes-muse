@@ -10640,7 +10640,7 @@ def part_editions_off(base):
 def part_editor(base):
     """K13-T17: the edition editor may only drop, order or shorten what a window holds, and never loses the window."""
     from hermes_muse.health import invariants as inv
-    from hermes_muse.kernel import candidates, editions, recheck
+    from hermes_muse.kernel import candidates, editions, lookback, recheck
     seq = [0]
 
     def at(hour, minute=0):
@@ -10816,6 +10816,131 @@ def part_editor(base):
     check("K13-T17 with recheck on, a rewrite voids the earlier approval and is checked again before it goes",
           before and not voided and held == [] and second["items"][0]["text"] == "Synthetic export note"
           and claim(k, clock[0]) == [a["id"]], [before, voided, held])
+
+    # review fixes: questions never reach the editor
+    k, clock, host = world("ask")
+    q = add(k, clock[0], kind="ask", options=["yes", "no"])
+    done_q = add(k, clock[0], kind="ask", goal_id="gsynthetic", contract={"type": "goal", "decision_needed": "close it?"})
+    made = opening(k, clock)
+    packet = k.build_packet("edition", clock[0])
+    shown = [c["ref"] for c in packet["items"][0]["candidates"]]
+    asked = claim(k, clock[0])
+    during = slot(k)["state"]
+    k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "silent"}], clock[0])
+    check("K13-T17 questions are never shown to the editor, go at once and leave the window to the rest",
+          not {q["id"], done_q["id"]} & set(shown) and len(asked) == 1 and asked[0] in (q["id"], done_q["id"])
+          and during == "evaluating" and "withdrawn" not in (state(k, q), state(k, done_q))
+          and [state(k, e) for e in made] == ["withdrawn"] * 3, [shown, asked, during, state(k, q), state(k, done_q)])
+
+    for name, answered in (("switch", False), ("switched", True)):
+        k, clock, host = world(name, mode="shadow")
+        made = [add(k, clock[0]) for _ in range(3)]
+        claim(k, clock[0])
+        clock[0] = k.store.get(made[0]["id"])["payload"]["next_eligible"]
+        k.tick(clock[0])
+        if answered:
+            packet = k.build_packet("edition", clock[0])
+            k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "silent"}], clock[0])
+        offered = slot(k)["state"] == "pending" and bool(slot(k)["payload"].get("evaluating_at"))
+        pref = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+        pref.write_text(pref.read_text().replace('"edition_editor": "shadow"', '"edition_editor": "on"'))
+        out = claim(k, clock[0])
+        check(f"K13-T17 shadow to on mid-window (verdict {answered}) does not hold the window",
+              offered and sorted(out) == sorted(e["id"] for e in made), [offered, out, slot(k)])
+
+    k, clock, host = world("after")
+    a = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = k.store.get(a["id"])["payload"]["next_eligible"]
+    k.tick(clock[0])
+    clock[0] += editions.UNOFFERED
+    k.tick(clock[0])
+    late = add(k, clock[0])
+    out = claim(k, clock[0])
+    check("K13-T17 after a fallback nothing waits for the editor", sorted(out) == sorted([a["id"], late["id"]]), [out, slot(k)])
+
+    k, clock, host = world("shadowhealth", mode="shadow")
+    opening(k, clock)
+    k.build_packet("edition", clock[0])
+    clock[0] += editions.TIMEOUT
+    k.tick(clock[0])
+    quiet = inv.edition_editor_stalled(k.store, {"enabled": False}, clock[0])
+    check("K13-T17 health ignores shadow-mode fallbacks",
+          slot(k)["payload"].get("fallback") == "timeout" and quiet["level"] == "ok", [slot(k), quiet])
+
+    # stored packets keep only hashes of notice text
+    def kept_text(k, packet):
+        return json.dumps(k.store.get(packet["id"])["payload"]["items"])
+
+    k, clock, host = world("clip", recheck="on")
+    a = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = k.store.get(a["id"])["payload"]["next_eligible"]
+    k.tick(clock[0])
+    checked, packet = k.build_packet("recheck", clock[0]), k.build_packet("edition", clock[0])
+    k.submit(checked["id"], [{"notice_ref": a["id"], "verdict": "send", "reason": "still_true"}], clock[0])
+    k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "deliver"}], clock[0])
+    stored = k.store.get(packet["id"])["payload"]["items"][0]["candidates"]
+    check("K13-T17 submitted edition and recheck packets keep no notice text",
+          "synthetic export" not in kept_text(k, packet) + kept_text(k, checked)
+          and [sorted(c) for c in stored] == [["ref", "text_hash"]], [kept_text(k, packet), kept_text(k, checked)])
+
+    k, clock, host = world("expiry", recheck="on")
+    a = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = k.store.get(a["id"])["payload"]["next_eligible"]
+    k.tick(clock[0])
+    checked, packet = k.build_packet("recheck", clock[0]), k.build_packet("edition", clock[0])
+    clock[0] += 1000
+    k.tick(clock[0])
+    check("K13-T17 expired edition and recheck packets keep no notice text",
+          "synthetic export" not in kept_text(k, packet) + kept_text(k, checked), kept_text(k, packet))
+
+    k, clock, host = world("forgot", recheck="on", lookback=True)
+    host.sessions.conversation_activity = lambda since: []
+    a = add(k, clock[0], extra={"lookback_signal": "s1:m1", "lookback_session": "s1"})
+    b = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = k.store.get(b["id"])["payload"]["next_eligible"]
+    k.tick(clock[0])
+    checked, packet = k.build_packet("recheck", clock[0]), k.build_packet("edition", clock[0])
+    before = kept_text(k, packet) + kept_text(k, checked)
+    with k.store.atomic():
+        lookback.forget(k, "s1:m1", "s1", clock[0])
+    text = kept_text(k, packet) + kept_text(k, checked)
+    check("K13-T17 forgetting clears the notice's copies from issued packets and no other's",
+          before.count(a["payload"]["text"]) == 2 and a["payload"]["text"] not in text and a["payload"]["title"] + '"' not in text and b["payload"]["text"] in text,
+          [a["payload"]["text"], text])
+
+    def rewritten(name):
+        k, clock, host = world(name, recheck="on")
+        a = add(k, clock[0])
+        claim(k, clock[0])
+        clock[0] = k.store.get(a["id"])["payload"]["next_eligible"]
+        k.tick(clock[0])
+        packet = k.build_packet("edition", clock[0])
+        k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "deliver",
+                                 "rewrite": [{"ref": a["id"], "text": "Synthetic export note"}]}], clock[0])
+        return k, clock, a
+
+    for name, offered in (("silentcheck", True), ("nocheck", False)):
+        k, clock, a = rewritten(name)
+        row = slot(k)
+        last = row["payload"]["deadline"] - editions.GRACE - editions.BEFORE_END
+        early = []
+        while clock[0] + 300 < last:
+            if offered:
+                k.build_packet("recheck", clock[0])
+            clock[0] += 300
+            k.tick(clock[0])
+            early += claim(k, clock[0])
+        clock[0] = last
+        k.tick(clock[0])
+        out = claim(k, clock[0])
+        check(f"K13-T17 a rewrite the recheck never answers (offered {offered}) goes unrewritten in the same window",
+              early == [] and out == [a["id"]] and k.store.get(a["id"])["payload"]["text"] == a["payload"]["text"]
+              and slot(k)["natural_key"] == row["natural_key"] and slot(k)["state"] == "delivered",
+              [early, out, k.store.get(a["id"])["payload"], slot(k)])
     return k
 
 

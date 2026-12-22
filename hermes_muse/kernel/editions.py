@@ -47,6 +47,11 @@ def waits(p):
             and not p.get("edition"))  # a delivery retry already had its window
 
 
+def editable(p):
+    """What the editor may see and hold: never a question, which the user has to answer."""
+    return waits(p) and p.get("kind") != "ask"
+
+
 def windows(k, day, now):
     """(name, natural key, start, end) of one local day."""
     tz = k.tz()
@@ -69,13 +74,16 @@ def next_slot(k, prefs, now, tz):
         for name, key, start, end in windows(k, day, now):
             deadline = end + GRACE
             row = one(k.store, "edition", key) or {"state": "pending", "payload": {}}
+            p = row["payload"]
             if deadline <= now or row["state"] not in OPEN:
                 continue
             # "window" has no daily allowance, so gate answers waking hours only
             opens = notifier.gate("window", prefs, max(start + jitter(k.home, day, name), now), tz)
             if opens < deadline:
                 return {"key": key, "opens": opens, "deadline": deadline, "state": row["state"],
-                        "kept": row["payload"].get("kept") or []}
+                        "kept": p.get("kept") or [],
+                        # no answer is coming that could hold anything: fell back, or offered in shadow
+                        "unwaited": bool(p.get("fallback") or row["state"] == "pending" and p.get("evaluating_at"))}
     return None
 
 
@@ -91,9 +99,9 @@ def edited(k, prefs, slot, e, now, tz):
     """What the editor lets claim do with `e` in the open window `slot`: None, take it (kept, or nothing to wait for);
     "skip", leave it for this run; "outside", send it as without editions (it would expire first); a time, hold it for
     the following window (it was not among what the editor kept)."""
-    if prefs["edition_editor"] != "on" or not slot or slot["opens"] > now or not waits(e["payload"]):
+    if prefs["edition_editor"] != "on" or not slot or slot["opens"] > now or not editable(e["payload"]):
         return None
-    if slot["state"] == "evaluated" and e["id"] in slot["kept"]:
+    if slot["unwaited"] or slot["state"] == "evaluated" and e["id"] in slot["kept"]:
         return None
     if e["deadline"] <= now + SPARE:
         return "outside"
@@ -109,6 +117,11 @@ def reorder(rows, slot, prefs):
     rank = {ref: n for n, ref in enumerate(slot["kept"])}
     kept = iter(sorted((e for e in rows if e["id"] in rank), key=lambda e: rank[e["id"]]))
     return [next(kept) if e["id"] in rank else e for e in rows]
+
+
+def spares(k, prefs, slot, p, now):
+    """True when claiming the question `p` must leave the window to the notices the editor is working on."""
+    return bool(prefs["edition_editor"] == "on" and slot and p.get("kind") == "ask" and eligible(k, now))
 
 
 def use(k, slot, now):
@@ -149,7 +162,7 @@ def tick(k, now):
 def eligible(k, now):
     """Scheduled notices that would wait for this window and may go now, in pacing order."""
     return sorted((e for e in k.store.query("notice", state="scheduled")
-                   if waits(e["payload"]) and (e["payload"].get("next_eligible") or 0) <= now
+                   if editable(e["payload"]) and (e["payload"].get("next_eligible") or 0) <= now
                    and not notifier.stale(e["payload"], now)), key=pacing.order)
 
 
@@ -210,7 +223,7 @@ def overdue(k, prefs, now):
                     candidates.record_decision(k.store, e, stage="editor", reason="edition_editor_fallback", verdict="sent",
                                                now=now, tz=k.tz())
             else:  # shadow, or the editor was switched off meanwhile: nothing was waiting on it
-                patch(k.store, row["id"], reason="editor:fallback", now=now, payload=change)
+                patch(k.store, row["id"], reason="editor:fallback", now=now, payload={**change, "shadow": True})
             done += 1
     return done
 
@@ -332,9 +345,11 @@ def editor_result(k, i, r, now):
                 log(ref, "edition_drop", "withdrawn")
         for ref, text in changed.items():
             # the re-check must see the new text: its earlier answer and offer no longer count (recheck.approved)
-            patch(k.store, ref, expect=("scheduled",), reason="edition:rewrite", now=now,
-                  payload={"text": text, "edition_edit": {"at": now, "text_hash": candidates._hash(text)},
-                           "recheck_offered_at": None})
+            old = live[ref]["payload"]
+            patch(k.store, ref, expect=("scheduled",), reason="edition:rewrite", now=now, payload={
+                "text": text, "recheck_offered_at": None,
+                "edition_edit": {"at": now, "text_hash": candidates._hash(text), "until": p["deadline"] - GRACE - BEFORE_END,
+                                 "original": (old.get("edition_edit") or {}).get("original") or notifier.text_of(old)}})
             log(ref, "edition_rewrite", "sent")
         kept = [ref for ref in (*order, *(ref for ref in offered if ref not in order)) if ref in live and ref not in dropped]
         patch(k.store, row["id"], "silent" if verdict == "silent" else "evaluated", reason=f"editor:{verdict}", now=now,

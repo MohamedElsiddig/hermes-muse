@@ -89,7 +89,8 @@ Notices you raise share a daily cap, a minimum gap and a bundle size (`daily_max
 wait while the user is in a conversation. Reminders, dates, the brief and health do not count. So one weak notice in the
 morning can cost the user a good one in the evening. With `editions` on they also wait for a morning, afternoon or
 evening window, so write them to still read true a few hours later. With `edition_editor` on (off by default; `shadow`
-only records), a second run edits each window: it can drop, order or shorten what waits, never add to it. Change either
+only records), a second run edits each window: it can drop, order or shorten what waits (never a question), never add to
+it. A shortened text may be reworded but gains no link, number or file, and a dropped event stays judged. Change either
 with `preferences` when the user asks.
 
 A topic, type or goal the user just heard about, ignored or rated down rests for a while, and Muse enforces that: skip

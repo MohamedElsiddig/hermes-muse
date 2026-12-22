@@ -435,7 +435,8 @@ def recheck_stalled(store, job, now, readable=True):
 
 def edition_editor_stalled(store, job, now, readable=True):
     """Windows the edition editor did not answer in 3 days (they went out whole): the job is missing, paused or failing."""
-    rows = [e["payload"] for e in store.query("edition", since=now - 3 * D) if e["payload"].get("evaluating_at")] if store else []
+    rows = [e["payload"] for e in store.query("edition", since=now - 3 * D)
+            if e["payload"].get("evaluating_at") and not e["payload"].get("shadow")] if store else []
     late = [p for p in rows if p.get("fallback")]
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     bad = late and (state in ("missing", "paused") or len(late) >= 3 and len(late) > 0.2 * len(rows))

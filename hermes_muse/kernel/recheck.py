@@ -283,14 +283,39 @@ def apply(k, i, r, now):
     return {"result": "revised" if text else "approved"}
 
 
+def unchecked_rewrite(p):
+    """An edition editor's text that no re-check has answered yet (kernel.editions)."""
+    edit = p.get("edition_edit") or {}
+    return "original" in edit and (p.get("recheck") or {}).get("at", 0) < edit["at"]
+
+
+def unrewrite(k, now):
+    """A rewrite still unchecked in the last minutes of its window goes out as first written."""
+    done = 0
+    for e in k.store.query("notice", state="scheduled"):
+        p = e["payload"]
+        if not unchecked_rewrite(p) or now < p["edition_edit"]["until"]:
+            continue
+        with k.store.atomic():
+            moved = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:unrewrite", now=now, payload={
+                "text": p["edition_edit"]["original"], "edition_edit": None, "recheck_offered_at": None,
+                "recheck": {"verdict": "send", "reason": "timeout_fallback", "at": now}})
+            if moved:
+                log(k, moved, "recheck_fallback", "sent", now)
+                done += 1
+    return done
+
+
 def timeouts(k, now):
     """Tick step (`on` only): a check that did not answer in time defers the notice, or lets it through when the user
     is waiting for it, it was deferred MAX_DEFERS times or it would expire first. Both are logged."""
     if mode(k) != "on":
         return 0
-    done, open_ask = 0, notifier.open_model_ask(k.store, now)
+    done, open_ask = unrewrite(k, now), notifier.open_model_ask(k.store, now)
     for e in scheduled(k, now):
         p = e["payload"]
+        if unchecked_rewrite(p):  # no timeout may push it past its window: unrewrite() takes over
+            continue
         if parked(p, open_ask) != bool(p.get("recheck_parked")):
             # an offer made before it was parked no longer counts; once free, the job's turn starts again
             change = {"recheck_parked": False, "recheck_freed_at": now} if p.get("recheck_parked") else {
@@ -337,10 +362,43 @@ def timeouts(k, now):
     return done
 
 
+def clip_item(i):
+    """A packet item without notice, signal or conversation text: references, hashes and settings stay."""
+    out = {n: v for n, v in i.items() if n not in ("text", "title", "recent_deliveries", "recent_feedback")}
+    if "candidates" in out:
+        out["candidates"] = [{"ref": c["ref"], "text_hash": c["text_hash"]} for c in out["candidates"]]
+    if "delta" in out:
+        out["delta"] = {n: v for n, v in out["delta"].items()
+                        if n not in ("new_signals", "claims_changed", "transcript_tail", "sent_notices")}
+    return out
+
+
 def clipped(payload):
-    """A recheck packet's items without the transcript and signal clips; delta_refs and delta_hash stay."""
-    return [{**i, "delta": {n: v for n, v in i["delta"].items() if n not in ("new_signals", "claims_changed", "transcript_tail")}}
-            if "delta" in i else i for i in payload["items"]]
+    """A recheck or edition packet's items as they are stored once answered or expired."""
+    return [clip_item(i) for i in payload["items"]]
+
+
+def forget_copies(k, refs, now):
+    """Drop every copy of the forgotten notices `refs` from the edition and re-check packets that still hold one."""
+    def without(i):
+        if i.get("ref") in refs:
+            return clip_item(i)
+        out = dict(i)
+        if "candidates" in out:
+            out["candidates"] = [{"ref": c["ref"], "text_hash": c["text_hash"]} if c["ref"] in refs else c
+                                 for c in out["candidates"]]
+        for n in ("recent_deliveries", "recent_feedback"):  # titles without a ref: all of them go
+            out.pop(n, None)
+        if "sent_notices" in out.get("delta", {}):
+            out["delta"] = {**out["delta"], "sent_notices": [x for x in out["delta"]["sent_notices"] if x["ref"] not in refs]}
+        return out
+
+    for state in ("issued", "submitted", "expired"):
+        for e in k.store.query("packet", state=state, since=now - D):
+            if e["payload"].get("job") in ("recheck", "edition"):
+                items = [without(i) for i in e["payload"]["items"]]
+                if items != e["payload"]["items"]:
+                    patch(k.store, e["id"], reason="recheck:forget", payload={"items": items}, now=now)
 
 
 def scrub(k, now):

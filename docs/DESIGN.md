@@ -474,9 +474,12 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    window, final check, cooldown then pacing.
    With `edition_editor: on` (default `off`, `kernel/editions.py`) the window's opening hands at most 10 waiting notices to
    the `edition-editor` job (slot `evaluating`). Its `edition` answer can only drop (with a reason), order or shorten
-   them; rewrites pass `recheck.revised` and void an earlier final-check approval. `claim()`, the only reader of
+   them. A rewrite may use new words as long as it is no longer and adds no link, number or file; it passes
+   `recheck.revised`, voids an earlier final-check approval, and when the new check has not answered by the window's last
+   15 minutes the original text goes instead. A dropped or silenced event counts as judged: patrol's seen marks stay, so
+   it is not raised again from the same item. Questions are never shown to the editor. `claim()`, the only reader of
    `evaluated` slots, takes what was kept, in order; later notices wait for the next window. Urgent and code notices,
-   assignment questions and awaited answers never wait. A missing, paused or tripped job, no answer within 5 minutes of
+   questions and awaited answers never wait. A missing, paused or tripped job, no answer within 5 minutes of
    the offer (20 if no run takes it), at the latest 15 minutes before the window ends, or an invalid answer means keep
    all. `shadow` records the verdict and changes no state. Health `edition_editor_stalled`.
    With `lookback: true` (default false, `kernel/lookback.py`) a private conversation that has been quiet for 30 minutes
