@@ -170,11 +170,21 @@ def learns(p):
     return unprompted(p) and bool(p.get("model_text"))
 
 
-def history(store, now):
-    """The notices cooldowns are read from: those that may have reached the user, or were rated."""
+ALLOWED = "topic_allowed"  # meta {topic_key: at}: what was sent or rated on that topic by then no longer rests it (kernel/ops.py)
+
+
+def touched(e):
+    return max(sent_at(e), (e["payload"].get("feedback") or {}).get("at") or 0)
+
+
+def history(store, now, *, allowed=True):
+    """The notices cooldowns are read from: those that may have reached the user, or were rated. `allowed=False` keeps
+    the topics the user let Muse raise again."""
     from .notifier import SPENT
-    return [e for e in store.query("notice") if learns(e["payload"])
+    rows = [e for e in store.query("notice") if learns(e["payload"])
             and (e["state"] in (*SPENT, "closed_unknown") or e["payload"].get("feedback"))]
+    lifted = (store.meta(ALLOWED) or {}) if allowed else {}
+    return [e for e in rows if touched(e) > lifted.get(e["payload"].get("topic_key"), -1)]
 
 
 def sent_at(e):

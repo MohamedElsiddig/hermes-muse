@@ -189,7 +189,8 @@ def main(base):
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
-                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST")}
+                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
+                    ("/ops/check-in", "POST"), ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
@@ -1183,6 +1184,56 @@ def main(base):
           and g_ok.headers.get("cache-control") == "no-store" and g_nodb.json() == {"state": "idle"}
           and not (home_l_nodb / "muse" / "state-v2.db").exists(),
           {"ok": r_ok.status_code, "nojob": r_nojob.status_code, "nojob_body": r_nojob.json(), "nodb": r_nodb.status_code})
+    # -- T30: ops controls, preview and activity ---------------------------------------------
+    home_o, ko = seed_home(base, "profile-ops", now)
+    woken = []
+    ko.adapter.cron = SimpleNamespace(job=lambda key: {"id": "job-" + key, "enabled": True}, wake=lambda job_id: woken.append(job_id) or True)
+    seen = make_sent(ko, now - 600, "src:ops1", text="Ops body", title="Ops title", topic="visa", model_text=True,
+                     origin={"packet_id": "packet:x", "item_ref": "o1"}, contract={"urgent_reason": "x"}, evidence=["o1"])
+    with patched(write_home=lambda: home_o, authorize=lambda request: None, _kernel_for=lambda h: ko):
+        ci = client.post("/ops/check-in")
+        ci2 = client.post("/ops/check-in")
+        sc = client.post("/ops/scan")
+        al = client.post("/ops/topics/allow", json={"topic": "no such topic"})
+        bad_extra = client.post("/ops/topics/allow", json={"topic": "x", "other": 1})
+        bad_type = client.post("/ops/topics/allow", json={"topic": 3})
+        bad_body = client.post("/ops/check-in", content=b"{}")
+        big = client.post("/ops/topics/allow", content=b"a" * 33000)
+        sel = client.post("/ops/scan", params={"selected_profile": "x"})
+    check("M60 ops writes: check-in and scan wake once (repeat busy), body and one-field validation, unknown topic 404, 32 KiB cap, selected_profile 400, all no-store",
+          ci.status_code == 200 and ci.json()["result"] == "woken" and ci2.json()["result"] == "busy" and sc.json()["result"] == "woken"
+          and woken == ["job-proactive-watch", "job-memory-upkeep"]
+          and al.status_code == 404 and bad_extra.status_code == 400 and bad_type.status_code == 400
+          and bad_body.status_code == 400 and big.status_code == 413 and sel.status_code == 400
+          and all(r.headers.get("cache-control") == "no-store" for r in (ci, al, bad_extra, bad_body, big, sel)),
+          [r.status_code for r in (ci, ci2, sc, al, bad_extra, bad_type, bad_body, big, sel)])
+    home_onodb = make_home(base, "profile-ops-nodb", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_onodb, authorize=lambda request: None):
+        o_nodb = client.post("/ops/check-in")
+    with patched(write_home=lambda: home_o):
+        old_require = api._host.require_token
+        api._host.require_token = require_bad_token
+        try:
+            o_unauth = client.post("/ops/scan")
+        finally:
+            api._host.require_token = old_require
+    with patched(write_home=lambda: home_mig, authorize=lambda request: None):
+        o_mig = client.post("/ops/check-in")
+    with host_home_for(lambda p=None: home_onodb):
+        g_nodb = [client.get(path).json() for path in ("/ops", "/preview")]
+        g_act = client.get("/activity").json()
+    check("M61 ops writes: no db 404 (none created), auth 401, migrating 503 no-store; reads on an empty profile are empty and create nothing",
+          o_nodb.status_code == 404 and not (home_onodb / "muse" / "state-v2.db").exists() and o_unauth.status_code == 401
+          and o_mig.status_code == 503 and o_mig.headers.get("cache-control") == "no-store"
+          and g_nodb == [{"jobs": [], "topics": []}, {}] and g_act["items"] == [], [o_nodb.status_code, o_unauth.status_code, o_mig.status_code])
+    with host_home_for(lambda p=None: home_o):
+        r_prev, r_act, r_bad = client.get("/preview"), client.get("/activity", params={"days": 7, "limit": "5"}), client.get("/activity", params={"limit": "x"})
+        r_ops = client.get("/ops")
+    check("M62 preview and activity are no-store reads with ids, enums and times only; a bad limit is 400",
+          r_prev.status_code == 200 and r_prev.headers.get("cache-control") == "no-store" and "patrol" in r_prev.json()
+          and r_act.status_code == 200 and r_act.json()["items"] and "Ops body" not in r_act.text and "Ops title" not in r_act.text
+          and r_bad.status_code == 400 and r_ops.status_code == 200 and "jobs" in r_ops.json(),
+          [r_prev.status_code, r_act.status_code, r_bad.status_code])
 
     # -- T10b: profile isolation A/B -------------------------------------------------------
     home_ia, kia = seed_home(base, "profile-t10b-iso-a", now)

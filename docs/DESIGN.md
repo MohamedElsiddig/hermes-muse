@@ -799,6 +799,17 @@ recorded as its rating (also with `proactive: false`); anything longer, question
 not learned. Muse's plain "I'll check …" sentences
 are kept three days in meta `bot_promises`, emptied by any forget. Nothing is sent or written outside Muse.
 
+## Ops controls, packet preview and activity
+
+`kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Check in now and Scan open items now ask the
+host to run the patrol or intake job immediately (`host/cron.py` `wake`; schedule, route and pause state are untouched,
+a paused job is reported, not woken; a repeat inside 5 minutes or while that job's packet is out is `busy`). Allow again
+lets a resting topic be raised again: notices sent or rated on it before that moment stop counting toward its cooldown,
+nothing else changes. Preview packets shows the packet each job has out and the queues behind the next one; it builds
+and issues nothing and carries no message or notice text. Show activity lists the last days, grouped by local day:
+runs, sources checked, deliveries, ratings, card actions, decisions (the reasons something was held or skipped) and the
+controls used, as ids, enums and times. Not built (D22): source-read toggle, slash or CLI commands, a small-model slot.
+
 ## What the main session receives
 
 A Muse delivery on the `bot-chat` route (the default, and the only one for a Desktop-only profile) reaches the
@@ -899,7 +910,8 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`). Reads pick a profile with
+`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/check-in`, `POST /ops/scan`,
+`POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
 profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,

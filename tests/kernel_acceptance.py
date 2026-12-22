@@ -15340,6 +15340,100 @@ def part_companion(base):
     return k
 
 
+def part_ops(base):
+    """K13-T30: Check In Now / scan wake, packet preview without side effects, Allow Again and the activity timeline."""
+    from hermes_muse.kernel import candidates, ops
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    clock = [day + 10 * H]
+    host = FakeHost(lambda: clock[0])
+    (base / "ops").mkdir()
+    off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "min_gap_minutes": 0, "daily_max": None}
+    k = Kernel(make_home(base / "ops", off), adapter=host, clock=lambda: clock[0])
+    seq = [0]
+
+    def raised(call):
+        try:
+            call()
+        except (KeyError, ValueError) as exc:
+            return str(exc)
+        return None
+
+    host.cron_jobs["proactive-watch"] = {"id": "job-patrol", "enabled": True}
+    host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": False}
+    first = ops.wake(k, "check_in", clock[0])
+    again = ops.wake(k, "check_in", clock[0] + 60)
+    clock[0] += ops.GAP + 1
+    later = ops.wake(k, "check_in", clock[0])
+    check("K13-T30 Check In Now wakes the patrol job once; a repeat inside the gap is busy and wakes nothing",
+          first == {"result": "woken", "job": "proactive-watch"} and again["result"] == "busy" and later["result"] == "woken"
+          and host.woken == ["job-patrol", "job-patrol"], [first, again, later, host.woken])
+    check("K13-T30 a paused job is not woken, an absent job or an unknown action is an error, and each use is logged",
+          ops.wake(k, "scan", clock[0])["result"] == "paused" and "job-intake" not in host.woken
+          and raised(lambda: ops.wake(k, "other", clock[0])) and host.cron_jobs.pop("proactive-watch")
+          and raised(lambda: ops.wake(k, "check_in", clock[0])) and [r["result"] for r in k.store.meta(ops.LOG)] == ["woken", "busy", "woken", "paused"],
+          k.store.meta(ops.LOG))
+    host.cron_jobs["proactive-watch"] = {"id": "job-patrol", "enabled": True}
+    clock[0] += ops.GAP + 1
+    k.build_packet("patrol", clock[0])
+    clock[0] += ops.GAP + 1
+    check("K13-T30 a wake is busy while the job's packet is still out", ops.wake(k, "check_in", clock[0])["result"] == "busy", None)
+
+    def snapshot():
+        return (len(k.store.query("packet")), [(e["id"], e["version"]) for e in k.store.query("signal")], k.store.meta("packet_counts"),
+                k.store.meta(ops.LOG), len(host.woken))
+
+    before = snapshot()
+    shown = ops.preview(k.store, clock[0])
+    raw = json.dumps(shown)
+    check("K13-T30 a packet preview builds and issues nothing, wakes nothing and carries ids, counts and kinds only",
+          snapshot() == before and shown["patrol"]["issued"] and shown["patrol"]["issued"]["id"].startswith("packet:")
+          and "intake" in shown and shown["waiting"]["signals"] == 0 and "text" not in raw and "excerpt" not in raw, shown["patrol"])
+
+    def add(topic, **extra):
+        seq[0] += 1
+        return notifier.draft(k, text=f"Notice {seq[0]}", title=f"N{seq[0]}", topic=topic, kind="tell", evidence=["o1"],
+                              notice_key=f"src:ops-{seq[0]}", contract={"urgent_reason": "synthetic"},
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"}, now=clock[0], **extra)
+
+    def send():
+        for e in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{clock[0]}-{seq[0]}", clock[0]):
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+
+    clock[0] = day + 10 * H + D
+    told = add("Visa")
+    send()
+    clock[0] += 2 * H
+    held = add("visa")
+    rule = candidates.topic_rule({"topic_pause_after": 2, "topic_pause_days": 14})
+    listed = ops.topics(k.store, clock[0], rule)
+    check("K13-T30 a topic resting after a send is listed and holds a new notice",
+          held["state"] == "withdrawn" and [t["topic"] for t in listed] == ["visa"] and listed[0]["reason"] == "cooldown_active", listed)
+    before_rows = [(e["id"], e["state"], e["version"]) for e in k.store.query("notice")]
+    out = ops.allow_again(k, "visa", clock[0])
+    after_rows = [(e["id"], e["state"], e["version"]) for e in k.store.query("notice")]
+    clock[0] += 60
+    free = add("visa")
+    check("K13-T30 Allow Again lifts only that topic: no notice row changes, a new one is scheduled, other topics keep resting",
+          out["result"] == "allowed" and before_rows == after_rows and free["state"] == "scheduled"
+          and not ops.topics(k.store, clock[0], rule), [out, free["state"]])
+    send()
+    clock[0] += 60
+    again = add("visa")
+    check("K13-T30 what is sent after Allow Again rests the topic as usual; a repeat or an unknown topic is refused or unchanged",
+          again["state"] == "withdrawn" and ops.allow_again(k, "visa", clock[0])["result"] == "allowed"
+          and ops.allow_again(k, "visa", clock[0])["result"] == "unchanged"
+          and raised(lambda: ops.allow_again(k, "never sent", clock[0])) and raised(lambda: ops.allow_again(k, "", clock[0])),
+          [again["state"]])
+    rows = ops.activity(k.store, clock[0], 7, UTC)
+    kinds = {r["type"] for r in rows}
+    check("K13-T30 the activity timeline has days, runs-side decisions, deliveries and the controls used, ids and enums only",
+          {"delivery", "decision", "ops"} <= kinds and all(r["day"] == datetime.fromtimestamp(r["at"], UTC).date().isoformat() for r in rows)
+          and [r["at"] for r in rows] == sorted((r["at"] for r in rows), reverse=True)
+          and not any(w in json.dumps(rows) for w in ("Notice 1", "N1", "Visa")) and {"allow_again"} <= {r.get("action") for r in rows},
+          sorted(kinds))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -15355,7 +15449,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("ops", part_ops)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

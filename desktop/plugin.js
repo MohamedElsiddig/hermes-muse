@@ -585,6 +585,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [checkin, setCheckin] = React.useState(null);
     const checkinToken = React.useRef(0);
     const checkinPending = React.useRef(false);
+    const [ops, setOps] = React.useState(null);
+    const opsToken = React.useRef(0), opsBusy = React.useRef(false);
     const learningToken = React.useRef(0);
     const learningPending = React.useRef(false);
     const [browserList, setBrowserList] = React.useState('candidates');
@@ -989,6 +991,32 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (checkinToken.current === token && manageActive.current === captured) checkinPending.current = false;
       }
     }
+    // Ops card: jobs and resting topics (GET /ops), manual wake and Allow Again (POST), plus read-only preview and activity.
+    async function opsLoad(path, field) {
+      const captured = manageIdentity, token = ++opsToken.current;
+      try {
+        const value = await request(path, scope);
+        if (opsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setOps(prev => ({...(prev && prev.identity === captured ? prev : {}), identity: captured, error: '', [field]: value}));
+      } catch (e) {
+        if (opsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setOps(prev => ({...(prev && prev.identity === captured ? prev : {}), identity: captured, error: museErrorText(e)}));
+      }
+    }
+    async function opsWrite(path, body, say) {
+      if (opsBusy.current) return;
+      const captured = manageIdentity;
+      opsBusy.current = true;
+      setOps(prev => ({...(prev && prev.identity === captured ? prev : {identity: captured}), pending: true, message: '', error: ''}));
+      try {
+        const value = await request(path, scope, {method: 'POST', ...(body ? {body} : {})});
+        if (manageActive.current !== captured || !scope.current()) return;
+        setOps(prev => ({...prev, pending: false, message: say(value), error: ''}));
+        opsLoad('/ops', 'info');
+      } catch (e) {
+        if (manageActive.current === captured && scope.current()) setOps(prev => ({...prev, pending: false, message: '', error: museErrorText(e)}));
+      } finally { opsBusy.current = false; }
+    }
     async function resetLearning() {
       if (learningPending.current) return;
       const captured = manageIdentity, token = ++learningToken.current;
@@ -1043,6 +1071,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         learningToken.current++; learningPending.current = false; setLearning(null);
         loopsToken.current++; loopsPending.current = false; setLoops(null);
         checkinToken.current++; checkinPending.current = false; setCheckin(null);
+        opsToken.current++; setOps(null);
         return;
       }
       setLearning({identity: manageIdentity, confirm: false, pending: false, message: '', error: ''});
@@ -1050,9 +1079,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       loadCommitments(false);
       loadLoops(false);
       loadCheckin();
+      setOps({identity: manageIdentity});
+      opsLoad('/ops', 'info');
       return () => {
         loopsToken.current++; loopsPending.current = false;
         checkinToken.current++; checkinPending.current = false;
+        opsToken.current++;
         noticesToken.current++; noticesPending.current = false; noticesRequest.current++;
         commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++;
         learningToken.current++; learningPending.current = false;
@@ -1453,6 +1485,46 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         button('Reset learning', () => setLearning({identity: manageIdentity, confirm: true, pending: false, message: '', error: ''}), l.pending)));
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Learned quieting', 'aria-busy': l.pending ? true : undefined}, ...kids);
     };
+    const when = at => at ? new Date(at * 1000).toLocaleString() : 'never';
+    const opsCard = writes => {
+      if (!museCanWrite(writes, 'ops')) return null;
+      const o = ops && ops.identity === manageIdentity ? ops : {}, info = o.info || {}, jobs = info.jobs || [], topics = info.topics || [];
+      const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Controls and activity'),
+        h('p', {key:'text', className:'muse-sub'}, 'Wake a Muse job now, let a resting topic be raised again, and see what Muse did. Nothing here sends a message or changes a schedule.')];
+      if (o.error) kids.push(cardAlert('error', 'Could not complete that.', o.error, () => opsLoad('/ops', 'info'), o.pending));
+      if (o.message) kids.push(h('p', {key:'msg', role:'status', className:'muse-sub'}, o.message));
+      const woke = v => v.result === 'woken' ? 'Asked ' + v.job + ' to run now.' : v.result === 'busy' ? 'That job ran or was asked a moment ago.' : 'That job is paused; resume it in Hermes first.';
+      kids.push(h('div', {key:'wake', className:'muse-item-actions'},
+        button('Check in now', () => opsWrite('/ops/check-in', null, woke), Boolean(o.pending), 'secondary', {'aria-label':'Check in now: run the patrol job'}),
+        button('Scan open items now', () => opsWrite('/ops/scan', null, woke), Boolean(o.pending), 'secondary', {'aria-label':'Scan open items now: run the intake job'})));
+      if (jobs.length) kids.push(h('ul', {key:'jobs', className:'muse-list', 'aria-label':'Muse jobs'},
+        ...jobs.map(j => h('li', {key:j.key || '?'}, (j.key || '?') + ': ' + (j.enabled ? 'on' : 'paused') + ', last ' + (j.last_status || 'no run') +
+          (j.paused_until ? ', stopped until ' + when(j.paused_until) : '')))));
+      if (topics.length) kids.push(h('ul', {key:'topics', className:'muse-list', 'aria-label':'Resting topics'},
+        ...topics.map(t => h('li', {key:t.topic}, h('span', null, t.topic + ' rests until ' + when(t.until) + ' '),
+          button('Allow again', () => opsWrite('/ops/topics/allow', {topic: t.topic}, v => v.result === 'allowed' ? 'Topic allowed again.' : 'Nothing to change.'),
+            Boolean(o.pending), 'secondary', {'aria-label':'Allow again: ' + t.topic})))));
+      else kids.push(h('p', {key:'none', className:'muse-sub'}, 'No topic is resting.'));
+      kids.push(h('div', {key:'views', className:'muse-item-actions'},
+        button('Preview packets', () => opsLoad('/preview', 'preview'), Boolean(o.pending), 'secondary', {'aria-label':'Preview packets without issuing any'}),
+        button('Show activity', () => opsLoad('/activity?limit=50', 'activity'), Boolean(o.pending), 'secondary', {'aria-label':'Show recent activity'})));
+      if (o.preview) kids.push(h('ul', {key:'preview', className:'muse-list', 'aria-label':'Packet preview'},
+        ...Object.entries(o.preview).filter(([name]) => name !== 'waiting').map(([name, p]) => h('li', {key:name},
+          name + ': ' + (p.issued ? p.issued.items + ' items out until ' + when(p.issued.until) : 'no packet out') + (p.paused_until ? ' (stopped until ' + when(p.paused_until) + ')' : ''))),
+        ...(o.preview.waiting ? [h('li', {key:'waiting'}, 'Waiting: ' + o.preview.waiting.signals + ' messages, ' + o.preview.waiting.notices + ' notices, ' + o.preview.waiting.sources_due + ' sources due')] : [])));
+      if (o.activity) {
+        const days = [];
+        for (const row of o.activity.items) {
+          if (!days.length || days[days.length - 1].day !== row.day) days.push({day: row.day, rows: []});
+          days[days.length - 1].rows.push(row);
+        }
+        const line = r => new Date(r.at * 1000).toLocaleTimeString() + ' ' + r.type + ' ' + [r.job, r.action, r.stage, r.reason, r.verdict, r.category, r.value, r.source_id, r.state, r.result].filter(Boolean).join(' ');
+        kids.push(days.length ? h('div', {key:'activity', role:'region', 'aria-label':'Activity timeline'},
+          ...days.map(d => h('section', {key:d.day}, h('h4', null, d.day), h('ul', {className:'muse-list'}, ...d.rows.map((r, i) => h('li', {key:i}, line(r)))))))
+          : h('p', {key:'activity', className:'muse-sub'}, 'No activity in the last 7 days.'));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Controls and activity', 'aria-busy': o.pending ? true : undefined}, ...kids);
+    };
     const browserCard = () => {
       const meta = MUSE_BROWSER_LISTS.find(item => item.id === browserList) || MUSE_BROWSER_LISTS[0];
       const b = browser && browser.identity === manageIdentity && browser.list === meta.id ? browser : null;
@@ -1612,7 +1684,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
         }
       }
-      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), checkinCard(writes), loopsCard(writes), learningCard(writes), browserCard(), helpCard());
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), checkinCard(writes), loopsCard(writes), learningCard(writes), opsCard(writes), browserCard(), helpCard());
     };
     let content;
     if (tab === 'manage') {

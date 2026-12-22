@@ -38,6 +38,7 @@ _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
+_ops = __import__(_package + ".kernel.ops", fromlist=["wake", "allow_again"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
 _kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
@@ -396,6 +397,51 @@ async def checkin(request: Request):
     except Exception:
         log.warning("Muse check-in request failed", exc_info=True)
         fail(500, "server_error", "unexpected error handling the check-in request")
+
+
+def _wake_action(home_dir, action):
+    k = _kernel_for(home_dir)
+    return JSONResponse(_kernel_call(_ops.wake, k, action, time.time()), headers=NO_STORE)
+
+
+def _allow_again_action(home_dir, topic):
+    k = _kernel_for(home_dir)
+    return JSONResponse(_kernel_call(_ops.allow_again, k, topic, time.time()), headers=NO_STORE)
+
+
+async def _ops_write(request, action, field=None):
+    """POST handler body: wake (empty body) or a one-field topic write; any failure is a no-store error."""
+    try:
+        home_dir = _write_prelude(request)
+        raw = await _read_body(request)
+        if field is None:
+            _require_empty(raw)
+            return await run_in_threadpool(_wake_action, home_dir, action)
+        body = _json_object(raw)
+        topic = body.get("topic")
+        if set(body) != {"topic"} or not isinstance(topic, str):
+            fail(400, "invalid_argument", "body must be {\"topic\": <string>}", field="topic")
+        return await run_in_threadpool(_allow_again_action, home_dir, topic)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse ops write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the ops request")
+
+
+@router.post("/ops/check-in")
+async def ops_check_in(request: Request):
+    return await _ops_write(request, "check_in")
+
+
+@router.post("/ops/scan")
+async def ops_scan(request: Request):
+    return await _ops_write(request, "scan")
+
+
+@router.post("/ops/topics/allow")
+async def ops_allow(request: Request):
+    return await _ops_write(request, None, "topic")
 
 
 @router.get("/capabilities")
@@ -784,6 +830,24 @@ def checkin_status(selected_profile: str | None = None):
 @router.get("/funnel")
 def funnel(days: int = Query(7, ge=1, le=365), selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).funnel, days=days), headers=NO_STORE)
+
+
+@router.get("/ops")
+def ops(selected_profile: str | None = None):
+    return JSONResponse(read(_views.Views(home(selected_profile)).ops), headers=NO_STORE)
+
+
+@router.get("/preview")
+def preview(selected_profile: str | None = None):
+    return JSONResponse(read(_views.Views(home(selected_profile)).preview), headers=NO_STORE)
+
+
+@router.get("/activity")
+def activity(days: int = Query(7, ge=1, le=90), cursor: str | None = None, limit: str | None = None,
+             selected_profile: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return JSONResponse(read(_views.Views(home_dir).activity, days=days, cursor=cursor_v, limit=limit_n), headers=NO_STORE)
 
 
 @router.get("/health")

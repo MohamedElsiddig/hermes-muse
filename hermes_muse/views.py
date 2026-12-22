@@ -10,9 +10,10 @@ from pathlib import Path
 
 from .content_io import Files, revision
 from .host import HostAdapter
+from .host import cron as host_cron
 from .host.sessions import redact
-from .kernel import cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, why as kernel_why
-from .kernel.common import D, clip
+from .kernel import candidates, cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, ops, why as kernel_why
+from .kernel.common import D, clip, preferences
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
 from .kernel.store.keys import SOURCE_ID
@@ -381,6 +382,40 @@ class Views:
         """Where Check In Now stands (kernel.checkins.status); idle without a Store."""
         store = self.store()
         return checkins.status(store, time.time() if now is None else now) if store else {"state": "idle"}
+
+    def ops(self, now=None):
+        """Muse's jobs (enabled, last execution, breaker) and the topics resting now; ids, enums and times."""
+        store = self.store()
+        if store is None:
+            return {"jobs": [], "topics": []}
+        now = time.time() if now is None else now
+        cron, circuit = HostAdapter(self.home).cron, store.meta("circuit") or {}
+        jobs = []
+        for job_id, job in sorted(cron.jobs().items(), key=lambda kv: str(kv[1].get("script"))):
+            last = cron.outcome(job_id) or {}
+            key = host_cron.key_of(job.get("script"))
+            jobs.append({"key": key, "enabled": bool(job.get("enabled")), "last_status": last.get("status"),
+                         "last_end": last.get("end") if last.get("status") != "host_error" else None,
+                         "paused_until": (circuit.get(key) or {}).get("until")})
+        try:
+            rule = candidates.topic_rule(preferences(self.home))
+        except ValueError:
+            rule = [0, 0]
+        rows = [{**r, "topic": clip(redact(r["topic"]), 100)} for r in ops.topics(store, now, rule)]
+        return {"jobs": jobs, "topics": rows}
+
+    def preview(self, now=None):
+        """The packets out and the work waiting for each job, from Store rows; builds and issues nothing."""
+        store = self.store()
+        return {} if store is None else ops.preview(store, time.time() if now is None else now)
+
+    def activity(self, days=7, cursor=None, limit=50, now=None):
+        """A day-grouped timeline (each row has its local `day`), newest first; ids, enums and times, no text."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        now = time.time() if now is None else now
+        return page(ops.activity(store, now, days, HostAdapter(self.home).now().tzinfo), cursor, limit)
 
     def why(self, object_id=None, *, packet_id=None, ref=None, now=None):
         """Read-only trace of a notice, packet item or entity: shell, events, origin, packet, item, result, live notice."""
