@@ -470,7 +470,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -570,12 +570,20 @@ def open_model_ask(store, now):
     return None
 
 
+def hold_until(k, e, reason, until, now):
+    """Claim's hold: the notice stays scheduled until `until`, its typed lifetime moving with it."""
+    held = patch(k.store, e["id"], expect=("scheduled",), reason=f"hold:{reason}", now=now, payload={"next_eligible": until},
+                 deadline=candidates.extended(e, until))
+    candidates.record_decision(k.store, held, stage="claim", reason=reason, verdict="held", now=now, tz=k.tz(), until=until)
+
+
 def claim(k, job, execution_id, now, presence=False):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
     now, in pacing.order, at most PER_MESSAGE; kernel.pacing holds or bundles the ones a model raised. Budgets are checked and notices claimed in one write
-    transaction, so two runs cannot both spend a budget or claim a notice. At most one question (kind=ask) goes in a
+    transaction, so two runs cannot both spend a budget, claim a notice or use an edition slot (kernel.editions, which
+    also defines the order of the holds). At most one question (kind=ask) goes in a
     message, and another model question waits while an earlier one is unanswered and open."""
-    from . import artifacts, pacing, recheck
+    from . import artifacts, editions, pacing, recheck
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -587,6 +595,7 @@ def claim(k, job, execution_id, now, presence=False):
         hint = store.meta("reply_hint") is None
         snap, paced, opened = pacing.snapshot(store, prefs, now, tz), 0, False
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
+        slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
@@ -620,6 +629,9 @@ def claim(k, job, execution_id, now, presence=False):
                     or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
+            if until := editions.hold(slot, e, now):
+                hold_until(k, e, "edition_window", until, now)
+                continue
             if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
                 continue  # the recheck job answers, or recheck.timeouts decides
@@ -630,9 +642,7 @@ def claim(k, job, execution_id, now, presence=False):
                         or pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, presence=presence))
                 if wait:
                     until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])
-                    held = patch(store, e["id"], expect=("scheduled",), reason=f"hold:{wait[0]}", now=now, payload={"next_eligible": until},
-                                 deadline=candidates.extended(e, until))
-                    candidates.record_decision(store, held, stage="claim", reason=wait[0], verdict="held", now=now, tz=tz, until=until)
+                    hold_until(k, e, wait[0], until, now)
                     continue
             extra = {}
             made = p.get("artifact")
@@ -646,6 +656,8 @@ def claim(k, job, execution_id, now, presence=False):
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
                 if pacing.borrow(store, snap, prefs, paced, now, tz):
                     extra["borrowed"] = True
+            if slot and slot["opens"] <= now and editions.waits(p):
+                extra["edition"] = slot["key"]
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
                 "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now, **extra})
@@ -662,6 +674,9 @@ def claim(k, job, execution_id, now, presence=False):
                     store.set_meta("reply_hint", now)
                 if p.get("kind") == "ask":
                     ask_claimed = True
+                slot_used = slot_used or "edition" in extra
+        if slot_used:
+            editions.use(k, slot, now)
         bundle = "b:" + hashlib.sha256("|".join([str(execution_id), *sorted(e["payload"]["delivery_key"] for e in claimed)]).encode()).hexdigest()
         return [patch(store, e["id"], reason="bundle", payload={"bundle_key": bundle}, now=now) for e in claimed]
 

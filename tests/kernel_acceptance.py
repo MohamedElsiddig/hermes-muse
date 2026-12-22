@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -4783,9 +4783,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision"}
-    check("T28b no Store migration: 20 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 20 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "edition"}
+    check("T28b no Store migration: 21 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 21 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -9174,6 +9174,236 @@ def part_w1_review(base):
     return k
 
 
+def part_editions(base):
+    """K13-T5: three local windows, one message each; what waits, grace, DST, travel and the order of the holds."""
+    from zoneinfo import ZoneInfo
+    from hermes_muse.kernel import candidates, editions
+    seq = [0]
+
+    def at(hour, minute=0, days=0, zone=UTC):
+        return datetime(2026, 11, 5 + days, hour, minute, tzinfo=zone).timestamp()
+
+    def world(name, now=None, zone=ZoneInfo("UTC"), on=True, **prefs):
+        (base / name).mkdir()
+        clock = [now or at(8)]
+        host = FakeHost(lambda: clock[0])
+        where = [zone]
+        host.now = lambda: datetime.fromtimestamp(clock[0], where[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "editions": on}
+        k = Kernel(make_home(base / name, {**off, **prefs}), adapter=host, clock=lambda: clock[0])
+        k.zone = where
+        return k, clock
+
+    def add(k, now, model=True, priority="ordinary", contract=None, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:edition-{seq[0]}")
+        return notifier.draft(k, text=f"Edition notice {seq[0]}", title=f"E{seq[0]}", priority=priority, evidence=["o1"],
+                              contract={"urgent_reason": "synthetic harm", **(contract or {})},
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"} if model else None, now=now, **extra)
+
+    def claim(k, now, done=True):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{now}-{seq[0]}", now)
+        if done:
+            for e in out:
+                notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def get(k, e):
+        return k.store.get(e["id"])
+
+    def slots(k):
+        return {e["natural_key"]: e["state"] for e in k.store.query("edition")}
+
+    def reasons(k, e):
+        return [d["reason"] for d in candidates.decisions_of(k.store, e["id"])]
+
+    def opens(k, name, days=0):
+        d = datetime(2026, 11, 5 + days).date()
+        start = next(s for n, _, s, _ in editions.windows(k, d, k.clock()) if n == name)
+        return max(start + editions.jitter(k.home, d, name), at(9, days=days, zone=k.zone[0]))
+
+    k, clock = world("off", on=False, now=at(11))
+    a = add(k, clock[0])
+    report = k.tick()
+    check("K13-T5 off: no slot, nothing held, delivery and payload as before",
+          report["editions"] == 0 and claim(k, clock[0]) == [a["id"]] and slots(k) == {}
+          and "edition" not in get(k, a)["payload"], [report["editions"], slots(k)])
+
+    k, clock = world("claim", now=at(7), start_hour=7)
+    spread = {editions.jitter(k.home, datetime(2026, 11, n).date(), name) for n in range(1, 20) for name in editions.WINDOWS}
+    k.tick()
+    a = add(k, clock[0], contract={"type": "alert"})
+    drafted = a["deadline"]
+    early, held = claim(k, clock[0]), get(k, a)
+    morning = max(at(7) + editions.jitter(k.home, datetime(2026, 11, 5).date(), "morning"), at(7))
+    check("K13-T5 a notice waits for the window's jitter inside waking hours and its lifetime moves with it",
+          early == [] and held["payload"]["next_eligible"] == morning and held["deadline"] == drafted + morning - at(7)
+          and reasons(k, a)[-1] == "edition_window" and list(slots(k).values()) == ["pending"]
+          and min(spread) >= 0 and max(spread) <= editions.JITTER and len(spread) > 20,
+          [early, held["payload"]["next_eligible"], morning, held["deadline"], reasons(k, a), slots(k), len(spread)])
+    clock[0] = morning
+    b = add(k, clock[0])
+    out = claim(k, clock[0])
+    key = get(k, a)["payload"].get("edition")
+    later = add(k, clock[0])
+    again = claim(k, clock[0] + 600)
+    check("K13-T5 one message per slot: claimed once, later notices wait for the next window",
+          sorted(out) == sorted([a["id"], b["id"]]) and key == "edition:2026-11-05:morning:UTC" and slots(k)[key] == "delivered"
+          and again == [] and get(k, later)["payload"]["next_eligible"] == opens(k, "afternoon"), [out, slots(k), again])
+    urgent = add(k, clock[0], priority="urgent")
+    reminder = add(k, clock[0], model=False, topic=notifier.DATES_TOPIC)
+    question = add(k, clock[0], assignment_id="assignment:x", kind="ask", options=["Yes", "No"])
+    awaited = add(k, clock[0], contract={"type": "awaited"})
+    free = [urgent, reminder, question, awaited]
+    out = claim(k, clock[0])
+    check("K13-T5 urgent, reminders, assignment questions and awaited answers never wait, and use no slot",
+          sorted(out) == sorted(e["id"] for e in free) and not any("edition" in get(k, e)["payload"] for e in free), [out])
+
+    k, clock = world("grace")
+    k.tick()
+    clock[0] = at(10, 30)
+    a = add(k, clock[0])
+    k.tick()
+    out = claim(k, clock[0])
+    check("K13-T5 a late run in the grace hour still gets the slot",
+          out == [a["id"]] and slots(k) == {"edition:2026-11-05:morning:UTC": "delivered"}, [out, slots(k)])
+    k, clock = world("silent")
+    k.tick()
+    clock[0] = at(10, 1)
+    k.tick()
+    quiet = slots(k)
+    clock[0] = at(12, 40)
+    k.tick()
+    a = add(k, clock[0])
+    clock[0] = at(17, 1)  # nothing delivered: the deliver job was paused
+    k.tick()
+    check("K13-T5 an empty window ends silent, a missed one skipped_missed, never caught up",
+          quiet == {"edition:2026-11-05:morning:UTC": "silent"}
+          and slots(k)["edition:2026-11-05:afternoon:UTC"] == "skipped_missed"
+          and claim(k, clock[0]) == [] and get(k, a)["state"] == "scheduled", [quiet, slots(k)])
+    clock[0] = opens(k, "evening")
+    check("K13-T5 the notice of a missed slot goes in the next one", claim(k, clock[0]) == [a["id"]], reasons(k, a))
+
+    k, clock = world("asleep", now=at(6))
+    a = add(k, clock[0])
+    clock[0] = at(19)
+    k.tick()
+    check("K13-T5 a host down from 07 to 19 gets one evening slot",
+          claim(k, clock[0]) == [a["id"]] and list(slots(k)) == ["edition:2026-11-05:evening:UTC"], slots(k))
+
+    k, clock = world("night", now=at(19))
+    first = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = at(21, 40)
+    a = add(k, clock[0], contract={"freshness": "volatile"})
+    claim(k, clock[0])
+    held = get(k, a)
+    clock[0] = held["payload"]["next_eligible"]
+    k.tick()
+    stale_out, due = claim(k, clock[0]), [i["ref"] for i in notifier.due_items(k, clock[0])]
+    notifier.decide(k, {"kind": "notice", "ref": a["id"]}, "send", now=clock[0])
+    out = claim(k, clock[0])
+    check("K13-T5 held overnight: not expired, stale evidence goes to patrol at the opening and then into the window",
+          held["payload"]["next_eligible"] == opens(k, "morning", 1) and held["deadline"] > clock[0]
+          and stale_out == [] and due == [a["id"]] and out == [a["id"]] and get(k, first)["state"] == "sent",
+          [held["payload"]["next_eligible"], held["deadline"], stale_out, due, out, reasons(k, a)])
+
+    k, clock = world("expiry", now=at(10, 30))
+    fixed = add(k, clock[0], expires=at(11, 30))
+    k.store.create("edition", "edition:2026-11-05:morning:UTC", {}, deadline=at(11), state="delivered", now=clock[0])
+    check("K13-T5 a notice that would expire before the window goes now", claim(k, clock[0]) == [fixed["id"]], reasons(k, fixed))
+    k, clock = world("owl", now=at(23, 30), start_hour=23, end_hour=6)
+    a = add(k, clock[0])
+    check("K13-T5 waking hours that meet no window hold nothing", claim(k, clock[0]) == [a["id"]], reasons(k, a))
+
+    k, clock = world("twice")
+    add(k, clock[0]), add(k, clock[0])
+    clock[0] = at(9, 50)
+    other = Kernel(k.home, adapter=k.adapter, clock=k.clock)
+    results, gate = [], threading.Barrier(2)
+
+    def run(kernel, n):
+        kernel.store  # each thread opens its own connection
+        gate.wait()
+        results.append(notifier.claim(kernel, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{n}", clock[0]))
+
+    threads = [threading.Thread(target=run, args=(each, n)) for n, each in enumerate((k, other))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    check("K13-T5 two deliver runs at once claim the slot once",
+          sorted(len(r) for r in results) == [0, 2] and list(slots(k).values()) == ["delivered"], [list(map(len, results)), slots(k)])
+
+    london = ZoneInfo("Europe/London")
+    k, clock = world("dst", zone=london, now=datetime(2027, 3, 28, 6, tzinfo=london).timestamp())
+
+    def local(year, month, d):
+        return [(key, datetime.fromtimestamp(s, london).strftime("%H:%M %Z"))
+                for _, key, s, _ in editions.windows(k, datetime(year, month, d).date(), clock[0])]
+
+    spring = [when for d in (27, 28) for _, when in local(2027, 3, d)]
+    autumn = [pair for d in (24, 25) for pair in local(2026, 10, d)]
+    check("K13-T5 windows keep their local times across both DST changes, one key per day and name",
+          spring == [f"{t} GMT" for t in ("07:00", "12:30", "18:00")] + [f"{t} BST" for t in ("07:00", "12:30", "18:00")]
+          and [when for _, when in autumn] == [f"{t} {z}" for z in ("BST", "GMT") for t in ("07:00", "12:30", "18:00")]
+          and len({key for key, _ in autumn}) == 6, [spring, autumn])
+
+    k, clock = world("travel", now=at(9, 50), daily_max=1)
+    a = add(k, clock[0])
+    first = claim(k, clock[0])
+    k.zone[0] = timezone(timedelta(hours=2))
+    b = add(k, clock[0])
+    clock[0] = at(11, 30)  # 13:30 there: the afternoon window is open
+    k.tick()
+    second = claim(k, clock[0])
+    check("K13-T5 travel: a new zone has its own slot key, the delivered one stays and the daily cap still holds",
+          first == [a["id"]] and second == [] and slots(k)["edition:2026-11-05:morning:UTC"] == "delivered"
+          and slots(k)["edition:2026-11-05:afternoon:fixed:7200"] == "pending" and reasons(k, b)[-1] == "daily_max",
+          [first, second, slots(k), reasons(k, b)])
+
+    k, clock = world("order", now=at(9, 50), min_gap_minutes=240)
+    add(k, clock[0])
+    claim(k, clock[0])
+    b = add(k, clock[0])
+    times, sent = [], None
+    for minutes in range(0, 900, 10):
+        clock[0] = at(9, 50) + minutes * 60
+        k.tick()
+        got = claim(k, clock[0])
+        for i in notifier.due_items(k, clock[0]):
+            notifier.decide(k, i, "send", now=clock[0])
+        times.append(get(k, b)["payload"].get("next_eligible") or 0)
+        if got:
+            sent = (got, clock[0])
+            break
+    check("K13-T5 the holds only move a notice later, and it goes once in the window after the gap",
+          sent and sent[0] == [b["id"]] and times == sorted(times) and sent[1] >= at(13, 50)
+          and get(k, b)["payload"]["edition"] == "edition:2026-11-05:afternoon:UTC", [sent, sorted(set(times)), reasons(k, b)])
+
+    k, clock = world("checked", recheck="on")
+    a = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = get(k, a)["payload"]["next_eligible"] - 600
+    packet = k.build_packet("recheck")
+    k.submit(packet["id"], [{"notice_ref": a["id"], "verdict": "send", "reason": "still_true"}])
+    clock[0] += 600
+    k.tick()
+    check("K13-T5 with the final check on, it is asked shortly before the window and the notice goes in it",
+          [i["ref"] for i in packet["items"]] == [a["id"]] and claim(k, clock[0]) == [a["id"]], reasons(k, a))
+
+    k, clock = world("retry", now=at(9, 50))
+    a = add(k, clock[0])
+    claim(k, clock[0], done=False)
+    notifier.apply(k, get(k, a), {"status": "failed", "reason": "run_failed"}, clock[0])
+    clock[0] += 700
+    check("K13-T5 a delivery retry does not wait for another window", claim(k, clock[0]) == [a["id"]], reasons(k, a))
+
+    k, clock = world("invalid")
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"editions": "yes"} -->\n', encoding="utf-8")
+    check("K13-T5 invalid preferences: the slot step does nothing", editions.tick(k, at(8)) == 0 and slots(k) == {}, [slots(k)])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -9185,7 +9415,7 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
