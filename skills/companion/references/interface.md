@@ -106,6 +106,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
 | `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
+| `native_ui` |  | boolean — true posts notices as cards in Bot Chat from the gateway (needs the conversation.cards grant); text delivery takes over whenever that cannot work |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
 | `goal_fade_days` |  | integer/null; 1–365 |

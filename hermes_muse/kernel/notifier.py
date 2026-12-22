@@ -477,7 +477,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "ui_claim", "ui_receipt", "text_only", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -584,13 +584,14 @@ def hold_until(k, e, reason, until, now, **record):
     candidates.record_decision(k.store, held, stage="claim", reason=reason, verdict="held", now=now, tz=k.tz(), until=until)
 
 
-def claim(k, job, execution_id, now, presence=False):
+def claim(k, job, execution_id, now, presence=False, native=False):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
     now, in pacing.order, at most PER_MESSAGE; kernel.pacing holds or bundles the ones a model raised. Budgets are checked and notices claimed in one write
     transaction, so two runs cannot both spend a budget, claim a notice or use an edition slot (kernel.editions, which
     also defines the order of the holds). At most one question (kind=ask) goes in a
-    message, and another model question waits while an earlier one is unanswered and open."""
-    from . import artifacts, editions, pacing, recheck
+    message, and another model question waits while an earlier one is unanswered and open.
+    `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt."""
+    from . import artifacts, editions, native as ui, pacing, recheck
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -604,8 +605,11 @@ def claim(k, job, execution_id, now, presence=False):
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
         slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
         rule = candidates.topic_rule(prefs)
+        held = not native and ui.holds(store, prefs, job, now)
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
+            if p.get("text_only") if native else held and not p.get("text_only"):
+                continue  # the other sender's
             if p.get("topic_rule") not in (None, rule) and (p.get("next_eligible") or 0) > now:
                 # the pause settings changed: judge the held notice again instead of waiting out the old ones
                 e = patch(store, e["id"], expect=("scheduled",), reason="hold:released", now=now,
@@ -667,6 +671,8 @@ def claim(k, job, execution_id, now, presence=False):
                 extra = {"attachment": None, "artifact": {**made, "state": "missing"},
                          "text": text_of(p)[:TEXT_MAX - len(artifacts.UNVERIFIED)] + artifacts.UNVERIFIED}
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
+            if native:
+                extra.update(ui_claim=now, expires_at=e["deadline"])
             if hint and not claimed:
                 extra["reply_hint"] = True
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
@@ -821,8 +827,8 @@ def reconcile(k, now):
     job by delivery key. Nothing is ever resent: a notice whose run is unreadable stays until its TTL."""
     for e in k.store.query("notice", state=("sending", "unknown")):
         p = e["payload"]
-        if not p.get("delivery_key"):
-            continue  # migrated v1 delivery: its TTL closes it
+        if not p.get("delivery_key") or p.get("ui_claim"):
+            continue  # migrated v1 delivery, or a card (no host receipt to read): its TTL closes it
         if p.get("execution_id"):
             receipt = k.adapter.deliver.receipt(p["job_id"], p["execution_id"])
         else:

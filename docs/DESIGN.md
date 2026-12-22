@@ -605,6 +605,19 @@ never heard about, a patrol run's own output, or something already said in the c
 delivery, mentions checking it or looking at data, calls it a duplicate or a repeat, or names a job, a sender or Muse. Notices themselves are written in the assistant's
 voice and carry no Muse signature, so the delivered text also reads as the assistant's.
 
+### Native cards (`native_ui`, default off)
+
+With the preference on, a single supervised task in the gateway process posts due notices as cards in Bot Chat
+(`ctx.apost_card`, no model turn) instead of `muse-deliver` printing them. The card is the plain delivery text: no
+buttons yet. It uses the same claim and gates, and additionally holds the non-urgent notices Muse raised on its own for
+15 minutes while a client had input in the last 5 (timing only). One sender at a time: the worker writes a heartbeat
+only while it can deliver (grant, one Bot Chat, `bot-chat` route, job enabled), and only a fresh heartbeat makes
+`muse-deliver` leave notices alone. A card Hermes surely did not show returns to text delivery; one that may have landed
+is `unknown` and never resent (Health `native_delivery`). Messaging routes keep text delivery, because a Hermes card
+sends nothing to a messaging platform. Requirements: the `conversation.cards` grant, `plugins.isolation: in_process`,
+and the Bot Chat loaded in the gateway (otherwise that notice goes as text). After a gateway restart the next turn,
+including a cron agent turn, starts the task again; until then text delivery runs.
+
 ## Health
 
 `health_entry.py` runs `health.run()` every 30 minutes and atomically writes `muse/health.json`: the 7 host probes

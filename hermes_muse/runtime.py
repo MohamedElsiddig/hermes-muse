@@ -14,7 +14,9 @@ from . import command, surface
 from .hooks import Hooks
 from .host import HostAdapter
 from .install import upgrade
+from .host.ui import UI
 from .kernel import Kernel
+from .ui import Bridge
 
 REQUIRED = ("register_tool", "register_skill", "register_system_prompt_section", "register_hook", "on_unload")
 
@@ -25,7 +27,7 @@ def register(ctx, *, plugin_root):
     root = Path(plugin_root).resolve()
     adapter = HostAdapter()
     kernel = Kernel(adapter.home, adapter=adapter)
-    hooks = Hooks(kernel)
+    hooks = Hooks(kernel, bridge=Bridge(kernel, UI(ctx, adapter.home)))
     prompt = ((root / "prompts" / "system.md").read_text(encoding="utf-8")
               .replace("{{MUSE_HOME}}", str(adapter.home / "muse")).replace("{{HERMES_HOME}}", str(adapter.home)))
     ctx.register_skill("companion", root / "skills" / "companion" / "SKILL.md",

@@ -102,6 +102,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
+                        native_ui={**BOOL, "description": "true posts notices as cards in Bot Chat from the gateway (needs the conversation.cards grant); text delivery takes over whenever that cannot work"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),

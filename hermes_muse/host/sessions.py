@@ -80,11 +80,11 @@ def local_surfaces():
 
 
 def machinery(display_kind, content) -> bool:
-    """A user-role turn Hermes injected (cron output, a finished background process, a delegation result), not words
-    the user wrote: Hermes stamps its row with a machinery display kind; rows from before that stamp keep the
+    """A user-role turn Hermes injected (cron output, a finished background process, a delegation result, a plugin's
+    card), not words the user wrote: Hermes stamps its row with a machinery display kind; rows from before that stamp keep the
     producer's prefix."""
     from gateway.response_filters import is_machinery_display_kind
-    return is_machinery_display_kind(display_kind) or (
+    return display_kind == "plugin_card" or is_machinery_display_kind(display_kind) or (
         not display_kind and str(content or "").lstrip().startswith(BACKGROUND))
 
 
@@ -666,12 +666,13 @@ class Sessions(Part):
 
     @tolerant(list)
     def bot_chats(self):
-        """The profile's Bot Chat rows (delivery targets) with their host cwd."""
+        """The profile's Bot Chat rows (delivery targets) with their host cwd and gateway route key ('' when unknown)."""
         if not self.path.exists():
             return []
         with reader(self.path) as db:
+            route = "session_key" if any(c[1] == "session_key" for c in db.execute("PRAGMA table_info(sessions)")) else "''"
             return [dict(r) for r in db.execute(
-                "SELECT id, cwd FROM sessions WHERE title = ? AND COALESCE(archived, 0) = 0", (BOT_CHAT,))]
+                f"SELECT id, cwd, {route} AS session_key FROM sessions WHERE title = ? AND COALESCE(archived, 0) = 0", (BOT_CHAT,))]
 
     @tolerant(list)
     def main_sessions(self, since, tools=("muse_manage", "muse_job")):

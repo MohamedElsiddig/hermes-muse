@@ -34,6 +34,13 @@ Muse sends proactive notices by itself. Each notice is plain text with no button
   - **"What can Muse do?"** explains what Muse can do.
 - Muse keeps quiet hours and daily limits so it does not overwhelm you.
 
+## Cards in Bot Chat (optional)
+
+Ask Muse to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the
+capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep
+`plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text.
+While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
+
 ## Where to look
 
 In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab shows your

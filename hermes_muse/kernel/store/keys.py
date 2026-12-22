@@ -93,6 +93,15 @@ def decision_key(stage, subject, reason, local_day):
     return f"dec:{stage}:" + hashlib.sha256(f"{stage}|{subject}|{reason}|{local_day}".encode()).hexdigest()[:24]
 
 
+def card_id(notice_id):
+    """A notice id as a Hermes card id ([A-Za-z0-9_-]{1,64}): `notice:<hex>` -> `notice-<hex>`."""
+    return notice_id.replace(":", "-", 1)
+
+
+def notice_of_card(card):
+    return card.replace("-", ":", 1)
+
+
 def commitment_key(signal_ref, what):
     """Commitment natural key: one commitment per signal and normalized statement."""
     return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]

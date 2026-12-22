@@ -286,7 +286,19 @@ def rules_file(home):
     return item("rules", "ok", len(table["rules"]), "parses", f"{len(table['rules'])} rules, {len(table['executors'])} executors")
 
 
-STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests, assignments)
+def native_delivery(store, now):
+    """Cards of the gateway's UI worker (kernel.native) whose outcome is missing: they are never sent again."""
+    rows = [e for e in store.query("notice", state=("sending", "unknown", "closed_unknown"), since=now - 7 * D)
+            if e["payload"].get("ui_claim")]
+    stuck = [e for e in rows if e["state"] != "sending" or e["payload"]["ui_claim"] < now - 600]
+    seen = store.meta("ui_worker")
+    return item("native_delivery", "medium" if stuck else "ok", len(stuck), 0,
+                f"{len(stuck)} native cards without a known outcome in 7 days; UI worker "
+                + (f"last seen {int(now - seen['at'])}s ago" if seen else "not delivering"), ids(stuck),
+                "Read the gateway log for plugin_card lines; set the native_ui preference to false to send text only")
+
+
+STORE_CHECKS = (native_delivery, deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests, assignments)
 
 
 # -- Host --------------------------------------------------------------------------------------------
