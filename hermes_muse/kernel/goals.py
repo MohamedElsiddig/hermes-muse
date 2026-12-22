@@ -106,8 +106,11 @@ def live(e, now):
     return e["state"] in notifier.UNSENT or e["state"] in notifier.LIVE and e["state_since"] >= now - 7 * D
 
 
-def maintenance_asks(k, slug, now):
-    return any(e["payload"].get("maintenance") and live(e, now) for e in notices(k.store, slug))
+def maintenance_asks(k, now, states=None):
+    """The goals a nightly maintenance question is on its way to, or has just reached, the user about (`states`: or
+    simply is in)."""
+    return {e["payload"].get("goal_id") for e in k.store.query("notice") if e["payload"].get("maintenance")
+            and (e["state"] in states if states else live(e, now))}
 
 
 def write(k, slug, mutate, *, reason, now, create=False):
@@ -225,7 +228,7 @@ def assess(k, slug, assessment=None, progress_note=None, evidence=None, text=Non
     record = update(k, slug, changes, by="cron", now=now, check_in=CHECK_EVERY - NIGHT_SLACK)
     out = {"result": "assessed", "next_check_at": record["next_check_at"]}
     asked = one(k.store, "notice", keys.goal_maintenance_notice_key(slug, "maint-complete", activity(record))) if suggested else None
-    if suggested and not (asked and asked["state"] != "withdrawn" or maintenance_asks(k, slug, now)):
+    if suggested and not (asked and asked["state"] in notifier.COUNTED or slug in maintenance_asks(k, now)):
         e = notifier.draft(k, text=text, title=record.get("title") or "(untitled)", topic=DONE_TOPIC, goal_id=slug, kind="ask",
                            sources=[evidence], evidence=[f"goal:{slug}"], model_text=True, contract={"type": "goal"}, now=now,
                            notice_key=f"goal:{slug}:done:{int(activity(record))}")
@@ -340,7 +343,7 @@ def fade(k, now):
     prefs, tz = preferences(k.home), k.tz()
     days, fade_days = prefs.get("goal_dormant_days"), prefs.get("goal_fade_days")
     asked = cancelled = blocked = 0
-    keep = set()
+    keep, asking = set(), maintenance_asks(k, now)
     # A goal waiting on the user fades like any other: nobody else will end the wait.
     goals = [(g, read(k.home, g["natural_key"])) for g in k.store.query("goal", state=OPEN)]
     held = {w["payload"].get("goal_id") for w in k.store.query("watch", state="active")}
@@ -366,7 +369,7 @@ def fade(k, now):
                         continue
                     keep.add(key)
                     if ask is None:
-                        if maintenance_asks(k, slug, now):
+                        if slug in asking:
                             break  # one question at a time about a goal
                         if not count_today(k.store, "fade_asks", now, tz, FADE_ASKS_PER_DAY):
                             break  # tomorrow; nothing has started counting towards a cancel

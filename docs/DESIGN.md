@@ -583,7 +583,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `alignment`, `goals`, `skills`, `domains`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
    item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader. The `goals` area may flag open goals (`meta.goal_flags`) and
    raise at most one gated question about a goal per night, never when another notice about it is live or recently
-   answered; the `skills` area may add one skill suggestion as a workflow opportunity; `domains` summarizes active
+   answered, never from evidence that is not the goal's own words, and again (up to 3 attempts) only if the earlier
+   question never reached you; trial mode (`shadow`) withholds it like any other; the `skills` area may add one skill suggestion as a workflow opportunity (at most 3 open); `domains` summarizes active
    `user_stated` claims of subject `domain:<name>` only. None of them edits a goal, preference, rule, decision, skill
    or `AGENTS.md`, and none acts outside.
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from ..content_io import Files, revision
 from ..host.sessions import redact
 from ..locks import file_lock
-from . import candidates, claims, goals, notifier, opportunities, people
+from . import candidates, claims, goals, notifier, opportunities, people, recheck
 from .common import D, clip, one, patch, preferences
 from .store import keys
 
@@ -24,12 +24,12 @@ DECISIONS = ("record", "no_change")
 SLOTS = 2  # at the front of a nightly batch
 INPUTS, INPUT_MAX, AREA_MAX = 10, 2000, 8000
 TITLE_MAX, SUMMARY_MAX, REFS_MAX, REF_MAX = 120, 1000, 5, 200
-AGING = ("signal:", "date:", "text:", "page:", "private:", "rating:", "ignored:")  # leaving on their own, or handled below
+AGING = ("signal:", "date:", "text:", "page:", "private:", "rating:", "ignored:", "opp:")  # leaving on their own, or handled below
 FLAGS = ("possibly_complete", "possibly_abandoned", "deadline_passed", "none")
 EVIDENCE_MAX = 200
 ASK_TOPIC = "goal"
 ANSWERED_HOLD = 14 * D  # after the user answered anything about a goal, ask nothing about it for this long
-COOLED = ("cooldown_active", "already_offered_ignored")  # gate reasons that pass, so the question may be drafted later
+ATTEMPTS = 3  # per stretch of activity, as fade: a question that never reached the user is drafted again
 
 
 def digest(*parts):
@@ -114,6 +114,11 @@ def goal_rows(k, now, found, seen):
     """Open goals, those that changed first; a changed goal that does not fit stays unseen for another night. Muse's
     own nightly notes and next_check are no change."""
     secret, tz, rows = people.hidden(found), k.tz(), []
+    flagged, asked = k.store.meta("goal_flags", {}), goals.maintenance_asks(k, now, notifier.COUNTED)
+    unreached = {}
+    for e in k.store.query("notice"):
+        if e["payload"].get("maintenance") and e["state"] not in notifier.COUNTED:
+            unreached[e["payload"].get("goal_id")] = unreached.get(e["payload"].get("goal_id"), 0) + 1
     for g in k.store.query("goal", state=goals.OPEN):
         slug = g["natural_key"]
         current = goals.read(k.home, slug)
@@ -129,7 +134,9 @@ def goal_rows(k, now, found, seen):
                  "progress": [clip(texts(secret, [str(p.get("note") or "")]), 150) for p in progress[-3:]]}
         moved = [entry[f] for f in ("title", "status", "deadline", "deadline_passed", "assessment", "assignments")]
         said = [p.get("note") for p in progress if p.get("by") not in ("cron", "fade")][-3:]
-        atom = f"goal:{slug}:{digest(json.dumps([moved, due, goals.activity(record), said]))}"
+        # a flagged goal whose question never reached the user is offered again after each such question, up to ATTEMPTS
+        lost = 1 + unreached.get(slug, 0) if slug in flagged and slug not in asked else 0
+        atom = f"goal:{slug}:{digest(json.dumps([moved, due, goals.activity(record), said, lost]))}"
         rows.append((atom in seen, not entry["deadline_passed"], slug, atom, entry))
     if not rows:
         return [], set()
@@ -157,13 +164,17 @@ def skills(k, now, found, seen):
     rows = [(e["id"], f"{e['payload'].get('verdict')}: {e['payload'].get('reason')}")
             for e in k.store.query("finding", state="open", limit=20)
             if not one(k.store, "tombstone", str(e["payload"].get("turn")))]
+    mine = [e for e in k.store.query("opportunity") if e["payload"].get("area") in ("skill", "rule") and not e["payload"].get("forgotten")]
     rows += [(e["id"], f"{e['state']} {e['payload']['area']}: {e['payload']['title']}. {e['payload']['suggestion']}")
-             for e in k.store.query("opportunity", state=("open", "accepted"))
-             if e["payload"].get("area") in ("skill", "rule") and not e["payload"].get("forgotten")]
+             for e in mine if e["state"] in ("open", "accepted")]
     for ref, text in rows:
-        if len(inputs) < INPUTS - 1 and (text := texts(secret, [text], 600)):
+        if len(inputs) < INPUTS - 2 and (text := texts(secret, [text], 600)):
             inputs.append({"id": ref, "text": text})
-            atoms.add(f"skill:{ref}")
+            atoms.add(f"{'opp' if ref.startswith('opportunity:') else 'skill'}:{ref}")
+    # so a proposal is not made twice in other words; a dismissal alone offers nothing (no atom), a forgotten title is gone
+    refused = texts(secret, [e["payload"]["title"] for e in mine if e["state"] == "dismissed"], 600)
+    if inputs and refused:
+        inputs.append({"id": "dismissed", "text": refused})
     if inputs:
         more, moved = entries((("decisions", written(k, "DECISIONS.md", secret)),))
         inputs, atoms = inputs + more, atoms | moved
@@ -217,29 +228,53 @@ def drop(k, area):
             pass
 
 
-def clear(k, now):
-    """Delete every derived copy: the files, the goal flags and the text of the questions drafted from them."""
+def clear(k, now, goal=None, secret=()):
+    """Delete every derived file and watermark. A goal question, and the flag behind it, is scrubbed only when it is about
+    `goal` (forgotten) or its text names someone in `secret` (a page turned private): the rest came from other things."""
     for area in AREAS:
         drop(k, area)
     with k.store.atomic():
         k.store.set_meta("maintenance", {})
-        k.store.set_meta("goal_flags", {})
+        if goal:
+            k.store.set_meta("goal_flags", {s: f for s, f in k.store.meta("goal_flags", {}).items() if s != goal})
         for e in k.store.query("notice"):
-            if e["payload"].get("maintenance") and not e["payload"].get("forgotten"):
+            p = e["payload"]
+            if p.get("maintenance") and not p.get("forgotten") and (
+                    goal and p.get("goal_id") == goal or secret and people.mentions(secret, f"{p.get('text')}\n{p.get('title')}")):
                 if e["state"] in notifier.UNSENT:
                     notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
                 patch(k.store, e["id"], reason="forget", now=now, payload={"text": "", "title": "", "forgotten": True})
 
 
-def forget(k, now):
+def forget(k, now, goal=None):
     """Something was forgotten: derived text may repeat it, so delete it all, rebuild from what is left, and refuse
-    answers to work offered before."""
+    answers to work offered before. `goal`: the slug, when it was a goal file."""
     with lock(k):
-        clear(k, now)
+        clear(k, now, goal)
         with k.store.atomic():
             k.store.set_meta("maintenance_forgot", now)
             for e in k.store.query("packet"):
                 scrub(k, e, now)
+
+
+def reset(k, area):
+    """Delete one derived file and its watermark: the next offer rebuilds it."""
+    with lock(k):
+        drop(k, area)
+        with k.store.atomic():
+            k.store.set_meta("maintenance", {a: v for a, v in k.store.meta("maintenance", {}).items() if a != area})
+
+
+def left(k, area, seen):
+    """The derived file still tells about a goal that closed, or a domain that has no claim left."""
+    if area == "goals":
+        opened = {g["natural_key"] for g in k.store.query("goal", state=goals.OPEN)}
+        return any(a.startswith("goal:") and a.split(":")[1] not in opened for a in seen)
+    try:
+        text = Files(k.home).read(rel(area)).decode("utf-8", "replace")
+    except FileNotFoundError:
+        return False
+    return any(part.partition("\n")[0] not in domain_claims(k) for part in re.split(r"(?m)^## ", text)[1:])
 
 
 def scrub(k, e, now):
@@ -271,8 +306,12 @@ def items(k, now, offered):
         state = k.store.meta("maintenance", {})
         if any(stale(set(s.get("seen", ())), pages) for s in state.values()):
             with lock(k):
-                clear(k, now)
+                clear(k, now, secret=people.hidden(found))
             state = {}
+        for area in ("goals", "domains"):
+            if area in state and left(k, area, state[area].get("seen", ())):
+                reset(k, area)
+                state = {a: v for a, v in state.items() if a != area}
     except (OSError, ValueError) as exc:
         people.log.warning("Muse maintenance skipped: %s", exc)
         return []
@@ -301,17 +340,28 @@ def items(k, now, offered):
     return out
 
 
+def folded(text):
+    return " ".join(recheck.plain(str(text)).casefold().split())
+
+
+def words(value):
+    """Every string inside an input, to check a quotation against it."""
+    if isinstance(value, dict):
+        value = value.values()
+    return value if isinstance(value, str) else " ".join(words(v) for v in value) if isinstance(value, (list, tuple, dict, type({}.values()))) else ""
+
+
 def flags_of(k, item, r, secret, now):
     """The validated flags of a goals result: an offered, still open goal; completion needs checkable evidence."""
     flags = r.get("flags") or []
-    offered = {i["id"] for i in item["inputs"] if "status" in i}
+    offered = {i["id"]: folded(words(i)) for i in item["inputs"] if "status" in i}
     if not isinstance(flags, list) or len(flags) > len(offered):
         raise ValueError("flags must be a list, at most one per goal of this item")
     out = {}
     for f in flags:
         f = f if isinstance(f, dict) else {}
         slug, flag, evidence = f.get("goal_id"), f.get("flag"), f.get("evidence") or ""
-        if slug not in offered or slug in out:
+        if not isinstance(slug, str) or not isinstance(flag, str) or slug not in offered or slug in out:
             raise ValueError("every flag needs a different goal_id from this item's inputs")
         e = k.store.get(f"goal:{slug}")
         current = goals.read(k.home, slug)
@@ -323,15 +373,13 @@ def flags_of(k, item, r, secret, now):
             raise ValueError(f"evidence must be at most {EVIDENCE_MAX} characters and name nobody kept private")
         if flag == "possibly_complete" and not evidence.strip():
             raise ValueError("possibly_complete needs evidence: a checkable observation from the inputs")
+        if evidence.strip() and (folded(evidence) not in offered[slug] or recheck.links(evidence) or recheck.directives(evidence)
+                                 or "media:" in folded(evidence)):
+            raise ValueError("evidence must be words copied from this goal's input, without a link, path or attachment")
         if flag == "deadline_passed" and not 0 < (current[0].get("deadline") or 0) <= now:
             raise ValueError(f"goal {slug} has no passed deadline")
         out[slug] = (flag, redact(" ".join(evidence.split())), current[0])
     return out
-
-
-def cooled(k, e):
-    """A withdrawn question that may be drafted again: its text was forgotten, or a passing cooldown dropped it."""
-    return e["state"] == "withdrawn" and bool(e["payload"].get("forgotten") or k.store.events(e["id"])[-1]["reason"] in COOLED)
 
 
 def ask(k, slug, flag, evidence, goal, now):
@@ -346,10 +394,15 @@ def ask(k, slug, flag, evidence, goal, now):
     if not complete and prefs["brief"]:  # the daily brief lists every passed deadline
         return True
     stretch = goals.activity(goal) if complete else goal["deadline"]
-    key = keys.goal_maintenance_notice_key(slug, "maint-complete" if complete else "deadline", stretch)
-    same = {key, f"goal:{slug}:done:{int(stretch)}"} if complete else {key}
+    event = "maint-complete" if complete else "deadline"
+    base = keys.goal_maintenance_notice_key(slug, event, stretch)
     past = goals.notices(k.store, slug)
-    if any(e["natural_key"] in same and not cooled(k, e) for e in past):
+    # a question counts as asked only once it has reached, or is on its way to, the user
+    if any(e["state"] in notifier.COUNTED for e in past
+           if e["natural_key"] == base or e["natural_key"].startswith(base + ":") or complete and e["natural_key"] == f"goal:{slug}:done:{int(stretch)}"):
+        return True
+    tries = sum(e["natural_key"] == base or e["natural_key"].startswith(base + ":") for e in past)
+    if tries >= ATTEMPTS:
         return True
     answered = max(((e["payload"].get(f) or {}).get("at") or 0 for e in past for f in ("answer", "feedback")), default=0)
     if (answered > now - ANSWERED_HOLD or any(goals.live(e, now) for e in past)
@@ -358,9 +411,15 @@ def ask(k, slug, flag, evidence, goal, now):
     title = clip(redact(str(goal.get("title") or "(untitled)")), 100)
     text = (f"The goal “{title}” looks complete: {evidence.rstrip('.')}. Should it be closed?" if complete else
             f"The deadline of the goal “{title}” passed on {day(goal['deadline'], k.tz())}. Is it done, or should the date move?")
+    # one topic_key per goal, so a question about one goal never silences another; `topic` stays for blocked_topics
+    p = {"topic": ASK_TOPIC, "topic_key": f"goal:{slug}", "kind": "ask", "priority": "ordinary", "goal_id": slug, "model_text": True}
+    if candidates.cooling(candidates.history(k.store, now), p, now, rule=candidates.topic_rule(prefs),
+                          reset=k.store.meta(candidates.RESET_AT) or 0):
+        return False  # held, and so no row: the goal stays unseen
     e = notifier.draft(k, text=text, title=title, topic=ASK_TOPIC, goal_id=slug, kind="ask", evidence=[f"goal:{slug}"],
-                       notice_key=key, model_text=True, contract={"type": "goal"}, extra={"maintenance": True}, now=now)
-    return not cooled(k, e)
+                       notice_key=keys.goal_maintenance_notice_key(slug, event, stretch, tries + 1), model_text=True,
+                       contract={"type": "goal", "topic_key": f"goal:{slug}"}, extra={"maintenance": True}, now=now)
+    return e["state"] in notifier.COUNTED
 
 
 def goal_results(k, flags, seen, now):
@@ -429,7 +488,7 @@ def record(k, item, r, now):
         if not isinstance(summary, str) or not summary.strip() or len(summary) > SUMMARY_MAX:
             raise ValueError(f"record needs a summary of 1–{SUMMARY_MAX} characters")
         ids = {i["id"] for i in item["inputs"]}
-        if not isinstance(refs, list) or len(refs) > REFS_MAX or any(x not in ids for x in refs):
+        if not isinstance(refs, list) or len(refs) > REFS_MAX or any(not isinstance(x, str) or x not in ids for x in refs):
             raise ValueError(f"source_refs must be at most {REFS_MAX} input ids of this item")
         if people.mentions(secret, f"{title}\n{summary}"):
             raise ValueError("the title or summary names a person kept private; leave them out")

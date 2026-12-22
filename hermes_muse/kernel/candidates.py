@@ -117,7 +117,7 @@ def fields(p, given, now, *, origin=None):
     kind = given.get("type")
     return {"components": None, "score": None, "freshness": "standard", "development_hash": None, "evidence_refs": [
                 {"source": None, "ref": ref, "fetched_at": now, "excerpt_hash": None} for ref in p.get("evidence") or ()],
-            **given, "type": kind or DEFAULT_TYPE, "typed": bool(kind), "topic_key": norm(p.get("topic")),
+            **given, "type": kind or DEFAULT_TYPE, "typed": bool(kind), "topic_key": given.get("topic_key") or norm(p.get("topic")),
             "entity_keys": entity_keys(p), "generated_at": now, "model_text": True,
             "cooldown_group": norm(p.get("topic")) or kind or DEFAULT_TYPE,
             "generation_run_id": str(origin["packet_id"]) if origin else None}

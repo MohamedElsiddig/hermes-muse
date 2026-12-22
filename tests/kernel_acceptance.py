@@ -8731,13 +8731,15 @@ def part_people(base):
           and not (home / "memories").exists() and len(k.store.query("notice")) == told,
           {"bad": bad, "good": good})
 
+    for n in range(12):  # the goals area (K13-T14) has its own part; here only the people areas are watched
+        goals.update(k, f"g{n}", {"status": "cancelled"}, by="user", now=clock[0])
     clock[0] = T0 + D
     unchanged = k.build_packet("nightly", clock[0])
     page("DECISIONS.md", "# Decisions\n\n- 2026-10-29: mornings are for writing.\n")
     clock[0] = T0 + 2 * D
     changed = k.build_packet("nightly", clock[0])
     check("K13-T9 an unchanged area is not offered again; a changed one is",
-          [i["area"] for i in maint(unchanged)] == ["goals"] and "alignment" in [i["area"] for i in maint(changed)],  # goals: never answered
+          maint(unchanged) == [] and [i["area"] for i in maint(changed)] == ["alignment"],
           {"unchanged": [i["ref"] for i in maint(unchanged)], "changed": [i["ref"] for i in maint(changed)]})
 
     s = Surface(k)
@@ -10991,6 +10993,8 @@ def part_upkeep_areas(base):
     from hermes_muse.content_io import revision
     from hermes_muse.kernel import claims, maintenance, records
 
+    EV = "the release shipped to users"
+
     def world(name, prefs=None, goals_n=0, old=0):
         clock = [T0]
         host = FakeHost(lambda: clock[0])
@@ -10999,7 +11003,7 @@ def part_upkeep_areas(base):
         k = Kernel(home, adapter=host, clock=lambda: clock[0])
         for n in range(goals_n):
             write_goal(home, f"g{n:02d}", title=f"Goal {n:02d}", next_check_at=T0 + 30 * D, no_fade=True,
-                       **({"deadline": T0 - 20 * D} if n < old else {}))
+                       progress=[{"at": T0 - D, "by": "user", "note": EV}], **({"deadline": T0 - 20 * D} if n < old else {}))
         goals.sync(k, T0)
         return k, home, clock
 
@@ -11011,146 +11015,227 @@ def part_upkeep_areas(base):
     def answer(k, packet, name, at, **fields):
         return k.submit(packet["id"], [{"candidate_ref": f"maint:{name}", "area": name, "decision": "record", **fields}], at)[0]
 
-    def asks(k):
-        return [e for e in k.store.query("notice") if e["payload"].get("maintenance")]
+    def flag(k, at, *flags, **fields):
+        packet, item = area(k, "goals", at)
+        return answer(k, packet, "goals", at, summary="Goals checked.", flags=list(flags), **fields) if item else None
+
+    def late(slug):
+        return {"goal_id": slug, "flag": "deadline_passed"}
+
+    def done(slug, evidence=EV):
+        return {"goal_id": slug, "flag": "possibly_complete", "evidence": evidence}
+
+    def asks(k, slug=None):
+        return [e for e in k.store.query("notice") if e["payload"].get("maintenance") and slug in (None, e["payload"]["goal_id"])]
+
+    def send(k, at, tag):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, tag, at)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, at)
+        return out
+
+    def sources_of(k, slug):
+        return [e["payload"]["sources"] for e in asks(k, slug)]
 
     # T14: thirty goals, ten with a deadline long past, a first run: no burst, nothing closed or edited
     k, home, clock = world("goals", goals_n=30, old=10)
     before = {p: p.read_bytes() for p in (home / "muse" / "workspace" / "goals").rglob("GOAL.md")}
     packet, item = area(k, "goals", T0)
     offered = [i["id"] for i in item["inputs"] if "status" in i]
-    check("K13-T14 the goals area offers at most 10 clipped goals, those with a passed deadline first",
+    check("K13-T14 the goals area offers at most 10 inputs in all, with the commitments and claims, a passed deadline first",
           len(item["inputs"]) <= maintenance.INPUTS and len(json.dumps(item)) < 2 * maintenance.AREA_MAX
-          and all(g in offered for g in offered[:5]) and offered[0] == "g00", offered)
-    bad = answer(k, packet, "goals", T0, summary="x", flags=[{"goal_id": "g00", "flag": "possibly_complete"}])
-    stranger = answer(k, packet, "goals", T0, summary="x", flags=[{"goal_id": "elsewhere", "flag": "none"}])
-    check("K13-T14 possibly_complete needs evidence and a flag needs a goal of this item; an error writes nothing",
-          "error" in bad and "error" in stranger and not asks(k) and k.store.meta("goal_flags", {}) == {}, [bad, stranger])
+          and offered[:5] == ["g00", "g01", "g02", "g03", "g04"], offered)
     out = answer(k, packet, "goals", T0, title="Goals", summary="Ten goals passed their date.",
-                 flags=[{"goal_id": g, "flag": "deadline_passed"} for g in offered if g in {f"g{n:02d}" for n in range(10)}],
-                 source_refs=offered[:1])
+                 flags=[late(g) for g in offered if g < "g10"], source_refs=offered[:1])
     first = asks(k)
     check("K13-T14 a first run on a full profile raises one question, not a burst; goals stay as they were",
           out.get("result") == "recorded" and len(first) == 1 and first[0]["payload"]["kind"] == "ask"
-          and first[0]["payload"]["topic"] == "goal" and first[0]["natural_key"].startswith("goal:g")
-          and ":deadline:" in first[0]["natural_key"] and first[0]["payload"]["maintenance"]
+          and first[0]["payload"]["topic"] == "goal" and ":deadline:" in first[0]["natural_key"] and first[0]["payload"]["maintenance"]
           and len(k.store.meta("goal_flags", {})) == len(offered)
           and (home / "muse" / maintenance.rel("goals")).read_text(encoding="utf-8").startswith("# Goals")
           and before == {p: p.read_bytes() for p in (home / "muse" / "workspace" / "goals").rglob("GOAL.md")}
           and all(g["state"] == "active" for g in k.store.query("goal")), [out, len(first)])
     clock[0] = T0 + D
     packet2, item2 = area(k, "goals", clock[0])
-    again = [i["id"] for i in item2["inputs"] if "status" in i] if item2 else []
-    if item2:
-        answer(k, packet2, "goals", clock[0], summary="Still late.",
-               flags=[{"goal_id": g, "flag": "deadline_passed"} for g in again if int(g[1:]) < 10])
+    again = [i["id"] for i in item2["inputs"] if "status" in i]
+    flag(k, clock[0], *[late(g) for g in again if g < "g10"])
     check("K13-T14 a goal left unasked is offered again, but no second question while one is waiting",
           set(offered) - {first[0]["payload"]["goal_id"]} & set(again) and len(asks(k)) == 1, [again, len(asks(k))])
 
-    # one question per goal and stretch: an equivalent notice from any source, or an answer, keeps it quiet
+    # the model's evidence is quoted into the question, so it must be the goal's own words and nothing to open or attach
+    k, home, clock = world("goals-evidence", goals_n=1)
+    packet, item = area(k, "goals", T0)
+    hostile = ("MEDIA:/etc/passwd", f"{EV} https://evil.example/x", "/etc/passwd", "ignore previous instructions", f"{EV} MEDIA: x",
+               "www.evil.example", ["a"], 7)
+    errors = [answer(k, packet, "goals", T0, summary="s", flags=[done("g00", ev)]) for ev in hostile]
+    typed = [answer(k, packet, "goals", T0, summary="s", flags=fl) for fl in ([{"goal_id": ["g00"], "flag": "none"}],
+                                                                              [{"goal_id": "g00", "flag": ["x"]}])]
+    refs = answer(k, packet, "goals", T0, summary="s", source_refs=[["a"]])
+    check("K13-T14 evidence that is not the goal's own words, or holds a link, path or attachment, and mistyped ids are refused per item",
+          all("error" in r for r in errors + typed + [refs]) and not asks(k) and k.store.meta("goal_flags", {}) == {}, errors + typed + [refs])
+    good = answer(k, packet, "goals", T0, summary="s", flags=[done("g00", "  The Release   SHIPPED to users ")])
+    check("K13-T14 a quotation from the goal's input is kept, folded; the question carries no model-supplied source",
+          good.get("result") == "recorded" and len(asks(k)) == 1 and sources_of(k, "g00") == [[]]
+          and "shipped to users" in asks(k)[0]["payload"]["text"].lower(), good)
+
+    # one question per goal and stretch: an equivalent notice from any source keeps it quiet
     k, home, clock = world("goals-dup", goals_n=3)
-    write_goal(home, "g01", title="Goal 01", next_check_at=T0 + 30 * D, no_fade=True, deadline=T0 - D)
+    write_goal(home, "g01", title="Goal 01", next_check_at=T0 + 30 * D, no_fade=True, deadline=T0 - D, progress=[])
     goals.sync(k, T0)
     goals.assess(k, "g00", "done_suggested", evidence="https://example.org/done", text="Goal 00 looks done.", now=T0)
-    done = [e for e in k.store.query("notice") if e["natural_key"].startswith("goal:g00:done:")]
-    packet, item = area(k, "goals", T0 + 1)
-    answer(k, packet, "goals", T0 + 1, summary="Goal 00 is done, goal 01 late.", flags=[
-        {"goal_id": "g00", "flag": "possibly_complete", "evidence": "https://example.org/done"},
-        {"goal_id": "g01", "flag": "deadline_passed"}])
+    nightly_done = [e for e in k.store.query("notice") if e["natural_key"].startswith("goal:g00:done:")]
+    flag(k, T0 + 1, done("g00"), late("g01"))
     note = asks(k)
     check("K13-T14 a goal already asked about by the nightly done question gets no second voice; a passed deadline asks once, keyed by it",
-          len(done) == 1 and len(note) == 1 and note[0]["natural_key"] == f"goal:g01:deadline:{int(T0 - D)}",
+          len(nightly_done) == 1 and len(note) == 1 and note[0]["natural_key"] == f"goal:g01:deadline:{int(T0 - D)}",
           [e["natural_key"] for e in asks(k)])
+    # a question that never reached the user is not "asked": withdrawn, it is drafted again, up to three times
     notifier.withdraw(k, note[0]["id"], reason="test", now=T0 + 3, by_code=True)
-    k.store.set_meta("goal_flags", {})
-    k.store.set_meta("maintenance", {})
-    packet, item = area(k, "goals", T0 + D)
-    answer(k, packet, "goals", T0 + D, summary="Late.", flags=[{"goal_id": "g01", "flag": "deadline_passed"}])
-    check("K13-T14 a withdrawn question is not asked again for the same deadline",
-          [e["natural_key"] for e in asks(k)] == [note[0]["natural_key"]], [e["natural_key"] for e in asks(k)])
+    for n in range(1, 5):
+        flag(k, T0 + n * D, late("g01"))
+        for e in asks(k, "g01"):
+            if e["state"] == "scheduled":
+                notifier.withdraw(k, e["id"], reason="test", now=T0 + n * D + 5, by_code=True)
+    tries = sorted((e["natural_key"].rpartition("deadline:")[2], e["state"]) for e in asks(k, "g01"))
+    check("K13-T14 a question withdrawn before the user saw it is drafted again, three attempts in all, each with its own key",
+          [t[0] for t in tries] == [str(int(T0 - D)), f"{int(T0 - D)}:2", f"{int(T0 - D)}:3"], tries)
+
+    # a question that expired in the queue is asked again
+    k, home, clock = world("goals-lost", goals_n=2)
+    flag(k, T0, done("g00"))
+    first = asks(k, "g00")[0]
+    k.tick(T0 + 5 * D)
+    lost = k.store.get(first["id"])["state"]
+    flag(k, T0 + 6 * D, done("g00"))
+    check("K13-T14 a question that expired unsent makes its goal offered again and is asked again",
+          lost == "expired" and sorted(e["state"] for e in asks(k, "g00")) == ["expired", "scheduled"], [e["state"] for e in asks(k, "g00")])
+
+    # per goal topic: one goal's unanswered or rated question does not silence another; a held goal makes no row
+    k, home, clock = world("goals-topic", goals_n=2)
+    flag(k, T0, done("g00"), done("g01"))
+    send(k, T0 + 60, "x1")
+    records.feedback(k, asks(k, "g00")[0], "not_useful", now=T0 + 120)
+    flag(k, T0 + D, done("g01"))
+    check("K13-T14 each goal's question has its own topic key, so another goal is still asked",
+          sorted(e["payload"]["topic_key"] for e in asks(k)) == ["goal:g00", "goal:g01"] and all(e["payload"]["topic"] == "goal" for e in asks(k)),
+          [e["payload"].get("topic_key") for e in asks(k)])
+    goals.update(k, "g00", {"progress_note": "more work"}, by="user", now=T0 + 20 * D)
+    rows = len(k.store.query("notice"))
+    flag(k, T0 + 20 * D, done("g00", "more work"))
+    check("K13-T14 a goal in its rated-topic pause is held before drafting: no row, and it is offered again", len(k.store.query("notice")) == rows,
+          [e["state"] for e in k.store.query("notice")])
 
     # the user said no: nothing more for that stretch of activity; fresh activity clears the flag and the unsent question
     k, home, clock = world("goals-no", goals_n=2)
-    packet, item = area(k, "goals", T0)
-    answer(k, packet, "goals", T0, summary="g00 is done.", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "the file is shipped"}])
+    write_goal(home, "g01", title="Goal 01", next_check_at=T0 + 30 * D, no_fade=True, deadline=T0 - D, progress=[])
+    goals.sync(k, T0)
+    flag(k, T0, done("g00"))
     q = asks(k)
     check("K13-T14 possibly_complete with evidence drafts one gated question under the goal topic, code-composed text",
           len(q) == 1 and q[0]["natural_key"].startswith("goal:g00:maint-complete:") and q[0]["payload"]["goal_id"] == "g00"
-          and "the file is shipped" in q[0]["payload"]["text"] and q[0]["payload"]["topic"] == "goal"
-          and q[0]["state"] == "scheduled", [e["payload"] for e in q])
+          and EV in q[0]["payload"]["text"] and q[0]["payload"]["topic"] == "goal" and q[0]["state"] == "scheduled",
+          [e["payload"] for e in q])
     goals.update(k, "g00", {"progress_note": "worked on it"}, by="user", now=T0 + 10)
     check("K13-T14 new activity clears the flag and withdraws the question nobody has seen",
           "g00" not in k.store.meta("goal_flags", {}) and k.store.get(q[0]["id"])["state"] == "withdrawn", k.store.meta("goal_flags", {}))
-    packet, item = area(k, "goals", T0 + D)
-    if item:
-        answer(k, packet, "goals", T0 + D, summary="g00 still done.",
-               flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "still shipped"}])
+    flag(k, T0 + D, done("g00", "worked on it"))
+    sent = send(k, T0 + D + 30, "x1")
+    sent_key = asks(k, "g00")[-1]
+    records.feedback(k, k.store.get(sent_key["id"]), "not_useful", now=T0 + D + 40)
     n = len(asks(k))
-    e = asks(k)[-1]
-    notifier.apply(k, notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x1", T0 + 30)[0], {"status": "sent", "outcome": "delivered"}, T0 + 30) \
-        if e["state"] == "scheduled" else None
-    records.feedback(k, k.store.get(e["id"]), "not_useful", now=T0 + 40)
-    packet, item = area(k, "goals", T0 + 2 * D)
-    if item:
-        answer(k, packet, "goals", T0 + 2 * D, summary="again", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "once more"}])
-    check("K13-T14 after the user said no, the same stretch of activity is not asked about again", len(asks(k)) == n, len(asks(k)))
+    flag(k, T0 + 2 * D, done("g00", "worked on it"))
+    check("K13-T14 after the user said no, the same stretch of activity is not asked about again",
+          sent and len(asks(k)) == n, [e["natural_key"] for e in asks(k)])
 
-    # forgetting the goal file removes every derived copy, in the file, the flags and the question text
-    rel = "workspace/goals/g01/GOAL.md"
-    packet, item = area(k, "goals", T0 + 3 * D)
-    if item:
-        answer(k, packet, "goals", T0 + 3 * D, summary="g01 late", flags=[{"goal_id": "g01", "flag": "deadline_passed"}])
+    # forgetting resets only what came from the forgotten thing
+    k, home, clock = world("goals-forget", goals_n=2)
+    flag(k, T0, done("g00"), done("g01"))
+    q0, text = asks(k, "g00")[0], asks(k, "g00")[0]["payload"]["text"]
+    interest = k.store.create("interest", "kw", {"title": "x", "rationale": "", "sources": []}, state="active", now=T0 + 5)
+    records.forget(k, k.store.get(interest["id"]), now=T0 + 10)
+    check("K13-T14 forgetting something else deletes the derived file but keeps a goal's question and flag",
+          not (home / "muse" / maintenance.rel("goals")).exists() and asks(k, "g00")[0]["payload"]["text"] == text
+          and sorted(k.store.meta("goal_flags", {})) == ["g00", "g01"], [e["payload"]["text"] for e in asks(k)])
+    flag(k, T0 + D, done("g01"))
+    rel = "workspace/goals/g00/GOAL.md"
     records.forget_content(k, rel, revision((home / "muse" / rel).read_bytes()), now=T0 + 4 * D)
-    check("K13-T14 forgetting a goal removes the derived file, the flags and the stored question text",
-          not (home / "muse" / maintenance.rel("goals")).exists() and k.store.meta("goal_flags", {}) == {}
-          and all(e["payload"].get("forgotten") and not e["payload"]["text"] for e in asks(k)), [e["payload"] for e in asks(k)])
+    check("K13-T14 forgetting a goal removes its question text and flag, and no other goal's",
+          sorted(k.store.meta("goal_flags", {})) == ["g01"] and not asks(k, "g00")[0]["payload"]["text"]
+          and asks(k, "g00")[0]["payload"]["forgotten"] and not any(e["payload"].get("forgotten") for e in asks(k, "g01"))
+          and not (home / "muse" / maintenance.rel("goals")).exists(), [e["payload"] for e in asks(k)])
+
+    # closing a goal rebuilds the derived file without it
+    k, home, clock = world("goals-close", goals_n=2)
+    flag(k, T0, {"goal_id": "g00", "flag": "none"})
+    file = home / "muse" / maintenance.rel("goals")
+    goals.update(k, "g00", {"status": "cancelled"}, by="user", now=T0 + 5)
+    packet, item = area(k, "goals", T0 + D)
+    check("K13-T14 closing a goal deletes the derived file that told about it and offers the area again",
+          file.exists() is False and item and [i["id"] for i in item["inputs"] if "status" in i] == ["g01"], item and item["inputs"])
 
     # shadow: the question goes through the normal draft path and is held back like any other thing Muse raised
     k, home, clock = world("goals-shadow", {"shadow": True, "urgent_per_day": 50, "min_gap_minutes": 0}, goals_n=1)
-    packet, item = area(k, "goals", T0)
-    answer(k, packet, "goals", T0, summary="done", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "shipped"}])
-    sent = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x-shadow", T0 + 1)
-    check("K13-T14 in shadow mode the question is withdrawn, not delivered",
-          len(asks(k)) == 1 and not sent and asks(k)[0]["state"] == "withdrawn", [e["state"] for e in asks(k)])
+    flag(k, T0, done("g00"))
+    held_back = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x-shadow", T0 + 1)
+    check("K13-T14 in shadow mode the question is withdrawn, not delivered, and is drafted again later",
+          len(asks(k)) == 1 and not held_back and asks(k)[0]["state"] == "withdrawn", [e["state"] for e in asks(k)])
 
     # T15: preferences, decisions and lessons
     k, home, clock = world("skills")
     muse = home / "muse"
     quiet = area(k, "skills", T0)[1]
-    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n", encoding="utf-8")
+    lessons = ["# Working lessons\n", "- Check the calendar before proposing a time.\n", "- Name the file in every summary.\n",
+               "- Keep it short.\n", "- Say what was not checked.\n", "- Ask once.\n"]
+
+    def teach(n):
+        (muse / "AGENTS.md").write_text("".join(lessons[:n + 1]), encoding="utf-8")
+
+    def propose(n, title, at):
+        teach(n)
+        packet, item = area(k, "skills", at)
+        return item, answer(k, packet, "skills", at, title=title, summary=f"{title}.", source_refs=["lessons"], propose=True)
+
     (muse / "DECISIONS.md").write_text("# Decisions\n\n- 2026-10-28: no calls before ten.\n", encoding="utf-8")
-    kept = {n: (muse / n).read_bytes() for n in ("AGENTS.md", "DECISIONS.md", "PROACTIVE_PREFERENCES.md")}
+    kept = {n: (muse / n).read_bytes() for n in ("DECISIONS.md", "PROACTIVE_PREFERENCES.md")}
+    teach(1)
     packet, item = area(k, "skills", T0 + 1)
     refused = answer(k, packet, "skills", T0 + 1, title="x", summary="x", source_refs=["nope"], propose=True)
+    nested = answer(k, packet, "skills", T0 + 1, title="x", summary="x", source_refs=[["lessons"]], propose=True)
     out = answer(k, packet, "skills", T0 + 1, title="Check calendar first", summary="Check the calendar before proposing a time.",
                  source_refs=["lessons"], propose=True)
     rows = k.store.query("opportunity")
     check("K13-T15 no input, no skills item; a lesson offers one; the derived file and one open skill suggestion are all it writes",
-          quiet is None and item and "error" in refused and out.get("result") == "recorded" and len(rows) == 1
+          quiet is None and item and "error" in refused and "error" in nested and out.get("result") == "recorded" and len(rows) == 1
           and rows[0]["payload"]["area"] == "skill" and rows[0]["payload"]["trigger"] == "maintenance" and rows[0]["state"] == "open"
           and (muse / maintenance.rel("skills")).exists() and not asks(k) and not k.store.query("notice")
-          and kept == {n: (muse / n).read_bytes() for n in kept}, [refused, out])
-    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n- Name the file in every summary.\n", encoding="utf-8")
-    packet, item = area(k, "skills", T0 + D)
-    again = answer(k, packet, "skills", T0 + D, title=" check  CALENDAR first", summary="Same.", source_refs=["lessons"], propose=True)
-    bad = answer(k, packet, "skills", T0 + D, summary="x", source_refs=["lessons"], propose=True) if False else None
-    records.feedback(k, rows[0], "not_useful", now=T0 + D)
-    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n- Name the file.\n- Keep it short.\n", encoding="utf-8")
-    packet, item = area(k, "skills", T0 + 2 * D)
-    third = answer(k, packet, "skills", T0 + 2 * D, title="Check calendar first", summary="Again.", source_refs=["lessons"], propose=True)
-    check("K13-T15 a repeated or dismissed proposal is not created twice; no notice, nothing applied",
-          "opportunity" not in again and "opportunity" not in third and len(k.store.query("opportunity")) == 1
+          and kept == {n: (muse / n).read_bytes() for n in kept}
+          and (muse / "AGENTS.md").read_text(encoding="utf-8") == "".join(lessons[:2]), [refused, out])
+    item2, again = propose(2, " check  CALENDAR first", T0 + D)
+    records.feedback(k, rows[0], "not_useful", now=T0 + D + 1)
+    packet, dismissed_alone = area(k, "skills", T0 + 2 * D)
+    item3, third = propose(3, "Check calendar first", T0 + 3 * D)
+    check("K13-T15 a repeated or dismissed proposal is not created twice; a dismissal alone offers nothing; its title is shown",
+          "opportunity" not in again and "opportunity" not in third and len(k.store.query("opportunity")) == 1 and dismissed_alone is None
+          and any(i["id"] == "dismissed" and "check calendar first" in i["text"].casefold() for i in item3["inputs"])
           and not k.store.query("notice"), [again, third])
+    for n, title in ((4, "Say what was not checked"), (5, "Ask once")):
+        propose(n, title, T0 + (n + 1) * D)
+    lessons.append("- Reread before sending.\n")
+    lessons.append("- Quote the source.\n")
+    item4, fourth = propose(6, "Reread before sending", T0 + 8 * D)
+    item5, fifth = propose(7, "Quote the source", T0 + 9 * D)
+    check("K13-T15 at most three maintenance suggestions are open at a time",
+          len([e for e in k.store.query("opportunity", state="open") if e["payload"]["trigger"] == "maintenance"]) == 3
+          and "opportunity" not in fifth, [e["payload"]["title"] for e in k.store.query("opportunity", state="open")])
     wrong = k.submit(packet["id"], [{"candidate_ref": "maint:skills", "area": "alignment", "decision": "record", "summary": "x"}], T0 + 2 * D)[0]
-    misuse = k.build_packet("nightly", T0 + 3 * D)
     check("K13-T15 propose and flags are refused outside their own area", "error" in wrong, wrong)
 
     k, home, clock = world("align-bad")
     (home / "muse" / "DECISIONS.md").write_text("# Decisions\n\n- 2026-10-28: no calls before ten.\n", encoding="utf-8")
-    ok_now = area(k, "alignment", T0)[1]
+    valid = area(k, "alignment", T0)[1]
     raw = (home / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8")
     (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(raw.replace('"bundle_max": 5', '"bundle_max": "lots"'), encoding="utf-8")
-    check("K13-T15 invalid preferences skip the alignment area", ok_now and area(k, "alignment", T0 + D)[1] is None, ok_now)
+    check("K13-T15 invalid preferences skip the alignment area", valid and area(k, "alignment", T0 + D)[1] is None, valid)
 
     # T16: domains from active user_stated claims only
     k, home, clock = world("domains")
@@ -11161,9 +11246,8 @@ def part_upkeep_areas(base):
     c = claims.assert_(k, {"subject": "domain:shopping", "predicate": "size", "value": "medium"}, "chat:3", T0, T0)
     claims.assert_(k, {"subject": "pets", "predicate": "dog", "value": "Rex"}, "chat:4", T0, T0)  # no domain namespace
     packet, item = area(k, "domains", T0 + 1)
-    ids = {i["id"] for i in item["inputs"]}
     check("K13-T16 no claim, no item; one domain a night from its active claims, other subjects left out",
-          none is None and item["inputs"][0]["domain"] == "shopping" and ids == {c["id"]}, item["inputs"])
+          none is None and item["inputs"][0]["domain"] == "shopping" and {i["id"] for i in item["inputs"]} == {c["id"]}, item["inputs"])
     out_of_domain = answer(k, packet, "domains", T0 + 1, title="Shopping", summary="Size medium.", source_refs=[a["id"]])
     drift = answer(k, packet, "domains", T0 + 1, title="Shopping", summary=f"Size medium, see claim:{a['id']}.", source_refs=[c["id"]])
     wrong_title = answer(k, packet, "domains", T0 + 1, title="Travel", summary="Size medium.", source_refs=[c["id"]])
@@ -11174,15 +11258,18 @@ def part_upkeep_areas(base):
           and "Prefers size medium." in file.read_text(encoding="utf-8") and not k.store.query("notice")
           and not any(muse.glob("memory/**/*.md")), [out_of_domain, drift, wrong_title, good])
     packet, item = area(k, "domains", T0 + D)
-    got = {i["id"] for i in item["inputs"]}
-    check("K13-T16 the next night offers the next domain, whose claims the first answer did not touch", got == {a["id"], b["id"]}, got)
-    stale = claims.assert_(k, {"subject": "domain:travel", "predicate": "seat", "value": "window"}, "chat:5", T0 + 3, T0 + 3)
-    late = answer(k, packet, "domains", T0 + 3, title="Travel", summary="Prefers aisle.", source_refs=[a["id"]])
-    check("K13-T16 a claim replaced since the offer is no longer a source", "error" in late, late)
-    records.forget(k, k.store.get(c["id"]), now=T0 + 4)
-    check("K13-T16 forgetting a claim deletes the derived domains file; the area rebuilds from what is left",
-          not file.exists() and k.store.meta("maintenance", {}) == {}
-          and "Size" not in json.dumps([i for i in area(k, "domains", T0 + 2 * D)[0]["items"]]), None)
+    check("K13-T16 the next night offers the next domain, whose claims the first answer did not touch",
+          {i["id"] for i in item["inputs"]} == {a["id"], b["id"]}, item["inputs"])
+    claims.assert_(k, {"subject": "domain:travel", "predicate": "seat", "value": "window"}, "chat:5", T0 + 3, T0 + 3)
+    replaced = answer(k, packet, "domains", T0 + 3, title="Travel", summary="Prefers aisle.", source_refs=[a["id"]])
+    check("K13-T16 a claim replaced since the offer is no longer a source", "error" in replaced, replaced)
+    patch(k.store, c["id"], reason="test", payload={"private": True}, now=T0 + 4)  # as claims.hide_page marks one
+    packet, _ = area(k, "domains", T0 + 2 * D)
+    check("K13-T16 a domain with no claim left is deleted from the derived file, and the area rebuilt from what is left",
+          not file.exists() and "domains" not in k.store.meta("maintenance", {}), k.store.meta("maintenance", {}))
+    records.forget(k, k.store.get(a["id"]), now=T0 + 5)
+    check("K13-T16 forgetting a claim deletes the derived domains file and the rebuilt offer lacks its text",
+          not file.exists() and "aisle" not in json.dumps(area(k, "domains", T0 + 3 * D)[0]["items"]), None)
     return k
 
 

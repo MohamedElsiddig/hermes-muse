@@ -205,7 +205,8 @@ def forget(k, e, *, now):
 def forget_content(k, rel, expected_revision, *, now):
     """Delete a note, dream or goal file and drop what was derived. A person or group page also leaves a tombstone so
     no job run recreates it."""
-    maintenance.forget(k, now)  # first: if it fails the file is still there and the forget can be retried
+    goal = rel.split("/")[2] if rel.startswith("workspace/goals/") and rel.count("/") >= 3 else None
+    maintenance.forget(k, now, goal)  # first: if it fails the file is still there and the forget can be retried
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive
