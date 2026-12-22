@@ -6,7 +6,24 @@
 - Open goals get built-in deadline and field detectors on the first tick: a changed or passed deadline, a status or waiting change can now start a patrol notice (baseline is "now", so nothing old fires; with the daily brief on, a due goal waits a day).
 - Nightly maintenance now also looks at goals, skills, domains and claims. This uses more tokens each night, may ask whether a goal looks finished (or past its deadline), and may add claims read from your messages (always sourced and reversible with `forget`). `proactive: false` or `shadow: true` stops the asks; `token_daily_max` caps the day.
 - Intake may now keep one claim per message; nightly may add lower-trust claims from Feed and its own reading (`source_read`, `model_inferred`), which expire and never replace what you said.
-- Two new cron jobs are created, `deliver-recheck` (every 5 minutes) and `edition-editor` (every 15 minutes). Both stay silent unless you turn on `recheck` or `edition_editor`, but each still costs a tick when it runs.
+- Three new cron jobs are created, `deliver-recheck` (every 5 minutes), `edition-editor` (every 15 minutes) and `daily-checkin`
+  (every 15 minutes). The first two stay silent unless you turn on `recheck` or `edition_editor`, `daily-checkin` unless you turn on
+  `checkin_enabled`, but each still costs a tick when it runs. A cutover rollback pauses all three (and a reinstall resumes them).
+- Muse's own job runs are now read-only. Shell, code, file reads and writes, memory (except intake's own), messages, scheduling,
+  browser and connector tools are refused in every owned cron run, with no switch. Only patrol, watch and check-in runs may run an
+  exact list of read commands (Google Workspace, Himalaya, the Apple Reminders CLI) plus any you add yourself in the Dashboard;
+  the web tools stay on for research, feed, patrol, watch and check-in runs. A run that may read the web can still leak what it
+  has read through a search query or URL (the fence cannot see arguments of allowed web tools). Other command-line sources and
+  connectors can no longer be checked by job runs, so a source you relied on that way will show as unreadable.
+- In your private chat each ordinary turn may now carry a `[Muse companion]` line naming up to three open items your message
+  touches (goals, commitments, open loops, things Muse said it would do), and a plain "not this" after a notice is recorded as
+  its rating. `proactive: false` turns the item lines off.
+- Patrol and ponder may attach a Start card to a notice: one prepare-only instruction you can start once ("start"), hide ("hide")
+  or undo; at most three are live. Your chat then gets a `[Muse card ...]` hint line for each live card, and the text of a
+  delivery on a private route ends with a "Reply start" line.
+- Open loops are captured from your private messages (waiting on someone, a follow-up, something before an event, something you
+  asked Muse to come back to) and each is reminded once, at most three a day; they are listed on the Manage tab and forgotten
+  with their message.
 - Group-like chats are now treated as groups: threads (such as Discord threads) and shared private chats (Slack group DMs, Matrix rooms with more than two people) are never read, never authorise and never get notices, even if the platform calls them a DM.
 - The re-check and edition-editor jobs read the full text of the notices they judge, private ones included; they never see the decision log.
 
