@@ -576,6 +576,9 @@ arriving after the rollback may still be notified twice. Details: [docs/CUTOVER.
   or draft only), "hide" (the topic rests 7, then 30 days) or "undo" within 10 minutes; at most three cards are live, and
   the Manage tab can hide them (new route `POST /notices/{id}/card`). The instruction is one ASCII, prepare-only clause
   (no sending, paying, booking, merging or chaining); only a delivered card can be hidden. No new action, entity or preference.
+- **In-turn companion (K13-T27, decision D19).** In your private chat Muse now mentions up to three open items your
+  message touches, remembers for three days what it said it would do, and records a plain "not this" about the last
+  heads-up as its rating. No new action, entity or preference; `proactive: false` turns the open-item lines off.
 - **Source whitelist.** Only private messages from user surfaces in `USER_SOURCES` (CLI, TUI, desktop, phone,
   messaging DMs) are captured as signals and authorize changes. The stored `sessions.source` decides; cron,
   delegated, group and unclassified sources (including empty values) are neither read nor authorizing.

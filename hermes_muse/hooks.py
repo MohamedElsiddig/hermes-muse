@@ -30,7 +30,7 @@ from .host import ingress
 from .host.cron import key_of
 from .host.sessions import job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import commitments, dates, deck, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
+from .kernel import commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
 from .kernel import usage as kernel_usage
 from .kernel.common import D, clip, local_day, preferences
 
@@ -222,7 +222,18 @@ class Hooks:
                  self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
                  self.suggestion_hint(), self.card_hint(now), self.deck_hint(now)]
         lines = [line for line in lines if line]
+        lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
+
+    def companion_hint(self, turn, now, taken):
+        """Open items this message touches and a plain reply to a heads-up; a failure costs only these lines."""
+        try:
+            if migrating(self.k.home):
+                return []
+            return companion.lines(self.k, turn.get("user_message"), turn.get("conversation_history"), now, taken)
+        except Exception as exc:
+            log.warning("Muse companion skipped: %s", type(exc).__name__)
+            return []
 
     def summary(self, now):
         """One line of what needs attention; empty when nothing does."""
@@ -360,6 +371,11 @@ class Hooks:
         self.turn_end(session_id)
         if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return
+        try:
+            if not migrating(self.k.home):
+                companion.capture(self.k, kwargs.get("assistant_response"), kwargs.get("user_message"), self.clock())
+        except Exception as exc:
+            log.debug("Muse promise capture skipped: %s", type(exc).__name__)
         self.tick_soon()
         timer = threading.Timer(self.quiet, self.quiet_wake, args=(session_id, self.clock()))
         timer.daemon = True

@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, claims, commitments, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
+from . import artifacts, brief, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -190,6 +190,7 @@ def forget(k, e, *, now):
     old evidence cannot recreate it (a detector keeps its event hashes instead); forgetting a signal also scrubs the claims, commitments, annual dates, opportunities
     and suggestions derived from it; a Feed item is deleted."""
     maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
+    companion.forget(k.store)
     if e["kind"] == "feed":
         with k.store.atomic():
             _forget_drawn(k, e["id"], now)
@@ -257,6 +258,7 @@ def forget_content(k, rel, expected_revision, *, now):
     no job run recreates it."""
     goal = rel.split("/")[2] if rel.startswith("workspace/goals/") and rel.count("/") >= 3 else None
     maintenance.forget(k, now, goal)  # first: if it fails the file is still there and the forget can be retried
+    companion.forget(k.store)
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive

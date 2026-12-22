@@ -15183,6 +15183,124 @@ def part_deck(base):
     return k
 
 
+def part_companion(base):
+    """K13-T27: what an ordinary user turn is told, what "not this" records, and which promises Muse keeps."""
+    from hermes_muse.kernel import commitments, companion, records
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.caller = lambda session_id="", **kw: {"c": "cron", "g": "group", "a": "automation", "k": "child"}.get(session_id[0], "user")
+    home = make_home(base / "home", {"ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0})
+    people_dir = home / "muse" / "memory" / "people"
+    people_dir.mkdir(parents=True)
+    (people_dir / "zed.md").write_text("# Zed Quill\n\nSensitive: yes\n", encoding="utf-8")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    hk = hooks.Hooks(k, clock=lambda: clock[0])
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+
+    def turn(message, session="s1", history=()):
+        out = hk.pre_turn(session_id=session, user_message=message,
+                          conversation_history=[*history, {"role": "user", "content": message}])
+        return "\n".join(line for line in (out or {}).get("context", "").splitlines() if line.startswith("[Muse companion"))
+
+    def reply(text, asked="what now", session="s1"):
+        hk.post_turn(session_id=session, user_message=asked, assistant_response=text, conversation_history=[])
+        return [p["text"] for p in k.store.meta("bot_promises") or []]
+
+    for title in ("Renew the office lease", "Lease parking permit", "Lease insurance quote", "Lease deposit refund",
+                  "Plan the garden", "Cancer screening for the lease", "Send Zed Quill the lease"):
+        goals.create(k, title=title, criteria="Done", session_id="chat", by="user", now=clock[0])
+    said = turn("Any news on the office lease renewal?")
+    check("K13-T27 a turn about an open item gets at most three, best match first, with the read-only nudge",
+          "Renew the office lease" in said and said.count("goal ") == 3 and said.index("Renew") < said.index("goal", said.index("Renew") + 5)
+          and "read-only check or draft" in said and len(said) <= 1500, said)
+    check("K13-T27 sensitive topics and Sensitive people stay out", "Cancer" not in said and "Zed" not in said, said)
+    check("K13-T27 an unrelated or empty message gets nothing", turn("How do I boil an egg") == "" and turn("") == "", None)
+    check("K13-T27 cron, group, automation and child turns get nothing",
+          not any(turn("office lease", session=s) for s in ("c1", "g1", "a1", "k1")), None)
+    commitments.add(k, "sig-1", what="Call the garden designer", due_at=clock[0] + H, now=clock[0])
+    out = hk.pre_turn(session_id="s2", user_message="garden designer", conversation_history=[])["context"]
+    check("K13-T27 an item another line already carries is not repeated",
+          out.count("Call the garden designer") == 1, out)
+
+    promises = reply("Sure. I'll check the venue booking tomorrow. If you like, I could draft it. Shall I? "
+                     "I will follow up on Zed Quill's photos. I'll look into your diagnosis results.\n> I'll watch the quoted thing\n"
+                     "```\nI'll confirm the code\n```")
+    check("K13-T27 only a plain promise of Muse's own is kept", promises == ["I'll check the venue booking tomorrow."], promises)
+    check("K13-T27 a repeated promise is not doubled", reply("I'll check the venue booking tomorrow.") == promises, None)
+    reply("I'll check the other thing.", session="c1")
+    reply("I'll check the other thing.", session="g1")
+    check("K13-T27 jobs and groups leave no promise", len(k.store.meta("bot_promises")) == 1, k.store.meta("bot_promises"))
+    check("K13-T27 a promise comes back when the user returns to it",
+          "venue booking" in turn("what about the venue booking", session="s3"), None)
+    clock[0] += 4 * D
+    k.tick(clock[0])
+    check("K13-T27 a promise expires after three days", not k.store.meta("bot_promises"), k.store.meta("bot_promises"))
+    reply("I'll check the venue booking tomorrow.")
+    companion.forget(k.store)
+    check("K13-T27 forget empties the promise queue", not k.store.meta("bot_promises"), None)
+    reply("I'll check the venue booking tomorrow.")
+    idea = k.store.create("idea", "idea-x", {"title": "x"}, deadline=clock[0] + D, now=clock[0])
+    records.forget(k, idea, now=clock[0])
+    check("K13-T27 forgetting anything through Muse empties it", not k.store.meta("bot_promises"), None)
+
+    def heads_up(topic, text):
+        e = notifier.draft(k, text=text, title=topic, topic=topic, notice_key=f"src:{topic}", evidence=["o1"],
+                           origin={"packet_id": "packet:x", "item_ref": "o1"}, now=clock[0])
+        for n in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{topic}", clock[0]):
+            notifier.apply(k, n, {"status": "sent", "outcome": "delivered"}, clock[0])
+        clock[0] += 60
+        e = k.store.get(e["id"])
+        assert e["state"] == "sent", e
+        history = [{"role": "user", "content": "[Cronjob output]\n" + text}, {"role": "assistant", "content": "Heads up."}]
+        return e, history
+
+    def rating(e):
+        return (k.store.get(e["id"])["payload"].get("feedback") or {}).get("value")
+
+    clock[0] = T0 + 10 * D
+    one_e, one_h = heads_up("ferry", "The ferry timetable changes on Monday")
+    for message in ("not this?", "not this, the other one about the boat please", "thanks", "stop", "ok", ""):
+        turn(message, history=one_h)
+    turn("not this", history=[])
+    turn("not this", session="g1", history=one_h)
+    check("K13-T27 questions, long or ambiguous text, other conversations and groups record nothing", rating(one_e) is None, rating(one_e))
+    said = turn("Not this, thanks.", history=one_h)
+    check("K13-T27 an unambiguous dismissal of the heads-up in view is recorded once and said",
+          rating(one_e) == "not_useful" and one_e["id"] in said and "not_useful" in said, [rating(one_e), said])
+    turn("that was helpful", history=one_h)
+    check("K13-T27 an implicit reply never overwrites a recorded rating", rating(one_e) == "not_useful", rating(one_e))
+    two_e, two_h = heads_up("museum", "The museum closes early on Friday")
+    three_e, three_h = heads_up("bridge", "The bridge is shut this weekend")
+    said = turn("not useful", history=two_h + three_h)
+    check("K13-T27 two heads-ups in view: nothing is recorded and Muse is told both ids",
+          rating(two_e) is None and rating(three_e) is None and two_e["id"] in said and three_e["id"] in said, said)
+
+    k2 = Kernel(make_home(base / "off", {"proactive": False}), adapter=host, clock=lambda: clock[0])
+    goals.create(k2, title="Renew the office lease", criteria="Done", session_id="chat", by="user", now=clock[0])
+    off = hooks.Hooks(k2, clock=lambda: clock[0]).pre_turn(session_id="s9", user_message="office lease", conversation_history=[])
+    check("K13-T27 the proactive switch turns the open-item block off", "companion" not in (off or {}).get("context", ""), off)
+
+    for n in range(200):
+        goals.create(k, title=f"Lease paperwork {n}", criteria="Done", session_id="chat", by="user", now=clock[0])
+    commitments.add(k, "sig-2", what="Sign the warehouse papers", now=clock[0])
+    check("K13-T27 a commitment is found however many goals are open", "warehouse" in turn("the warehouse", session="s4"), None)
+    started = time.perf_counter()
+    for _ in range(20):
+        hk.companion_hint({"user_message": "office lease paperwork", "conversation_history": []}, clock[0], [])
+    each = (time.perf_counter() - started) / 20
+    print(f"companion latency {each * 1000:.1f} ms per turn with 200 goals")
+    check("K13-T27 the added work per turn stays small", each < 0.1, each)
+
+    with mock.patch.object(companion, "lines", side_effect=RuntimeError("boom")), \
+            mock.patch.object(companion, "capture", side_effect=RuntimeError("boom")):
+        broke = hk.pre_turn(session_id="s1", user_message="office lease", conversation_history=[])
+        hk.post_turn(session_id="s1", user_message="x", assistant_response="I'll check it.", conversation_history=[])
+    check("K13-T27 a failure never reaches the turn", "companion" not in (broke or {}).get("context", ""), broke)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -15198,7 +15316,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
