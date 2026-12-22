@@ -782,7 +782,9 @@ or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on t
 `kernel/deck.py` (K13-T28): a patrol or ponder `send` may carry `start`, one instruction to prepare or draft. It is kept as
 `payload.card` on the notice (no new entity), at most three live at once. In chat the user starts it (once, within 72
 hours of delivery; the reply is the instruction plus a prepare-only policy for the user's own turn), hides it (the topic
-rests 7, then 30 days; the same development never gets a card again) or undoes a hide within 10 minutes. The Manage tab
+rests 7, then 30 days; the same development never gets a card again) or undoes a hide within 10 minutes. On a Desktop notice card the same Hide and Undo are buttons (`kernel/cards.py` calls `deck.hide`/`deck.undo`), the
+posted text carries the deck line like the text delivery does, and a plain "not this" after the card is matched to its
+notice by the card id (K13-T27). The Manage tab
 lists cards and can hide (only a delivered, ready card: a pending, started or expired card cannot be hidden) or undo,
 not start. Muse executes nothing. The instruction must be ASCII, one clause (no `;`, `,`, `&`, `->`, `then`, `and` or
 newline) that begins with draft, prepare, research, check, summarize, compare, outline, list or review, and may not

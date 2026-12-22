@@ -13419,7 +13419,7 @@ def part_cards(base):
         return patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": noon}, now=noon)["id"]
 
     def view(n):
-        return cards.view(k.store, k.adapter, keys.card_id(n), home=home)
+        return cards.view(k.store, k.adapter, keys.card_id(n), home=home, now=noon)
 
     def bodies(n):
         return [a["body"] for a in view(n)["actions"]]
@@ -13488,6 +13488,22 @@ def part_cards(base):
     pending = notifier.draft(k, text="Not delivered yet", upstream_id="gmail:message:pending", now=noon)["id"]
     check("CARD an unconfirmed delivery offers nothing", bodies(pending) == []
           and press(pending, action="useful").startswith(("Refused", "PermissionError")) and row(pending)[3] is None)
+
+    started = sent(extra={"card": {"prompt": "Draft a short reply"}})
+    posted = native.card(k, k.store.get(started))["text"]
+    check("CARD a Start card's posted text carries the deck line, and the card offers Hide beside the ratings",
+          'Reply "start"' in posted and "Draft a short reply" in posted and bodies(started) == [*ratings, {"action": "hide"}]
+          and 'Reply "start"' in view(started)["text"], (posted, bodies(started)))
+    hid = press(started, action="hide")
+    check("CARD Hide goes through deck.hide once, drops the deck line and offers Undo; a repeat is unchanged",
+          hid == "recorded" and press(started, action="hide") == "unchanged"
+          and k.store.get(started)["payload"]["card"].get("hidden") == noon
+          and bodies(started) == [*ratings, {"action": "undo"}] and 'Reply "start"' not in view(started)["text"], (hid, bodies(started)))
+    back = press(started, action="undo")
+    check("CARD Undo restores exactly what Hide wrote; a second Undo, or Hide on a notice without a card, is refused",
+          back == "recorded" and "hidden" not in k.store.get(started)["payload"]["card"] and bodies(started) == [*ratings, {"action": "hide"}]
+          and press(started, action="undo").startswith("Refused") and press(ask, action="hide").startswith("Refused"),
+          (back, k.store.get(started)["payload"]["card"]))
 
     old = sent(kind="ask", options=["Yes", "No"])
     supersede = notifier.supersede(k, old, text="A new development", evidence=["mail:2"], now=noon)
@@ -15330,6 +15346,17 @@ def part_companion(base):
     turn("useful", history=[four_h[0], *relayed[1:]])
     check("K13-T27 a relay that used a tool first is still the delivery's answer", rating(four_e) == "useful", rating(four_e))
 
+    from hermes_muse.kernel.store import keys
+    five_e, _ = heads_up("ferry", "The ferry runs late on Monday")
+    six_e, six_h = heads_up("harbour", "The harbour opens at noon")
+    card_row = {"role": "user", "display_kind": "plugin_card", "content": "A card body the notice text is not in",
+                "plugin_card": {"id": keys.card_id(five_e["id"])}}
+    turn("not useful", history=[card_row])
+    check("K13-T27 a Desktop card row is matched to its notice by card id, not by its words",
+          rating(five_e) == "not_useful" and rating(six_e) is None, [rating(five_e), rating(six_e)])
+    other = {**card_row, "plugin_card": {"id": "notice-0000000000000000"}}
+    check("K13-T27 a card id that is no sent notice of ours rates nothing",
+          turn("useful", history=[other]) == "" and rating(six_e) is None, None)
     check("K13-T27 the rating line counts against the budget",
           companion.lines(k, "useful", delivery(three_text), clock[0], ["z" * 1500]) == [], None)
 

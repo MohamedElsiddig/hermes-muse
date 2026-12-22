@@ -13,10 +13,12 @@ import re
 from ..host.sessions import redact
 from . import claims, commitments, goals, loops, notifier, people, recheck
 from .common import D, H, clip, preferences
+from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
 PROMISES, PROMISE_TTL, PROMISE_MAX, PER_TURN, META = 20, 3 * D, 200, 2, "bot_promises"
 RAISED_FOR, TITLE_MAX = 48 * H, 80
+CARD = re.compile(r"notice-[0-9a-f]{16}")
 DELIVERY = '[Cronjob "muse-deliver" output'  # how Hermes heads what our delivery job printed into Bot Chat
 STOP = frozenset("about after again also been before being call check could does draft done email from have help into just "
                  "know like make meeting more need news next only other over plan please report send some than that them "
@@ -94,19 +96,26 @@ def _delivery(row):
     return content if ours else None
 
 
+def _card(row):
+    """The notice a card row is, by the card id Hermes stored with it; None for any other row or an id that is not ours."""
+    card = row.get("plugin_card") or (row.get("metadata") or {}).get("plugin_card")
+    card = card.get("id") if isinstance(card, dict) else None
+    return keys.notice_of_card(card) if isinstance(card, str) and CARD.fullmatch(card) else None
+
+
 def answered(history, message):
-    """The delivery this reply answers: it, or Muse's relay of it, is the last thing before the reply. Else None."""
+    """The delivery row this reply answers: it, or Muse's relay of it, is the last thing before the reply. Else None."""
     rows = [m for m in history or [] if isinstance(m, dict)]
     if rows and rows[-1].get("role") == "user" and rows[-1].get("content") == message:
         rows.pop()  # the reply itself
     if not rows:
         return None
     if rows[-1].get("role") == "user":
-        return _delivery(rows[-1])
+        return rows[-1] if _delivery(rows[-1]) else None
     if rows[-1].get("role") != "assistant":
         return None
     asked = next((m for m in reversed(rows) if m.get("role") == "user"), None)
-    return asked and _delivery(asked)
+    return asked if asked and _delivery(asked) else None
 
 
 def reply_line(k, message, history, now):
@@ -114,12 +123,14 @@ def reply_line(k, message, history, now):
     it is still unrated; otherwise the model is given the ids."""
     said = " ".join(message.replace("\u2019", "'").split())
     value = next((v for v, pattern in REPLIES.items() if pattern.fullmatch(said)), None)
-    delivery = value and answered(history, message)
-    if not delivery:
+    row = value and answered(history, message)
+    if not row:
         return None
+    delivery, card = _delivery(row), _card(row)
+    # a card row names its notice by id; any other delivery is matched by the text it printed
     shown = [e for e in k.store.query("notice", state="sent", since=now - RAISED_FOR)
              if (e["payload"].get("sent_at") or e["state_since"]) >= now - RAISED_FOR
-             and e["payload"].get("text") and e["payload"]["text"][:80] in delivery]
+             and (e["id"] == card if card else e["payload"].get("text") and e["payload"]["text"][:80] in delivery)]
     ratable = [e for e in shown if notifier.category(e["payload"]) not in notifier.CODE_CATEGORIES]
     if not ratable:
         return None

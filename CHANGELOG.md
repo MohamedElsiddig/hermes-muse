@@ -574,7 +574,7 @@ arriving after the rollback may still be notified twice. Details: [docs/CUTOVER.
 
 - **Start cards (K13-T28, decision D20).** A delivered notice may offer to prepare something. Say "start" (once, prepare
   or draft only), "hide" (the topic rests 7, then 30 days) or "undo" within 10 minutes; at most three cards are live, and
-  the Manage tab can hide them (new route `POST /notices/{id}/card`). The instruction is one ASCII, prepare-only clause
+  the Manage tab and a Desktop notice card can hide them and take it back (new route `POST /notices/{id}/card`). The instruction is one ASCII, prepare-only clause
   (no sending, paying, booking, merging or chaining); only a delivered card can be hidden. No new action, entity or preference.
 - **In-turn companion (K13-T27, decision D19).** In your private chat Muse now mentions up to three open items (goals, commitments, open loops) your
   message touches, remembers for three days what it said it would do, and records a plain "not this" about the last

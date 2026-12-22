@@ -4,9 +4,11 @@ Every press goes through an existing writer (records.feedback, commitments.close
 of its own. Authority comes from the conversation the card was posted into, judged by the host adapter, never from
 what the button sends. A forged, replayed or stale press writes nothing.
 """
+import time
+
 from ..content_io import DomainError
 from ..host.sessions import clean
-from . import commitments, notifier, records, suggestions
+from . import commitments, deck, notifier, records, suggestions
 from .store import keys
 
 NOTE_MAX = 2000
@@ -76,7 +78,17 @@ def _offered(store, p):
     return out + [{"label": label, "body": {"action": action}} for action, label in actions]
 
 
-def view(store, adapter, card, *, home):
+def _deck(e, now):
+    """Hide while a Start card is ready and Undo for ten minutes after it; Start is the user's own chat turn."""
+    state = deck.state(e, now)
+    if state == "ready":
+        return [{"label": "Hide", "body": {"action": "hide"}}]
+    if state == "hidden" and now - e["payload"]["card"]["hidden"] <= deck.UNDO:
+        return [{"label": "Undo", "body": {"action": "undo"}}]
+    return []
+
+
+def view(store, adapter, card, *, home, now=None):
     """Read-only projection for one card, or None when there is no such notice."""
     e = _notice(store, card)
     if e is None:
@@ -89,7 +101,7 @@ def view(store, adapter, card, *, home):
             "recommendation": clean(p.get("recommendation")),
             "answer": clean(answer.get("choice") or answer.get("note")),
             "rating": (p.get("feedback") or {}).get("value"),
-            "actions": [] if blocked else clean(_offered(store, p)),
+            "actions": [] if blocked else clean([*_offered(store, p), *_deck(e, time.time() if now is None else now)]),
             "note": blocked[1] if blocked else None}
 
 
@@ -106,6 +118,16 @@ def press(k, card, *, action=None, choice=None, note=None, now):
         raise KeyError(f"unknown notice card {card!r}")
     done = {"result": "recorded", "id": keys.card_id(e["id"])}
     unchanged = {**done, "result": "unchanged"}
+    if action in ("hide", "undo"):  # deck.hide/undo take the lock and check the card's state themselves
+        blocked = _blocked(k.store, k.adapter, e)
+        if blocked:
+            raise blocked[0](blocked[1])
+        if not e["payload"].get("card"):
+            raise Refused("This card does not offer that.")
+        try:
+            return done if deck.ACTIONS[action](k, e["id"], now)["result"] != "unchanged" else unchanged
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
     # The commitment and suggestion writers take their own locks and check the state themselves.
     if action in DONE:
         blocked = _blocked(k.store, k.adapter, e)
