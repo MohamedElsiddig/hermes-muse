@@ -14032,6 +14032,7 @@ def part_ui(base):
           and "capabilities: [conversation.cards]" in (ROOT / "plugin.yaml").read_text())
     check("UI contract: a notice card id passes Hermes' own card validation",
           admit.validate({"id": keys.card_id("notice:0123456789abcdef"), "text": "x"}, "hermes-muse")[1] is None)
+    return k
 
 
 def part_fence(base):
