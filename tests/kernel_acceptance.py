@@ -9718,6 +9718,7 @@ def part_usage(base):
     """K13-T23: the live-turn mark, what Muse's own cron runs cost, the daily token budget and the usage probe."""
     from hermes_muse import entry
     from hermes_muse.kernel import funnel, recheck, usage
+    from hermes_muse.kernel.store import Store
     clock = [T0]
     host = FakeHost(lambda: clock[0])
     host.caller = lambda session_id="", **kw: {"c": "cron", "g": "group"}.get(session_id[0], "user")
@@ -9796,10 +9797,11 @@ def part_usage(base):
     blocked = {key: entry.output(k, key).get("reason") for key in ("proactive-watch", "weekly-governance-review", "watch-x",
                                                                    "memory-upkeep")}
     held = invariants.circuit_breaker(k.store, clock[0])
-    check("K13-T23 over the daily budget no new agent run starts, except intake, and Health says why",
-          all(blocked[n] == "daily token budget reached" for n in ("proactive-watch", "weekly-governance-review", "watch-x"))
-          and blocked["memory-upkeep"] != "daily token budget reached" and held["level"] == "medium"
-          and "daily token budget reached" in held["detail"], [blocked, held])
+    check("K13-T23 over the daily budget no new agent run starts, except intake and weekly, and Health says which",
+          all(blocked[n] == "daily token budget reached" for n in ("proactive-watch", "watch-x"))
+          and all(blocked[n] != "daily token budget reached" for n in ("memory-upkeep", "weekly-governance-review"))
+          and held["level"] == "medium" and "daily token budget reached" in held["detail"] and "patrol" in held["detail"]
+          and "intake, the weekly report, reminders and delivery continue" in held["detail"], [blocked, held])
     clock[0] += D
     k.tick()
     check("K13-T23 the budget resets at local midnight",
@@ -9828,6 +9830,59 @@ def part_usage(base):
     old.post_api(usage=say)
     old.turn_end(session_id="c-run")
     check("K13-T23 without the host's cron identity nothing is counted and nothing fails", not old.pending, old.pending)
+
+    answer[0] = None
+    owned_job["j-patrol"] = {"script": "hermes-muse/hermes-muse-proactive-watch.py"}
+    clock[0] += usage.PROBE_EVERY + 1
+    k.store.set_meta("usage_probe", known)
+    failed = run("e5")
+    check("K13-T23 a failed probe keeps the last good windows and records the attempt and the failure",
+          failed == {**known, "at": clock[0], "failed": True}, [known, failed])
+
+    raised, host.caller = [], lambda session_id="", **kw: "user"
+    for sid in (5, b"x", ["a"]):
+        try:
+            hk.pre_turn(session_id=sid, platform="cli")
+        except Exception as exc:
+            raised.append(repr(exc))
+    check("K13-T23 a session id of the wrong type never raises out of pre_llm_call", not raised, raised)
+
+    (k.home / "muse" / "migrating.json").write_text(json.dumps({"at": clock[0]}))
+    hk.pending = {("2026-01-01", "patrol"): {"requests": 3}}
+    hk.flush(1)
+    (k.home / "muse" / "migrating.json").unlink()
+    check("K13-T23 counts are kept while a migration marker exists", hk.pending == {("2026-01-01", "patrol"): {"requests": 3}},
+          str(hk.pending))
+
+    cap = lambda: invariants.token_cap(k.store, clock[0])["level"]
+    k.tick()
+    clock[0] += 2 * D + 1
+    k.tick()
+    silent_cap = cap()
+    usage.record(k.store, {("2026-01-01", "patrol"): {"total": 0, "requests": 1}}, clock[0], UTC, 1)
+    zero = cap()
+    usage.record(k.store, {("2026-01-01", "patrol"): {"total": 5}}, clock[0], UTC, 1)
+    counted = cap()
+    clock[0] += 2 * D + 1
+    prefs.write_bytes(render({"token_daily_max": None}, ""))
+    k.tick()
+    check("K13-T23 a cap with nothing counted for 2 days is a low Health item; counting or no cap clears it",
+          [silent_cap, zero, counted, cap()] == ["low", "low", "ok", "ok"] and invariants.token_cap in invariants.STORE_CHECKS,
+          [silent_cap, zero, counted, cap()])
+
+    fresh_db = base / "race.db"
+    other = sqlite3.connect(fresh_db, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")  # another process creating the same new file
+    release = threading.Timer(0.3, other.rollback)
+    release.start()
+    try:
+        Store(fresh_db).set_meta("x", 1)
+        outcome = "opened"
+    except sqlite3.OperationalError as exc:
+        outcome = str(exc)
+    release.join()
+    other.close()
+    check("K13-T23 first creation waits for another creator instead of failing", outcome == "opened", outcome)
     return k
 
 

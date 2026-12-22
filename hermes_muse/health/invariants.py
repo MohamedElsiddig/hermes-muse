@@ -307,7 +307,9 @@ def people_pages(home):
 
 
 PAUSE = {"failed_runs": ("its last 3 runs failed", "Read the job's last runs and fix the model or provider error"),
-         "token_budget": ("daily token budget reached", "Raise the token_daily_max preference or set it to null"),
+         "token_budget": ("daily token budget reached: patrol, nightly, feed, research, ponder, re-check and watch jobs do not "
+                          "wake the model; intake, the weekly report, reminders and delivery continue",
+                          "Raise the token_daily_max preference or set it to null"),
          "daily_cap": ("daily packet limit reached", "The re-check reached its limit for the day; nothing is broken. "
                        "If this is common, set the recheck preference to shadow or off")}
 SHADOW_REMIND = 7 * D
@@ -323,6 +325,17 @@ def circuit_breaker(store, now):
                 ". ".join(fixes) + ". It resumes by itself then; reminders and delivery are not affected")
 
 
+def token_cap(store, now):
+    """token_daily_max set, but no tokens recorded for 2 days: the cap cannot stop anything."""
+    cap = store.meta("token_cap")
+    # shortcut: 2 days with the machine off look the same; it clears with the next counted run
+    blind = bool(cap) and now - max(cap["since"], store.meta("usage_counted_at") or 0) >= 2 * D
+    return item("token_cap", "low" if blind else "ok", int(blind), "<2 days",
+                "token_daily_max is set but no tokens were recorded for 2 days, so the cap cannot work"
+                if blind else "no blind token cap", (),
+                "This Hermes or model provider reports no usage: update Hermes, or set token_daily_max to null")
+
+
 def shadow_forgotten(store, now):
     """Shadow mode left on: what Muse raises on its own has not reached the user for a week."""
     state = store.meta("shadow")
@@ -333,7 +346,7 @@ def shadow_forgotten(store, now):
 
 
 STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
-                assignments, circuit_breaker,
+                assignments, circuit_breaker, token_cap,
                 shadow_forgotten)
 
 

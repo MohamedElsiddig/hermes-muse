@@ -12,7 +12,7 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 - **Live turns and usage (K13-T23).** The re-check now sees when you are in a turn (a hashed session id and a time,
   no text) and holds an ordinary notice for it twice at most. Muse counts requests and tokens of its own job runs
   (`GET /funnel` `usage`). New chat-only preferences `token_daily_max` (default off: once reached, no job except
-  intake wakes the model until local midnight; reminders and delivery still run) and `usage_probe` (default false:
+  intake and the weekly report wakes the model until local midnight; reminders and delivery still run) and `usage_probe` (default false:
   reads the provider's account usage at most once in 6 hours). `provides_hooks` adds `post_api_request` and
   `on_session_end`.
 - **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a

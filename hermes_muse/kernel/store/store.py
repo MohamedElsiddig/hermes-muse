@@ -42,8 +42,19 @@ class Store:
     def __init__(self, path, *, readonly=False, clock=time.time):
         self.path, self.readonly, self.clock = Path(path), readonly, clock
         self._local = threading.local()
-        if readonly or self._current():
+        if readonly:
             return
+        deadline = time.monotonic() + 15
+        while not self._current():
+            try:
+                self._create()
+                break
+            except sqlite3.OperationalError as exc:  # the WAL switch of a new file does not wait for another creator
+                if "locked" not in str(exc) or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+
+    def _create(self):
         with self.atomic() as store:
             db = store._db
             version = db.execute("PRAGMA user_version").fetchone()[0]

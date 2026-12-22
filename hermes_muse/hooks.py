@@ -182,7 +182,8 @@ class Hooks:
 
     # -- pre_llm_call ---------------------------------------------------------------------------------
     def pre_turn(self, session_id="", **kwargs):
-        if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
+        if self.closed or not isinstance(session_id, str) or not session_id \
+                or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return None
         self._cancel(session_id)
         now = self.clock()
@@ -288,10 +289,10 @@ class Hooks:
 
     # -- live-turn mark, and the cost of Muse's own cron runs (post_api_request, on_session_end) ------
     def _mark(self, session_id, now, on):
-        key = recheck.live_key(session_id)
-        if not (on or key in self.marked) or migrating(self.k.home):
-            return
         try:
+            key = recheck.live_key(session_id)
+            if not (on or key in self.marked) or migrating(self.k.home):
+                return
             recheck.mark_live(self.k.store, key, now, on=on)
             (self.marked.add if on else self.marked.discard)(key)
         except Exception as exc:  # a busy Store: a missed mark costs one early check, a missed clear expires
@@ -328,9 +329,11 @@ class Hooks:
 
     def flush(self, wait):
         """Write what is pending; taken out first, so two threads never write one count twice. Put back when busy."""
+        if migrating(self.k.home):
+            return
         with self.lock:
             counts, self.pending = self.pending, {}
-        if not counts or migrating(self.k.home):
+        if not counts:
             return
         try:
             kernel_usage.record(self.k.store, counts, self.clock(), self.k.tz(), wait)

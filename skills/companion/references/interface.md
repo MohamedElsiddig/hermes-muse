@@ -108,7 +108,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
 | `usage_probe` |  | boolean — true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run) |
-| `token_daily_max` |  | integer/null; 0–10000000 — tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake; reminders and delivery still run; null or 0 is no limit |
+| `token_daily_max` |  | integer/null; 0–10000000 — tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
 | `goal_fade_days` |  | integer/null; 1–365 |

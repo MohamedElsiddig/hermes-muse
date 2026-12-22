@@ -10,8 +10,10 @@ from .pacing import tomorrow
 from .packets import CIRCUIT
 
 META, PROBE = "usage", "usage_probe"
+CAP, COUNTED = "token_cap", "usage_counted_at"  # since when a cap is set, and when tokens were last recorded
 BLOCKED = "agent jobs"  # the breaker entry Health reports
-EXEMPT = ("intake", "deliver")  # what the user says must keep being read; delivery runs no model
+# what the user says must keep being read; delivery runs no model; a weekly report skipped once is lost for a week
+EXEMPT = ("intake", "deliver", "weekly")
 KEEP_DAYS = 90
 PROBE_EVERY = 6 * H
 
@@ -25,6 +27,8 @@ def record(store, counts, now, tz, wait):
             was = days.setdefault(day, {}).get(job, {})
             days[day][job] = {name: was.get(name, 0) + add.get(name, 0) for name in {*was, *add}}
         store.set_meta(META, days)
+        if any(add.get("total") for add in counts.values()):
+            store.set_meta(COUNTED, now)
 
 
 def over(k, now):
@@ -33,6 +37,8 @@ def over(k, now):
         cap = preferences(k.home)["token_daily_max"]
     except ValueError:  # Health reports invalid preferences; a budget is never guessed
         return False
+    if bool(cap) != bool(k.store.meta(CAP)):  # Health sees the Store only: note since when the cap is set
+        k.store.set_meta(CAP, {"since": now} if cap else None)
     if not cap:
         return False
     jobs = (k.store.meta(META) or {}).get(local_day(now, k.tz()), {})
@@ -58,12 +64,13 @@ def tick(k, now):
 
 def probe(k, provider, base_url, now):
     """One provider usage read per PROBE_EVERY, if opted in. The slot is taken first, so processes do not both
-    ask; a failed read stays `available: None` (unknown, never "used up")."""
+    ask. A failed read keeps the last good windows; before any, `available` is None (unknown, never "used up")."""
     with k.store.atomic():
-        if now - (k.store.meta(PROBE) or {}).get("at", 0) < PROBE_EVERY:
+        was = k.store.meta(PROBE) or {"available": None, "windows": []}
+        if now - was.get("at", 0) < PROBE_EVERY:
             return
-        k.store.set_meta(PROBE, {"at": now, "available": None, "windows": []})
+        k.store.set_meta(PROBE, {**was, "at": now})
     windows = k.adapter.account.windows(provider, base_url)
-    if windows:
-        k.store.set_meta(PROBE, {"at": now, "available": True, "windows": [
-            {**w, "label": clip(redact(str(w["label"])), 60)} for w in windows[:10]]})
+    k.store.set_meta(PROBE, {"at": now, "available": True, "windows": [
+        {**w, "label": clip(redact(str(w["label"])), 60)} for w in windows[:10]]} if windows
+        else {**was, "at": now, "failed": True})
