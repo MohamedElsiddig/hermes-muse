@@ -204,7 +204,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of nine result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of ten result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -547,6 +547,15 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
+
+   Maintenance (K13-T9): code ranks the user's people and group pages for attention order only (never a relationship
+   inferred). Names on `Sensitive:` or unreadable pages, and lines naming them, are left out of that ranking, of
+   `context.people` and of maintenance inputs and outputs only (matching is per line by listed name, so a continuation
+   line that does not repeat the name is kept): the user's recent messages, goals and review items are
+   not filtered. A folder that cannot be listed means no people context and no maintenance (Health `people_pages`), and offers nightly up to two changed areas first (`relationships`,
+   `alignment`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
+   item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader.
+
 5. **Feed.** Each active interest is researched at most once in 20h, longest unchecked first; the model writes
    articles with source refs and they are published silently. One article per packet may carry a notice: its
    source becomes the `src:` notice key (shared with patrol's 7-day history), it passes the same gates (no urgent),

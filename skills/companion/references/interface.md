@@ -373,6 +373,17 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `defer_until` |  | string; ≤40 chars — defer: ISO 8601 within 24 hours |
 | `delta_ref` |  | string; ≤200 chars — already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it |
 
+### maintenance
+
+| field | | type |
+|---|---|---|
+| `candidate_ref` | required | string — a ref from this packet |
+| `area` | required | alignment / relationships |
+| `decision` | required | record / no_change |
+| `title` |  | string; ≤120 chars — record: a short heading |
+| `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
+| `source_refs` |  | array — record: ids from this item's inputs |
+
 ## Content kinds
 
 | kind | id |

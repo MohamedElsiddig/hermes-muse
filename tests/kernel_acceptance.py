@@ -12,6 +12,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1890,7 +1891,7 @@ def part_opportunities(base):
     check("K8 nightly packet appends mined opportunity items after other items, schema lists goals/review/opportunity with opportunity schema",
           bool(packet["id"]) and len(goal_items) == 1 and packet["items"][0]["kind"] == "goal"
           and len(opp) == 3 and packet["items"][1:] == opp
-          and list(packet["schema"]) == ["goals", "review", "opportunity"]
+          and list(packet["schema"]) == ["goals", "review", "opportunity", "maintenance"]
           and packet["schema"]["opportunity"] == packets.SCHEMAS["opportunity"]
           and all(i["ref"] == okeys.opportunity_key(i["trigger"], i["subject"]) for i in opp),
           {"items": [i["kind"] for i in packet["items"]],
@@ -5016,7 +5017,7 @@ def part_suggestions(base):
           and project_schema["properties"]["hour"]["type"] == "integer"
           and project_schema["properties"]["hour"]["minimum"] == 0 and project_schema["properties"]["hour"]["maximum"] == 23
           and commitment_schema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
-          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"]
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
                                      "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
@@ -8602,6 +8603,381 @@ def part_pacing(base):
     return k
 
 
+def part_people(base):
+    """K13-T9: code ranks people pages; the nightly batch offers changed maintenance areas; only derived files are written."""
+    from hermes_muse.kernel import commitments, maintenance, people
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "main")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    muse = home / "muse"
+
+    def page(rel, text):
+        (muse / rel).parent.mkdir(parents=True, exist_ok=True)
+        (muse / rel).write_text(text, encoding="utf-8")
+
+    def said(n, text):
+        ref = host.add("chat", "user", text, clock[0] - 100 + n)
+        intake.capture(k, clock[0])
+        return ref
+
+    def maint(packet):
+        return [i for i in packet["items"] if i["kind"] == "maintenance"]
+
+    page("memory/people/INDEX.md", "# Index\n\nQuillon Vantrell\n")
+    quiet = k.build_packet("nightly", T0)
+    check("K13-T9 no input: no maintenance item and no model call", quiet["id"] is None and quiet["items"] == [], quiet["items"])
+
+    for i in range(1, 7):
+        page(f"memory/people/p{i}.md", f"# Testperson{i}\n\n- Aliases: Nick{i}\n")
+    page("memory/groups/garden-club.md", "# Garden Club\n")
+    page("memory/people/hidden.md", "# Secretia\n\nSensitive: yes\n")
+    for i in range(1, 7):
+        for n in range(i):
+            said(i * 10 + n, f"spoke with Nick{i} about plan {n}")
+    said(90, "the garden club meets")
+    said(91, "Secretia and Testperson1 had a private matter")
+    commitments.add(k, "chat:ref-1", what="send Testperson1 the notes", now=clock[0])
+    ranked = people.top(k, clock[0])
+    check("K13-T9 ranking is deterministic, top 5, aliases and open loops count, sensitive pages and text naming them excluded",
+          [r["name"] for r in ranked] == ["Testperson6", "Testperson5", "Testperson1", "Testperson4", "Testperson3"]
+          or [r["name"] for r in ranked] == ["Testperson6", "Testperson5", "Testperson4", "Testperson1", "Testperson3"],
+          ranked)
+    check("K13-T9 ranking carries counts only: no relationship is inferred and no sensitive name appears",
+          ranked == people.top(k, clock[0]) and all(set(r) == {"name", "kind", "score", "mentions", "open_loops"} for r in ranked)
+          and next(r for r in ranked if r["name"] == "Testperson1")["mentions"] == 1
+          and next(r for r in ranked if r["name"] == "Testperson1")["open_loops"] == 1 and "Secretia" not in json.dumps(ranked),
+          ranked)
+    page("DECISIONS.md", "# Decisions\n\n- 2026-10-28: no calls before ten.\n")
+    for n in range(12):
+        write_goal(home, f"g{n}", title=f"Goal {n}")
+    goals.sync(k, clock[0])
+    patrol, ponder_packet = seen(k.build_packet("patrol", clock[0])), seen(k.build_packet("ponder", clock[0]))
+    check("K13-T9 patrol and ponder carry the same context.people, ranked with the open goals",
+          patrol["context"]["people"] == people.top(k, clock[0]) == ponder_packet["context"]["people"], patrol["context"].get("people"))
+    packet = seen(k.build_packet("nightly", clock[0]))
+    offered = maint(packet)
+    check("K13-T9 two reserved slots lead a full nightly batch of at most 10, bookkeeping hidden from the model",
+          [i["area"] for i in offered] == ["alignment", "relationships"] and packet["items"][:2] == offered
+          and len(packet["items"]) == 10 and packet["items"][2]["kind"] == "goal"
+          and "maintenance" in packet["schema"] and all("seen" not in i for i in packet["items"])
+          and "Secretia" not in json.dumps(offered) and len(json.dumps(offered)) < 2 * maintenance.AREA_MAX,
+          [i["kind"] for i in packet["items"]])
+
+    k.start_run("nightly", job_id="job-n", execution_id="m-fail", packet_id=packet["id"])
+    host.outcomes["m-fail"] = {"status": "failed", "execution_id": "m-fail"}
+    k.tick(clock[0])
+    again = k.build_packet("nightly", clock[0])
+    check("K13-T9 a failed run releases its maintenance items", [i["ref"] for i in maint(again)] == ["maint:alignment", "maint:relationships"],
+          [i["ref"] for i in again["items"]])
+
+    files = {p: p.read_bytes() for p in (muse / "memory").rglob("*.md")}
+    told = len(k.store.query("notice"))
+    bad = k.submit(again["id"], [
+        {"candidate_ref": "maint:alignment", "area": "relationships", "decision": "record", "summary": "x"},
+        {"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record", "summary": "x",
+         "source_refs": ["person:hidden"]}], clock[0])
+    pending = k.store.meta("maintenance", {})
+    good = k.submit(again["id"], [
+        {"candidate_ref": "maint:alignment", "area": "alignment", "decision": "no_change"},
+        {"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record", "title": "Open loops",
+         "summary": "Testperson1 waits for notes.", "source_refs": ["person:p1"]}], clock[0])
+    derived = muse / maintenance.rel("relationships")
+    check("K13-T9 per-item errors leave the watermark; record writes only the derived file, no_change only advances",
+          all("error" in r for r in bad) and pending == {} and [r.get("result") for r in good] == ["no_change", "recorded"]
+          and derived.read_text(encoding="utf-8").startswith("# Open loops")
+          and not (muse / maintenance.rel("alignment")).exists() and sorted(k.store.meta("maintenance", {})) == ["alignment", "relationships"]
+          and files == {p: p.read_bytes() for p in (muse / "memory").rglob("*.md")}
+          and not (home / "memories").exists() and len(k.store.query("notice")) == told,
+          {"bad": bad, "good": good})
+
+    clock[0] = T0 + D
+    unchanged = k.build_packet("nightly", clock[0])
+    page("DECISIONS.md", "# Decisions\n\n- 2026-10-29: mornings are for writing.\n")
+    clock[0] = T0 + 2 * D
+    changed = k.build_packet("nightly", clock[0])
+    check("K13-T9 an unchanged area is not offered again; a changed one is",
+          maint(unchanged) == [] and [i["area"] for i in maint(changed)] == ["alignment"],
+          {"unchanged": [i["ref"] for i in maint(unchanged)], "changed": [i["ref"] for i in maint(changed)]})
+
+    s = Surface(k)
+    revision_of = people.Files(home).read("memory/people/p1.md")
+    from hermes_muse.content_io import revision
+    user, job = {"kind": "user", "session_id": "chat"}, {"kind": "cron", "session_id": "cron"}
+    gone = s.handle("muse_manage", {"action": "forget", "data": {"kind": "note", "id": "person:p1",
+                                                                 "expected_revision": revision(revision_of)}}, user)
+    write = {"action": "content_write", "data": {"kind": "note", "id": "person:p1", "body": "# Testperson1\n", "expected_revision": "absent"}}
+    refused, allowed = s.handle("muse_manage", write, job), s.handle("muse_manage", write, user)
+    stones = k.store.query("tombstone")
+    check("K13-T9 forgetting a page removes it and what was derived, leaves a nameless tombstone, and no job run recreates it",
+          gone["ok"] and not derived.exists() and len(stones) == 1 and "p1" not in json.dumps(stones)
+          and not refused["ok"] and refused["code"] == "permission_denied" and allowed["ok"],
+          {"gone": gone, "refused": refused, "allowed": allowed})
+
+    clock[0] = T0 + 3 * D
+    again = k.build_packet("nightly", clock[0])
+    k.submit(again["id"], [{"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record",
+                            "summary": "Testperson6 is busy."}], clock[0])
+    had = derived.exists()
+    page("memory/people/p6.md", "# Testperson6\n\nSensitive: yes\n")
+    clock[0] = T0 + 4 * D
+    rebuilt = k.build_packet("nightly", clock[0])
+    check("K13-T9 a page turned sensitive drops the summary that may name it, and offers the area again without it",
+          had and not derived.exists() and "relationships" in [i["area"] for i in maint(rebuilt)]
+          and "Testperson6" not in json.dumps(maint(rebuilt)), maint(rebuilt))
+
+    clock[0] = T0 + 5 * D
+    before = k.build_packet("nightly", clock[0])
+    records.forget(k, k.store.query("signal")[0], now=clock[0] + 1)
+    late = k.submit(before["id"], [{"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record",
+                                    "summary": "old"}], clock[0] + 2)
+    check("K13-T9 an answer offered before a forget is refused and writes nothing",
+          "error" in late[0] and not derived.exists() and k.store.meta("maintenance", {}) == {}, late)
+    held = json.dumps([e["payload"] for e in k.store.query("packet")])
+    check("K13-T9 forget also clears the people copies held in packets", '"mentions"' not in held and "Testperson5" not in held, held[:300])
+
+    record = k.submit(before["id"], [{"candidate_ref": "maint:alignment", "area": "alignment", "decision": "no_change"}], clock[0] + 2)
+    check("K13-T9 the refusal covers every area offered before the forget", "error" in record[0], record)
+
+    pk = Kernel(make_home(base / "private", {"ordinary_per_day": None}), adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    results = {}
+    for n, route in enumerate(("room:family", "all", "", "origin", "telegram:1,room:x", "bot-chat", "local", "telegram:1")):
+        e = notifier.draft(pk, text=f"private {n}", upstream_id=f"private-{n}", now=T0)
+        patch(pk.store, e["id"], reason="test", payload={"private": True}, now=T0)
+        notifier.claim(pk, {"id": "j", "deliver": route}, f"x{n}", T0)
+        results[route] = pk.store.get(e["id"])["state"]
+    check("K13-T9 a private notice is claimed only for a route the user reads alone",
+          [results[r] for r in results] == ["withdrawn"] * 5 + ["sending"] * 3
+          and any(d["payload"]["reason"] == "private_context_wrong_channel" for d in pk.store.query("decision")), results)
+    return k
+
+
+def part_people_private(base):
+    """K13-T9 review: the Sensitive filter fails closed, whatever the page looks like."""
+    from hermes_muse.content_io import revision
+    from hermes_muse.kernel import commitments, maintenance, people
+    from hermes_muse.surface import Surface
+
+    def setup(name):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        home = make_home(base / name)
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+
+        def page(rel, text):
+            (home / "muse" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (home / "muse" / rel).write_bytes(text if isinstance(text, bytes) else text.encode())
+
+        def said(text, at=None):
+            clock[0] = at or clock[0]
+            host.add("chat", "user", text, clock[0] - 1)
+            intake.capture(k, clock[0])
+
+        page("memory/people/bob.md", "# Bob\n")
+        return k, home, page, said, clock
+
+    def shown(k, at=T0):
+        return json.dumps([people.top(k, at), maintenance.items(k, at, frozenset())], ensure_ascii=False)
+
+    def answer(k, at, *areas):
+        packet = k.build_packet("nightly", at)
+        return packet, k.submit(packet["id"], [{"candidate_ref": f"maint:{a}", "area": a, "decision": "record",
+                                                "summary": "kept"} for a in areas], at)
+
+    def derived(home):
+        return sorted(a for a in maintenance.AREAS if (home / "muse" / maintenance.rel(a)).exists())
+
+    hide = "Sensitive: yes\n"
+    cases = {
+        "line past 8000 chars": ("alice.md", "# Alice\n" + "x\n" * 4100 + hide, "Bob and Alice: diagnosis"),
+        "name inside Chinese": ("alice.md", "# Alice\n" + hide, "和Alice聊了她的病情 diagnosis, Bob"),
+        "alias ending in )": ("al.md", "# Zed Secretname\nAliases: Al (ex), Jr.\n" + hide, "Bob: Al (ex) diagnosis"),
+        "heading ending in )": ("zz.md", "# Secretia (sister)\n" + hide, "Bob: Secretia (sister) diagnosis"),
+        "file name with a space": ("Alice Doe.md", "# A\n" + hide, "Bob and Alice Doe diagnosis"),
+        "non-ASCII file name": ("\u5f20\u4f1f.md", "# Z\n" + hide, "Bob \u548c\u5f20\u4f1f diagnosis"),
+        "alias list": ("a.md", "# Alice Doe\nAliases:\n- Ally\n" + hide, "Bob: Ally diagnosis"),
+        "byte order mark": ("a.md", "\ufeffSensitive: yes\n# Alice\n", "Bob: Alice diagnosis"),
+        "CR line ends": ("a.md", "# Alice\r" + hide.strip() + "\r", "Bob: Alice diagnosis"),
+        "not UTF-8": ("alice.md", "# Alice\nSensitive: yes \xe9\n".encode("latin-1"), "Bob: Alice diagnosis"),
+        "over 1 MB": ("alice.md", "# Alice\n" + "x" * (1024 * 1024 + 1), "Bob: Alice diagnosis"),
+    }
+    leaked = []
+    for n, (label, (name, text, message)) in enumerate(cases.items()):
+        k, home, page, said, clock = setup(f"leak{n}")
+        page("memory/people/" + name, text)
+        said("saw Bob")
+        said(message)
+        if "diagnosis" in shown(k) or "Bob" not in shown(k):
+            leaked.append(label)
+    check("K13-T9 text naming a sensitive page stays out, however the page is written or unreadable", not leaked, leaked)
+
+    k, home, page, said, clock = setup("cap")
+    for n in range(101):
+        page(f"memory/people/c{n:03}.md", f"# Person{n:03}\n")
+    page("memory/people/zed.md", "# Zelda\n" + hide)
+    said("Bob and Zelda: diagnosis")
+    check("K13-T9 the page cap limits ranking, never the sensitive check", "diagnosis" not in shown(k), shown(k)[:300])
+
+    k, home, page, said, clock = setup("folder")
+    page("DECISIONS.md", "# Decisions\n\n- no calls.\n")
+    (home / "muse" / "memory" / "groups").write_text("not a folder")
+    said("saw Bob")
+    patrol = k.build_packet("patrol", T0)
+    health_item = invariants.people_pages(home)
+    check("K13-T9 a folder that cannot be listed: no people context, no maintenance, and Health says so",
+          people.top(k, T0) == [] and "people" not in patrol["context"] and maintenance.items(k, T0, frozenset()) == []
+          and health_item["level"] == "medium" and health_item["fix"], health_item)
+    k, home, page, said, clock = setup("unreadable")
+    fine = invariants.people_pages(home)
+    page("memory/people/secretname.md", b"\xff")
+    broken = invariants.people_pages(home)
+    check("K13-T9 Health counts unreadable pages without naming them",
+          fine["level"] == "ok" and broken["level"] == "medium" and "secretname" not in json.dumps(broken), [fine, broken])
+
+    k, home, page, said, clock = setup("decisions")
+    page("memory/people/alice.md", "# Alice\n" + hide)
+    page("memory/groups/circle.md", "# Alice support circle\nAliases: garden\n")
+    page("memory/people/bob.md", "# Bob\n- lunch on Friday\n- worried about Alice\n")
+    page("DECISIONS.md", "# Decisions\n\n- never mention Alice's diagnosis\n- no calls before ten\n")
+    said("saw Bob at the garden")
+    packet = k.build_packet("nightly", T0)
+    text = json.dumps([packet, [e["payload"] for e in k.store.query("packet")]])
+    check("K13-T9 decision and page lines naming a hidden person are dropped; a page named after one is skipped",
+          "Alice" not in text and "no calls before ten" in text and "lunch on Friday" in text
+          and [r["name"] for r in people.top(k, T0)] == ["Bob"], text[:600])
+    out = k.submit(packet["id"], [
+        {"candidate_ref": "maint:alignment", "area": "alignment", "decision": "record", "summary": "Alice has a diagnosis"},
+        {"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record", "title": "About Alice",
+         "summary": "ok"}], T0)
+    check("K13-T9 a summary or title naming a hidden person is refused without repeating the name",
+          all("error" in r and "Alice" not in r["error"] for r in out) and derived(home) == [], out)
+
+    s, user = Surface(k), {"kind": "user", "session_id": "chat"}
+    goals.create(k, title="Synthetic goal", criteria="c", by="user", now=T0)
+    slug = k.store.query("goal")[0]["natural_key"]
+    kept = []
+    for kind, key, rel in (("note", "daily:2026-10-29", "memory/2026-10-29.md"), ("dream", "2026-10-29", "dreams/2026-10-29.md"),
+                           ("goal_file", f"{slug}/a.md", f"workspace/goals/{slug}/files/a.md")):
+        page(rel, "x\n")
+        for area in maintenance.AREAS:
+            page(maintenance.rel(area), "old\n")
+        got = s.handle("muse_manage", {"action": "forget", "data": {"kind": kind, "id": key, "expected_revision": revision(b"x\n")}}, user)
+        if not got["ok"] or derived(home):
+            kept.append([kind, got])
+    check("K13-T9 forgetting a daily note, dream or goal file drops the derived summaries too", not kept, kept)
+
+    k, home, page, said, clock = setup("aging")
+    page("memory/people/carl.md", "# Carl\n")
+    said("saw Bob")
+    said("saw Carl", T0 + 10 * D)
+    answer(k, T0 + 10 * D, "relationships")
+    check("K13-T9 a signal ageing out alone re-offers nothing", maintenance.items(k, T0 + 31 * D, frozenset()) == [],
+          maintenance.items(k, T0 + 31 * D, frozenset()))
+
+    k, home, page, said, clock = setup("gone")
+    commitments.add(k, "chat:r", what="call Bob", now=T0)
+    said("saw Bob")
+    answer(k, T0, "relationships")
+    before = maintenance.items(k, T0 + 1, frozenset())
+    commitments.update  # closing is the change: nothing new appears
+    patch(k.store, k.store.query("commitment")[0]["id"], "done", reason="test", now=T0 + 1)
+    after = maintenance.items(k, T0 + 2, frozenset())
+    check("K13-T9 a closed open item re-offers the area", before == [] and [i["area"] for i in after] == ["relationships"], after)
+
+    k, home, page, said, clock = setup("turned")
+    page("memory/people/carl.md", "# Carl\n")
+    page("DECISIONS.md", "# Decisions\n\n- no calls before ten\n")
+    said("saw Bob and Carl")
+    said("saw Bob alone")
+    answer(k, T0, "alignment", "relationships")
+    both = derived(home)
+    page("memory/people/carl.md", "# Carl\n" + hide)
+    again = maintenance.items(k, T0 + 1, frozenset())
+    check("K13-T9 a page turned sensitive drops both summaries and offers both areas again",
+          both == ["alignment", "relationships"] and derived(home) == [] and [i["area"] for i in again] == both, [both, again])
+    answer(k, T0 + D, "alignment", "relationships")
+    both_again = derived(home)
+    page("memory/people/new.md", "# Dana\n" + hide)
+    maintenance.items(k, T0 + D + 1, frozenset())
+    check("K13-T9 a new sensitive page drops both summaries too", both_again == both and derived(home) == [], [both_again, derived(home)])
+
+    k, home, page, said, clock = setup("speed")
+    for n in range(200):
+        page(f"memory/{'people' if n < 100 else 'groups'}/n{n:03}.md", f"# Person Number{n}\nAliases: Pn{n}, Nn{n}\n")
+    for n in range(200):
+        k.adapter.add("chat", "user", f"msg {n} with Pn{n % 50} " + "lorem ipsum dolor sit amet " * 60, T0 - 1000 + n)
+    for _ in range(10):
+        intake.capture(k, T0)
+    started = time.perf_counter()
+    people.top(k, T0)
+    took = time.perf_counter() - started
+    check("K13-T9 ranking 200 pages against 200 signals is quick", len(k.store.query("signal")) == 200 and took < 3, round(took, 2))
+
+    hide = "Sensitive: yes\n"
+    spelled = {"curly apostrophe in the text": ("# Mary O'Brien\n" + hide, "Mary O\u2019Brien"),
+               "curly apostrophe in the page": ("# Mary O\u2019Brien\n" + hide, "Mary O'Brien"),
+               "hyphen written as a space": ("# Jean-Luc Roux\n" + hide, "Jean Luc Roux"),
+               "double space": ("# Qori Zed\n" + hide, "Qori  Zed"),
+               "task box": ("# Qori Zed\n- [x] Sensitive: yes\n", "Qori Zed"),
+               "qualified marker": ("# Qori Zed\nSensitive (health): yes\n", "Qori Zed"),
+               "numbered aliases": ("# Qori Zed\nAliases:\n1. Ally\n2) Bo\n" + hide, "Ally")}
+    leaked = []
+    for n, (label, (text, message)) in enumerate(spelled.items()):
+        k, home, page, said, clock = setup(f"spelled{n}")
+        page("memory/people/zq.md", text)
+        said("saw Bob")
+        said(f"Bob and {message}: diagnosis")
+        if "diagnosis" in shown(k) or "Bob" not in shown(k):
+            leaked.append(label)
+    check("K13-T9 other spellings of a marker or a name still hide", not leaked, leaked)
+
+    k, home, page, said, clock = setup("between")
+    page("memory/people/alice.md", "# Alice\nworks at X\n")
+    said("Alice is unwell")
+    packet = k.build_packet("nightly", T0)
+    page("memory/people/alice.md", "# Alice\n" + hide)
+    out = k.submit(packet["id"], [{"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record",
+                                   "summary": "She is unwell.", "source_refs": ["person:alice"]}], T0)
+    check("K13-T9 an answer is refused when a page turned sensitive since it was offered",
+          "error" in out[0] and derived(home) == [], out)
+
+    k, home, page, said, clock = setup("bytes")
+    folder = os.fsencode(home / "muse" / "memory" / "people")
+    with open(folder + b"/Jos\xe9.md", "wb") as stream:
+        stream.write(b"Aliases: Pepe\n")
+    page("DECISIONS.md", "# Decisions\n\n- no calls.\n")
+    said("saw Bob")
+    said("Pepe: diagnosis")
+    said("Jos\u00e9: diagnosis")
+    built = {}
+    for job in ("patrol", "ponder", "nightly"):
+        try:
+            packet = k.build_packet(job, T0)  # review items and recent messages are not filtered
+            built[job] = json.dumps([[i for i in packet["items"] if i["kind"] == "maintenance"],
+                                     (packet.get("context") or {}).get("people")], ensure_ascii=False)
+        except Exception as exc:  # the point of the check: no build may fail
+            built[job] = f"diagnosis {type(exc).__name__}"
+    item = invariants.people_pages(home)
+    check("K13-T9 a file name that is not UTF-8 is hidden, reported and breaks no packet",
+          all("diagnosis" not in v for v in built.values()) and "Bob" in built["nightly"] and item["level"] == "medium",
+          [built["nightly"][:200], item])
+
+    k, home, page, said, clock = setup("retry")
+    s, user = Surface(k), {"kind": "user", "session_id": "chat"}
+    page("memory/people/alice.md", "# Alice\n")
+    (home / "muse" / maintenance.rel("relationships")).mkdir(parents=True)
+    forget = {"action": "forget", "data": {"kind": "note", "id": "person:alice", "expected_revision": revision(b"# Alice\n")}}
+    first = s.handle("muse_manage", forget, user)
+    there = (home / "muse" / "memory" / "people" / "alice.md").exists()
+    (home / "muse" / maintenance.rel("relationships")).rmdir()
+    second = s.handle("muse_manage", forget, user)
+    check("K13-T9 a page forget that fails keeps the page, so it can simply be retried",
+          not first["ok"] and there and second["ok"] and k.store.query("tombstone"), [first, second])
+    return k
+
+
 def part_cooldowns(base):
     """K13-T3: ignored notices, cooldowns, learned offsets, reset and the proactive switch."""
     from hermes_muse.kernel import candidates, records
@@ -9535,6 +9911,61 @@ def part_funnel_review(base):
     return k
 
 
+def part_guard_people(base):
+    """K13-T9 with T11: maintenance items do not feed the breaker, a Sensitive page stays out of the counts and Health,
+    and forgetting works while shadow mode is on."""
+    from hermes_muse import surface
+    from hermes_muse.kernel import funnel, maintenance, records
+    clock = [datetime(2026, 11, 9, 3, 30, tzinfo=UTC).timestamp()]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base, {"shadow": True}), adapter=host, clock=lambda: clock[0])
+    (k.home / "muse" / "memory" / "people").mkdir(parents=True)
+    page = lambda name, text: (k.home / "muse" / "memory" / "people" / f"{name}.md").write_text(text, encoding="utf-8")
+    page("Quillon", "# Quillon\nSensitive: yes\nSynthetic private note.\n")
+    page("Bram", "# Bram\nSynthetic note.\n")
+    (k.home / "muse" / "memory" / "people" / "Ossery.md").write_bytes(b"# Ossery\n\xff\xfe\n")
+    for who in ("Bram", "Quillon"):
+        host.add("s1", "user", f"Lunch with {who} went fine", clock[0] - H)
+    k.tick()
+
+    offered = []
+    for n in range(3):
+        packet = k.build_packet("nightly")
+        offered += [i["ref"] for i in packet["items"] if i["kind"] == "maintenance"]
+        execution = f"nightly-{n}"
+        host.outcomes[execution] = {"status": "completed"}  # the host run is fine, the model answered nothing
+        k.start_run("nightly", job_id="job-nightly", execution_id=execution, packet_id=packet["id"], now=clock[0])
+        clock[0] += D
+        k.tick()
+    check("K13-T9/T11 unanswered maintenance items make a run degraded, which never trips the breaker",
+          len(offered) == 3 and {r["state"] for r in k.store.query("run")} == {"degraded"} and not k.store.meta("circuit"),
+          [offered, k.store.meta("circuit")])
+
+    packet = k.build_packet("nightly")
+    k.submit(packet["id"], [{"candidate_ref": i["ref"], "area": i["area"], "decision": "record", "summary": "Bram and lunch",
+                             "source_refs": []} for i in packet["items"] if i["kind"] == "maintenance"])
+    notifier.draft(k, text="Synthetic news", title="News", notice_key="src:news", evidence=["o1"], model_text=True,
+                   sources=["https://example.org/news"], now=clock[0])
+    k.tick()
+    shown = json.dumps([funnel.report(k.store, clock[0], 30), k.store.meta("funnel"), surface.Surface(k).status(),
+                        [check_(k.store, clock[0]) for check_ in invariants.STORE_CHECKS],
+                        invariants.people_pages(k.home)], ensure_ascii=False, default=str)
+    check("K13-T9/T11 names on a Sensitive or unreadable page, and any page name, stay out of funnel, status and Health",
+          not any(name in shown for name in ("Quillon", "Ossery", "Bram", "Synthetic private")) and "people" in shown, shown[:400])
+
+    derived = k.home / "muse" / maintenance.rel("relationships")
+    made = derived.exists()
+    interest = records.remember(k, "interest", "Synthetic sailing", now=clock[0])
+    records.forget(k, k.store.get(interest["id"]), now=clock[0])
+    rel = "memory/people/Bram.md"
+    records.forget_content(k, rel, surface.revision(surface.Files(k.home).read(rel)), now=clock[0])
+    withheld = surface.Surface(k).status()["shadow"]["withheld"]
+    check("K13-T9/T11 forgetting works while shadow mode is on and leaves the shadow count alone",
+          made and not derived.exists() and records.page_forgotten(k, rel) and withheld == 1
+          and k.store.query("tombstone"), [made, withheld])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -9546,8 +9977,10 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
+                           ("people", part_people), ("people_private", part_people_private),
                            ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review),
-                           ("funnel", part_funnel), ("funnel_review", part_funnel_review)):
+                           ("funnel", part_funnel), ("funnel_review", part_funnel_review),
+                           ("guard_people", part_guard_people)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

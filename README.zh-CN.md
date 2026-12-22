@@ -63,7 +63,7 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 |---|---|---|---|
 | intake（`memory-upkeep`） | 每小时，分批处理完为止 | 判断每条新私聊消息的含义和相关目标 | local |
 | patrol（`proactive-watch`） | 每 30 分钟 | 用你的工具读来源，按你的规则办事（启动执行者、转发后续事件、查进行中的工作），判断什么值得通知并写出通知 | 你的路由 |
-| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、记录或忽略挖掘出的工作流机会、写 dream 和 alignment | local |
+| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、记录或忽略挖掘出的工作流机会、把变化过的人物与决定整理成派生摘要、写 dream 和 alignment | local |
 | feed（`feed-pulse`） | 08:00 | 每个 active interest 每天研究一次，写 Feed 文章，有真正的新进展时可发一条通知 | 静默；通知走通知门控 |
 | research（`project-research`） | 每小时，分批处理完为止 | 读取到期的项目研究轨道并写带引用的研究简报 | local |
 | weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要、7 天计数和最多五条开放工作流机会写一条周报 | 你的路由 |

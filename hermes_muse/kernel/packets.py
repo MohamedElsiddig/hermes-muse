@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, notifier, opportunities, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -145,11 +145,17 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                    text={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "revise: the corrected text, no longer than the original"},
                    defer_until={"type": "string", "maxLength": 40, "description": "defer: ISO 8601 within 24 hours"},
                    delta_ref={"type": "string", "maxLength": 200, "description": "already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it"}),
+    "maintenance": obj(["candidate_ref", "area", "decision"], candidate_ref=REF, area=enum(*maintenance.AREAS),
+                       decision=enum(*maintenance.DECISIONS),
+                       title={"type": "string", "maxLength": maintenance.TITLE_MAX, "description": "record: a short heading"},
+                       summary={"type": "string", "maxLength": maintenance.SUMMARY_MAX, "description": "record: the whole summary; it replaces the file"},
+                       source_refs={"type": "array", "items": {"type": "string", "maxLength": maintenance.REF_MAX},
+                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
-               "research": "research", "recheck": "recheck"}
-TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
+               "research": "research", "recheck": "recheck", "maintenance": "maintenance"}
+TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity", "maintenance"),
                 "feed": ("feed",), "ponder": ("patrol",), "research": ("research",), "recheck": ("recheck",)}
 
 
@@ -172,7 +178,13 @@ def patrol_items(k, n, now, offered):
         "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "notified": notifier.recent(k.store, now),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
-        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10]}
+        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now)}
+
+
+def people_context(k, now):
+    """{people: top ranked pages} for patrol and ponder, or nothing."""
+    top = people.top(k, now)
+    return {"people": top} if top else {}
 
 
 def blocked_topics(k):
@@ -186,14 +198,14 @@ def nightly_items(k, n, now, offered):
     """The whole queue, obligations first: due goals (earliest first), goal proposals (no more than cron may still
     create today; the rest wait for the next period), then review candidates oldest first up to the per-night cap
     (review.REVIEW_PER_NIGHT; turns left over wait for the next night and may age out of the 72h window), then mined
-    workflow opportunities."""
+    workflow opportunities. Up to maintenance.SLOTS changed maintenance areas go in front of all of these."""
     due = [goals.item(k, e) for e in k.store.due(now, kind="goal") if e["natural_key"] not in offered]
     proposals = [{**intake.item(e), "kind": "signal", "facts": e["payload"].get("facts", [])}
                  for e in reversed(k.store.query("signal", state="disposed", since=now - PROPOSE_WITHIN))
                  if e["payload"].get("goal_hint") == "new" and not e["payload"].get("proposed_at")
                  and not goals.read(k.home, goals.slug_for(e["natural_key"]))][:goals.cron_creates_left(k, now)]
     slots = max(0, review.REVIEW_PER_NIGHT - sum(1 for r in offered if r.startswith("review:")))
-    return due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
+    return maintenance.items(k, now, offered) + due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
         i for i in opportunities.mine(k, now) if i["ref"] not in offered], {
         "memory_changes": upkeep.unreported(k, now), "review_results": review.unreported(k, now)}
 
@@ -222,7 +234,7 @@ def ponder_items(k, n, now, offered):
         "signals": [{"at": e["payload"].get("created"), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
                      "excerpt": clip(intake.item(e)["excerpt"], 300)} for e in signals],
-        "send_limit": n, "blocked_topics": blocked_topics(k),
+        "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now),
     }
 
 
@@ -236,7 +248,8 @@ def empty(items, context):
 
 def view(e, spec):
     p = e["payload"]
-    out = {"id": e["id"], "type": spec["type"], "items": p["items"],
+    out = {"id": e["id"], "type": spec["type"],
+           "items": [{f: v for f, v in i.items() if f != "seen"} for i in p["items"]],  # seen: maintenance bookkeeping
            "schema": {name: SCHEMAS[name] for name in TYPE_SCHEMAS[spec["type"]]}, "budget": p["budget"]}
     return {**out, "context": p["context"]} if p.get("context") else out
 
@@ -593,6 +606,7 @@ HANDLERS = {
     "interest": feed_result,
     "research": research.record,
     "recheck": recheck.apply,
+    "maintenance": maintenance.record,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref")
 
