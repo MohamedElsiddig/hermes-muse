@@ -34,6 +34,9 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   `dreams/alignment/derived/relationships.md` and `alignment.md`. Any forget removes those files; Health `people_pages` reports unreadable pages; forgetting a person
   or group page leaves a tombstone so no job run recreates it. Notices marked private are withheld from shared routes.
 
+- **Why this / why not (K13-T20).** The main session can list why notices were sent, held or dropped
+  (`read(kind=decision)`), and the Dashboard API has `GET /decisions`: ids, reasons and numbers only, kept 90 days,
+  never shown to job runs. A trace of something you forgot no longer repeats its text. No Store migration.
 - **Edition editor (K13-T17).** New chat-only preference `edition_editor` (`off` by default, `shadow`, `on`; needs
   `editions`). With `on`, a model may drop, order or shorten what a delivery window holds, never add to it; without a
   timely, valid answer everything is sent as before. New owned job `edition-editor` (every 15 minutes, silent while off),

@@ -598,6 +598,16 @@ def why(object_id: str, selected_profile: str | None = None):
     return read(_views.Views(home(selected_profile)).why, object_id)
 
 
+@router.get("/decisions")
+def decisions(stage: str | None = None, reason: str | None = None, category: str | None = None,
+              days: int = Query(7, ge=1, le=90), cursor: str | None = None, limit: str | None = None,
+              selected_profile: str | None = None):
+    home_dir = home(selected_profile)
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return JSONResponse(read(_views.Views(home_dir).decisions, stage=stage, reason=reason, category=category, days=days,
+                             cursor=cursor_v, limit=limit_n), headers=NO_STORE)
+
+
 @router.get("/funnel")
 def funnel(days: int = Query(7, ge=1, le=365), selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).funnel, days=days), headers=NO_STORE)

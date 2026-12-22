@@ -10,6 +10,36 @@ CLIPS = ((300, 20), (150, 10), (80, 5), (40, 2), (20, 1), (10, 1), (5, 1), (0, 0
 GATE_FIELDS = ("priority", "requested_priority", "kind", "topic", "next_eligible", "verified_at",
                "dispatched_at", "sent_at", "delivery_key", "job_id", "execution_id", "receipt", "retries", "type", "score", "components",
                "freshness", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
+TEXT_FIELDS = ("topic", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def decisions(store, since=0):
+    """The decision log (kernel.candidates) newest first: ids, enums and numbers only, never text."""
+    rows = []
+    for e in store.query("decision", state="logged", since=since):
+        p = e["payload"]
+        if p.get("at", 0) < since:
+            continue
+        row = {"id": e["id"], **{f: p.get(f) for f in ("subject", "stage", "reason", "verdict", "category", "at")}}
+        if _number(p.get("score")):
+            row["score"] = p["score"]
+        if parts := {n: v for n, v in (p.get("components") or {}).items() if n in candidates.COMPONENTS and _number(v)}:
+            row["components"] = parts
+        rows.append(row)
+    return sorted(rows, key=lambda r: (-(r["at"] or 0), r["id"]))
+
+
+def _forgotten(store, p):
+    """True when the notice, or what it was raised from, was forgotten: its text must not explain anything. A forget
+    leaves sent notices as they were, so the source is looked up here."""
+    refs = [str(r) for r in (*(p.get("evidence") or ()), p.get("interest_id")) if r]
+    # evidence names an entity either by id or as "<kind>:<id>"
+    return bool(p.get("forgotten")) or any(
+        (e := store.get(ref) or store.get(ref.partition(":")[2])) and e["payload"].get("forgotten") for ref in refs)
 
 
 def _clip_value(value, text_limit, item_limit):
@@ -57,10 +87,12 @@ def _annotation(item):
             "assignment": item.get("assignment")}
 
 
-def _live_summary(e):
+def _live_summary(store, e):
     p = e["payload"]
-    return {"id": e["id"], "natural_key": e["natural_key"], "state": e["state"], "kind": p.get("kind"),
-            "topic": p.get("topic"), "title": str(p.get("title") or "")[:200],
+    shell = {"id": e["id"], "natural_key": e["natural_key"], "state": e["state"], "kind": p.get("kind")}
+    if _forgotten(store, p):
+        return {**shell, "forgotten": True}
+    return {**shell, "topic": p.get("topic"), "title": str(p.get("title") or "")[:200],
             "text": str(notifier.text_of(p))[:300]}
 
 
@@ -78,11 +110,11 @@ def _chain_has(store, e, notice_id):
 def _live_by_id(live, store, notice_id):
     if not isinstance(notice_id, str) or not notice_id:
         return None
-    return next((_live_summary(e) for e in live if _chain_has(store, e, notice_id)), None)
+    return next((_live_summary(store, e) for e in live if _chain_has(store, e, notice_id)), None)
 
 
-def _live_by_key(live, key):
-    return next((_live_summary(e) for e in live
+def _live_by_key(live, store, key):
+    return next((_live_summary(store, e) for e in live
                  if e["natural_key"] == key or key in (e["payload"].get("keys") or ())), None)
 
 
@@ -97,7 +129,7 @@ def _live_from_origin(live, store, now, item, result):
         if item.get("kind") == "observed":
             key, _ = keys.notice_key(item.get("upstream_id"), [item["url"]] if item.get("url") else [],
                                      item.get("title") or "", item.get("ts") or now)
-            return _live_by_key(live, key)
+            return _live_by_key(live, store, key)
         if item.get("kind") == "notice":
             return _live_by_id(live, store, item.get("ref"))
     return None
@@ -136,10 +168,11 @@ def _entity(store, e, now, live):
         live_notice = _live_by_id(live, store, eid)
     else:
         live_notice = _live_from_origin(live, store, now, item, result)
-    return {"shell": {f: e[f] for f in ("id", "kind", "natural_key", "state", "state_since", "deadline",
+    gone = _forgotten(store, p)
+    return {**({"forgotten": True} if gone else {}), "shell": {f: e[f] for f in ("id", "kind", "natural_key", "state", "state_since", "deadline",
                                        "attempts", "version", "updated")},
             "events": history[-EVENTS:], "events_truncated": len(history) > EVENTS,
-            "origin": origin, **{f: p.get(f) for f in GATE_FIELDS},
+            "origin": origin, **{f: p.get(f) for f in GATE_FIELDS if not (gone and f in TEXT_FIELDS)},
             "supersedes": p.get("supersedes"), "superseded_by": superseded_by,
             "keys": list(p.get("keys") or []),
             "decisions": candidates.decisions_of(store, eid)[-EVENTS:],

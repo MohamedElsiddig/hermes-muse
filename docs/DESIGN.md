@@ -505,7 +505,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Status says it is on, since when and how many it withheld; Health reminds after 7 days (`shadow_forgotten`, low).
    The count (`would_send_at_most`) is an upper bound: cooldowns, dedupe, budgets and bundles are not applied to it.
    `GET /funnel` shows what happened from runs to reactions, as counts and enums read from the Store (never notice
-   text), with per-day counts kept in `meta.funnel` for a year. Three runs of a packet job failing in a row within a
+   text), with per-day counts kept in `meta.funnel` for a year.
+   "Why / why not" reads the decision log as ids, enums and numbers (`kernel/why.decisions`, 90 days):
+   `read(kind=decision)` in the user's own conversation and `GET /decisions`. A trace of a notice whose source was
+   forgotten keeps ids and reasons and drops all text. Three runs of a packet job failing in a row within a
    day, or 48 recheck packets in one day, stop new packets for that job until the next local day (Health
    `circuit_breaker`); after a pause only new failures count. Intake, reminders and delivery are never stopped.
    Release bar before any change that raises how much Muse sends: no hard-gate regression in
@@ -693,7 +696,7 @@ into the 0.3.x database so the old version neither resends nor reprocesses them.
 
 ## Dashboard and settings
 
-The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/funnel`, `/feed`,
+The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/funnel`, `/decisions`, `/feed`,
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,

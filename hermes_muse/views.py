@@ -161,6 +161,15 @@ class Views:
         items.sort(key=lambda r: (-(r["sent_at"] or 0), r["id"]))
         return page(items, cursor, limit)
 
+    def decisions(self, stage=None, reason=None, category=None, days=7, cursor=None, limit=25, now=None):
+        """Why notices were sent, held or dropped in the last `days` days, newest first (kernel.why.decisions)."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        now = time.time() if now is None else now
+        wanted = {f: v for f, v in (("stage", stage), ("reason", reason), ("category", category)) if v}
+        return page([r for r in kernel_why.decisions(store, now - days * D) if wanted.items() <= r.items()], cursor, limit)
+
     def commitments(self, state="open", cursor=None, limit=25):
         """Commitments: open first by due/created, `all` appends terminal rows newest first; forgotten omitted."""
         if state not in ("open", "all"):

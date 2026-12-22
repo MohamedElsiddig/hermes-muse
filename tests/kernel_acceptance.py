@@ -3214,6 +3214,74 @@ def part_retry(base):
     return k
 
 
+def part_why_not(base):
+    """K13-T20: why / why not is read from the decision log: ids, enums and numbers, for the user only."""
+    from hermes_muse import surface, views
+    from hermes_muse.kernel import commitments, records, why
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    prefs = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50,
+             "blocked_topics": ["synthetic-muted"]}
+    home = make_home(base / "main", prefs)
+    check("K13-T20 decisions without a Store: empty, and none is created",
+          views.Views(home).decisions()["items"] == [] and not (home / "muse" / "state-v2.db").exists())
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    muted = notifier.draft(k, text="Secretword one", title="Secretword", topic="synthetic-muted", evidence=["o1"],
+                           notice_key="src:why-1", model_text=True, now=T0)
+    notifier.draft(k, text="Secretword two", title="Two", topic="synthetic-muted", evidence=["o1"],
+                   notice_key="src:why-2", model_text=True, now=T0 + 1)
+    view = views.Views(home)
+    rows = view.decisions(now=T0 + 2)["items"]
+    allowed = {"id", "subject", "stage", "reason", "verdict", "category", "at", "score", "components"}
+    check("K13-T20 rows are newest first, bounded and carry no notice text",
+          len(rows) == 2 and rows[1]["subject"] == muted["id"] and rows[1]["reason"] == "topic_blocked"
+          and all(set(r) <= allowed for r in rows) and "Secretword" not in json.dumps(rows)
+          and "synthetic-muted" not in json.dumps(rows), rows)
+    first = view.decisions(limit=1, now=T0 + 2)
+    second = view.decisions(limit=1, cursor=first["next_cursor"], now=T0 + 2)
+    check("K13-T20 filters, days and cursor", first["total"] == 2 and second["items"] == rows[1:] and second["complete"]
+          and len(view.decisions(stage="schedule", reason="topic_blocked", category="patrol", now=T0 + 2)["items"]) == 2
+          and view.decisions(reason="budget", now=T0 + 2)["items"] == []
+          and view.decisions(days=1, now=T0 + 3 * D)["items"] == []
+          and len(view.decisions(days=7, now=T0 + 3 * D)["items"]) == 2, [first, second])
+    clock[0] = T0 + 91 * D
+    k.tick(clock[0])
+    check("K13-T20 a decision is gone after its 90 days", view.decisions(days=90, now=T0 + 90 * D)["items"] == [])
+    clock[0] = T0 + 2
+
+    ui = surface.Surface(k)
+    third = notifier.draft(k, text="Secretword three", title="Three", topic="synthetic-muted", evidence=["o1"],
+                           notice_key="src:why-3", model_text=True, now=T0 + 2)
+
+    def call(data, kind="user"):
+        return ui.handle("muse_manage", {"action": "read", "data": data}, {"kind": kind})
+
+    got = call({"kind": "decision", "query": "topic_blocked"}).get("result") or {}
+    one = call({"kind": "decision", "id": got["items"][0]["id"]}) if got.get("items") else {}
+    check("K13-T20 read(kind=decision) lists and reads for the user, without text",
+          got.get("total") == 1 and got["items"][0]["subject"] == third["id"] and one.get("ok")
+          and "Secretword" not in json.dumps([got, one]), [got, one])
+    others = [call({"kind": "decision"}, kind)["ok"] for kind in ("cron", "child", "automation")]
+    by_id = call({"kind": "trace", "id": got["items"][0]["id"]}, "cron")
+    traced = {kind: call({"kind": "trace", "id": third["id"]}, kind) for kind in ("user", "cron")}
+    check("K13-T20 explanations are the user's only: no decision list, and no decisions in a job's trace",
+          others == [False] * 3 and by_id["ok"] is False and traced["user"]["result"]["decisions"]
+          and traced["cron"]["ok"] and "decisions" not in traced["cron"]["result"], [others, by_id, traced["cron"]])
+
+    c = commitments.add(k, "chat:why-1", what="Secretword errand", due_at=T0 + 3, now=T0)
+    clock[0] = T0 + 4
+    k.tick(clock[0])
+    sent = next(e for e in k.store.query("notice") if f"commitment:{c['id']}" in e["payload"]["evidence"])
+    before = why.trace(k.store, clock[0], entity_id=sent["id"])
+    records.forget(k, k.store.get(c["id"]), now=clock[0])
+    after = why.trace(k.store, clock[0], entity_id=sent["id"])
+    check("K13-T20 a trace never repeats the notice text of a forgotten item, and keeps its ids and reasons",
+          "Secretword" in json.dumps(before) and "Secretword" not in json.dumps(after) and after["forgotten"] is True
+          and after["shell"]["id"] == sent["id"] and "decisions" in after, after)
+    return k
+
+
 def part_why(base):
     """F3: read-only trace of a notice or packet item: origin, annotation, stored result and live notice."""
     from hermes_muse.kernel import why
@@ -11389,7 +11457,7 @@ def main():
                            ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep", part_upkeep),
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
-                           ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
+                           ("suggestions", part_suggestions), ("commitment", part_commitment), ("why_not", part_why_not), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),

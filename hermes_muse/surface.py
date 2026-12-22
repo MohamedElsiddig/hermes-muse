@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "decision")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -514,6 +514,10 @@ class Surface:
         kind, limit, query = d["kind"], d.get("limit", 25), (d.get("query") or "").casefold()
         if kind == "status":
             return self.status()
+        # why / why not is the user's to ask: a job run or a delegated task gets no decision log
+        user = call.get("kind") == "user"
+        if not user and (kind == "decision" or str(d.get("id") or "").startswith("decision:")):
+            raise PermissionError("the decision log is read only in the user's own conversation")
         if kind == "trace":
             packet_id, ref = d.get("packet_id"), d.get("ref")
             if packet_id or ref:
@@ -524,7 +528,8 @@ class Surface:
                 return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref)
             if not d.get("id"):
                 raise bad("data.id", "is required for kind=trace (or pass packet_id and ref)")
-            return why.trace(self.k.store, self.now(), entity_id=d["id"])
+            out = why.trace(self.k.store, self.now(), entity_id=d["id"])
+            return out if user else {f: v for f, v in out.items() if f != "decisions"}
         if kind in CONTENT:
             return self.read_content(kind, d)
         store, offset = self.k.store, d.get("offset", 0)
@@ -543,7 +548,10 @@ class Surface:
             if kind in ("goal", "assignment"):
                 out["links"] = assignments.links(self.k, e)
             return out
-        if kind == "candidate":
+        if kind == "decision":
+            rows = [r for r in why.decisions(store)
+                    if not query or any(query in str(r[f]).casefold() for f in ("stage", "reason", "category"))]
+        elif kind == "candidate":
             rows = [row(e) for e in store.query("candidate", state="logged")
                     if not query or any(query in str(e["payload"].get(f) or "").casefold() for f in journal.SEARCH)]
         elif kind == "opportunity":  # query order is newest first already
