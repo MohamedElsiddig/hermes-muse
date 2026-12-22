@@ -87,6 +87,11 @@ def detector_notice_key(entity_id, fire_key):
     return f"{entity_id}:{fire_key}"
 
 
+def ingest_dropped_notice_key(entity_id, fire_keys):
+    """The one notice about pushed events of a route that were dropped unreviewed."""
+    return f"dropped:{entity_id}:" + hashlib.sha256(repr(sorted(fire_keys)).encode()).hexdigest()[:24]
+
+
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]

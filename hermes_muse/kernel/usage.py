@@ -21,7 +21,7 @@ PROBE_EVERY = 6 * H
 def record(store, counts, now, tz, wait):
     """Add {(day, job): {field: n}} and drop days past KEEP_DAYS; raises when the Store is busy for `wait` s."""
     oldest = local_day(now - KEEP_DAYS * D, tz)
-    with store.atomic(wait=wait):
+    with store.atomic(wait=wait, durable=False):
         days = {d: jobs for d, jobs in (store.meta(META) or {}).items() if d >= oldest}
         for (day, job), add in counts.items():
             was = days.setdefault(day, {}).get(job, {})

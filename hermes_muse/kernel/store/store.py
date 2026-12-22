@@ -86,9 +86,10 @@ class Store:
         return getattr(self._local, "db", None)
 
     @contextmanager
-    def atomic(self, wait=None):
+    def atomic(self, wait=None, durable=True):
         """Reentrant transaction; nested calls join the outer one. `wait` (seconds) is for writes made inside a
-        user's turn: give up that soon on a busy writer and skip the fsync, instead of 15s and FULL."""
+        user's turn or the gateway hook: give up that soon on a busy writer instead of after 15s. `durable=False` skips
+        the fsync, for data that may be lost in a power cut (the live-turn marker, usage counts)."""
         if self._db is not None:
             yield self
             return
@@ -100,7 +101,7 @@ class Store:
             db.execute(f"PRAGMA busy_timeout={15000 if wait is None else int(wait * 1000)}")
             if not self.readonly:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.execute(f"PRAGMA synchronous={'FULL' if wait is None else 'NORMAL'}")
+                db.execute(f"PRAGMA synchronous={'FULL' if durable else 'NORMAL'}")
             db.execute("BEGIN" if self.readonly else "BEGIN IMMEDIATE")
             self._local.db = db
             yield self

@@ -15,6 +15,11 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   marked `shared_session` (Slack group DMs, Matrix DMs with more than two people), which Hermes types `dm` and Muse
   treated as your private chat. Direct messages with only you are unchanged. The recent-messages excerpt also leaves out
   replies to scheduled or background turns.
+- **Webhook ingest (K13-T24).** New chat-only preference `ingest` (default false): webhook deliveries go to the patrol
+  as untrusted detector items instead of an agent turn each, skipped only once recorded. New hook
+  `pre_gateway_dispatch`, registered only while `ingest` is on when the plugin loads (reload to switch it); routes with
+  `skills` are never taken; an event nobody reviewed is listed by title in a notice; `read`/`forget` gain kind
+  `detector`; no schema change.
 - **Live turns and usage (K13-T23).** The re-check now sees when you are in a turn (a hashed session id and a time,
   no text) and holds an ordinary notice for it twice at most. Muse counts requests and tokens of its own job runs
   (`GET /funnel` `usage`). New chat-only preferences `token_daily_max` (default off: once reached, no job except

@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -104,6 +104,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
                         edition_editor={**enum("off", "shadow", "on"), "description": "with editions, a model may drop, order or shorten what a window holds, never add to it; shadow only records what it would do"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
+                        ingest={**BOOL, "description": "true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload"},
                         usage_probe={**BOOL, "description": "true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run)"},
                         token_daily_max=nullable({**count(0, 10_000_000), "description": "tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit"}),
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),

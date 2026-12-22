@@ -504,8 +504,21 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    told before the dormant question. One passed deadline has one voice: the detector stays silent once a
    maintenance question about it was sent (and waits while one is queued), and maintenance does not ask when the
    detector told it or still has a fire to hand out. Failing detectors back off and appear in Health only. `detectors.push` records
-   events delivered by someone else; nothing calls it yet, and polling an external source still needs the user's own
+   events delivered by someone else (kept 3 days while unanswered); polling an external source still needs the user's own
    webhook or tool.
+   With `ingest: true` (default false, main session only) the `pre_gateway_dispatch` hook takes a webhook delivery
+   Hermes already authorized (the gateway's own webhook platform, on a route without `skills`; never a chat, group,
+   relayed, internal or media message) and
+   records it for the patrol instead of an agent turn. It returns `skip` only for a recorded or already seen delivery;
+   anything else (preference off or invalid, `proactive: false`, `shadow`, no patrol in 3 hours, two events of the route pending,
+   stopped detector, a busy or failing Store) leaves the event to Hermes. Only a route hash and redacted text of at most
+   2000 characters are stored, marked untrusted. It covers every webhook route that would start a turn; those routes then
+   no longer reply themselves. `forget(kind=detector)` removes the text.
+   The hook is registered only if `ingest` is true when the plugin loads, so switching it needs a plugin or gateway
+   reload; with it off, Hermes keeps its fast path for relayed messages. A delivery already recorded is skipped again
+   for 7 days (the last 200 per route), whatever the preference says by then; a route whose provider sends no stable
+   delivery id cannot be deduplicated. An event dropped unreviewed (3 days unanswered, or `proactive` off or `shadow`
+   on) is listed by title in one `muse-ingest` notice and counted by Health `push_dropped`.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;

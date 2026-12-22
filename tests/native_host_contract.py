@@ -578,9 +578,64 @@ def main():
         with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
             assert host.sessions.recent_outcomes(t - 3600) == []
         assert host.fault_count == count + 1 and host.faults[-1]["call"] == "sessions.recent_outcomes"
+        ingress_contract()
     lifecycle_hooks()
     print("PASS native_host_contract")
 
+
+def ingress_contract():
+    """K13-T24: the hook's call, the webhook event and route table as the installed Hermes builds them, and no handler
+    at all while `ingest` is off (any handler changes Hermes's relay admission for everyone)."""
+    import asyncio
+    from hermes_cli.plugins import VALID_HOOKS
+    from gateway.config import PlatformConfig
+    from gateway.platforms.event import MessageEvent
+    from gateway.platforms.webhook import WebhookAdapter
+    from gateway.relay.ws_transport import _event_from_wire
+    from gateway import run_inbound_hooks
+    from hermes_muse import runtime
+    from hermes_muse.host import ingress, resolve_home
+
+    assert "pre_gateway_dispatch" in VALID_HOOKS
+    # read, not imported: importing gateway.run starts the runtime's dependency bootstrap
+    assert "def _adapter_for_source(self, source)" in Path(run_inbound_hooks.__file__).with_name("run.py").read_text(encoding="utf-8")
+    adapter = WebhookAdapter(PlatformConfig(enabled=True, extra={"routes": {"ci": {}, "skilled": {"skills": ["x"]}}}))
+    gateway = SimpleNamespace(_adapter_for_source=lambda source: adapter)
+
+    def delivery(route, delivery_id):
+        return MessageEvent(text="Synthetic build failed", source=adapter._admission_source(route, None, delivery_id),
+                            message_id=delivery_id, allow_gateway_control=False)
+
+    event = delivery("ci", "d1")
+    seen = []
+
+    async def invoke(name, **kwargs):
+        seen.append((name, sorted(kwargs), kwargs["event"] is event))
+        return [{"action": "skip", "reason": "muse_ingest"}]
+
+    with mock.patch("hermes_cli.lifecycle.ainvoke_hook", invoke):
+        hooks = run_inbound_hooks.GatewayInboundHooksMixin()
+        assert asyncio.run(hooks._hm_pre_gateway_dispatch_hook(event, event.source)) is None, "skip must drop"
+    assert seen == [("pre_gateway_dispatch", ["event", "gateway", "session_store"], True)], seen
+    item = ingress.webhook_event(event, gateway)
+    assert item and item["message_id"] == "d1" and item["platform"] == "webhook" and item["route_name"] == "ci", item
+    assert ingress.webhook_event(delivery("ci", "d2"), gateway)["route_hash"] == item["route_hash"], "the chat id changes"
+    assert ingress.webhook_event(delivery("skilled", "d3"), gateway) is None, "a route with skills stays Hermes's"
+    relayed = _event_from_wire({"text": "hi", "source": {"platform": "telegram", "chat_id": "1", "chat_type": "dm"}})
+    assert ingress.webhook_event(relayed, gateway) is None, "a relayed chat stays Hermes's"
+
+    preferences = resolve_home() / "muse" / "PROACTIVE_PREFERENCES.md"
+    preferences.parent.mkdir(parents=True, exist_ok=True)
+    before = preferences.read_text() if preferences.exists() else None
+    for header, on in (('{"ingest": false}', False), ('{"ingest": "yes"}', False), ('{"ingest": true}', True)):
+        preferences.write_text(f"<!-- hermes-muse {header} -->\n")
+        ctx = mock.MagicMock()
+        ctx._load_abandoned = False
+        with mock.patch.object(runtime, "upgrade"):  # registration only
+            runtime.register(ctx, plugin_root=Path(__file__).resolve().parents[1])
+        registered = [c.args[0] for c in ctx.register_hook.call_args_list]
+        assert ("pre_gateway_dispatch" in registered) is on and "pre_llm_call" in registered, (header, registered)
+    preferences.write_text(before) if before is not None else preferences.unlink()
 
 if __name__ == "__main__":
     main()

@@ -127,6 +127,8 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 事件靠 patrol 每 30 分钟轮询进来。要更快，可以把 Hermes 的 webhook 路由指向 patrol job（`cron_job: muse-proactive-watch`），事件会作为证据出现在它的 Run Context 里。
 
+也可以打开 `ingest` 偏好（默认关闭）：webhook 投递改为等下一次 patrol，而不是每条启动一个 agent 轮次，覆盖所有会启动轮次且没有 `skills` 的路由。开关要在重载插件或 gateway 后生效；和 Muse 其他功能一样需要 Hermes 0.22.3 或更新版本。
+
 ## 文件
 
 `<profile home>/muse/` 下：`state-v2.db`（Store v2，只有内核写）、`health.json`、`workspace/goals/<slug>/GOAL.md`（目标事实源）、`memory/`、`dreams/`、`memory/people|groups/`、`workspace/your_files/feed/*.md`、`AGENTS.md`、`TOOLS.md`、`PROACTIVE_PREFERENCES.md`、`RULES.md`、`DECISIONS.md`；升级后还有只读的 `state.db` 和 `backup/cron-prompts-0.3.json`。launcher 是 `<profile home>/scripts/hermes-muse/hermes-muse-*.py`。Muse 从不修改 SOUL、`memories/`、`cron/jobs.json` 和 Hermes 的数据库。留存说明见[兼容与留存](docs/CATALOG-COMPATIBILITY.md#retention)和 [SECURITY.md](SECURITY.md)。

@@ -253,6 +253,15 @@ def detectors(store, now):
                 ids(failing + stalled), "Read the detector's last_error; the kernel tick step `detectors` reports failures")
 
 
+def push_dropped(store, now):
+    """Webhook events taken from Hermes that the patrol never reviewed; the user got a notice listing their titles.
+    Low: a chat message about it is already on its way."""
+    rows = [n for n in store.query("notice", since=now - 7 * D) if n["payload"].get("topic") == "muse-ingest"]
+    count = sum(n["payload"].get("events", 1) for n in rows)
+    return item("push_dropped", "low" if count else "ok", count, 0, f"{count} webhook events not reviewed in 7 days",
+                ids(rows), "Check that the patrol job runs and that proactive is on and shadow off, or set ingest to false")
+
+
 def drains(store, now):
     """A drain job whose latest batch left work, with no batch issued or run running for DRAIN_GRACE: its relay
     stopped (batches in a row that handled nothing, or a lost wake) and the rest waits for the next period."""
@@ -358,7 +367,7 @@ def shadow_forgotten(store, now):
 
 STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
                 assignments, circuit_breaker, token_cap,
-                shadow_forgotten, detectors)
+                shadow_forgotten, detectors, push_dropped)
 
 
 # -- Host --------------------------------------------------------------------------------------------
@@ -433,7 +442,7 @@ def deliver_stalled(store, job, now, readable=True):
     grace = 3 * period if period and period > 0 else None
     due = [n for n in store.query("notice", state="scheduled") if (n["payload"].get("next_eligible") or now) < now - (grace or 0)
            and (n["payload"].get("topic") in ("goal-fade", "muse-health", "muse-commitment", "muse-dates", "muse-brief",
-                                        "muse-commitment-suggestion", "muse-research")
+                                        "muse-commitment-suggestion", "muse-research", "muse-ingest")
                 or (n["payload"].get("verified_at") or 0) >= now - stale_after(n["payload"]))] if store else []
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     quiet = not due or state == "unreadable" or state == "enabled" and not grace

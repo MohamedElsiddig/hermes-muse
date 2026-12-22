@@ -108,6 +108,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
 | `edition_editor` |  | off / shadow / on — with editions, a model may drop, order or shorten what a window holds, never add to it; shadow only records what it would do |
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
+| `ingest` |  | boolean — true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload |
 | `usage_probe` |  | boolean — true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run) |
 | `token_daily_max` |  | integer/null; 0–10000000 — tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
@@ -148,7 +149,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -199,7 +200,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |

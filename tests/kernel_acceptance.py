@@ -7750,7 +7750,7 @@ def part_quieting(base):
             "urgent_per_day": 50, "blocked_topics": []}
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
                  "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
-                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC}
+                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -7799,7 +7799,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
@@ -12356,6 +12356,383 @@ def part_detectors(base):
     return k, clock, host
 
 
+def part_ingest(base):
+    """K13-T24: a webhook delivery is skipped only once it is recorded; every other message is Hermes's."""
+    import asyncio
+    import logging
+    import sqlite3
+    import time as _time
+    from types import SimpleNamespace as NS
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.health import invariants
+    from hermes_muse.kernel import detectors, records
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+
+    def world(name, patrolled=True, **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        k = Kernel(make_home(base / name, {"urgent_per_day": 50, **prefs}), adapter=host, clock=lambda: clock[0])
+        if patrolled:
+            k.build_packet("patrol")
+        return k, clock, Hooks(k, clock=lambda: clock[0])
+
+    routes = {"ci-route": {}, "skill-route": {"skills": ["synthetic-skill"]}}
+    gateway = NS(_adapter_for_source=lambda source: NS(_routes=routes))
+
+    def send(hooks, e, through=gateway):
+        return asyncio.run(hooks.pre_dispatch(event=e, gateway=through))
+
+    def event(n=1, platform="webhook", chat_type="webhook", text=None, relay=False, route="ci-route", **extra):
+        source = NS(platform=NS(value=platform), chat_type=chat_type, chat_id=f"webhook:v2:secretchat{n}",
+                    user_id=f"webhook:{route}", user_name=route, delivered_via_upstream_relay=relay)
+        fields = {"source": source, "text": text or f"Synthetic build {n} failed\ntoken: abcd1234efgh", "message_id": f"d{n}",
+                  "internal": False, "media_urls": [], **extra}
+        return NS(**fields)
+
+    def rows(k):
+        return k.store.query("detector")
+
+    def dump(k):
+        with sqlite3.connect(k.home / "muse" / "state-v2.db") as db:
+            return json.dumps([db.execute(f"SELECT * FROM {t}").fetchall() for t in ("entity", "event", "meta")])
+
+    skip = {"action": "skip", "reason": "muse_ingest"}
+    k, clock, hooks = world("off")
+    check("K13-T24 ingest is off by default: the event is left to Hermes and nothing is written",
+          send(hooks, event()) is None and rows(k) == [], rows(k))
+
+    k, clock, hooks = world("on", ingest=True)
+    seen_log = []
+    handler = logging.Handler()
+    handler.emit = lambda r: seen_log.append(r.getMessage())
+    logging.getLogger("hermes_muse").addHandler(handler)
+    logging.getLogger("hermes_muse").setLevel(logging.INFO)
+    first, replay = send(hooks, event()), send(hooks, event())
+    logging.getLogger("hermes_muse").removeHandler(handler)
+    pk = k.build_packet("patrol") if not k.store.query("packet", state="issued") else None
+    clock[0] += 31 * 60
+    pk = k.build_packet("patrol")
+    items = [i for i in pk["items"] if i["kind"] == "detector"]
+    check("K13-T24 a webhook delivery is recorded once and skipped, its replay too",
+          first == skip and replay == skip and len(rows(k)) == 1 and len(rows(k)[0]["payload"]["fires"]) == 1, [first, replay])
+    check("K13-T24 patrol sees it as untrusted pushed text, redacted; no chat id is stored and logs hold no text",
+          len(items) == 1 and items[0]["untrusted"] is True and items[0]["source_id"].startswith("webhook:")
+          and "ci-route" in items[0]["title"] and "Synthetic build 1 failed" in items[0]["summary"]
+          and "abcd1234" not in dump(k) and "secretchat" not in dump(k) and "Synthetic build" not in "".join(seen_log),
+          [items, seen_log])
+    long = send(hooks, event(2, text="word " * 2000))
+    check("K13-T24 pushed text is at most 2000 characters",
+          long == skip and max(len(f["summary"]) for f in rows(k)[0]["payload"]["fires"]) <= 2000, long)
+    check("K13-T24 a third pending event of one route is full: left to Hermes", send(hooks, event(3)) is None, None)
+
+    k, clock, hooks = world("others", ingest=True)
+    foreign = [event(platform="telegram", chat_type="dm"), event(platform="telegram", chat_type="group"),
+               event(platform="telegram", chat_type="dm", relay=True), event(platform="relay", chat_type="dm", relay=True),
+               event(platform="relay", relay=False), event(platform="local", chat_type="dm"), event(internal=True),
+               event(media_urls=["/tmp/synthetic.png"]), event(text="   "), NS(source=None), None,
+               event(relay=True), event(platform="relay", relay=True), event(route="skill-route"), event(route="unknown-route")]
+    check("K13-T24 chats, groups, other platforms, internal, media, empty and malformed messages pass untouched",
+          [send(hooks, e) for e in foreign] == [None] * len(foreign) and rows(k) == [], rows(k))
+    check("K13-T24 without the gateway's route table the route cannot be checked for skills: left to Hermes",
+          send(hooks, event(), through=None) is None and rows(k) == [], rows(k))
+
+    for name, kwargs in (("proactive", {"ingest": True, "proactive": False}), ("invalid", {"ingest": "yes"}),
+                         ("nopatrol", {"ingest": True, "patrolled": False})):
+        k, clock, hooks = world(name, **kwargs)
+        check(f"K13-T24 {name}: the event is left to Hermes and nothing is written",
+              send(hooks, event()) is None and rows(k) == [], rows(k))
+    k, clock, hooks = world("stale", ingest=True)
+    clock[0] += 4 * H
+    check("K13-T24 with no patrol for 3 hours nobody would read it: left to Hermes",
+          send(hooks, event()) is None and rows(k) == [], rows(k))
+
+    k, clock, hooks = world("stopped", ingest=True)
+    send(hooks, event())
+    detectors.stop(k.store, rows(k)[0]["id"], now=clock[0])
+    check("K13-T24 a stopped route's events are Hermes's", send(hooks, event(2)) is None, rows(k))
+
+    k, clock, hooks = world("busy", ingest=True)
+    started = _time.monotonic()
+    ok = send(hooks, event())
+    free = _time.monotonic() - started
+    writer = sqlite3.connect(k.home / "muse" / "state-v2.db", isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    started = _time.monotonic()
+    held = send(hooks, event(2))
+    waited = _time.monotonic() - started
+    writer.execute("ROLLBACK")
+    writer.close()
+    print(f"INFO K13-T24 hook: {free * 1000:.0f}ms free, {waited * 1000:.0f}ms with another writer")
+    check("K13-T24 with another writer holding the Store the hook gives up fast and leaves the event to Hermes",
+          ok == skip and held is None and waited < 1 and len(rows(k)[0]["payload"]["fires"]) == 1, [ok, held, waited])
+    async def beat():
+        ticks = [0]
+
+        async def tick():
+            while True:
+                await asyncio.sleep(0.01)
+                ticks[0] += 1
+
+        other = asyncio.create_task(tick())
+        out = await hooks.pre_dispatch(event=event(2), gateway=gateway)
+        other.cancel()
+        return out, ticks[0]
+
+    writer = sqlite3.connect(k.home / "muse" / "state-v2.db", isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    held, ticks = asyncio.run(beat())
+    writer.execute("ROLLBACK")
+    writer.close()
+    check("K13-T24 a busy Store never stalls the gateway loop", held is None and ticks >= 5, [held, ticks])
+    real = detectors.push
+    detectors.push = lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("disk I/O error"))
+    try:
+        failed = send(hooks, event(3))
+    finally:
+        detectors.push = real
+    check("K13-T24 a failed write never raises and leaves the event to Hermes", failed is None, failed)
+
+    k, clock, hooks = world("forget", ingest=True)
+    send(hooks, event(1))
+    clock[0] += 31 * 60
+    pk = k.build_packet("patrol")
+    item = next(i for i in pk["items"] if i["kind"] == "detector")
+    k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "topic": "ci",
+                         "type": "alert", "text": "Synthetic build 1 failed"}])
+    send(hooks, event(2))
+    clock[0] += 31 * 60
+    k.build_packet("patrol")
+    out = records.forget(k, rows(k)[0], now=clock[0])
+    note = next(e for e in k.store.query("notice") if e["natural_key"].startswith("detector:"))
+    check("K13-T24 forgetting a detector clears its pushed text from fires, packets and the unsent notice",
+          out["result"] == "forgotten" and rows(k)[0]["payload"]["fires"] == [] and "Synthetic build" not in dump(k)
+          and note["state"] == "withdrawn" and note["payload"]["text"] == "", [out, note["state"], [x[-700:] for x in dump(k).split("Synthetic build")[:-1]]])
+    check("K13-T24 the forgotten delivery, retried, is not recorded again",
+          send(hooks, event(2)) == skip and rows(k)[0]["payload"]["fires"] == [], rows(k))
+    k, clock, hooks = world("replay", ingest=True)
+    send(hooks, event(1))
+    gates = []
+    for prefs in ({"ingest": False}, {"ingest": True, "proactive": False}, {"ingest": "yes"}, {"ingest": True}):
+        k.home.joinpath("muse/PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse " + json.dumps(prefs) + " -->\n")
+        clock[0] += 4 * H  # and the patrol is stale
+        gates.append([send(hooks, event(1)), send(hooks, event(2))])
+    check("K13-T24 a delivery already recorded is skipped whatever the preference and patrol say now",
+          gates == [[skip, None]] * 4, gates)
+
+    def dropped(k):
+        return [n for n in k.store.query("notice") if n["payload"].get("topic") == "muse-ingest"]
+
+    k, clock, hooks = world("unread", ingest=True)
+    send(hooks, event(1, text="Synthetic build 1 failed\nsecond line stays out, token: abcd1234efgh"))
+    clock[0] += 3 * D + 60
+    k.build_packet("patrol")
+    send(hooks, event(2))  # a new event arrives before the tick: the expired one is not swallowed
+    k.tick()
+    note = dropped(k)
+    check("K13-T24 an unanswered event ends in one code notice with its title only",
+          len(note) == 1 and note[0]["payload"]["text"].startswith("1 webhook event from ci-route was not reviewed")
+          and "Synthetic build 1 failed" in note[0]["payload"]["text"] and "second line" not in note[0]["payload"]["text"]
+          and note[0]["state"] != "withdrawn" and len(rows(k)[0]["payload"]["fires"]) == 1,
+          [n["payload"] for n in note])
+    k.tick()
+    health = invariants.push_dropped(k.store, clock[0])
+    check("K13-T24 told once, and Health counts the dropped events",
+          len(dropped(k)) == 1 and health["level"] == "low" and health["value"] == 1, [dropped(k), health])
+    records.forget(k, rows(k)[0], now=clock[0])
+    check("K13-T24 forgetting the route clears the titles in that notice too", "Synthetic build" not in dump(k), None)
+
+    for name, off in (("turnedoff", {"proactive": False}), ("shadowed", {"shadow": True})):
+        k, clock, hooks = world(name, ingest=True)
+        send(hooks, event(1))
+        clock[0] += 31 * 60
+        pk = k.build_packet("patrol")
+        item = next(i for i in pk["items"] if i["kind"] == "detector")
+        k.home.joinpath("muse/PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"ingest": True, **off}) + " -->\n")
+        k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "topic": "ci",
+                             "type": "alert", "text": "Synthetic build 1 failed"}])
+        k.tick()
+        note = dropped(k)
+        check(f"K13-T24 {name} after recording: the event is told by code, not lost",
+              len(note) == 1 and note[0]["state"] != "withdrawn" and rows(k)[0]["payload"]["fires"] == [], note)
+        check(f"K13-T24 {name}: a new event is left to Hermes", send(hooks, event(2)) is None, rows(k))
+
+    k, clock, hooks = world("unreadable", ingest=True)
+    send(hooks, event(1))
+    k.home.joinpath("muse/PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"ingest": "yes"} -->\n')
+    clock[0] += 3 * D + 60
+    k.tick()
+    check("K13-T24 while no notice can be drafted nothing is dropped",
+          len(rows(k)[0]["payload"]["fires"]) == 1 and dropped(k) == [], rows(k))
+
+    seen = []
+    for kwargs in ({}, {"wait": 1}, {"wait": 1, "durable": False}):
+        with k.store.atomic(**kwargs) as store:
+            seen.append(store._db.execute("PRAGMA synchronous").fetchone()[0])
+    check("K13-T24 only writes marked not durable skip the fsync", seen == [2, 2, 1], seen)
+    return k
+
+
+def part_w2_together(base):
+    """K13-T11 and T9 with T5, T3 and T7: shadow against windows, look-back and the topic pause; the breaker and
+    forgetting against ready look-back slots; Sensitive names in a look-back excerpt."""
+    from hermes_muse.kernel import candidates, funnel, lookback, maintenance, packets, records
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    on = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50}
+    said = "Why does the synthetic quarterly widget report keep failing on the runner?"
+    seq = [0]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [day + 8 * H]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.conversation_activity = quiet_activity(host)
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        k = Kernel(make_home(base / name, {**on, **prefs}), adapter=host, clock=lambda: clock[0])
+
+        def turn_on(**more):
+            (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+                "<!-- hermes-muse " + json.dumps({"start_hour": 9, "end_hour": 22, "blocked_topics": [], "daily_max": None,
+                                                  "min_gap_minutes": 0, "bundle_max": 5, **on, **prefs, **more}) + " -->\n",
+                encoding="utf-8")
+        return k, clock, host, turn_on
+
+    def add(k, now, model=True, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:w2-{seq[0]}")
+        return notifier.draft(k, text=f"Synthetic together notice {seq[0]}", title=f"W{seq[0]}", evidence=["o1"],
+                              sources=[f"https://example.org/w2/{seq[0]}"],
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"} if model else None, now=now, **extra)
+
+    def claim(k, now):
+        seq[0] += 1
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-w2-{seq[0]}", now)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def quiet(k, clock, host, text=said, session="s1"):
+        host.add(session, "user", text, clock[0])
+        host.add(session, "assistant", "I will look later.", clock[0] + 1)
+        k.tick()
+        clock[0] += 31 * 60
+        k.tick()
+
+    def looked(k):
+        got = k.build_packet("patrol")
+        return got, [i for i in got["items"] if i["kind"] == "lookback"]
+
+    def send(k, got, item):
+        return k.submit(got["id"], [{"candidate_ref": item["ref"], "verdict": "send", "type": "followup",
+                                     "decision_needed": "rerun or drop it", "topic": "widget report",
+                                     "text": "The runner ran out of disk; freeing it is the next step."}])[0]
+
+    k, clock, host, prefs = world("editions", editions=True)
+    held = add(k, clock[0])
+    claim(k, clock[0])
+    prefs(shadow=True)
+    clock[0] = day + 9 * H + 50 * 60  # the morning window is open
+    under = add(k, clock[0])
+    reminder = add(k, clock[0], model=False, topic=notifier.DATES_TOPIC)
+    out = claim(k, clock[0])
+    rows = {e["state"] for e in k.store.query("edition")}
+    prefs(shadow=False)
+    after = add(k, clock[0])
+    check("K13-W2 shadow and editions: what is withheld, held for a window or new, uses none; the window stays for later",
+          out == [reminder["id"]] and "delivered" not in rows
+          and {k.store.get(e["id"])["state"] for e in (held, under)} == {"withdrawn"}
+          and claim(k, clock[0]) == [after["id"]] and k.store.get(after["id"])["payload"]["edition"].startswith("edition:2026-11-05:morning"),
+          [out, reminder["id"], rows, after["id"], k.store.get(after["id"])["state"], k.store.get(after["id"])["payload"].get("edition")])
+
+    k, clock, host, prefs = world("shadowed", lookback=True, shadow=True)
+    clock[0] = day + 10 * H
+    quiet(k, clock, host)
+    got, items = looked(k)
+    result = send(k, got, items[0])
+    quiet(k, clock, host, session="s2")  # ready while shadow is on, never answered
+    k.tick()
+    hidden = json.dumps([funnel.report(k.store, clock[0], 30), k.store.meta("funnel"), k.store.meta("shadow"),
+                         [d["payload"] for d in k.store.query("decision")]])
+    withheld = k.store.meta("shadow")["withheld"]
+    check("K13-W2 shadow and look-back: withheld and counted, no conversation or notice text in the funnel or decisions",
+          result["state"] == "withdrawn" and withheld == 1 and "widget" not in hidden and "disk" not in hidden
+          and '"shadow/shadow": 1' in hidden, [result, withheld, hidden[:300]])
+    clock[0] += 2 * D
+    prefs(shadow=False)
+    k.tick()
+    got, items = looked(k)
+    check("K13-W2 nothing about an old conversation is raised once shadow is off",
+          items == [] and claim(k, clock[0]) == [] and {e["state"] for e in k.store.query("lookback")} == {"done", "expired"},
+          [items, [e["state"] for e in k.store.query("lookback")]])
+
+    k, clock, host, prefs = world("pause", shadow=True)
+    clock[0] = day + 10 * H
+    for _ in range(2):
+        add(k, clock[0], topic="gym")
+        clock[0] += 3 * D
+    prefs(shadow=False)
+    third = add(k, clock[0], topic="gym")
+    check("K13-W2 the ignored-topic pause does not count notices shadow withheld",
+          claim(k, clock[0]) == [third["id"]], candidates.decisions_of(k.store, third["id"]))
+
+    k, clock, host, _ = world("breaker", lookback=True)
+    clock[0] = day + 10 * H
+    packets.trip(k, "patrol", "failed_runs", clock[0])
+    quiet(k, clock, host)
+    quiet(k, clock, host, session="s2")
+    paused_id = looked(k)[0]["id"]
+    clock[0] += 61 * 60
+    k.tick()
+    states = {e["state"] for e in k.store.query("lookback")}
+    clock[0] = day + D + 10 * H
+    k.tick()
+    got, items = looked(k)
+    check("K13-W2 look-back slots expire quietly under a patrol breaker pause and do not pile up after it",
+          paused_id is None and states == {"expired"} and items == [] and got["id"] and not k.store.query("notice"),
+          [paused_id, states, items])
+
+    k, clock, host, _ = world("sensitive", lookback=True)
+    people = k.home / "muse" / "memory" / "people"
+    people.mkdir(parents=True)
+    (people / "Quillon.md").write_text("# Quillon\nSensitive: yes\n", encoding="utf-8")
+    clock[0] = day + 10 * H
+    quiet(k, clock, host, text="Quillon told me about the diagnosis.\nAlso the synthetic widget report fails.")
+    quiet(k, clock, host, text="Why does the synthetic gadget report keep failing on the new build runner?", session="s2")
+    got, items = looked(k)
+    (people / "Gadget.md").write_text("# gadget\nSensitive: yes\n", encoding="utf-8")  # marked after the offer
+    quoted = k.submit(got["id"], [{"candidate_ref": items[0]["ref"], "verdict": "send", "type": "followup", "decision_needed": "x",
+                                   "text": "user: Why does the synthetic gadget report keep failing on the new build runner?\n\nassistant: I will look later. So I did."}])[0]
+    check("K13-W2 a turn naming a Sensitive person is withheld whole from look-back, and the quote check still reads it",
+          len(items) == 1 and "gadget" in items[0]["excerpt"] and "Quillon" not in json.dumps(items) and "diagnosis" not in json.dumps(items)
+          and "quote" in quoted.get("error", ""), [items, quoted])
+
+    k, clock, host, _ = world("forget", lookback=True)
+    people = k.home / "muse" / "memory" / "people"
+    people.mkdir(parents=True)
+    (people / "Bram.md").write_text("# Bram\nSynthetic Bram page line.\n", encoding="utf-8")
+    clock[0] = day + 10 * H
+    quiet(k, clock, host, text="Bram and I fixed the synthetic widget report.")
+    looked(k)
+    k.build_packet("nightly")
+
+    def copies():
+        found = []
+        for e in k.store.query("packet"):
+            p = e["payload"]
+            found += [i["excerpt"] for i in p["items"] if i["kind"] == "lookback" and "excerpt" in i]
+            found += [i["inputs"] for i in p["items"] if i["kind"] == "maintenance" and i["inputs"]]
+            found += (p.get("context") or {}).get("people", [])
+        return found
+
+    before = json.dumps(copies())
+    records.forget(k, k.store.query("signal")[0], now=clock[0])
+    check("K13-W2 forgetting a signal clears the look-back, people and maintenance copies together",
+          "widget report" in before and "page line" in before and "Bram" in before and copies() == []
+          and not (k.home / "muse" / maintenance.rel("relationships")).exists(), [before[:400], copies()])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -12371,7 +12748,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors)):
+                           ("detectors", part_detectors), ("ingest", part_ingest)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

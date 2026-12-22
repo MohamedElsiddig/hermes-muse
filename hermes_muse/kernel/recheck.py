@@ -109,7 +109,7 @@ def live_key(session_id):
 
 def mark_live(store, key, now, *, on=True):
     """meta.live_turn: a hashed session id and a time, no text. `on` False clears; entries past the TTL go too."""
-    with store.atomic(wait=HOOK_WAIT):
+    with store.atomic(wait=HOOK_WAIT, durable=False):
         marks = {h: m for h, m in (store.meta("live_turn") or {}).items()
                  if now - m.get("at", 0) < LIVE_TURN_TTL and h != key}
         store.set_meta("live_turn", {**marks, **({key: {"at": now}} if on else {})})

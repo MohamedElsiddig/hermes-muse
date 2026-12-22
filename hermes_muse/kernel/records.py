@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, claims, commitments, dates, lookback, maintenance, notifier, suggestions
+from . import artifacts, claims, commitments, dates, detectors, lookback, maintenance, notifier, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -150,7 +150,7 @@ def _forget_opportunity(k, e, now):
 
 def forget(k, e, *, now):
     """Scrub a signal, interest, idea, claim, commitment, annual date, opportunity or suggestion and leave a tombstone so
-    old evidence cannot recreate it; forgetting a signal also scrubs the claims, commitments, annual dates, opportunities
+    old evidence cannot recreate it (a detector keeps its event hashes instead); forgetting a signal also scrubs the claims, commitments, annual dates, opportunities
     and suggestions derived from it; a Feed item is deleted."""
     maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
     if e["kind"] == "feed":
@@ -158,6 +158,9 @@ def forget(k, e, *, now):
         return {"result": "deleted", "id": e["id"]}
     kind, store = e["kind"], k.store
     with store.atomic():
+        if kind == "detector":
+            detectors.forget(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
         if kind == "claim":
             claims.forget(k, e, now)
             claims.scrub_packets(k, [e["id"]])
