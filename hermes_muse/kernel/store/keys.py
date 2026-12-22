@@ -139,6 +139,11 @@ def suggestion_notice_key(entity_id):
     return f"suggestion:{entity_id}"
 
 
+def goal_maintenance_notice_key(slug, event, at):
+    """A question nightly maintenance asks about a goal: one per stretch of activity (maint-complete) or deadline."""
+    return f"goal:{slug}:{event}:{int(at)}"
+
+
 def page_key(rel):
     """Tombstone key of a forgotten person or group page: a hash, so the name is not kept."""
     return "page:" + hashlib.sha256(str(rel).casefold().encode()).hexdigest()[:24]

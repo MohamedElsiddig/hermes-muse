@@ -580,8 +580,12 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `context.people` and of maintenance inputs and outputs only (matching is per line by listed name, so a continuation
    line that does not repeat the name is kept): the user's recent messages, goals and review items are
    not filtered. A folder that cannot be listed means no people context and no maintenance (Health `people_pages`), and offers nightly up to two changed areas first (`relationships`,
-   `alignment`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
-   item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader.
+   `alignment`, `goals`, `skills`, `domains`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
+   item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader. The `goals` area may flag open goals (`meta.goal_flags`) and
+   raise at most one gated question about a goal per night, never when another notice about it is live or recently
+   answered; the `skills` area may add one skill suggestion as a workflow opportunity; `domains` summarizes active
+   `user_stated` claims of subject `domain:<name>` only. None of them edits a goal, preference, rule, decision, skill
+   or `AGENTS.md`, and none acts outside.
 
 5. **Feed.** Each active interest is researched at most once in 20h, longest unchecked first; the model writes
    articles with source refs and they are published silently. One article per packet may carry a notice: its

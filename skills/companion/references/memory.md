@@ -13,6 +13,9 @@ entries, keeping what the user still holds true. Never delete an entry outright;
 every change in the day's note and the nightly dream, so the user can restore it. A fact that still does not fit
 waits for the next hour.
 
+A preference about one domain (shopping, travel, food) takes the subject `domain:<name>`, which is what the nightly domain
+view is built from; only what the user stated, and nothing is bought or booked from it.
+
 Claims: a `saved` item may carry one `claim`, a lasting fact or preference the user stated about themselves or their
 world, with their own words, containing the value as written, as `quote`. One value per subject and predicate is current; use the same names for the same
 thing so a newer statement replaces the older one. Never from pasted or quoted mail or pages, never inferred, never a

@@ -253,6 +253,20 @@ def decide(k, item, r, *, origin, now):
     return {"result": result, "opportunity": e["id"], "state": e["state"]}
 
 
+def propose(k, title, suggestion, evidence, *, origin, now):
+    """A skill suggestion from nightly maintenance: one permanent row per normalized title, so a dismissed or forgotten
+    one never returns. Nothing is applied or sent."""
+    key = keys.opportunity_key("maintenance", title)
+    with k.store.atomic():
+        if _blocked(k.store, key):
+            return None
+        return k.store.create("opportunity", key, {
+            "trigger": "maintenance", "subject": _norm(title), "title": redact(title).strip()[:TITLE_MAX],
+            "suggestion": redact(suggestion).strip()[:SUGGESTION_MAX], "area": "skill", "benefit": None, "effort": None,
+            "confidence": "low", "evidence": evidence, "count": len(evidence), "window_days": WINDOW_DAYS,
+            "created": now, "origin": origin}, state="open", now=now)["id"]
+
+
 def open_list(store, limit=5):
     """Newest open opportunities, summaries only, for the weekly digest."""
     rows = store.query("opportunity", state="open", limit=limit)

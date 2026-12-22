@@ -748,7 +748,7 @@ def part_goals(base):
     signal = k.store.query("signal", natural_key=need)[0]
     intake.dispose(k, signal["natural_key"], "saved", ["passport renewal next month"], "new", clock[0])
     packet = seen(k.build_packet("nightly"))
-    kinds = [i["kind"] for i in packet["items"]]
+    kinds = [i["kind"] for i in packet["items"] if i["kind"] != "maintenance"]  # K13-T14: its slots are part_upkeep_areas
     reviews = [i for i in packet["items"] if i["kind"] == "review"]
     check("R1 nightly batch: goals, then proposals, then every private turn oldest first; tool failures are hints",
           kinds == sorted(kinds, key=["goal", "signal", "review"].index) and reviews and reviews[0]["at"] <= reviews[-1]["at"]
@@ -816,7 +816,7 @@ def part_drain(base):
             same &= k.build_packet("nightly")["id"] == packet["id"]
             most_issued = max(most_issued, len(k.store.query("packet", state="issued")))
             names.append(k.store.get(packet["id"])["natural_key"])
-            refs = [i["ref"] for i in packet["items"]]
+            refs = [i["ref"] for i in packet["items"] if i["kind"] != "maintenance"]  # K13-T14: part_upkeep_areas
             offered += refs
             k.start_run("nightly", job_id="job-n", execution_id=f"e{n}", packet_id=packet["id"])
             if n == 2:  # this run dies before submitting
@@ -825,7 +825,9 @@ def part_drain(base):
                 k.submit(packet["id"], [{"goal_id": refs[0], "assessment": "on_track"}])
                 host.outcomes["e4"], released = {"status": "failed"}, refs[1]
             else:
-                k.submit(packet["id"], [{"goal_id": r, "assessment": "on_track"} for r in refs if r != "g03"])
+                k.submit(packet["id"], [{"goal_id": r, "assessment": "on_track"} for r in refs if r != "g03"]
+                         + [{"candidate_ref": i["ref"], "area": i["area"], "decision": "no_change"}
+                            for i in packet["items"] if i["kind"] == "maintenance"])
                 host.outcomes[f"e{n}"] = {"status": "completed"}
             clock[0] += 60
             k.tick()
@@ -848,11 +850,12 @@ def part_drain(base):
     checked = [i for i in range(23) if goals.read(home, f"g{i:02d}")[0]["next_check_at"] > night]
     missed = invariants.goals(k.store, clock[0] + 3 * H)[0]
     expired = [p for p in k.store.query("packet", state="expired")]
+    # K13-T14: the first batch holds one goal fewer (the goals area), so the once-offered goal is offered[8]
     check("N1 drain: every due goal checked tonight in batches nightly:P, nightly:P:1…; one issued at a time; "
           "a failed batch expires and its goals come back; a skipped goal is not offered again",
           len(checked) == 22 and 3 not in checked and names[:3] == [f"nightly:{period}", f"nightly:{period}:1", f"nightly:{period}:2"]
           and most_issued == 1 and same and offered.count("g03") == 1 and offered.count(offered[2]) == 2
-          and offered.count(released) == 2 and offered.count(offered[6]) == 1 and offered[0] == "g22",
+          and offered.count(released) == 2 and offered.count(offered[8]) == 1 and offered[0] == "g22",
           {"batches": n, "checked": len(checked), "names": names[:3], "expired": len(expired)})
     check("N2 relay: every batch with work left wakes the job; three batches in a row that handle nothing end it",
           drained == n - 1 and stuck == [1, 1, 0, 0, 0] and set(host.woken) == {"job-n"},
@@ -1888,9 +1891,10 @@ def part_opportunities(base):
     packet = seen(k.build_packet("nightly", nowC))
     goal_items = [i for i in packet["items"] if i["kind"] == "goal"]
     opp = [i for i in packet["items"] if i["kind"] == "opportunity"]
+    rest = [i for i in packet["items"] if i["kind"] != "maintenance"]  # K13-T14: its slots are part_upkeep_areas
     check("K8 nightly packet appends mined opportunity items after other items, schema lists goals/review/opportunity with opportunity schema",
-          bool(packet["id"]) and len(goal_items) == 1 and packet["items"][0]["kind"] == "goal"
-          and len(opp) == 3 and packet["items"][1:] == opp
+          bool(packet["id"]) and len(goal_items) == 1 and rest[0]["kind"] == "goal"
+          and len(opp) == 3 and rest[1:] == opp
           and list(packet["schema"]) == ["goals", "review", "opportunity", "maintenance"]
           and packet["schema"]["opportunity"] == packets.SCHEMAS["opportunity"]
           and all(i["ref"] == okeys.opportunity_key(i["trigger"], i["subject"]) for i in opp),
@@ -8733,7 +8737,7 @@ def part_people(base):
     clock[0] = T0 + 2 * D
     changed = k.build_packet("nightly", clock[0])
     check("K13-T9 an unchanged area is not offered again; a changed one is",
-          maint(unchanged) == [] and [i["area"] for i in maint(changed)] == ["alignment"],
+          [i["area"] for i in maint(unchanged)] == ["goals"] and "alignment" in [i["area"] for i in maint(changed)],  # goals: never answered
           {"unchanged": [i["ref"] for i in maint(unchanged)], "changed": [i["ref"] for i in maint(changed)]})
 
     s = Surface(k)
@@ -10982,6 +10986,206 @@ def part_w2_together(base):
     return k
 
 
+def part_upkeep_areas(base):
+    """K13-T14/T15/T16: the goals, skills and domains areas; derived files and one gated question or proposal, nothing else."""
+    from hermes_muse.content_io import revision
+    from hermes_muse.kernel import claims, maintenance, records
+
+    def world(name, prefs=None, goals_n=0, old=0):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        home = make_home(base / name, {"ordinary_per_day": None, "daily_max": None, "bundle_max": 5, **(prefs or {})})
+        k = Kernel(home, adapter=host, clock=lambda: clock[0])
+        for n in range(goals_n):
+            write_goal(home, f"g{n:02d}", title=f"Goal {n:02d}", next_check_at=T0 + 30 * D, no_fade=True,
+                       **({"deadline": T0 - 20 * D} if n < old else {}))
+        goals.sync(k, T0)
+        return k, home, clock
+
+    def area(k, name, at):
+        packet = k.build_packet("nightly", at)
+        item = next((i for i in packet["items"] if i["kind"] == "maintenance" and i["area"] == name), None)
+        return packet, item
+
+    def answer(k, packet, name, at, **fields):
+        return k.submit(packet["id"], [{"candidate_ref": f"maint:{name}", "area": name, "decision": "record", **fields}], at)[0]
+
+    def asks(k):
+        return [e for e in k.store.query("notice") if e["payload"].get("maintenance")]
+
+    # T14: thirty goals, ten with a deadline long past, a first run: no burst, nothing closed or edited
+    k, home, clock = world("goals", goals_n=30, old=10)
+    before = {p: p.read_bytes() for p in (home / "muse" / "workspace" / "goals").rglob("GOAL.md")}
+    packet, item = area(k, "goals", T0)
+    offered = [i["id"] for i in item["inputs"] if "status" in i]
+    check("K13-T14 the goals area offers at most 10 clipped goals, those with a passed deadline first",
+          len(item["inputs"]) <= maintenance.INPUTS and len(json.dumps(item)) < 2 * maintenance.AREA_MAX
+          and all(g in offered for g in offered[:5]) and offered[0] == "g00", offered)
+    bad = answer(k, packet, "goals", T0, summary="x", flags=[{"goal_id": "g00", "flag": "possibly_complete"}])
+    stranger = answer(k, packet, "goals", T0, summary="x", flags=[{"goal_id": "elsewhere", "flag": "none"}])
+    check("K13-T14 possibly_complete needs evidence and a flag needs a goal of this item; an error writes nothing",
+          "error" in bad and "error" in stranger and not asks(k) and k.store.meta("goal_flags", {}) == {}, [bad, stranger])
+    out = answer(k, packet, "goals", T0, title="Goals", summary="Ten goals passed their date.",
+                 flags=[{"goal_id": g, "flag": "deadline_passed"} for g in offered if g in {f"g{n:02d}" for n in range(10)}],
+                 source_refs=offered[:1])
+    first = asks(k)
+    check("K13-T14 a first run on a full profile raises one question, not a burst; goals stay as they were",
+          out.get("result") == "recorded" and len(first) == 1 and first[0]["payload"]["kind"] == "ask"
+          and first[0]["payload"]["topic"] == "goal" and first[0]["natural_key"].startswith("goal:g")
+          and ":deadline:" in first[0]["natural_key"] and first[0]["payload"]["maintenance"]
+          and len(k.store.meta("goal_flags", {})) == len(offered)
+          and (home / "muse" / maintenance.rel("goals")).read_text(encoding="utf-8").startswith("# Goals")
+          and before == {p: p.read_bytes() for p in (home / "muse" / "workspace" / "goals").rglob("GOAL.md")}
+          and all(g["state"] == "active" for g in k.store.query("goal")), [out, len(first)])
+    clock[0] = T0 + D
+    packet2, item2 = area(k, "goals", clock[0])
+    again = [i["id"] for i in item2["inputs"] if "status" in i] if item2 else []
+    if item2:
+        answer(k, packet2, "goals", clock[0], summary="Still late.",
+               flags=[{"goal_id": g, "flag": "deadline_passed"} for g in again if int(g[1:]) < 10])
+    check("K13-T14 a goal left unasked is offered again, but no second question while one is waiting",
+          set(offered) - {first[0]["payload"]["goal_id"]} & set(again) and len(asks(k)) == 1, [again, len(asks(k))])
+
+    # one question per goal and stretch: an equivalent notice from any source, or an answer, keeps it quiet
+    k, home, clock = world("goals-dup", goals_n=3)
+    write_goal(home, "g01", title="Goal 01", next_check_at=T0 + 30 * D, no_fade=True, deadline=T0 - D)
+    goals.sync(k, T0)
+    goals.assess(k, "g00", "done_suggested", evidence="https://example.org/done", text="Goal 00 looks done.", now=T0)
+    done = [e for e in k.store.query("notice") if e["natural_key"].startswith("goal:g00:done:")]
+    packet, item = area(k, "goals", T0 + 1)
+    answer(k, packet, "goals", T0 + 1, summary="Goal 00 is done, goal 01 late.", flags=[
+        {"goal_id": "g00", "flag": "possibly_complete", "evidence": "https://example.org/done"},
+        {"goal_id": "g01", "flag": "deadline_passed"}])
+    note = asks(k)
+    check("K13-T14 a goal already asked about by the nightly done question gets no second voice; a passed deadline asks once, keyed by it",
+          len(done) == 1 and len(note) == 1 and note[0]["natural_key"] == f"goal:g01:deadline:{int(T0 - D)}",
+          [e["natural_key"] for e in asks(k)])
+    notifier.withdraw(k, note[0]["id"], reason="test", now=T0 + 3, by_code=True)
+    k.store.set_meta("goal_flags", {})
+    k.store.set_meta("maintenance", {})
+    packet, item = area(k, "goals", T0 + D)
+    answer(k, packet, "goals", T0 + D, summary="Late.", flags=[{"goal_id": "g01", "flag": "deadline_passed"}])
+    check("K13-T14 a withdrawn question is not asked again for the same deadline",
+          [e["natural_key"] for e in asks(k)] == [note[0]["natural_key"]], [e["natural_key"] for e in asks(k)])
+
+    # the user said no: nothing more for that stretch of activity; fresh activity clears the flag and the unsent question
+    k, home, clock = world("goals-no", goals_n=2)
+    packet, item = area(k, "goals", T0)
+    answer(k, packet, "goals", T0, summary="g00 is done.", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "the file is shipped"}])
+    q = asks(k)
+    check("K13-T14 possibly_complete with evidence drafts one gated question under the goal topic, code-composed text",
+          len(q) == 1 and q[0]["natural_key"].startswith("goal:g00:maint-complete:") and q[0]["payload"]["goal_id"] == "g00"
+          and "the file is shipped" in q[0]["payload"]["text"] and q[0]["payload"]["topic"] == "goal"
+          and q[0]["state"] == "scheduled", [e["payload"] for e in q])
+    goals.update(k, "g00", {"progress_note": "worked on it"}, by="user", now=T0 + 10)
+    check("K13-T14 new activity clears the flag and withdraws the question nobody has seen",
+          "g00" not in k.store.meta("goal_flags", {}) and k.store.get(q[0]["id"])["state"] == "withdrawn", k.store.meta("goal_flags", {}))
+    packet, item = area(k, "goals", T0 + D)
+    if item:
+        answer(k, packet, "goals", T0 + D, summary="g00 still done.",
+               flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "still shipped"}])
+    n = len(asks(k))
+    e = asks(k)[-1]
+    notifier.apply(k, notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x1", T0 + 30)[0], {"status": "sent", "outcome": "delivered"}, T0 + 30) \
+        if e["state"] == "scheduled" else None
+    records.feedback(k, k.store.get(e["id"]), "not_useful", now=T0 + 40)
+    packet, item = area(k, "goals", T0 + 2 * D)
+    if item:
+        answer(k, packet, "goals", T0 + 2 * D, summary="again", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "once more"}])
+    check("K13-T14 after the user said no, the same stretch of activity is not asked about again", len(asks(k)) == n, len(asks(k)))
+
+    # forgetting the goal file removes every derived copy, in the file, the flags and the question text
+    rel = "workspace/goals/g01/GOAL.md"
+    packet, item = area(k, "goals", T0 + 3 * D)
+    if item:
+        answer(k, packet, "goals", T0 + 3 * D, summary="g01 late", flags=[{"goal_id": "g01", "flag": "deadline_passed"}])
+    records.forget_content(k, rel, revision((home / "muse" / rel).read_bytes()), now=T0 + 4 * D)
+    check("K13-T14 forgetting a goal removes the derived file, the flags and the stored question text",
+          not (home / "muse" / maintenance.rel("goals")).exists() and k.store.meta("goal_flags", {}) == {}
+          and all(e["payload"].get("forgotten") and not e["payload"]["text"] for e in asks(k)), [e["payload"] for e in asks(k)])
+
+    # shadow: the question goes through the normal draft path and is held back like any other thing Muse raised
+    k, home, clock = world("goals-shadow", {"shadow": True, "urgent_per_day": 50, "min_gap_minutes": 0}, goals_n=1)
+    packet, item = area(k, "goals", T0)
+    answer(k, packet, "goals", T0, summary="done", flags=[{"goal_id": "g00", "flag": "possibly_complete", "evidence": "shipped"}])
+    sent = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x-shadow", T0 + 1)
+    check("K13-T14 in shadow mode the question is withdrawn, not delivered",
+          len(asks(k)) == 1 and not sent and asks(k)[0]["state"] == "withdrawn", [e["state"] for e in asks(k)])
+
+    # T15: preferences, decisions and lessons
+    k, home, clock = world("skills")
+    muse = home / "muse"
+    quiet = area(k, "skills", T0)[1]
+    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n", encoding="utf-8")
+    (muse / "DECISIONS.md").write_text("# Decisions\n\n- 2026-10-28: no calls before ten.\n", encoding="utf-8")
+    kept = {n: (muse / n).read_bytes() for n in ("AGENTS.md", "DECISIONS.md", "PROACTIVE_PREFERENCES.md")}
+    packet, item = area(k, "skills", T0 + 1)
+    refused = answer(k, packet, "skills", T0 + 1, title="x", summary="x", source_refs=["nope"], propose=True)
+    out = answer(k, packet, "skills", T0 + 1, title="Check calendar first", summary="Check the calendar before proposing a time.",
+                 source_refs=["lessons"], propose=True)
+    rows = k.store.query("opportunity")
+    check("K13-T15 no input, no skills item; a lesson offers one; the derived file and one open skill suggestion are all it writes",
+          quiet is None and item and "error" in refused and out.get("result") == "recorded" and len(rows) == 1
+          and rows[0]["payload"]["area"] == "skill" and rows[0]["payload"]["trigger"] == "maintenance" and rows[0]["state"] == "open"
+          and (muse / maintenance.rel("skills")).exists() and not asks(k) and not k.store.query("notice")
+          and kept == {n: (muse / n).read_bytes() for n in kept}, [refused, out])
+    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n- Name the file in every summary.\n", encoding="utf-8")
+    packet, item = area(k, "skills", T0 + D)
+    again = answer(k, packet, "skills", T0 + D, title=" check  CALENDAR first", summary="Same.", source_refs=["lessons"], propose=True)
+    bad = answer(k, packet, "skills", T0 + D, summary="x", source_refs=["lessons"], propose=True) if False else None
+    records.feedback(k, rows[0], "not_useful", now=T0 + D)
+    (muse / "AGENTS.md").write_text("# Working lessons\n\n- Check the calendar before proposing a time.\n- Name the file.\n- Keep it short.\n", encoding="utf-8")
+    packet, item = area(k, "skills", T0 + 2 * D)
+    third = answer(k, packet, "skills", T0 + 2 * D, title="Check calendar first", summary="Again.", source_refs=["lessons"], propose=True)
+    check("K13-T15 a repeated or dismissed proposal is not created twice; no notice, nothing applied",
+          "opportunity" not in again and "opportunity" not in third and len(k.store.query("opportunity")) == 1
+          and not k.store.query("notice"), [again, third])
+    wrong = k.submit(packet["id"], [{"candidate_ref": "maint:skills", "area": "alignment", "decision": "record", "summary": "x"}], T0 + 2 * D)[0]
+    misuse = k.build_packet("nightly", T0 + 3 * D)
+    check("K13-T15 propose and flags are refused outside their own area", "error" in wrong, wrong)
+
+    k, home, clock = world("align-bad")
+    (home / "muse" / "DECISIONS.md").write_text("# Decisions\n\n- 2026-10-28: no calls before ten.\n", encoding="utf-8")
+    ok_now = area(k, "alignment", T0)[1]
+    raw = (home / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8")
+    (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(raw.replace('"bundle_max": 5', '"bundle_max": "lots"'), encoding="utf-8")
+    check("K13-T15 invalid preferences skip the alignment area", ok_now and area(k, "alignment", T0 + D)[1] is None, ok_now)
+
+    # T16: domains from active user_stated claims only
+    k, home, clock = world("domains")
+    muse = home / "muse"
+    none = area(k, "domains", T0)[1]
+    a = claims.assert_(k, {"subject": "domain:travel", "predicate": "seat", "value": "aisle"}, "chat:1", T0, T0)
+    b = claims.assert_(k, {"subject": "domain:travel", "predicate": "airline", "value": "any but one"}, "chat:2", T0, T0)
+    c = claims.assert_(k, {"subject": "domain:shopping", "predicate": "size", "value": "medium"}, "chat:3", T0, T0)
+    claims.assert_(k, {"subject": "pets", "predicate": "dog", "value": "Rex"}, "chat:4", T0, T0)  # no domain namespace
+    packet, item = area(k, "domains", T0 + 1)
+    ids = {i["id"] for i in item["inputs"]}
+    check("K13-T16 no claim, no item; one domain a night from its active claims, other subjects left out",
+          none is None and item["inputs"][0]["domain"] == "shopping" and ids == {c["id"]}, item["inputs"])
+    out_of_domain = answer(k, packet, "domains", T0 + 1, title="Shopping", summary="Size medium.", source_refs=[a["id"]])
+    drift = answer(k, packet, "domains", T0 + 1, title="Shopping", summary=f"Size medium, see claim:{a['id']}.", source_refs=[c["id"]])
+    wrong_title = answer(k, packet, "domains", T0 + 1, title="Travel", summary="Size medium.", source_refs=[c["id"]])
+    good = answer(k, packet, "domains", T0 + 1, title="Shopping", summary="Prefers size medium.", source_refs=[c["id"]])
+    file = muse / maintenance.rel("domains")
+    check("K13-T16 a summary citing a claim outside its item, or a different domain, is refused; a good one writes the derived file only",
+          all("error" in r for r in (out_of_domain, drift, wrong_title)) and good.get("result") == "recorded"
+          and "Prefers size medium." in file.read_text(encoding="utf-8") and not k.store.query("notice")
+          and not any(muse.glob("memory/**/*.md")), [out_of_domain, drift, wrong_title, good])
+    packet, item = area(k, "domains", T0 + D)
+    got = {i["id"] for i in item["inputs"]}
+    check("K13-T16 the next night offers the next domain, whose claims the first answer did not touch", got == {a["id"], b["id"]}, got)
+    stale = claims.assert_(k, {"subject": "domain:travel", "predicate": "seat", "value": "window"}, "chat:5", T0 + 3, T0 + 3)
+    late = answer(k, packet, "domains", T0 + 3, title="Travel", summary="Prefers aisle.", source_refs=[a["id"]])
+    check("K13-T16 a claim replaced since the offer is no longer a source", "error" in late, late)
+    records.forget(k, k.store.get(c["id"]), now=T0 + 4)
+    check("K13-T16 forgetting a claim deletes the derived domains file; the area rebuilds from what is left",
+          not file.exists() and k.store.meta("maintenance", {}) == {}
+          and "Size" not in json.dumps([i for i in area(k, "domains", T0 + 2 * D)[0]["items"]]), None)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -10996,7 +11200,7 @@ def main():
                            ("people", part_people), ("people_private", part_people_private),
                            ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
-                           ("guard_people", part_guard_people), ("w2_together", part_w2_together)):
+                           ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

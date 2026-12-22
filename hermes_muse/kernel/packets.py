@@ -152,7 +152,12 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                        title={"type": "string", "maxLength": maintenance.TITLE_MAX, "description": "record: a short heading"},
                        summary={"type": "string", "maxLength": maintenance.SUMMARY_MAX, "description": "record: the whole summary; it replaces the file"},
                        source_refs={"type": "array", "items": {"type": "string", "maxLength": maintenance.REF_MAX},
-                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"}),
+                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"},
+                       flags={"type": "array", "maxItems": maintenance.INPUTS, "description": "record, area goals: at most one per goal input",
+                              "items": obj(["goal_id", "flag"], goal_id=REF, flag=enum(*maintenance.FLAGS),
+                                           evidence={"type": "string", "maxLength": maintenance.EVIDENCE_MAX,
+                                                     "description": "possibly_complete: the checkable observation from the inputs"})},
+                       propose={"type": "boolean", "description": "record, area skills: also keep title and summary as a skill suggestion"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
@@ -616,7 +621,7 @@ HANDLERS = {
     "interest": feed_result,
     "research": research.record,
     "recheck": recheck.apply,
-    "maintenance": maintenance.record,
+    "maintenance": lambda k, i, r, now: maintenance.record(k, i, {**r, "origin": origin_of(i)}, now),
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref")
 

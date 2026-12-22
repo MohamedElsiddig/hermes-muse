@@ -19,7 +19,7 @@ from ..locks import file_lock
 from . import notifier
 from .common import D, count_today, header, local_day, one, patch, preferences, render
 from .sources import classify
-from .store import machine
+from .store import keys, machine
 
 ROOT = "workspace/goals"
 CHECK_EVERY = D
@@ -80,7 +80,34 @@ def mirror(k, slug, record, file_revision, now, reason):
                                      deadline=deadline or now, now=now)
             e = store.transition(e["id"], state, state=e["state"], version=e["version"], reason=reason,
                                  payload=payload, deadline=deadline, now=now)
+        unflag(k, slug, state, record, now)
     return e
+
+
+def unflag(k, slug, state, record, now):
+    """A nightly maintenance flag, and its unsent question, end with the goal's next activity or its close."""
+    flags = k.store.meta("goal_flags", {})
+    if slug not in flags or state in OPEN and activity(record) == flags[slug]["activity"]:
+        return
+    k.store.set_meta("goal_flags", {s: f for s, f in flags.items() if s != slug})
+    for e in notices(k.store, slug):
+        if e["payload"].get("maintenance") and e["state"] in notifier.UNSENT:
+            notifier.withdraw(k, e["id"], reason="goal_moved", now=now, by_code=True)
+
+
+def notices(store, slug):
+    """Every notice about this goal, whatever raised it or its key."""
+    return [e for e in store.query("notice") if e["payload"].get("goal_id") == slug
+            or f"goal:{slug}" in (e["payload"].get("evidence") or ())]
+
+
+def live(e, now):
+    """The user is about to hear it, or heard it within 7 days."""
+    return e["state"] in notifier.UNSENT or e["state"] in notifier.LIVE and e["state_since"] >= now - 7 * D
+
+
+def maintenance_asks(k, slug, now):
+    return any(e["payload"].get("maintenance") and live(e, now) for e in notices(k.store, slug))
 
 
 def write(k, slug, mutate, *, reason, now, create=False):
@@ -197,7 +224,8 @@ def assess(k, slug, assessment=None, progress_note=None, evidence=None, text=Non
     changes = {key: v for key, v in (("assessment", assessment), ("progress_note", progress_note)) if v}
     record = update(k, slug, changes, by="cron", now=now, check_in=CHECK_EVERY - NIGHT_SLACK)
     out = {"result": "assessed", "next_check_at": record["next_check_at"]}
-    if suggested:
+    asked = one(k.store, "notice", keys.goal_maintenance_notice_key(slug, "maint-complete", activity(record))) if suggested else None
+    if suggested and not (asked and asked["state"] != "withdrawn" or maintenance_asks(k, slug, now)):
         e = notifier.draft(k, text=text, title=record.get("title") or "(untitled)", topic=DONE_TOPIC, goal_id=slug, kind="ask",
                            sources=[evidence], evidence=[f"goal:{slug}"], model_text=True, contract={"type": "goal"}, now=now,
                            notice_key=f"goal:{slug}:done:{int(activity(record))}")
@@ -338,6 +366,8 @@ def fade(k, now):
                         continue
                     keep.add(key)
                     if ask is None:
+                        if maintenance_asks(k, slug, now):
+                            break  # one question at a time about a goal
                         if not count_today(k.store, "fade_asks", now, tz, FADE_ASKS_PER_DAY):
                             break  # tomorrow; nothing has started counting towards a cancel
                         # The cancel clock starts on delivery, so a date counted from now is never too early.
