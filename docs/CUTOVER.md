@@ -34,13 +34,13 @@ Use it when a high Health finding cannot be fixed within 2 hours.
 1. **`rollback`** sets the marker (v2 jobs go silent), forgets the recorded install, runs the rollback bridge (v2 sent notices and
    settled signals are written back into `muse/state.db`, so 0.3.x neither resends nor reprocesses them),
    restores the saved 0.3.x job prompts (with their installation markers, so 0.3.x finds its jobs
-   instead of creating duplicates), resumes the job the install paused and pauses `muse-health` and `muse-deliver`.
+   instead of creating duplicates), resumes the job the install paused and pauses `muse-health`, `muse-deliver`, `muse-project-research`, `muse-deliver-recheck`, `muse-edition-editor` and `muse-daily-checkin`.
 2. Reinstall the 0.3.x version (catalog users: the 0.3.1 SHA; local: the previous checkout).
 3. Put back the external callers' previous prompts and scripts.
 4. After 0.3.x has loaded, delete `muse/migrating.json`. Goals need nothing: GOAL.md is shared.
 
 To cancel a rollback (or upgrade again later), delete `muse/migrating.json` and load v2: the install resumes the
-jobs the rollback paused (`muse-health`, `muse-deliver`) and leaves pauses you set yourself.
+jobs the rollback paused (the same six) and leaves pauses you set yourself.
 
 Residual risk: 0.3.x does not dedupe against sent history, so an event that arrives after the rollback
 can still be notified twice; the bridge only guarantees that what v2 already sent is not sent again.

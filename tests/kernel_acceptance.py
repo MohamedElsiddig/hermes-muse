@@ -14675,7 +14675,7 @@ def part_checkins(base):
         host = FakeHost(lambda: clock[0])
         host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
         home = make_home(base / name, {"start_hour": 7, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None,
-                                       "urgent_per_day": 5, "checkin_enabled": True, **prefs})
+                                       "urgent_per_day": 5, "checkin_enabled": True, "checkin_time": "08:00", **prefs})
         return Kernel(home, adapter=host, clock=lambda: clock[0]), clock, host
 
     def at(k, clock, hour, minute=0, d=0):
@@ -15105,7 +15105,9 @@ def part_checkins(base):
         except ValueError:
             pass
     check("K13-T26 check-in preferences are validated, defaults are off", not bad and common.DEFAULT_PREFERENCES["checkin_enabled"] is False
-          and common.DEFAULT_PREFERENCES["checkin_all_clear"] is False and common.DEFAULT_PREFERENCES["checkin_time"] == "08:00", bad)
+          and common.DEFAULT_PREFERENCES["checkin_all_clear"] is False and common.DEFAULT_PREFERENCES["checkin_time"] == "09:00"
+          and common.check_preferences({**common.DEFAULT_PREFERENCES, "checkin_enabled": True,
+                                        "midday_checkin": True, "evening_lookahead": True}), bad)
     return k
 
 

@@ -1010,17 +1010,17 @@ def part_rollback(home, ids, adapter):
     out = cutover.rollback(adapter)
     jobs = {j["id"]: j for j in list_jobs(include_disabled=True)}
     restored = all(jobs[ids[k]]["prompt"].startswith(f"[hermes-muse:abc123:{k}]") for k in V1_KEYS)
-    paused = {j["script"]: j["state"] for j in jobs.values() if j.get("script") in ("hermes-muse/hermes-muse-health.py", "hermes-muse/hermes-muse-deliver.py", "hermes-muse/hermes-muse-project-research.py", "hermes-muse/hermes-muse-deliver-recheck.py", "hermes-muse/hermes-muse-edition-editor.py")}
-    check("rollback: marker set, bridge ran, 0.3.x prompts with markers restored, monthly resumed, Health, deliver, research, re-check and editor paused",
+    paused = {j["script"]: j["state"] for j in jobs.values() if j.get("script") in ("hermes-muse/hermes-muse-health.py", "hermes-muse/hermes-muse-deliver.py", "hermes-muse/hermes-muse-project-research.py", "hermes-muse/hermes-muse-deliver-recheck.py", "hermes-muse/hermes-muse-edition-editor.py", "hermes-muse/hermes-muse-daily-checkin.py")}
+    check("rollback: marker set, bridge ran, 0.3.x prompts with markers restored, monthly resumed, Health, deliver, research, re-check, editor and check-in paused",
           (home / MARKER).exists() and out["bridge"] and restored and jobs[ids["monthly-system-audit"]]["enabled"]
-          and jobs[ids["weekly-governance-review"]]["state"] == "paused" and set(paused.values()) == {"paused"} and len(paused) == 5,
+          and jobs[ids["weekly-governance-review"]]["state"] == "paused" and set(paused.values()) == {"paused"} and len(paused) == 6,
           {k: v for k, v in out.items() if k != "bridge"})
     (home / MARKER).unlink()  # cancel the rollback: reload v2
     reloaded = upgrade(adapter, ROOT)  # what a load runs: the rollback made it install again
     jobs = {j["id"]: j for j in list_jobs(include_disabled=True)}
-    states = {j["script"]: j["state"] for j in jobs.values() if j.get("script") in ("hermes-muse/hermes-muse-health.py", "hermes-muse/hermes-muse-deliver.py", "hermes-muse/hermes-muse-project-research.py", "hermes-muse/hermes-muse-deliver-recheck.py", "hermes-muse/hermes-muse-edition-editor.py")}
-    check("cancelled rollback: reinstall resumes the five jobs the rollback paused; the user's pause stays",
-          set(states.values()) == {"scheduled"} and len(reloaded["resumed"]) == 5
+    states = {j["script"]: j["state"] for j in jobs.values() if j.get("script") in ("hermes-muse/hermes-muse-health.py", "hermes-muse/hermes-muse-deliver.py", "hermes-muse/hermes-muse-project-research.py", "hermes-muse/hermes-muse-deliver-recheck.py", "hermes-muse/hermes-muse-edition-editor.py", "hermes-muse/hermes-muse-daily-checkin.py")}
+    check("cancelled rollback: reinstall resumes the six jobs the rollback paused; the user's pause stays",
+          set(states.values()) == {"scheduled"} and len(reloaded["resumed"]) == 6
           and jobs[ids["weekly-governance-review"]]["state"] == "paused", {"states": states, "resumed": reloaded["resumed"]})
     from hermes_muse.install import WATCH_PROMPT, watch_check
     v1 = ("Read hermes-muse:companion ... Work only on goal g1. Check its status ... "

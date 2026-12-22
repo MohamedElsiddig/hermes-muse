@@ -115,7 +115,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `fence_web_jobs` |  | array — the jobs that may use the web tools (default research, feed, patrol, watch, checkin) |
 | `usage_probe` |  | boolean — true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run) |
 | `checkin_enabled` |  | boolean — true turns on the check-ins below: Muse looks at your live sources at the times you set and tells you what needs you (an opt-in; nothing is sent when nothing does, unless checkin_all_clear) |
-| `checkin_time` |  | string — HH:MM profile time of the morning check-in, default 08:00 |
+| `checkin_time` |  | string — HH:MM profile time of the morning check-in, default 09:00 |
 | `checkin_days` |  | daily / weekdays — the days check-ins happen; the night-before heads-up is for the next such day |
 | `midday_checkin` |  | boolean — true adds a midday check-in, sent only when something is due within 4 hours or changed since the last check-in |
 | `midday_time` |  | string — HH:MM profile time of the midday check-in, default 13:00 |

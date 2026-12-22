@@ -38,7 +38,7 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 
 - **Check-ins (K13-T26, decision D18). Upgrade note:** a new owned job `daily-checkin` (every 15 minutes, a `checkin` packet
   job with the `checkin` result schema) is created on upgrade; it does nothing until you turn on `checkin_enabled`
-  (default false). Then Muse looks at your live sources at `checkin_time` (default 08:00, `checkin_days` daily or
+  (default false). Then Muse looks at your live sources at `checkin_time` (default 09:00, inside the default waking window, so `checkin_enabled: true` alone is valid; `checkin_days` daily or
   weekdays) and tells you up to three findings, naming the sources it reports reading ("Sources reported", unverified); `midday_checkin` (13:00, only when something
   is due within 4 hours or changed) and `evening_lookahead` (20:30, tomorrow, only before an active day) are separate opt-ins,
   and `checkin_all_clear` (default false) also sends a note when nothing needs you. Check-ins go through every existing gate

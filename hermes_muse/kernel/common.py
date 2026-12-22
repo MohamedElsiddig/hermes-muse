@@ -16,7 +16,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False, "ingest": False,
                        "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence_allow": None,
                        "fence_jobs": {}, "fence_commands": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
-                       "checkin_enabled": False, "checkin_time": "08:00", "checkin_days": "daily", "midday_checkin": False,
+                       "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False}
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
