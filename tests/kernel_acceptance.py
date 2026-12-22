@@ -14102,6 +14102,24 @@ def part_fence(base):
           and denied(call("video_analyze", run="vis", args={"video_url": "clip.mp4"})), None)
     check("K13-T25 a watch is fenced too", denied(call("terminal", "j-watch")), None)
     status = {"command": "remindctl status --json"}
+    phone = ("mobile_devices", "mobile_request_result", "mobile_calendar_events", "mobile_reminders_list",
+             "mobile_health_summary", "mobile_location", "mobile_contacts_search", "mobile_alarms_list")
+    lost = [(j, t) for j in ("j-patrol", "j-watch", "j-checkin") for t in phone if denied(call(t, j, "phone"))]
+    opened = [(j, t) for j in ("j-intake", "j-nightly", "j-research", "j-feed", "j-recheck") for t in phone
+              if not denied(call(t, j, "nophone"))]
+    check("K13-T25 patrol, watch and check-in runs read the phone through Hermes Mobile's read tools, other jobs do not",
+          not lost and not opened, [lost, opened])
+    phone_writes = ("mobile_calendar_create", "mobile_reminder_create", "mobile_reminder_complete",
+                    "mobile_reminder_update", "mobile_health_log", "mobile_alarm_create", "mobile_timer_start",
+                    "mobile_alarm_cancel", "mobile_unheard_of")
+    slipped = [(j, t) for j in ("j-patrol", "j-watch", "j-checkin") for t in phone_writes
+               if not denied(call(t, j, f"w-{t}"))]
+    check("K13-T25 every Hermes Mobile write and any unknown mobile tool stay refused", not slipped, slipped)
+    spent = [call("mobile_location", run="phonecap") for _ in range(fence.READS)]
+    check("K13-T25 phone reads count against the run's read budget",
+          spent == [None] * fence.READS and denied(call("mobile_location", run="phonecap"))
+          and denied(call("session_search", run="phonecap")), None)
+    k.store.set_meta("fence_audit", [])  # the refusals above would crowd the capped audit checked further down
     check("K13-T25 a check-in run may run an approved read command and nothing else in the shell",
           call("terminal", "j-checkin", "cmd", status) is None and denied(call("terminal", "j-checkin", "cmd", {"command": "rm -rf x"}))
           and denied(call("terminal", "j-nightly", "cmd", status)) and denied(call("write_file", "j-checkin", "cmd")), None)

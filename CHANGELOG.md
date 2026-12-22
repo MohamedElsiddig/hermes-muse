@@ -12,7 +12,9 @@
 - Muse's own job runs are now read-only. Shell, code, file reads and writes, memory (except intake's own), messages, scheduling,
   browser and connector tools are refused in every owned cron run, with no switch. Only patrol, watch and check-in runs may run an
   exact list of read commands (Google Workspace, Himalaya, the Apple Reminders CLI) plus any you add yourself in the Dashboard;
-  the web tools stay on for research, feed, patrol, watch and check-in runs. A run that may read the web can still leak what it
+  the web tools stay on for research, feed, patrol, watch and check-in runs. Patrol, watch and check-in runs may also read a
+  paired phone through Hermes Mobile's read-only tools (calendar, reminders, Health summary, location, contacts, alarms);
+  its write tools are refused. A run that may read the web can still leak what it
   has read through a search query or URL (the fence cannot see arguments of allowed web tools). Other command-line sources and
   connectors can no longer be checked by job runs, so a source you relied on that way will show as unreadable.
 - In your private chat each ordinary turn may now carry a `[Muse companion]` line naming up to three open items your message
@@ -49,7 +51,8 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   cannot be identified gets the Muse tools only. **Other
   command-line sources (Apple Notes, iMessage, Apple PIM routes, `gog`) and connectors can no longer be checked by job
   runs.** Health `fence` shows what was refused and which command entries ran; probe `tool_fence` says whether the host
-  can block. No schema change.
+  can block. No schema change. Those patrol, watch and check-in runs also keep Hermes Mobile's read-only phone tools;
+  the phone write tools are refused.
 - **Open loops (K13-T29, decision D21).** A new additive Store kind `open_loop` keeps what is still hanging (waiting on
   someone, to follow up, preparation for an event, or something you asked Muse to come back to), captured from your own
   private words, reminded once (at most three reminders a day, the rest wait for the next day), and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,

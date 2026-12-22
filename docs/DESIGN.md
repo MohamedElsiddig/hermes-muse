@@ -183,6 +183,14 @@ count. The price is stated plainly: beyond the commands below, sources read thro
 of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
 
+**Phone reads.** Patrol, watch and check-in runs may also call Hermes Mobile's read-only tools (`fence.PHONE`, as the
+Hermes tools reference lists them): `mobile_devices`, `mobile_request_result`, `mobile_calendar_events`,
+`mobile_reminders_list`, `mobile_health_summary`, `mobile_location`, `mobile_contacts_search` and `mobile_alarms_list`.
+Every other `mobile_*` tool, the writes and unknown names, stays refused. Each call counts as a read; what the phone
+shares is still decided by the grants on the phone, and no Muse preference changes this set. If
+`cron.allow_agent_scheduling` is on, a read the phone has not answered yet can make Hermes Mobile schedule a follow-up
+reply, which is not a Muse run and so is not fenced.
+
 **Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these built-ins
 (`fence.COMMANDS`; adding a built-in takes a code change). `<G>` is `python <profile home>/skills/productivity/google-workspace/scripts`
 (`python3` also). Each built-in can be switched off (`fence_allow`: null keeps all, a list keeps only those, `[]` none)

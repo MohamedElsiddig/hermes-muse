@@ -8,6 +8,9 @@ or unreadable preferences fail closed: no command at all, web jobs at their defa
 the Store so it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job,
 tool name, reason and count: never arguments. A matched command is audited as `terminal:<entry name>`.
 
+Patrol, watch and check-in runs may also read the paired phone with Hermes Mobile's read-only tools (PHONE); its
+write tools are refused.
+
 Web tools run only in the jobs of `fence_web_jobs` (default research, feed, patrol, watch, checkin), and image or video analysis
 only of a web URL: file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
 
@@ -16,6 +19,9 @@ allow-list hosts, if Hermes ever offers that per job.
 
 shortcut: names are the whole proof (plus a trusted MCP server's readOnlyHint), so a multi-action or connector tool
 that could read is refused as a whole; add it here when Hermes says per action what only reads.
+
+shortcut: a phone read still pending can have Hermes Mobile schedule a follow-up reply outside this fence, only if the
+user set `cron.allow_agent_scheduling`; require `notify_when_ready: false` if that is ever not enough.
 """
 import json
 import re
@@ -27,6 +33,9 @@ from .common import DEFAULT_PREFERENCES, D, local_day, preferences
 
 MUSE = frozenset({"muse_manage", "muse_job"})  # they authorize cron callers themselves
 READ = frozenset({"session_search"})
+# Hermes tools reference, "mobile_device toolset": the Hermes Mobile tools that only read; they run in COMMAND_JOBS
+PHONE = frozenset({"mobile_devices", "mobile_request_result", "mobile_calendar_events", "mobile_reminders_list",
+                   "mobile_health_summary", "mobile_location", "mobile_contacts_search", "mobile_alarms_list"})
 WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
 MEDIA_URL = {"vision_analyze": "image_url", "video_analyze": "video_url"}  # these also open local files
 LOOKUP = frozenset({"tool_search", "tool_describe", "skills_list", "skill_view"})
@@ -224,7 +233,8 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     elif tool in LOOKUP:
         kind = "lookup"
     else:
-        kind = "read" if entry or web or tool in READ or k.adapter.tool_info.read_only(tool) else None
+        phone = tool in PHONE and job in COMMAND_JOBS
+        kind = "read" if entry or web or phone or tool in READ or k.adapter.tool_info.read_only(tool) else None
     if not store:
         return None if kind else message(tool, "not_read_only", shell, job)
     reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
