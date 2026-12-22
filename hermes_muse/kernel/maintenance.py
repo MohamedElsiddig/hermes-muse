@@ -301,13 +301,8 @@ def clear(k, now, goal=None, secret=()):
         k.store.set_meta("maintenance", {})
         if goal:
             k.store.set_meta("goal_flags", {s: f for s, f in k.store.meta("goal_flags", {}).items() if s != goal})
-        for e in k.store.query("notice"):
-            p = e["payload"]
-            if p.get("maintenance") and not p.get("forgotten") and (
-                    goal and p.get("goal_id") == goal or secret and people.mentions(secret, f"{p.get('text')}\n{p.get('title')}")):
-                if e["state"] in notifier.UNSENT:
-                    notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
-                patch(k.store, e["id"], reason="forget", now=now, payload={"text": "", "title": "", "forgotten": True})
+        recheck.forget_notices(k, [e for e in k.store.query("notice") if (p := e["payload"]).get("maintenance") and (
+            goal and p.get("goal_id") == goal or secret and people.mentions(secret, f"{p.get('text')}\n{p.get('title')}"))], now)
 
 
 def forget(k, now, goal=None):

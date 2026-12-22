@@ -22,7 +22,7 @@ import hashlib
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
-from . import candidates, notifier, pacing, recheck
+from . import candidates, claims, notifier, pacing, recheck
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, paused
 
@@ -251,8 +251,9 @@ def changes(k, now):
     sent = k.store.query("notice", state=notifier.SPENT, since=now - 7 * D)
     newest = sorted(sent, key=candidates.sent_at, reverse=True)[:CHANGES]
     rated = [e for e in sorted(sent, key=candidates.sent_at, reverse=True) if e["payload"].get("feedback")][:CHANGES]
-    return delta, [{"title": e["payload"].get("title"), "at": candidates.sent_at(e)} for e in newest], \
-        [{"title": e["payload"].get("title"), "value": e["payload"]["feedback"].get("value")} for e in rated]
+    view = claims.veil(k)
+    return delta, [{"title": view(e)["payload"].get("title"), "at": candidates.sent_at(e)} for e in newest], \
+        [{"title": view(e)["payload"].get("title"), "value": e["payload"]["feedback"].get("value")} for e in rated]
 
 
 def items(k, n, now, offered):

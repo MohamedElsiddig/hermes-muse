@@ -238,17 +238,7 @@ def forget(k, signal_key, session_id, now):
         patch(k.store, e["id"], "superseded", expect=("armed", "ready"), reason="forget", now=now)
     for state in ("issued", "submitted", "expired"):
         scrub(k.store, now, state, keep=lambda i: i.get("ref") not in refs)
-    notices = k.store.query("notice")
-    if gone := {e["id"] for e in notices if e["payload"].get("lookback_signal") == signal_key}:
-        recheck.forget_copies(k, gone, now)
-    for e in notices:
-        if e["payload"].get("lookback_signal") != signal_key or e["payload"].get("forgotten"):
-            continue
-        if e["state"] in notifier.UNSENT:
-            notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
-        patch(k.store, e["id"], reason="forget", now=now, payload={
-            "text": "", "title": "", "topic": "", "topic_key": "", "claim": "", "rationale": "", "novelty_basis": "",
-            "decision_needed": "", "edition_edit": None, "forgotten": True})
+    recheck.forget_notices(k, [e for e in k.store.query("notice") if e["payload"].get("lookback_signal") == signal_key], now)
 
 
 def forget_files(k, signal_key, now):

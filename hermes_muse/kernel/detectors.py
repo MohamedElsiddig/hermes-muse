@@ -20,7 +20,7 @@ import logging
 from datetime import datetime
 
 from ..host.sessions import redact
-from . import brief, candidates, goals, notifier, sources
+from . import brief, candidates, goals, notifier, recheck, sources
 from .common import D, H, clip, one, patch, preferences
 from .store import Store, keys
 
@@ -538,12 +538,7 @@ def forget(k, e, now):
     patch(k.store, e["id"], reason="forget", payload={"fires": []}, now=now)
     notes = [n for n in k.store.query("notice")
              if e["id"] == n["payload"].get("topic_target") or e["id"] in (n["payload"].get("evidence") or ())]
-    for note in notes:
-        if note["state"] in notifier.UNSENT:
-            notifier.withdraw(k, note["id"], reason="forget", now=now, by_code=True)
-        patch(k.store, note["id"], reason="forget", now=now, payload={
-            "text": "", "title": "", "sources": [], "claim": "", "rationale": "", "novelty_basis": "",
-            "decision_needed": "", "forgotten": True})
+    recheck.forget_notices(k, notes, now)
     refs = {n["id"] for n in notes}
 
     def blank(row):

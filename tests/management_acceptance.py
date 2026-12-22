@@ -154,6 +154,30 @@ def main(base):
           "hunter2xyz" not in shown.get("body", "hunter2xyz") and len(shown.get("body", "")) == 12000 and codes == [404, 404, 404]
           and big == 422 and not (home_art / "muse" / "state-v2.db").exists(), {"status": found.status_code, "codes": codes, "big": big})
 
+    home_why = make_home(base, "profile-decisions")
+    with patched(home=lambda selected_profile=None: home_why):
+        empty = client.get("/decisions")
+        bad = [client.get("/decisions", params=q).status_code for q in ({"days": 0}, {"days": 91}, {"limit": "x"}, {"cursor": "-1"})]
+        posted = client.post("/decisions").status_code
+    check("K13-T20 GET /decisions: an empty page without a Store, which it does not create; no-store; bounded; GET only",
+          empty.status_code == 200 and empty.json()["items"] == [] and empty.headers.get("cache-control") == "no-store"
+          and bad == [422, 422, 400, 400] and posted == 405 and not (home_why / "muse" / "state-v2.db").exists(),
+          {"status": empty.status_code, "bad": bad, "posted": posted})
+
+    with patched(home=lambda selected_profile=None: home_why):
+        from hermes_muse.kernel import Kernel as WhyKernel, notifier as why_notifier
+        import time as why_time
+        kw = WhyKernel(home_why)
+        muted = why_notifier.draft(kw, text="Why route", title="Why", evidence=["o1"], notice_key="src:why-route",
+                                   now=why_time.time())
+        decision = why_notifier.withdraw(kw, muted["id"], reason="user", now=why_time.time())
+        rows = client.get("/decisions").json()["items"]
+        traced = client.get(f"/why/{rows[0]['id']}") if rows else None
+    check("K13-T20 GET /why/{decision}: the logged ids and reasons, no-store",
+          bool(traced) and traced.status_code == 200 and traced.headers.get("cache-control") == "no-store"
+          and traced.json()["shell"]["kind"] == "decision" and "Why route" not in traced.text,
+          [rows, traced and traced.status_code])
+
     home_funnel = make_home(base, "profile-funnel")
     with patched(home=lambda selected_profile=None: home_funnel):
         empty = client.get("/funnel")

@@ -133,9 +133,10 @@ def delta(k, p, now):
 
     signals = newest(k.store.query("signal", since=since), lambda e: e["payload"].get("created"))[:DELTA]
     sent = newest(k.store.query("notice", state=notifier.SPENT), lambda e: e["payload"].get("dispatched_at"))
+    view = claims.veil(k)  # a title can be private, or carry what a job may not see
     out = {"new_signals": [{"ref": e["natural_key"], "at": e["payload"].get("created"),
                             "text": clip(intake.item(e)["excerpt"], CLIP)} for e in signals],
-           "sent_notices": [{"ref": e["id"], "title": e["payload"].get("title"), "at": e["payload"].get("dispatched_at")}
+           "sent_notices": [{"ref": e["id"], "title": view(e)["payload"].get("title"), "at": e["payload"].get("dispatched_at")}
                             for e in sent[:DELTA]],
            "deliveries_since": len(sent)}
     for name, kind in (("goal_changes", "goal"), ("commitment_changes", "commitment")):
@@ -416,6 +417,29 @@ def forget_copies(k, refs, now):
                 items = [without(i) for i in e["payload"]["items"]]
                 if items != e["payload"]["items"]:
                     patch(k.store, e["id"], reason="recheck:forget", payload={"items": items}, now=now)
+
+
+BLANK = ("text", "message", "title", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
+
+
+def forget_notices(k, notices, now):
+    """Blank what these notices say, sent ones included, and every stored copy; ids, states and decisions stay.
+    Caller holds the Store transaction."""
+    if notices:
+        forget_copies(k, {e["id"] for e in notices}, now)
+    for e in notices:
+        p = e["payload"]
+        if p.get("forgotten"):
+            continue
+        if e["state"] in notifier.UNSENT:
+            notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
+        blank = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None,
+                 "forgotten": True}
+        if p.get("topic") not in notifier.TOPIC_CATEGORIES:  # a code topic is Muse's own enum, and names its category
+            blank.update(topic="", topic_key="")
+        if p.get("answer"):
+            blank["answer"] = {"at": p["answer"].get("at")}  # still answered, without the words
+        patch(k.store, e["id"], reason="forget", payload=blank, now=now)
 
 
 def scrub(k, now):

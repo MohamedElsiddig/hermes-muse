@@ -33,6 +33,7 @@ Muse sends proactive notices by itself. Each notice is plain text with no button
   - **"stop"** turns off that reminder or date.
   - **"What can Muse do?"** explains what Muse can do.
 - Muse keeps quiet hours and daily limits so it does not overwhelm you.
+- Ask "why did I get this?" or "why didn't I hear about...?" and Muse answers from its log, kept for 90 days.
 
 ## Where to look
 
