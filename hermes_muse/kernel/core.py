@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import artifacts, assignments, brief, commitments, dates, editions, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions
+from . import artifacts, assignments, brief, commitments, dates, detectors, editions, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -91,6 +91,7 @@ class Kernel:
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))
         step("fade", lambda: goals.fade(self, now))
+        step("detectors", lambda: detectors.tick(self, now))
         step("findings", lambda: review.sweep(self, now))
         step("ponder_times", lambda: ponder.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))

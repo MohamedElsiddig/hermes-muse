@@ -80,6 +80,9 @@ MACHINES = {
     # One quiet episode of a private conversation (kernel.lookback): armed until the debounce passed, then ready.
     "lookback": Machine("armed", {"armed": (None, "expired"), "ready": (None, "expired")},
                         edges({"armed": "ready superseded expired", "ready": "done silent superseded expired"})),
+    # A code-checked condition over Store rows, or pushed events (kernel.detectors); deadline = next check or expiry.
+    "detector": Machine("active", {"active": (None, None)},
+                        edges({"active": "stopped expired", "stopped": "active", "expired": "active"})),
     "packet": Machine("issued", {"issued": (None, "expired")}, edges({"issued": "submitted expired"})),
     "run": Machine("running", {"running": (2 * H, None)}, edges({"running": "ok degraded failed abandoned"})),
     # One piece of work handed to an executor. `running` is due at min(expected end, last check + 2h) and the patrol or

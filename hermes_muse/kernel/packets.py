@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, lookback, notifier, opportunities, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, commitments, dates, detectors, goals, intake, journal, lookback, notifier, opportunities, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -142,7 +142,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                    defer_until={"type": "string", "maxLength": 40, "description": "defer: ISO 8601 within 24 hours"},
                    delta_ref={"type": "string", "maxLength": 200, "description": "already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it"}),
 }
-KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "goal": "goals", "signal": "goals",
+KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
                "research": "research", "recheck": "recheck"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
@@ -162,7 +162,7 @@ def patrol_items(k, n, now, offered):
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
     quiet, around = lookback.items(k, now)
-    return due_notices + due + quiet, {
+    return due_notices + due + quiet + detectors.items(k, now), {
         **around,
         "rules": assignments.rule_context(k, due),
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
@@ -358,6 +358,7 @@ def build(k, job, now):
             created = True
             store.attempt([store.query("signal", natural_key=i["ref"], limit=1)[0]["id"] for i in items if i["kind"] == "intake"], now)
             assignments.offered(k, items, now)
+            detectors.offered(k, items, now)
     if created and job == "recheck":
         recheck.stamp(k, items, e["id"], now)
     if created and job == "research":
@@ -530,6 +531,7 @@ HANDLERS = {
     "observed": observed_result,
     "notice": due_notice_result,
     "lookback": lambda k, i, r, now: lookback.submit(k, i, r, origin_of(i), now),
+    "detector": lambda k, i, r, now: detectors.submit(k, i, r, origin_of(i), now),
     "goal": lambda k, i, r, now: goals.assess(k, i["ref"], r.get("assessment"), r.get("progress_note"), r.get("evidence"), r.get("text"), now),
     "assignment": lambda k, i, r, now: assignments.report(k, i["ref"], r.get("state"), conclusion=r.get("conclusion"), evidence=r.get("evidence"),
                                                           question=r.get("question"), expected_end=r.get("expected_end"),
@@ -571,7 +573,7 @@ def submit(k, packet_id, results, now):
                     raise ValueError(f"why must be a string of at most {journal.WHY_MAX} characters")
                 if r.get("verdict") != "skip":
                     raise ValueError("why applies only to verdict skip")
-                if item["kind"] not in ("observed", "notice", "lookback"):
+                if item["kind"] not in ("observed", "notice", "lookback", "detector"):
                     raise ValueError("why applies only to observed or notice items")
             if item["kind"] == "observed" and r.get("verdict") in ("send", "supersede"):
                 sends += 1

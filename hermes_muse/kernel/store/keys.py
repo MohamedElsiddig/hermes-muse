@@ -78,6 +78,15 @@ def lookback_key(session_id, last_message_id):
     return "lookback:" + hashlib.sha256(f"{session_id}|{last_message_id}".encode()).hexdigest()[:24]
 
 
+def detector_key(kind, target):
+    return f"detector:{kind}:" + hashlib.sha256(" ".join(str(target).split()).encode()).hexdigest()[:24]
+
+
+def detector_notice_key(entity_id, fire_key):
+    """The notice of one fire; the entity id already reads `detector:<hex>`."""
+    return f"{entity_id}:{fire_key}"
+
+
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]

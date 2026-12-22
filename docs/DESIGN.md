@@ -79,6 +79,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | suggestion | pending → accepted / dismissed / expired | 7 days → expired |
 | memory_receipt | pending_notice → noticed | 24h |
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
+| detector | active → stopped / expired; re-armed when its goal reopens | deadline = next check (push: expiry); tick step `detectors`, Health `detectors` |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
 | tombstone | forgotten | — |
 | edition | pending → delivered / silent / skipped_missed (only with the `editions` preference) | window end + 60 min → skipped_missed |
@@ -464,6 +465,14 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    is already open, and may only `skip` or `send` one followup, connection or prepared item without quoting it. One per
    conversation a day. A new message supersedes the slot and withdraws the unsent notice; forgetting the signal scrubs
    both. These notices are `private`: on a room, `all` or unknown delivery route they are withdrawn.
+   Detectors (`kernel/detectors.py`) let code watch its own records and wake the model only on a fire. Each open goal
+   gets `goal_deadline` and `goal_field`; `entity_field` (whitelisted kinds and fields, change/equals/threshold) is a
+   kernel API with no user-facing action yet. The baseline is the present, so an upgrade raises nothing. A change made
+   in chat, by Muse or by an executor is absorbed; a goal the user heard of in the last 2 days, and a second change
+   within 6 hours, wait. A fire becomes a `detector` patrol item (at most 2 per packet, `send` or `skip`) whose draft
+   passes the same gates as any notice. Failing detectors back off and appear in Health only. `detectors.push` records
+   events delivered by someone else; nothing calls it yet, and polling an external source still needs the user's own
+   webhook or tool.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;
