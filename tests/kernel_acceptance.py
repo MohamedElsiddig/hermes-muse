@@ -14999,8 +14999,40 @@ def part_checkins(base):
     records.forget(k, k.store.get(c["id"]), now=clock[0])
     n = next(e for e in k.store.query("notice") if e["payload"].get("checkin"))["payload"]
     stored = json.dumps(k.store.get(pk["id"])["payload"])
-    check("K13-T26 forgetting what a check-in cited blanks its notice and leaves only refs in the stored packet",
-          n.get("forgotten") and "Forgettable" not in json.dumps(n) and "Forgettable" not in stored and ref in stored, [n, stored[:300]])
+    check("K13-T26 forgetting what a check-in cited blanks its notice and leaves nothing of it in the stored packet",
+          n.get("forgotten") and "Forgettable" not in json.dumps(n) and "Forgettable" not in stored and ref not in stored, [n, stored[:300]])
+
+    # forgotten while the model works: the issued packet loses it, and a finding still citing it is dropped
+    k, clock, host = world("forget2")
+    keep = commits.add(k, "chat:forget-2", what="Kept errand", due_at=day + 6 * H, now=day - D)
+    gone = commits.add(k, "chat:forget-3", what="Forgotten errand", due_at=day + 6 * H, now=day - D)
+    clock[0] = day + 7 * H
+    k.tick()
+    for e in k.store.query("notice"):
+        notifier.withdraw(k, e["id"], reason="test", now=clock[0], by_code=True)
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    kept_ref, gone_ref = f"commitment:{keep['id']}", f"commitment:{gone['id']}"
+    before = {r["ref"] for r in k.store.get(pk["id"])["payload"]["context"].get("overdue", ())}
+    records.forget(k, k.store.get(gone["id"]), now=clock[0])
+    after = {r["ref"] for r in k.store.get(pk["id"])["payload"]["context"].get("overdue", ())}
+    only = answer(k, pk, item, findings=[{"text": "Forgotten errand is overdue.", "category": "overdue", "ref": gone_ref},
+                                         {"text": "Kept errand is overdue.", "category": "overdue", "ref": kept_ref}])
+    sent = notes(k)[0]["payload"]["text"] if notes(k) else ""
+    check("K13-T26 a finding about something forgotten while the model worked is dropped, and the issued packet no longer lists it",
+          before == {kept_ref, gone_ref} and after == {kept_ref} and only["result"] == "drafted"
+          and "Kept errand" in sent and "Forgotten" not in sent, [before, after, only, sent])
+    k, clock, host = world("forget3")
+    lone = commits.add(k, "chat:forget-4", what="Lone errand", due_at=day + 6 * H, now=day - D)
+    clock[0] = day + 7 * H
+    k.tick()
+    for e in k.store.query("notice"):
+        notifier.withdraw(k, e["id"], reason="test", now=clock[0], by_code=True)
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    records.forget(k, k.store.get(lone["id"]), now=clock[0])
+    nothing = answer(k, pk, item, findings=[{"text": "Lone errand is overdue.", "category": "overdue", "ref": f"commitment:{lone['id']}"}])
+    check("K13-T26 when every finding was forgotten the answer is a quiet nothing, not a notice", nothing["result"] == "nothing" and not notes(k), [nothing, notes(k)])
 
     # -- review fixes: privacy, model text, own category, Check In Now, honesty, refs, midnight, prefs ------------------
     k, clock, host = world("veil")

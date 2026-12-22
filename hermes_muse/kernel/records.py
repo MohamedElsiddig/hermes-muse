@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
+from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -115,7 +115,9 @@ def _forget_drawn(k, ref, now, said=""):
     def drawn(p):
         return (ref in (p.get("evidence") or ()) or p.get("interest_id") == ref
                 or bool(said) and p.get("topic") == notifier.BRIEF_TOPIC and said in notifier.text_of(p))
-    recheck.forget_notices(k, [n for n in k.store.query("notice") if drawn(n["payload"])], now)
+    notices = [n for n in k.store.query("notice") if drawn(n["payload"])]
+    recheck.forget_notices(k, notices, now)
+    checkins.scrub(k, {ref, *(n["id"] for n in notices)}, now)
 
 
 def _forget_commitment(k, e, now):
@@ -259,6 +261,9 @@ def forget_content(k, rel, expected_revision, *, now):
     goal = rel.split("/")[2] if rel.startswith("workspace/goals/") and rel.count("/") >= 3 else None
     maintenance.forget(k, now, goal)  # first: if it fails the file is still there and the forget can be retried
     companion.forget(k.store)
+    if goal:
+        with k.store.atomic():
+            checkins.scrub(k, {goal}, now)
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive

@@ -226,6 +226,32 @@ def clipped(payload):
             **{n: context[n] for n in ("slot", "local_day") if n in context}}
 
 
+def scrub(k, refs, now):
+    """Forget: drop these refs from the context of every check-in packet that still holds them (a forgotten thing is not
+    offered, and an issued packet keeps no copy of its title)."""
+    refs = set(refs)
+    for e in k.store.query("packet"):
+        context = e["payload"].get("context") or {}
+        if e["payload"].get("job") == "checkin" and any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ())):
+            kept = {n: [r for r in context[n] if r.get("ref") not in refs] if n in CONTEXT_LISTS else context[n] for n in context}
+            # an issued packet remembers the ids (not the words) it lost, so a late answer citing one is dropped, not refused
+            gone = sorted({*context.get("gone", ()), *(r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ()) if r.get("ref") in refs)})
+            patch(k.store, e["id"], reason="forget", now=now, payload={"context": {
+                **{n: v for n, v in kept.items() if v or n not in CONTEXT_LISTS}, **({"gone": gone} if e["state"] == "issued" else {})}})
+
+
+def live(k, ref):
+    """Whether the entity a context `ref` names still exists and is not forgotten: a commitment, a notice or a goal."""
+    store = k.store
+    if ref.startswith("commitment:"):
+        e = store.get(ref[len("commitment:"):])
+    elif ref.startswith("notice:"):
+        e = store.get(ref)
+    else:
+        e = next(iter(store.query("goal", natural_key=ref)), None)
+    return bool(e) and not e["payload"].get("forgotten")
+
+
 def refs_of(context):
     return {r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ())}
 
@@ -262,7 +288,7 @@ def submit(k, i, r, now):
     asked = slot == "now"
     packet = k.store.get(i["packet_id"])
     context = (packet["payload"].get("context") or {}) if packet else {}
-    refs, known = refs_of(context), json.dumps(context, ensure_ascii=False)
+    refs, known = refs_of(context) | set(context.get("gone", ())), json.dumps(context, ensure_ascii=False)
     findings = r.get("findings") or []
     sources = [s for s in (model_line(s, known, 100) for s in (r.get("sources") or ())) if s][:MAX_SOURCES]
     if verdict == "send":
@@ -278,6 +304,9 @@ def submit(k, i, r, now):
         findings = [{**f, "text": model_line(f["text"], known, 300)} for f in findings]
         if not all(f["text"] for f in findings):
             raise ValueError("a finding has no text left after links and attachments were removed")
+        # what was forgotten (or is gone) while the model worked is not told; with nothing left it is a quiet answer
+        findings = [f for f in findings if not f.get("ref") or live(k, f["ref"])]
+        verdict = verdict if findings else "nothing"
     elif findings:
         raise ValueError("findings belong to verdict send")
     prefs = preferences(k.home)
