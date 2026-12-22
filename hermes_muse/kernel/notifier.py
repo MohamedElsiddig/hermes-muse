@@ -48,13 +48,14 @@ DATES_TOPIC = "muse-dates"
 BRIEF_TOPIC = "muse-brief"
 COMMITMENT_SUGGESTION_TOPIC = "muse-commitment-suggestion"
 RESEARCH_TOPIC = "muse-research"
+INGEST_TOPIC = "muse-ingest"  # pushed events nobody reviewed (kernel.detectors)
 DONE_TOPIC = "goal-done"  # every suggested completion (kernel.goals)
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment",
-                    COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research"}
+                    COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
 LOOKBACK_OFFSET = 0.15  # a finished conversation is interrupted only for something well above the usual bar
@@ -397,6 +398,12 @@ def drop(k, e, why, now, stage="schedule"):
     return moved or k.store.get(e["id"])
 
 
+def shadowed(prefs, p):
+    """Shadow mode holds back only what Muse raised on its own: never a code notice, or a question or result about work
+    the user handed out. Withdrawn for good, so turning it off releases nothing old."""
+    return bool(prefs.get("shadow")) and candidates.learns(p)
+
+
 def interest_closed(k, p):
     """A Feed notice lives only while its interest is active (expired, stopped or forgotten withdraws it)."""
     return bool(p.get("interest_id")) and (k.store.get(p["interest_id"]) or {}).get("state") != "active"
@@ -423,6 +430,12 @@ def schedule(k, e, now, prefs=None):
     eligible = cooled(k.store, p, e["natural_key"], priority, opens)
     if p.get("topic") and p["topic"] in prefs["blocked_topics"] or eligible is None:
         return drop(k, e, "topic_blocked" if eligible is not None else "priority_off", now)
+    if shadowed(prefs, p):
+        with k.store.atomic():
+            if k.store.get(e["id"])["state"] in UNSENT:
+                state = k.store.meta("shadow") or {"since": now, "withheld": 0}
+                k.store.set_meta("shadow", {**state, "withheld": state["withheld"] + 1})
+            return drop(k, e, "shadow", now, stage="shadow")
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
     with k.store.atomic():
         moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
@@ -477,7 +490,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_parked", "recheck_freed_at", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -620,7 +633,7 @@ def claim(k, job, execution_id, now, presence=False):
                 drop(k, e, "private_context_wrong_channel", now, stage="claim")
                 continue
             level = learned(store, now, category(p))
-            if stopped(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
+            if stopped(prefs, p) or shadowed(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
                 schedule(k, e, now, prefs)
                 continue
             if p.get("kind") == "ask":
@@ -737,27 +750,25 @@ def health_followup(k, now):
     return len(fresh)
 
 
-def media_route(deliver):
-    """True only when a job's deliver route is one or more explicit platform targets (not local, origin, all, inbox,
-    bot-chat or room:*): only then is a notice attachment sent as a MEDIA: line. Anything uncertain is False."""
+def private_route(deliver):
+    """True only when a job's deliver route is a non-empty list of targets the user reads alone: not origin, all, inbox
+    or room:*. Anything uncertain is False.
+    shortcut: a platform target may itself be a group chat, check it when the host can tell."""
     if isinstance(deliver, (list, tuple)):
         deliver = ",".join(str(t) for t in deliver)
     if not isinstance(deliver, str):
         return False
-    targets = [t.strip().lower() for t in deliver.split(",")]
-    if not targets or any(not t for t in targets):
+    return all(t and t not in ("origin", "all", "inbox") and not t.startswith("room:")
+               for t in (t.strip().lower() for t in deliver.split(",")))
+
+
+def media_route(deliver):
+    """True only when a job's deliver route is one or more explicit platform targets (not local, origin, all, inbox,
+    bot-chat or room:*): only then is a notice attachment sent as a MEDIA: line. Anything uncertain is False."""
+    if not private_route(deliver):
         return False
-    return all(t not in ("local", "origin", "all", "inbox") and not t.startswith("bot-chat") and not t.startswith("room:")
-               for t in targets)
-
-
-def private_route(deliver):
-    """True only when every target of a job's deliver route is the user's own: not a room, `all`, or anything that
-    cannot be told. shortcut: a platform target may be a group chat; ask the host for its chat type when it can say."""
-    if isinstance(deliver, (list, tuple)):
-        deliver = ",".join(str(t) for t in deliver)
-    targets = [t.strip().lower() for t in str(deliver or "").split(",")]
-    return all(t and t not in ("all", "origin", "inbox") and not t.startswith("room:") for t in targets)
+    text = ",".join(str(t) for t in deliver) if isinstance(deliver, (list, tuple)) else deliver
+    return all(t != "local" and not t.startswith("bot-chat") for t in (t.strip().lower() for t in text.split(",")))
 
 
 def message(notices, *, home=None, media_ok=False):

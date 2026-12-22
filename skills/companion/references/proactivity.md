@@ -51,7 +51,8 @@ replaces what is still waiting.
 
 Nothing outside Muse is pushed to it unless the user sends it through a Hermes webhook route: state the polling limit
 instead of promising instant notice. That route is theirs. With the `ingest` preference on (off by default; main session),
-webhook deliveries wait for the next patrol as detector items instead of each starting a turn. A watch runs on its own schedule and source
+webhook deliveries wait for the next patrol as detector items instead of each starting a turn (routes with skills
+excepted); switching it applies after a plugin or gateway reload. A watch runs on its own schedule and source
 backoff does not apply to it, so pick a cadence the source tolerates, and never point it at a source that is not
 authorized.
 
@@ -163,6 +164,14 @@ unavailable or cancelled, ask one plain-text question and apply the reply the sa
 answered in their message, apply it directly. This never needs `/muse`, and passive notices stay plain text with no
 buttons.
 
+## People
+
+`context.people` orders whose matters to look at first. It is not a fact to tell anyone, says nothing about a
+relationship, and never leaves the private conversation. A page the user marks `Sensitive: yes` is not in it, but
+their own messages, goals and review items may still name that person: treat those with the same care. Filtering is by
+line and listed name, so the line after one that names them is not removed.
+Maintenance summaries are Muse's own notes: they never ask for approval and never offer actions.
+
 ## User feedback
 
 - "Already handled" updates the related goal.
@@ -179,6 +188,10 @@ Notice ratings (`useful`, `not_useful`, `stop`) are kept for 30 days per notice 
 two `not_useful` cap that category's notices at ordinary priority; two `stop` or three `not_useful` quiet it so
 new notices are withdrawn; `useful` never raises a ceiling. `preferences` with `reset_learning` clears the
 learned history.
+
+`token_daily_max` (off unless the user asks) stops Muse's own job runs for the day once they used that many tokens;
+intake, the weekly report, reminders and delivery still run. `usage_probe` reads the provider account's usage; turn either on only when
+asked. An unread usage is unknown, never "used up".
 
 On Hermes 0.22.5+, the user can rate a recent sent notice with `/muse` (`useful`, `not_useful` or `stop`)
 through the command's choice prompt; passive notices stay plain text.

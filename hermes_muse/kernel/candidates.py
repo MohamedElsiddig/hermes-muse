@@ -34,11 +34,11 @@ REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
     "evidence_stale", "quiet_hours", "budget", "cooldown", "withdrawn",
-    "daily_max", "reserve", "min_gap", "active_user", "presence_active", "urgent_bypass",
+    "private_context_wrong_channel", "daily_max", "reserve", "min_gap", "active_user", "presence_active", "urgent_bypass",
     "cooldown_active", "already_offered_ignored", "proactive_off",
     "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
     "recheck_timeout", "recheck_fallback", "artifact_missing",
-    "open_question", "edition_window", "lookback_daily_cap", "private_context_wrong_channel",
+    "open_question", "shadow", "edition_window", "lookback_daily_cap", "private_context_wrong_channel",
     "detector_skip", "detector_dropped",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago

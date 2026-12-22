@@ -1,0 +1,204 @@
+"""Claims: what the user stated about themselves and their world, one current value per (subject, predicate).
+
+T8 stores only `user_stated` claims, captured by intake from the user's own private messages with a checked quote.
+A newer statement supersedes the older one, which stays as history. Health, financial and similar topics are never
+stored (by a word list), and a claim naming a person on a Sensitive page is not offered to a job run.
+shortcut: (subject, predicate) is matched on normalized words only and found by a scan; index or map synonyms when
+claims pile up or two spellings of one predicate both stay current.
+"""
+import functools
+import logging
+import re
+
+from ..content_io import Files
+from . import commitments, people
+from .common import clip, one, patch
+from .store import keys
+
+log = logging.getLogger(__name__)
+
+SUBJECT_MAX, VALUE_MAX, CHANGED = 120, 500, 5
+LIMITS = {"subject": SUBJECT_MAX, "predicate": SUBJECT_MAX, "value": VALUE_MAX}
+ARTICLES = ("the",)  # shorter ones are already under three letters
+# Doubt means "do not store": health, money, beliefs, politics, sexuality, origin, legal status, identity documents and
+# secrets. Matched on people.fold(text), so the Chinese and Arabic terms are folded the same way.
+# shortcut: a word list in English, Chinese and Arabic misses paraphrases, look-alike letters and other languages, and
+# refuses some ordinary facts; widen or narrow it when one slips.
+SENSITIVE = re.compile(
+    r"\[redacted|sexual|(?:\d ?){13}|\b(?:"  # card and account numbers
+    r"health|medic|meds\b|diagnos|illness|ill\b|sick\b|sickness|sickle cell|disease|disorder|syndrome|infection|allerg|asthma|"
+    r"diabet|cancer|tumou?r|leuka?emia|an(?:a)?emia|chemo|radiotherap|insulin|antidepress|depress|anxi|therap|psych|mental|"
+    r"suicid|self harm|adhd|autis|asperger|dyslexi|epilep|seizure|bipolar|schizo|ptsd|ocd\b|dementia|alzheimer|parkinson|"
+    r"migraine|arthritis|lupus|crohn|sclerosis|c(?:o)?eliac|eczema|psoriasis|gout\b|glaucoma|hearing loss|flu\b|"
+    r"stroke\b|heart attack|hypertension|cholesterol|obes|anorexi|bulimi|insomnia|hepatitis|"
+    r"tubercul|covid|herpes|thyroid|kidney|dialysis|transplant|surger|hospital(?:s\b|i[sz]|\b)|clinic|doctor|prescri|"
+    r"pills?\b|inhaler|pregnan|miscarr|abortion|ivf\b|fertilit|contracept|menopaus|disab|wheelchair|deaf|blind\b|"
+    r"hiv\b|aids\b|blood|alcoholi|addict|rehab|recovering|sober|aa\b|"
+    r"salar|incomes?\b|wages?\b|earn(?:s|ed|ing|ings)?\b|(?:net|gross|my) pay|pay ?(?:check|cheque|slip|roll|day)|broke\b|"
+    r"unemploy|laid off|debt|loan|mortgage|overdraft|bank|credit|account number|iban|invest(?:s|ed|ing|ments?|ors?)?\b|"
+    r"savings|net worth|bonus|my rent|crypto|bitcoin|tax(?:es|ed|ation)?\b|financ|insurance|pension|"
+    r"religio|church|mosque|synagogue|temple|muslim|islam|christian|catholic|protestant|orthodox|jew(?:s|ish)?\b|judaism|"
+    r"hindu|buddhis|sikh|jain\b|mormon|taois|shinto|baha|jehovah|evangelical|hijab|atheis|agnostic|pray|worship|ramadan|baptis|bible|quran|koran|halal|kosher|"
+    r"politic|vot(?:e|es|ed|er|ers|ing)\b|election|trade union|union member|republican|democrat|liberal|conservative|"
+    r"socialis|communis|libertarian|anarchis|nationalis|(?:left|right) ?(?:wing|ist)\b|maga\b|brexit|bjp\b|"
+    r"labou?r party|tory|tories|green party|party member|activis|protest|"
+    r"gay\b|lesbian|queer|transgender|trans (?:wo)?man|non ?binary|lgbt|gender|"
+    r"ethnic|(?<!\ba )(?<!\bthe )race\b(?! (?:car|track))|racial|(?:black|white) (?:man|woman|people)|"
+    r"(?:i'm|i am|he is|she is|they are) (?:black|white)\b|arabs?\b|kurd|palestin|israeli|syrian|iraqi|egyptian|sudanese|"
+    r"lebanese|jordanian|saudi|yemeni|libyan|moroccan|algerian|tunisian|iranian|turkish|afghan|pakistani|indian|chinese|"
+    r"african|american|british|french|german|russian|ukrainian|mexican|japanese|korean|vietnamese|filipino|thai\b|brazilian|"
+    r"canadian|australian|spanish|italian|dutch|swedish|greek|nigerian|ethiopian|somali|kenyan|nationality|"
+    r"criminal|felon|arrest|convict|prison|jail|probation|parole|lawsuit|in court|court (?:case|date|hearing)|visas?\b|"
+    r"immigra|undocumented|asylum|refugee|deport|citizen|green card|(?:residence|work) permit|"
+    r"biometric|passport|birth certificate|residence card|national id|identity (?:card|document|number)|id (?:card|number)|ssn\b|social security|"
+    r"driver'?s? licen[sc]e|driving licen[sc]e|licen[sc]e number|password|passcode|passphrase|"
+    r"pin(?:s|code| code| number)?\b|token is|(?:api|access|auth) (?:key|token)|(?:secret|private) key|one time code|cvv)|"
+    + people.fold(
+        "健康|血糖|血压|血壓|医|醫|病|药|藥|抑郁|憂鬱|焦虑|焦慮|怀孕|懷孕|残疾|殘疾|手术|手術|癌|糖尿|过敏|過敏|自闭|自閉|癫痫|癲癇|流产|流產|"
+        "化疗|化療|胰岛素|胰島素|艾滋|愛滋|工资|工資|薪|收入|债|債|贷|貸|银行|銀行|存款|投资|投資|税|稅|宗教|信仰|信佛|佛教|基督|"
+        "天主|穆斯林|伊斯兰|伊斯蘭|回教|道教|无神论|無神論|祈祷|祈禱|礼拜|禮拜|清真|政治|投票|党员|黨員|共产党|共產黨|民主党|"
+        "共和党|性取向|同性|双性恋|雙性戀|跨性别|跨性別|种族|種族|民族|国籍|國籍|移民|难民|難民|签证|簽證|犯罪|前科|坐牢|监狱|"
+        "監獄|护照|護照|身份证|身分證|驾照|駕照|社保|密码|密碼|口令|"
+        "صحة|صحت|صحي(?!ح)|مرض|مريض|أمراض|دواء|أدوية|أدوي|علاج|طبيب|دكتور|مستشفى|عيادة|حامل|إجهاض|سكري|اكتئاب|قلق|توحد|صرع|"
+        "سرطان|ربو|حساسية|عملية جراحية|إعاقة|أنسولين|كيماوي|ضغط الدم|إيدز|نفسي|"
+        "راتب|رواتب|مرتب|الدخل|دخلي|دخل شهري|قرض|قروض|بنك|مصرف|ضريب|ضرائب|استثمار|مدخرات|تأمين|تقاعد|"
+        r"(?<!\w)(?:[وبلف]|ال|وال|بال)?(?:دين(?:ي|ك|ه)?|ديون\w*|سني)(?!\w)|"
+        "مسلم|مسيحي|مسجد|كنيسة|يهودي|إسلام|صلاة|يصلي|أصوم|رمضان|ملحد|هندوسي|بوذي|شيعي|"
+        "سياس|انتخاب|حزب|أصوت|مثلي|جنسية|فلسطيني|عرق|أصلي من|لاجئ|مهاجر|قومية|"
+        "سوري|عراقي|مصري|سوداني|لبناني|أردني|سعودي|يمني|ليبي|مغربي|جزائري|تونسي|إيراني|تركي|كردي|"
+        "سجن|حبس|محكوم|جريمة|تأشيرة|إقامة|إقامت|جواز|الهوية|هويتي|كلمة السر|كلمة المرور|رمز سري|الرقم السري"))
+
+
+def sensitive(text):
+    return bool(SENSITIVE.search(people.fold(text)))
+
+
+def validated(claim):
+    """subject, predicate and value: required, bounded, redacted."""
+    return {f: commitments.text(claim.get(f), f"claim.{f}", limit, required=True) for f, limit in LIMITS.items()}
+
+
+def _slot(subject, predicate):
+    return tuple(" ".join(str(v).casefold().split()) for v in (subject, predicate))
+
+
+def current(store, subject, predicate):
+    """The active claim of (subject, predicate), or None."""
+    want = _slot(subject, predicate)
+    return next((e for e in store.query("claim", state="active")
+                 if _slot(e["payload"]["subject"], e["payload"]["predicate"]) == want), None)
+
+
+def assert_(k, claim, source_ref, stated_at, now):
+    """Record what the signal `source_ref`, written at `stated_at`, states. None when it may not be kept: a sensitive
+    topic, or a forgotten claim. The same value again is the same claim (revived if it had been replaced); another
+    value replaces the current one unless the current one was stated later. A forgotten claim comes back only when
+    stated after it was forgotten."""
+    said_how = claim.get("quote") or ""  # the user's sentence tells the topic even when the value does not
+    claim = validated(claim)
+    if any(sensitive(v) for v in (*claim.values(), said_how)):
+        return None
+    store, key = k.store, keys.claim_key(**claim)
+    with store.atomic():
+        gone = one(store, "tombstone", key)
+        if gone and stated_at <= gone["payload"]["at"]:
+            return None
+        e, previous = one(store, "claim", key), current(store, claim["subject"], claim["predicate"])
+        refs = e["payload"]["source_refs"] if e else []
+        said = {"source_refs": refs if source_ref in refs else [*refs, source_ref],
+                "stated_at": max(stated_at, e["payload"]["stated_at"] if e else stated_at)}
+        newest = not previous or said["stated_at"] >= previous["payload"]["stated_at"]
+        if e and e["state"] == "retracted":  # forgotten, and stated anew since
+            e = patch(store, e["id"], "active", reason="claim:anew", now=now,
+                      payload={**claim, **said, "forgotten": False, "superseded_by": None, "supersedes": None})
+        elif e and (e["state"] == "active" or not newest):
+            return patch(store, e["id"], reason="claim:restated", payload=said, now=now)
+        if not e:
+            e = store.create("claim", key, {**claim, **said, "source_type": "user_stated", "confidence": 1.0,
+                                            "learned_at": now}, now=now)
+        if not newest:  # an older message handled late is history from the start
+            return patch(store, e["id"], "superseded", reason="claim:older", now=now,
+                         payload={"superseded_by": previous["id"]})
+        e = patch(store, e["id"], "active", reason="claim:stated", now=now,
+                  payload={**said, "superseded_by": None, **({"supersedes": previous["id"]} if previous else {})})
+        if previous:
+            patch(store, previous["id"], "superseded", reason="claim:replaced", payload={"superseded_by": e["id"]}, now=now)
+    return e
+
+
+def _names(names, payload):
+    """True when the claim names one of the folded `names`, or its subject or value holds the first telling word of
+    one (not an article or a word under three letters)."""
+    firsts = {next((w for w in (part.strip(",.:;()") for part in n.split()) if len(w) >= 3 and w not in ARTICLES), "")
+              for n in names} - {""}
+    return (people.search(names, people.fold(" ".join(str(payload.get(f) or "") for f in LIMITS)))
+            or any(people.search(firsts, people.fold(payload.get(f))) for f in ("subject", "value")))
+
+
+def hide_page(k, rel):
+    """Before a Sensitive page is forgotten: the claims naming it stay private once nothing else says so.
+    shortcut: a claim made after the page is gone is not covered; keep name hashes if that is not enough."""
+    page = people.page_of(Files(k.home), "person", rel)
+    if not page["sensitive"]:
+        return
+    with k.store.atomic():
+        for e in k.store.query("claim"):
+            if _names(page["names"], e["payload"]):
+                patch(k.store, e["id"], reason="claim:private", payload={"private": True})
+
+
+def offerable(k):
+    """A test for "may a job run see this claim": none that names a person on a Sensitive page, and none at all while
+    the pages cannot be listed. The pages are read when the first claim is judged."""
+    @functools.cache
+    def secret():
+        try:
+            return people.hidden(people.pages(k))
+        except (OSError, ValueError) as exc:
+            log.warning("Muse offers no claims: %s", exc)
+
+    return lambda e: (not e["payload"].get("private") and (names := secret()) is not None
+                      and not _names(names, e["payload"]))
+
+
+def changed_since(k, since):
+    """Claims created, replaced or revived after `since`, newest first, for the recheck delta."""
+    ok = offerable(k)
+    rows = [e for e in k.store.query("claim", state=("active", "superseded"), since=since)
+            if e["state_since"] > since and ok(e)]
+    return [{"ref": e["id"], "state": e["state"], "subject": e["payload"]["subject"],
+             "predicate": e["payload"]["predicate"], "value": clip(e["payload"]["value"], 200),
+             "source_type": e["payload"]["source_type"]} for e in rows[:CHANGED]]
+
+
+def forget(k, e, now):
+    """Scrub the claim and tombstone its key: only a statement made after this brings it back."""
+    gone = k.store.create("tombstone", e["natural_key"], {"kind": "claim", "at": now}, now=now)
+    patch(k.store, gone["id"], reason="forget", payload={"at": now}, now=now)
+    patch(k.store, e["id"], None if e["state"] == "retracted" else "retracted", reason="forget", now=now,
+          payload={"subject": "", "predicate": "", "value": "", "source_refs": [], "forgotten": True})
+
+
+def scrub_packets(k, claim_ids=(), signal_ref=None, said_at=None):
+    """Remove the copies stored packets hold of forgotten claims, and of the forgotten signal's own text. A patrol's
+    recent messages carry only their time, which is the signal's `created`."""
+    for packet in k.store.query("packet"):
+        items, context = [], packet["payload"].get("context") or {}
+        recent = context.get("recent_user_messages") or []
+        kept = [m for m in recent if m["at"] != said_at]
+        for i in packet["payload"]["items"]:
+            if i.get("kind") == "intake" and i["ref"] == signal_ref:
+                i = {**i, "excerpt": ""}
+            elif "delta" in i:
+                delta = dict(i["delta"])
+                for name, gone in (("claims_changed", set(claim_ids)), ("new_signals", {signal_ref}),
+                                   ("transcript_tail", {signal_ref})):
+                    if name in delta:
+                        delta[name] = [x for x in delta[name] if x["ref"] not in gone]
+                i = {**i, "delta": delta}
+            items.append(i)
+        changed = {"items": items} if items != packet["payload"]["items"] else {}
+        if kept != recent:
+            changed["context"] = {**context, "recent_user_messages": kept}
+        if changed:
+            patch(k.store, packet["id"], reason="forget", payload=changed)

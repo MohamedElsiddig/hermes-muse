@@ -13,7 +13,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .. import rules
-from ..kernel.store import MACHINES, stale_after
+from ..content_io import Files
+from ..kernel.store import MACHINES, paused, stale_after
 from ..kernel.store.keys import SOURCE_ID
 
 H, D = 3600, 86400
@@ -252,6 +253,15 @@ def detectors(store, now):
                 ids(failing + stalled), "Read the detector's last_error; the kernel tick step `detectors` reports failures")
 
 
+def push_dropped(store, now):
+    """Webhook events taken from Hermes that the patrol never reviewed; the user got a notice listing their titles.
+    Low: a chat message about it is already on its way."""
+    rows = [n for n in store.query("notice", since=now - 7 * D) if n["payload"].get("topic") == "muse-ingest"]
+    count = sum(n["payload"].get("events", 1) for n in rows)
+    return item("push_dropped", "low" if count else "ok", count, 0, f"{count} webhook events not reviewed in 7 days",
+                ids(rows), "Check that the patrol job runs and that proactive is on and shadow off, or set ingest to false")
+
+
 def drains(store, now):
     """A drain job whose latest batch left work, with no batch issued or run running for DRAIN_GRACE: its relay
     stopped (batches in a row that handled nothing, or a lost wake) and the rest waits for the next period."""
@@ -297,7 +307,67 @@ def rules_file(home):
     return item("rules", "ok", len(table["rules"]), "parses", f"{len(table['rules'])} rules, {len(table['executors'])} executors")
 
 
-STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests, assignments, detectors)
+def people_pages(home):
+    """kernel.people keeps an unreadable page's names private and offers nothing when a folder cannot be listed; say
+    so, by count only: a name is not for this report."""
+    files, bad = Files(home), 0
+    for folder in ("memory/people", "memory/groups"):
+        try:
+            names = [n for n in files.names(folder) if n.lower().endswith(".md")]
+        except (OSError, ValueError):
+            bad, names = bad + 1, []
+        for name in names:
+            try:
+                name.encode("utf-8")  # a name that is not UTF-8 counts as unreadable
+                files.read(f"{folder}/{name}", listed=True).decode("utf-8")
+            except (OSError, ValueError):
+                bad += 1
+    return item("people_pages", "medium" if bad else "ok", bad, 0, f"{bad} people or group pages or folders cannot be read",
+                fix="Make muse/memory/people and groups and their pages plain UTF-8 files under 1 MB; until then their people are left out")
+
+
+PAUSE = {"failed_runs": ("its last 3 runs failed", "Read the job's last runs and fix the model or provider error"),
+         "token_budget": ("daily token budget reached: patrol, nightly, feed, research, ponder, re-check and watch jobs do not "
+                          "wake the model; intake, the weekly report, reminders and delivery continue",
+                          "Raise the token_daily_max preference or set it to null"),
+         "daily_cap": ("daily packet limit reached", "The re-check reached its limit for the day; nothing is broken. "
+                       "If this is common, set the recheck preference to shadow or off")}
+SHADOW_REMIND = 7 * D
+
+
+def circuit_breaker(store, now):
+    """A cost breaker holds a job back until the next local day (kernel.packets.trip)."""
+    held = {job: v for job, v in (store.meta("circuit") or {}).items() if paused(v["until"], now)}
+    fixes = sorted({PAUSE[v["why"]][1] for v in held.values()})
+    return item("circuit_breaker", "medium" if held else "ok", len(held), 0,
+                "; ".join(f"{job} paused until {v['local']}: {PAUSE[v['why']][0]}" for job, v in sorted(held.items()))
+                or "no job paused", sorted(held),
+                ". ".join(fixes) + ". It resumes by itself then; reminders and delivery are not affected")
+
+
+def token_cap(store, now):
+    """token_daily_max set, but no tokens recorded for 2 days: the cap cannot stop anything."""
+    cap = store.meta("token_cap")
+    # shortcut: 2 days with the machine off look the same; it clears with the next counted run
+    blind = bool(cap) and now - max(cap["since"], store.meta("usage_counted_at") or 0) >= 2 * D
+    return item("token_cap", "low" if blind else "ok", int(blind), "<2 days",
+                "token_daily_max is set but no tokens were recorded for 2 days, so the cap cannot work"
+                if blind else "no blind token cap", (),
+                "This Hermes or model provider reports no usage: update Hermes, or set token_daily_max to null")
+
+
+def shadow_forgotten(store, now):
+    """Shadow mode left on: what Muse raises on its own has not reached the user for a week."""
+    state = store.meta("shadow")
+    old = bool(state) and now - state["since"] >= SHADOW_REMIND
+    return item("shadow_forgotten", "low" if old else "ok", state["withheld"] if state else 0, "<7 days",
+                f"shadow mode on for {(now - state['since']) / D:.0f} days; {state['withheld']} notices withheld"
+                if state else "shadow mode off", (), "Set the shadow preference to false, or keep it if you meant to")
+
+
+STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
+                assignments, detectors, push_dropped, circuit_breaker, token_cap,
+                shadow_forgotten)
 
 
 # -- Host --------------------------------------------------------------------------------------------
@@ -372,7 +442,7 @@ def deliver_stalled(store, job, now, readable=True):
     grace = 3 * period if period and period > 0 else None
     due = [n for n in store.query("notice", state="scheduled") if (n["payload"].get("next_eligible") or now) < now - (grace or 0)
            and (n["payload"].get("topic") in ("goal-fade", "muse-health", "muse-commitment", "muse-dates", "muse-brief",
-                                        "muse-commitment-suggestion", "muse-research")
+                                        "muse-commitment-suggestion", "muse-research", "muse-ingest")
                 or (n["payload"].get("verified_at") or 0) >= now - stale_after(n["payload"]))] if store else []
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     quiet = not due or state == "unreadable" or state == "enabled" and not grace

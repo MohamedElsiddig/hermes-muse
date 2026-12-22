@@ -11,12 +11,38 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 
 - **Webhook ingest (K13-T24).** New chat-only preference `ingest` (default false): webhook deliveries go to the patrol
   as untrusted detector items instead of an agent turn each, skipped only once recorded. New hook
-  `pre_gateway_dispatch`; `read`/`forget` gain kind `detector`; no schema change.
+  `pre_gateway_dispatch`, registered only while `ingest` is on when the plugin loads (reload to switch it); routes with
+  `skills` are never taken; an event nobody reviewed is listed by title in a notice; `read`/`forget` gain kind
+  `detector`; no schema change.
 
 - **Detectors (K13-T18).** Open goals are now watched by code: a reached deadline, or a change made outside chat, can
   reach you once through the patrol and the usual gates. What is already overdue or changed at upgrade raises nothing.
   A passed deadline is told before the dormant-goal question, which now starts 2 days after it.
   New additive Store kind `detector`, Health item `detectors`; no schema change, no new action, job or schema.
+- **Live turns and usage (K13-T23).** The re-check now sees when you are in a turn (a hashed session id and a time,
+  no text) and holds an ordinary notice for it twice at most. Muse counts requests and tokens of its own job runs
+  (`GET /funnel` `usage`). New chat-only preferences `token_daily_max` (default off: once reached, no job except
+  intake and the weekly report wakes the model until local midnight; reminders and delivery still run) and `usage_probe` (default false:
+  reads the provider's account usage at most once in 6 hours). `provides_hooks` adds `post_api_request` and
+  `on_session_end`.
+- **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a
+  `saved` message: the quote must be in your own lines of the message and contain the value (pasted text without a
+  `>` mark or a mail header can still pass). A claim whose quote fails this is dropped on its own (`claim: refused`)
+  and the message is handled as usual. Forgetting a message also removes it from stored patrol packets. A newer value replaces
+  the current one and keeps it as history. Health, money, beliefs and similar topics are not stored (a word list, so it
+  can miss a paraphrase). No expiry and no count cap. New additive Store kind `claim`, readable and forgettable; the
+  re-check sees `claims_changed`; job runs are not shown a claim that names a person
+  on a `Sensitive` page (or whose subject or value holds their first name), also after that page is forgotten, for claims that
+  existed then. A forgotten claim returns only when you state it again. Native memory is not
+  touched.
+- **People ranking and nightly maintenance (K13-T9).** Code ranks your `memory/people` and `memory/groups` pages
+  (recent private mentions and open items; `Aliases:` adds names; `Sensitive: yes` or a `## Sensitive` heading, or a page that cannot be read, keeps
+  its names out of the ranking, `context.people` and maintenance inputs and outputs; your recent messages, goals and
+  review items elsewhere are not filtered; matching is per line by listed name, so a continuation line that does not
+  repeat the name is kept) and passes the top 5 to patrol and ponder as `context.people`. Nightly may start with up to 2 maintenance
+  items (tenth result schema `maintenance`) when your people pages or `DECISIONS.md` changed; they only write
+  `dreams/alignment/derived/relationships.md` and `alignment.md`. Any forget removes those files; Health `people_pages` reports unreadable pages; forgetting a person
+  or group page leaves a tombstone so no job run recreates it. Notices marked private are withheld from shared routes.
 
 - **Editions (K13-T5).** New chat-only preference `editions` (default false, nothing changes while off): non-urgent
   notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
@@ -26,6 +52,8 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
   are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
 
+- A look-back turn that names somebody on a `Sensitive:` page is withheld from the patrol whole (your recent messages in
+  the patrol context are still not filtered).
 - **Conversation-quiet look-back (K13-T7).** New chat-only preference `lookback` (default false): 30 minutes after a
   private conversation goes quiet the patrol may review its last turn and raise one thing not yet handled. New additive
   Store kind `lookback`, host read `conversation_activity` (ids and times), notice category `lookback`; its notices are
@@ -36,6 +64,14 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   successful or partial read restores the interval. Patrol packets gain `context.sources_paused`. Health now
   also reports a source that has been failing for 30h, whatever its streak. No Store change. `docs/GRANTS.md` is a design only: Muse
   executes no grants.
+
+- **Funnel, shadow mode and cost breaker (K13-T11).** New chat preference `shadow` (default false): the notices Muse
+  raises on its own are recorded and withdrawn instead of sent; code notices and assignment questions still arrive,
+  and turning it off releases nothing old (an item that still matters can be raised again). Status shows it is on and
+  how many it withheld, Health reminds after 7 days, and the funnel's `would_send_at_most` is an upper bound. New read-only `GET /funnel` (counts and enums, per-day rollups kept a year).
+  A packet job whose last 3 runs in a day failed, or `recheck` after 48 packets in a day, is paused until the next local
+  day (Health `circuit_breaker`); intake, reminders and delivery are never paused. New offline
+  `tests/proactivity_eval.py`. No Store schema change, no new action or cron key.
 
 - **Candidate contract, decision log and pacing (K13-T1/T2).** **Behaviour change on upgrade:** notices Muse raises on its own (patrol, goal, assignment, Feed) are now limited to `daily_max` 3 a day (one kept back until 18:00), `min_gap_minutes` 180 between messages and `bundle_max` 3 per message, and wait 10 minutes while the user is writing. Reminders, dates, the brief, suggestions, research briefs and health are exempt; urgent notices skip pacing within `urgent_per_day` and borrow from the next day. Set `daily_max` to null and `min_gap_minutes` to 0 for the old behaviour; all three are on the Manage tab. The patrol result schema gains optional `type`, `claim`, `rationale`, `novelty_basis`, `decision_needed`, `freshness`, `urgent_reason` (required with `priority=urgent`) and `score`; code drops a model notice with no evidence, a passed expiry, a score under its type's threshold or nothing to decide, and treats the same topic about the same link as one event. A typed notice's lifetime counts from when it may first be sent (at most 3 days in total, or its own longer lifetime); an explicit expiry is unchanged. New Store kind `decision` (90 days, no text) appears in `read(kind=trace)` and records: duplicates and gate refusals at draft, a refused unchanged supersede, the holds and withdrawals of scheduling and claiming, patrol and code withdrawals, and urgent claims. Expiry, superseding, a supersede that fails a hard gate, bundle overflow and delivery failures are not recorded there. No Store schema change, no new action or cron key.
 - **Cooldowns, final re-check and prepared work (K13-T3/T4/T6).** **Behaviour change on upgrade:** topics, types and

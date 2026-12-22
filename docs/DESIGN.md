@@ -207,7 +207,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of nine result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of ten result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -279,6 +279,18 @@ through the normal gate. The main session reads them (`read(kind="annual_date")`
 removes one with `feedback(value=stop)` (active → removed, unsent notices withdrawn); `forget` scrubs
 `label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
 annual dates derived from it.
+
+Claims (kind `claim`, `kernel/claims.py`, decision D8) hold what the user stated: payload `{subject, predicate, value,
+source_type: "user_stated", source_refs, confidence: 1.0, stated_at, learned_at, supersedes?, superseded_by?}`, key
+`claim:<sha256(normalized subject|predicate|value)[:24]>`. Intake is the only writer and needs a quote from one
+unbroken run of the user's own lines in the redacted excerpt (not `>` lines, not what follows a forwarded or replied
+mail header) that contains the value; otherwise the claim alone is dropped and reported as `claim: refused`. Text pasted without such a mark is taken as the user's. One value per (subject, predicate) is active; the one stated last wins and the
+others stay as history. Topics on a word list (health, money, beliefs and similar) are not stored; a claim naming a
+person on a Sensitive page, or whose subject or value holds the first telling word of such a name, is not shown to a job run, and keeps that
+after the page is forgotten (claims made later are not covered). Forget scrubs and tombstones the claim and the copies
+in stored packets; only a statement made after the forget brings it back. Forgetting a message also removes it from
+stored patrol packets and keeps it out of new ones. There is no inference, expiry,
+consolidation or native memory write.
 
 Suggestions (kind `suggestion`, keys `suggest:commitment:<sha256(signal_ref)[:24]>` one per signal and
 `suggest:project:<sha256(normalized name)[:24]>` one per project name forever, payload `{kind, title, signal_ref,
@@ -479,12 +491,18 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    events delivered by someone else (kept 3 days while unanswered); polling an external source still needs the user's own
    webhook or tool.
    With `ingest: true` (default false, main session only) the `pre_gateway_dispatch` hook takes a webhook delivery
-   Hermes already authorized (`chat_type` webhook; never a chat, group, other platform, internal or media message) and
+   Hermes already authorized (the gateway's own webhook platform, on a route without `skills`; never a chat, group,
+   relayed, internal or media message) and
    records it for the patrol instead of an agent turn. It returns `skip` only for a recorded or already seen delivery;
-   anything else (preference off or invalid, `proactive: false`, no patrol in 3 hours, two events of the route pending,
+   anything else (preference off or invalid, `proactive: false`, `shadow`, no patrol in 3 hours, two events of the route pending,
    stopped detector, a busy or failing Store) leaves the event to Hermes. Only a route hash and redacted text of at most
    2000 characters are stored, marked untrusted. It covers every webhook route that would start a turn; those routes then
    no longer reply themselves. `forget(kind=detector)` removes the text.
+   The hook is registered only if `ingest` is true when the plugin loads, so switching it needs a plugin or gateway
+   reload; with it off, Hermes keeps its fast path for relayed messages. A delivery already recorded is skipped again
+   for 7 days (the last 200 per route), whatever the preference says by then; a route whose provider sends no stable
+   delivery id cannot be deduplicated. An event dropped unreviewed (3 days unanswered, or `proactive` off or `shadow`
+   on) is listed by title in one `muse-ingest` notice and counted by Health `push_dropped`.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;
@@ -493,6 +511,28 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    twice and then sends, logged. A submitted or expired packet keeps no transcript or signal clips.
    A patrol `send` may bring `prepared` work, written by code to `artifacts/<hex>.md` and attached; its sha256 is
    checked at claim, and a missing or changed file is left off, never announced. A delivered file is never written over.
+   With `shadow: true` (default false) the notices Muse raises on its own (model-written goal, Feed and patrol ones,
+   urgent too) are withdrawn with reason `shadow` once they pass the other gates; code notices and assignment questions
+   and results still go out, and nothing withdrawn is sent when shadow is turned off. Turning it off does clear the
+   patrol's seen marks of the withheld items, so one that still matters can be raised again under the normal caps.
+   Status says it is on, since when and how many it withheld; Health reminds after 7 days (`shadow_forgotten`, low).
+   The count (`would_send_at_most`) is an upper bound: cooldowns, dedupe, budgets and bundles are not applied to it.
+   `GET /funnel` shows what happened from runs to reactions, as counts and enums read from the Store (never notice
+   text), with per-day counts kept in `meta.funnel` for a year. Three runs of a packet job failing in a row within a
+   day, or 48 recheck packets in one day, stop new packets for that job until the next local day (Health
+   `circuit_breaker`); after a pause only new failures count. Intake, reminders and delivery are never stopped.
+   Release bar before any change that raises how much Muse sends: no hard-gate regression in
+   `tests/proactivity_eval.py`, and an ignore rate not worse over 7 live days (shadow off: only a delivered notice can
+   be ignored), both recorded here. Shadow shows volume only. The eval checks the code's gates only; the quality of the model's judgment is not evaluated offline.
+   **Live turns and usage (K13-T23, `kernel/usage.py`).** `pre_llm_call` marks the user's own turns in
+   `meta.live_turn` (a hashed session id and a time), cleared at turn end or after 10 minutes; the re-check holds an
+   ordinary notice for it twice at most. `post_api_request` counts requests and tokens of Muse's own cron runs (by job
+   ownership) into `meta.usage[day][job]`, numbers only, 90 days; delegated children and auxiliary calls are not
+   counted. With `token_daily_max` set, once the day's total reaches it no job except intake and
+   the weekly report wakes the model until local midnight (reminders and delivery still run; Health `circuit_breaker`,
+   and `token_cap` when nothing has been counted for 2 days). With `usage_probe: true` the provider's
+   account usage is read after a Muse run, at most once in 6 hours; a failed read keeps the last good one (unknown if there is none). A Hermes without these
+   hooks leaves the fields absent.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
@@ -570,6 +610,15 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
+
+   Maintenance (K13-T9): code ranks the user's people and group pages for attention order only (never a relationship
+   inferred). Names on `Sensitive:` or unreadable pages, and lines naming them, are left out of that ranking, of
+   `context.people` and of maintenance inputs and outputs only (matching is per line by listed name, so a continuation
+   line that does not repeat the name is kept): the user's recent messages, goals and review items are
+   not filtered. A folder that cannot be listed means no people context and no maintenance (Health `people_pages`), and offers nightly up to two changed areas first (`relationships`,
+   `alignment`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
+   item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader.
+
 5. **Feed.** Each active interest is researched at most once in 20h, longest unchecked first; the model writes
    articles with source refs and they are published silently. One article per packet may carry a notice: its
    source becomes the `src:` notice key (shared with patrol's 7-day history), it passes the same gates (no urgent),
@@ -666,7 +715,7 @@ into the 0.3.x database so the old version neither resends nor reprocesses them.
 
 ## Dashboard and settings
 
-The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/feed`,
+The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read routes (`GET /capabilities`, `/funnel`, `/feed`,
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,

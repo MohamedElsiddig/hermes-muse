@@ -144,8 +144,15 @@ class Files:
             if fd is not None:
                 os.close(fd)
 
-    def read(self, relative):
-        components = parts(relative)
+    def read(self, relative, *, listed=False):
+        """`listed`: the last segment is a name `names` returned, which may hold spaces or any letters."""
+        if listed:
+            folder, _, name = relative.rpartition("/")
+            if name in ("", ".", "..") or "\x00" in name:
+                raise DomainError("invalid_argument", "Invalid resource segments")
+            components = [*parts(folder), name]
+        else:
+            components = parts(relative)
         with self.directory("/".join(components[:-1])) as parent:
             try:
                 fd = open_at(parent, components[-1], os.O_RDONLY | NONBLOCK)

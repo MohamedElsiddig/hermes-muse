@@ -3,10 +3,11 @@ dispositions, never from a model self-report. A closed run of a drain job relays
 (packets.close) and the job is woken again while work remains, however many batches that takes. Only STALLS
 batches in a row that handled nothing (a run that keeps failing) end the relay until the next period."""
 from . import packets
-from .common import H, patch
+from .common import D, H, patch
 
 LEASE = 2 * H
 STALLS = 3
+BROKEN = 3  # runs of a job in a row, within a day, that failed: its breaker trips (packets.trip)
 
 
 def start(k, job, *, job_id, execution_id, packet_id=None, now):
@@ -43,8 +44,22 @@ def check(k, now):
                 closed.append(patch(k.store, run["id"], "abandoned", expect=("running",), reason="host_execution_unknown", now=now))
     closed = [run for run in closed if run]
     for run in closed:
+        breaker(k, run["payload"].get("job"), now)
         relay(k, run, now)
     return len(closed)
+
+
+def breaker(k, job, now):
+    """Only runs the host confirmed count: an unreadable host never closes one. After a pause only the runs since it
+    ended count, so one failure does not pause the next day too."""
+    if job not in packets.JOBS:
+        return
+    until = ((k.store.meta(packets.CIRCUIT) or {}).get(job) or {}).get("until", 0)
+    since = max(now - D, until) if until <= now else now - D
+    last = [r for r in k.store.query("run", state=("ok", "degraded", "failed", "abandoned"), since=since)
+            if r["payload"].get("job") == job and r["state_since"] <= now][:BROKEN]  # later: a wrong clock
+    if len(last) == BROKEN and all(r["state"] in ("failed", "abandoned") for r in last):
+        packets.trip(k, job, "failed_runs", now)
 
 
 def relay(k, run, now):

@@ -598,6 +598,11 @@ def why(object_id: str, selected_profile: str | None = None):
     return read(_views.Views(home(selected_profile)).why, object_id)
 
 
+@router.get("/funnel")
+def funnel(days: int = Query(7, ge=1, le=365), selected_profile: str | None = None):
+    return JSONResponse(read(_views.Views(home(selected_profile)).funnel, days=days), headers=NO_STORE)
+
+
 @router.get("/health")
 def health(selected_profile: str | None = None):
     """The profile's last muse/health.json as written by the health cron; never runs a check."""

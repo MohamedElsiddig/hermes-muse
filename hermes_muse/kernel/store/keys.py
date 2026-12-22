@@ -87,6 +87,11 @@ def detector_notice_key(entity_id, fire_key):
     return f"{entity_id}:{fire_key}"
 
 
+def ingest_dropped_notice_key(entity_id, fire_keys):
+    """The one notice about pushed events of a route that were dropped unreviewed."""
+    return f"dropped:{entity_id}:" + hashlib.sha256(repr(sorted(fire_keys)).encode()).hexdigest()[:24]
+
+
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]
@@ -105,6 +110,12 @@ def decision_key(stage, subject, reason, local_day):
 def commitment_key(signal_ref, what):
     """Commitment natural key: one commitment per signal and normalized statement."""
     return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]
+
+
+def claim_key(subject, predicate, value):
+    """Claim natural key: one claim per normalized subject, predicate and value."""
+    norm = [" ".join(str(v).replace("\0", " ").casefold().split()) for v in (subject, predicate, value)]
+    return "claim:" + hashlib.sha256("\0".join(norm).encode()).hexdigest()[:24]
 
 
 def commitment_notice_key(entity_id, due_at):
@@ -140,6 +151,11 @@ def suggestion_key(kind, subject):
 def suggestion_notice_key(entity_id):
     """The one notice key of a suggestion."""
     return f"suggestion:{entity_id}"
+
+
+def page_key(rel):
+    """Tombstone key of a forgotten person or group page: a hash, so the name is not kept."""
+    return "page:" + hashlib.sha256(str(rel).casefold().encode()).hexdigest()[:24]
 
 
 def research_notice_key(slug, due_at):

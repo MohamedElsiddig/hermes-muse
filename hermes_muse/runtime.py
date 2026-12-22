@@ -15,8 +15,17 @@ from .hooks import Hooks
 from .host import HostAdapter
 from .install import upgrade
 from .kernel import Kernel
+from .kernel.common import preferences
 
 REQUIRED = ("register_tool", "register_skill", "register_system_prompt_section", "register_hook", "on_unload")
+
+
+def ingest_on(home):
+    """Read once, at load: any handler of pre_gateway_dispatch takes Hermes off its idle relay path for everyone."""
+    try:
+        return preferences(home)["ingest"]
+    except (OSError, ValueError):
+        return False
 
 
 def register(ctx, *, plugin_root):
@@ -25,7 +34,7 @@ def register(ctx, *, plugin_root):
     root = Path(plugin_root).resolve()
     adapter = HostAdapter()
     kernel = Kernel(adapter.home, adapter=adapter)
-    hooks = Hooks(kernel)
+    hooks = Hooks(kernel, execution=getattr(ctx, "current_cron_execution", None))
     prompt = ((root / "prompts" / "system.md").read_text(encoding="utf-8")
               .replace("{{MUSE_HOME}}", str(adapter.home / "muse")).replace("{{HERMES_HOME}}", str(adapter.home)))
     ctx.register_skill("companion", root / "skills" / "companion" / "SKILL.md",
@@ -37,7 +46,10 @@ def register(ctx, *, plugin_root):
     ctx.register_hook("post_llm_call", hooks.post_turn)
     ctx.register_hook("pre_tool_call", hooks.pre_tool)
     ctx.register_hook("post_tool_call", hooks.post_tool)
-    ctx.register_hook("pre_gateway_dispatch", hooks.pre_dispatch)  # an older Hermes warns and never calls it
+    ctx.register_hook("post_api_request", hooks.post_api)
+    ctx.register_hook("on_session_end", hooks.turn_end)
+    if ingest_on(adapter.home):  # a change of the preference applies at the next plugin or gateway reload
+        ctx.register_hook("pre_gateway_dispatch", hooks.pre_dispatch)  # an older Hermes warns and never calls it
     ctx.on_unload(hooks.close)
     adapter.loaded(not getattr(ctx, "_load_abandoned", False))  # set by Hermes when the load passed its deadline
     # not a daemon: a short-lived process (a CLI command loads plugins too) finishes install before it exits,
