@@ -9,6 +9,19 @@ Annual dates are a new additive Store kind `annual_date` captured through an opt
 Patrol packets gain an additive `context.recent_outcomes` list (last 24h, at most 10 tool results from private user sessions and Muse-owned cron sessions only, identifiers only, redacted and clipped, never raw output, advisory look-first evidence with no stored ledger; a host read failure yields an empty list); no Store schema change, no new kind, action, schema, column, cron key or hook, and `interface.md` is unchanged.
 The daily brief is opt-in (`preferences.brief`, default false); existing `PROACTIVE_PREFERENCES.md` files without the key stay off and are not overwritten, and unknown header keys and prose are preserved by the shared preference update path. `muse_manage preferences` gains the additive `brief` BOOL (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged and no cron job or model call was added. The Dashboard/Desktop page is no longer read-only: on top of the existing `GET` views it gains `GET /settings`, host-token-authenticated write routes (`PUT /preferences` and the four T10b POST routes listed below), and a Manage tab with a Daily brief switch and a Proactive delivery card (waking hours, daily caps, urgent cap and blocked topics). Preferences remain in `muse/PROACTIVE_PREFERENCES.md`; rollback to older code ignores the additive `brief` key. Notice ratings live only in meta `notice_feedback`; `muse_manage preferences` gains the additive chat-only `reset_learning` BOOL (`interface.md` regenerated), with the 16 actions, 6 schema names, Store schema and cron keys unchanged, no ML model and no new preference. The `/muse` slash command is registered on Hermes 0.22.5+ where `ctx.register_command` and `ctx.ask_choice` exist and skipped silently on older Hermes; passive notices stay plain text, with no Store schema, cron key, prompt, action or schema change. The T10b routes add no Store schema, kind, cron key, action or `interface.md` change.
 
+- **Editions (K13-T5).** New chat-only preference `editions` (default false, nothing changes while off): non-urgent
+  notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
+  kind `edition`; no schema change.
+
+- **Ignored-topic pause (K13-T3 change).** **Behaviour change:** one ignored notice no longer pauses its topic for 14
+  days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
+  are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
+
+- **Conversation-quiet look-back (K13-T7).** New chat-only preference `lookback` (default false): 30 minutes after a
+  private conversation goes quiet the patrol may review its last turn and raise one thing not yet handled. New additive
+  Store kind `lookback`, host read `conversation_activity` (ids and times), notice category `lookback`; its notices are
+  withheld from shared delivery routes. No Store schema change, no new action, job or schema.
+
 - **Source backoff, rate limits and grants design (K13-T10a/T12).** A source that keeps failing is checked less often
   (2x, 4x, ... capped at 24h plus 10% jitter, 6h for `not connected:`); an `error` starting `rate_limit:` stops that source for 24h. A
   successful or partial read restores the interval. Patrol packets gain `context.sources_paused`. Health now

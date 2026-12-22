@@ -94,10 +94,14 @@ MAIN = {  # action: (kind, summary, data schema)
                         daily_max=nullable({**count(0, 50), "description": "notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit"}),
                         min_gap_minutes={**count(0, 1440), "description": "minutes between messages with such notices; 0 is no gap"},
                         bundle_max={**count(1, 5), "description": "such notices in one message"},
+                        topic_pause_after={**count(0, 10), "description": "ignored notices on one topic that pause it; 0 never pauses for this"},
+                        topic_pause_days={**count(1, 90), "description": "days such a pause lasts; not_useful and stop still pause for 30 days"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
+                        editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
+                        lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),
@@ -144,7 +148,7 @@ AUTOMATION = {
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
 PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
-                  "daily_max", "min_gap_minutes", "bundle_max", "blocked_topics")
+                  "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics")
 
 
 JOB_ACTIONS = {

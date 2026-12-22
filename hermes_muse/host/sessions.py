@@ -407,6 +407,17 @@ def outcomes_query(db, since, limit):
             (since, *args, *HIDDEN_KINDS, limit))
 
 
+def activity_query(db, since, limit=5000):
+    """(sql, args) of `conversation_activity`, newest first; the native contract asserts its columns and plan.
+    shortcut: a busier window than `limit` messages loses its oldest; page it if a profile gets there."""
+    _, private, args = private_user(db)
+    return ("SELECT m.id, m.session_id, m.role, m.content, m.timestamp, m.display_kind FROM messages m "
+            "JOIN sessions s ON s.id = m.session_id "
+            f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_TURN} "
+            "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
+            (since, *args, *HIDDEN_KINDS, limit))
+
+
 class Sessions(Part):
     @property
     def path(self):
@@ -466,6 +477,28 @@ class Sessions(Part):
             if len(out) == limit:
                 break
         return out[::-1]
+
+    @tolerant(lambda: None)
+    def conversation_activity(self, since):
+        """Per private user session with a message after `since`: `{session_id, last_at, last_message_id, last_role,
+        last_user_message_id, last_user_at}`, ids and times only. A turn Hermes injected and the replies to it are not
+        activity. None when the host is unreadable."""
+        if not self.path.exists():
+            return []
+        with reader(self.path) as db:
+            rows = db.execute(*activity_query(db, since)).fetchall()
+        out, injected = {}, set()
+        for row in reversed(rows):
+            session, text = row["session_id"], as_text(row["content"]).strip()
+            if row["role"] == "user":
+                (injected.add if machinery(row["display_kind"], text) else injected.discard)(session)
+            if session in injected or not text or text == "[SILENT]":
+                continue
+            a = out.setdefault(session, {"session_id": session, "last_user_message_id": None, "last_user_at": None})
+            a.update(last_at=row["timestamp"], last_message_id=row["id"], last_role=row["role"])
+            if row["role"] == "user":
+                a.update(last_user_message_id=row["id"], last_user_at=row["timestamp"])
+        return list(out.values())
 
     @tolerant(list)
     def recent_outcomes(self, since, limit=40):

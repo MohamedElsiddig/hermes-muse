@@ -400,7 +400,7 @@ def main():
             assert len(list_jobs(include_disabled=True)) == 5  # patrol, intake, nightly, deliver, ponder-1: no duplicates
 
         # K5: bounded outcomes from private user sessions and Muse-owned cron only, identifiers only, newest first.
-        from hermes_muse.host.sessions import outcomes_query
+        from hermes_muse.host.sessions import activity_query, outcomes_query
         t = time.time() + 10
         with closing(sqlite3.connect(home / "state.db")) as db, db:
             db.execute("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES ('sub-run','subagent','dm',NULL,?)", (t,))
@@ -455,6 +455,31 @@ def main():
         with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
             assert host.sessions.transcript_tail(None, 0) is None, "a read error is not an empty tail"
         assert (home / "state.db").read_bytes() == state_before, "transcript_tail must stay read-only"
+        # K13-T7: ids and times per private session; injected turns and their replies, silent and hidden rows are not activity.
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            for i, (sid, role, content, ts, kind) in enumerate((
+                    ("chat", "user", "[Cronjob \"muse-deliver\" output]", t + 4, None),
+                    ("chat", "assistant", "Here is what arrived.", t + 5, None),
+                    ("chat", "assistant", "[SILENT]", t + 6, None),
+                    ("shelved", "user", "hidden words", t + 7, None))):
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) "
+                           "VALUES (?,?,?,?,?,?)", (sid, role, content, ts, f"activity-{i}", kind))
+        state_before = (home / "state.db").read_bytes()
+        activity = {a["session_id"]: a for a in host.sessions.conversation_activity(t)}
+        assert set(activity) == {"chat"} and set(activity["chat"]) == {
+            "session_id", "last_at", "last_message_id", "last_role", "last_user_message_id", "last_user_at"}, activity
+        assert activity["chat"]["last_at"] == t + 2 and activity["chat"]["last_role"] == "assistant" \
+            and activity["chat"]["last_user_at"] == t + 1, activity
+        assert "hunter2xyz" not in json.dumps(activity) and "booked" not in json.dumps(activity)
+        with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
+            assert host.sessions.conversation_activity(0) is None, "a read error is not a quiet profile"
+        assert (home / "state.db").read_bytes() == state_before, "conversation_activity must stay read-only"
+        with closing(sqlite3.connect(home / "state.db")) as db:
+            sql, args = activity_query(db, 0)
+            columns = [column[0] for column in db.execute(sql, args).description]
+            plan = " | ".join(row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, args))
+        assert columns == ["id", "session_id", "role", "content", "timestamp", "display_kind"], columns
+        assert "SEARCH s USING" in plan and "SCAN m" not in plan, plan
         empty = base / "empty-home"
         empty.mkdir()
         assert HostAdapter(empty).sessions.recent_outcomes(0) == [] and HostAdapter(empty).sessions.transcript_tail(None, 0) == []
