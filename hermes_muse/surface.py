@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -116,8 +116,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL,
                         reset_learning=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity or suggestion; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question.",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion"), id=ID,
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question.",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.",
@@ -602,7 +602,7 @@ class Surface:
         open_states = {"goal": ("active", "waiting"), "notice": ("drafted", "scheduled", "sending", "unknown"),
                        "finding": ("open",), "watch": ("active",), "interest": ("active",), "idea": ("active",),
                        "commitment": ("open",), "annual_date": ("active",), "opportunity": ("open",),
-                       "signal": ("new", "parked"), "suggestion": ("pending",)}
+                       "signal": ("new", "parked"), "suggestion": ("pending",), "open_loop": ("open", "snoozed")}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
         return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now()),
                 **self.shadow_status()}

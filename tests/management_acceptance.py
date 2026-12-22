@@ -188,7 +188,8 @@ def main(base):
     routes = [(r.path, sorted(r.methods)) for r in api.router.routes]
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
-                    ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST")}
+                    ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
+                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
@@ -902,6 +903,31 @@ def main(base):
           and paged_c2.json().get("next_cursor") is None and paged_c2.json().get("complete") is True
           and all_c.status_code == 200 and all_c.json().get("total") == 6,
           {"p1": paged_c.json(), "p2": paged_c2.json(), "all_total": all_c.json().get("total")})
+
+    # -- K13-T29: GET /loops, POST /loops/{id}, POST /loops/{id}/forget ---------------------
+    home_l, kl = seed_home(base, "profile-loops", now)
+    lp = api._loops.add(kl, "sig:l1", kind="waiting_on", what="Loop one", quote="private words", now=time.time())[0]
+    with patched(home=lambda selected_profile=None: home_l, write_home=lambda: home_l, authorize=lambda request: None):
+        url = f"/loops/{lp['id']}"
+        listed_l = client.get("/loops")
+        bad_l = [client.post(url, json=body) for body in ({}, {"state": "snoozed"}, {"state": "open", "what": "x"},
+                                                          {"snooze_until": "tomorrow"}, {"due_at": True}, {"what": ""})]
+        snoozed = client.post(url, json={"snooze_until": time.time() + 3600})
+        edited = client.post(url, json={"what": "Loop renamed"})
+        resolved = client.post(url, json={"state": "resolved"})
+        twice = client.post(url, json={"snooze_until": time.time() + 3600})
+        reopened = client.post(url, json={"state": "open"})
+        forgot = client.post(url + "/forget")
+        gone = client.post(url, json={"state": "open"})
+        after_l = client.get("/loops", params={"state": "all"})
+    check("K13-T29 loop routes list, snooze, edit, resolve, reopen and forget, refuse bad bodies and never expose the quote",
+          listed_l.status_code == 200 and [r["what"] for r in listed_l.json()["items"]] == ["Loop one"]
+          and "private words" not in listed_l.text
+          and [r.status_code for r in bad_l] == [400] * 6
+          and [r.json().get("state") for r in (snoozed, edited, resolved, reopened)] == ["snoozed", "snoozed", "resolved", "open"]
+          and twice.status_code == 409 and forgot.json().get("result") == "forgotten" and gone.status_code == 404
+          and after_l.json()["items"] == [] and resolved.headers.get("cache-control") == "no-store",
+          [listed_l.text, [r.text for r in bad_l], snoozed.text, edited.text, resolved.text, twice.text, reopened.text, forgot.text])
 
     home_all, ka = seed_home(base, "profile-commitments-all", now)
     o1 = api._commitments.add(ka, "sig:o1", what="Open one", due_at=now + 50, now=now - 20)

@@ -10,7 +10,7 @@ import logging
 
 from ..content_io import DomainError, Files, revision
 from ..host.sessions import redact
-from . import artifacts, candidates, commitments, goals, notifier, people, recheck, suggestions
+from . import artifacts, candidates, commitments, goals, loops, notifier, people, recheck, suggestions
 from .common import D, H, clip, local_day, one, patch, preferences
 from .store import keys
 
@@ -116,6 +116,7 @@ def open_loops(k):
     rows = [(g["id"], "goal", g["title"]) for g in goals.open_list(k)]
     rows += [(c["id"], "commitment", c.get("what")) for c in commitments.open_list(k)]
     rows += [(e["id"], "suggestion", e["payload"].get("title")) for e in suggestions.live_pending(k)]
+    rows += [(e["id"], "open_loop", e["what"]) for e in loops.open_list(k)]
     return [{"ref": ref, "kind": kind, "title": clip(redact(str(title or "")), 200)} for ref, kind, title in rows][:OPEN_LOOPS]
 
 

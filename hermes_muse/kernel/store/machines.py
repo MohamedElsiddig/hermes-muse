@@ -72,6 +72,10 @@ MACHINES = {
     "decision": Machine("logged", {"logged": (90 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
+    # Something still hanging (kernel.loops); open is dropped by its code-set deadline, snoozed reopens by its own.
+    "open_loop": Machine("open", {"open": (30 * D, "dropped"), "snoozed": (None, "open")},
+                         edges({"open": "snoozed resolved dropped", "snoozed": "open resolved dropped",
+                                "resolved": "open", "dropped": "open"})),
     # What is known about the user (kernel.claims): one value per (subject, predicate) counts, replaced ones stay as
     # history; a guess that contradicts the user stays active beside it, flagged. Guesses expire by payload stale_after.
     "claim": Machine("active", {}, edges({"active": "superseded retracted", "superseded": "active retracted",

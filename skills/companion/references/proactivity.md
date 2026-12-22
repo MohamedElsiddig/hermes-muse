@@ -142,6 +142,12 @@ Explicit commitments and reminders the user stated in private messages are captu
 their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time, respecting quiet
 hours and daily budgets so one may arrive after the exact time; patrol neither re-checks nor reuses that topic.
 
+Open loops (`read(kind=open_loop)`) are what is still hanging: something someone owes the user, a matter to come back
+to, preparation for an event, or something they asked you to come back to. Code raises each one once (topic
+`muse-loops`), then it waits. When the user says it is settled, record `muse_manage feedback` (kind `open_loop`, value
+`useful`); to stop it, value `stop`. Snoozing, rewording and reopening are on the Manage tab. Do not offer one again
+yourself, and do not make a commitment for it unless they ask to be reminded.
+
 Soft intentions and projects the user describes in private messages are stored by intake as suggestions; code
 drafts one ordinary-priority `tell` notice under topic `muse-commitment-suggestion` (commitment) or `muse-research`
 (project) asking whether to record it, respecting quiet hours and daily budgets. Patrol neither re-checks nor

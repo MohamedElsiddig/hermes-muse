@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, claims, commitments, dates, detectors, lookback, maintenance, notifier, recheck, suggestions
+from . import artifacts, brief, claims, commitments, dates, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -54,6 +54,11 @@ def feedback(k, e, value, note="", *, now, choice=None):
             raise ValueError("value must be useful, not_useful or stop for a suggestion")
         row = (suggestions.accept(k, e["id"], now=now, mark=mark) if value == "useful"
                else suggestions.dismiss(k, e["id"], value, now, mark=mark))
+        return {"result": "recorded", "id": e["id"], "state": row["state"]}
+    if e["kind"] == "open_loop":
+        if value not in ("useful", "not_useful", "stop"):
+            raise ValueError("value must be useful (it is done), not_useful or stop (drop it) for an open loop")
+        row = loops.close(k, e["id"], "resolved" if value == "useful" else "dropped", now)
         return {"result": "recorded", "id": e["id"], "state": row["state"]}
     if e["kind"] == "opportunity":
         if value not in ("useful", "not_useful", "stop"):
@@ -122,6 +127,23 @@ def _forget_commitment(k, e, now):
     _forget_drawn(k, f"commitment:{e['id']}", now, brief._label(e["payload"].get("what")))
 
 
+def _forget_loop(k, e, now):
+    """Scrub one open loop, its tombstone, its unsent reminder, sent ones' words and the copies packets hold."""
+    store = k.store
+    store.create("tombstone", e["natural_key"], {"kind": "open_loop", "at": now}, now=now)
+    scrub = {"what": "", "quote": "", "counterparty": "", "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "dropped", expect=loops.OPEN, reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    loops.withdraw_notices(k, e["id"], "forget", now)
+    _forget_drawn(k, f"open_loop:{e['id']}", now)
+    for packet in store.query("packet"):
+        context = packet["payload"].get("context") or {}
+        kept = [x for x in context.get("open_loops", ()) if x.get("id", x.get("ref")) != e["id"]]
+        if len(kept) != len(context.get("open_loops", ())):
+            patch(store, packet["id"], reason="forget", payload={"context": {**context, "open_loops": kept}}, now=now)
+
+
 def _forget_annual_date(k, e, now):
     """Scrub one annual date (active -> removed, terminal states patched in place), leave its tombstone and withdraw
     any unsent notice naming it. Caller holds the Store transaction."""
@@ -160,7 +182,7 @@ def _forget_opportunity(k, e, now):
 
 
 def forget(k, e, *, now):
-    """Scrub a signal, interest, idea, claim, commitment, annual date, opportunity or suggestion and leave a tombstone so
+    """Scrub a signal, interest, idea, claim, open loop, commitment, annual date, opportunity or suggestion and leave a tombstone so
     old evidence cannot recreate it (a detector keeps its event hashes instead); forgetting a signal also scrubs the claims, commitments, annual dates, opportunities
     and suggestions derived from it; a Feed item is deleted."""
     maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
@@ -177,6 +199,9 @@ def forget(k, e, *, now):
         if kind == "claim":
             claims.forget(k, e, now)
             claims.scrub_packets(k, [e["id"]])
+            return {"result": "forgotten", "id": e["id"]}
+        if kind == "open_loop":
+            _forget_loop(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
         if kind == "commitment":
             _forget_commitment(k, e, now)
@@ -206,6 +231,9 @@ def forget(k, e, *, now):
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)
+            for derived in store.query("open_loop"):
+                if derived["payload"].get("signal_ref") == e["natural_key"]:
+                    _forget_loop(k, derived, now)
             for derived in store.query("annual_date"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_annual_date(k, derived, now)

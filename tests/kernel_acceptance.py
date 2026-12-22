@@ -5039,9 +5039,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector"}
-    check("T28b no Store migration: 24 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 24 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector", "open_loop"}
+    check("T28b no Store migration: 25 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 25 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -7965,7 +7965,7 @@ def part_quieting(base):
             "urgent_per_day": 50, "blocked_topics": []}
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
                  "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
-                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC}
+                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC, "open_loop": notifier.LOOP_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -8014,7 +8014,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
@@ -14276,6 +14276,186 @@ def part_fence(base):
     return k
 
 
+
+
+def part_loops(base):
+    """K13-T29: open loops from the user's own private words, their lifecycle, and who owns which case."""
+    from hermes_muse.kernel import claims, lookback, loops, records, why
+    from hermes_muse.kernel.common import one
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "home", {"ordinary_per_day": None})
+    people_dir = home / "muse" / "memory" / "people"
+    people_dir.mkdir(parents=True)
+    (people_dir / "zed.md").write_text("# Zed Quill\n\nSensitive: yes\n", encoding="utf-8")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface = Surface(k)
+
+    def said(text, loop=None, **result):
+        clock[0] += 60
+        host.add("chat", "user", text, clock[0] - 1)
+        intake.capture(k, clock[0])
+        packet = k.build_packet("intake", clock[0])
+        if not packet["id"]:
+            clock[0] += H
+            packet = k.build_packet("intake", clock[0])
+        ref = packet["items"][-1]["ref"]
+        answer = {"ref": ref, "disposition": "saved", **result}
+        if loop:
+            answer["open_loop"] = loop if loop.get("action", "add") != "add" else {"quote": text, **loop}
+        return k.submit(packet["id"], [answer])[0], ref
+
+    def waiting(what, who="", **more):
+        return {"kind": "waiting_on", "what": what, **({"counterparty": who} if who else {}), **more}
+
+    def rows(*states):
+        return [e["payload"]["what"] for e in k.store.query("open_loop", state=states or ("open", "snoozed"))]
+
+    def the(what):
+        return next(e for e in k.store.query("open_loop") if e["payload"]["what"] == what)
+
+    def notices():
+        return [n for n in k.store.query("notice") if n["payload"].get("topic") == "muse-loops"]
+
+    out, ref = said("Bob said he will send the draft contract", waiting("draft contract", "Bob"))
+    e = the("draft contract")
+    check("K13-T29 a waiting loop is kept with its owner, counterparty and signal, stale after 3 days",
+          out.get("state") == "disposed" and "open_loop" not in out and e["state"] == "open"
+          and e["payload"]["owner"] == "external" and e["payload"]["counterparty"] == "Bob"
+          and e["payload"]["signal_ref"] == ref and abs(e["payload"]["check_at"] - clock[0] - 3 * D) < 5, [out, e])
+    check("K13-T29 a replayed submit does not add a second loop", rows() == ["draft contract"], rows())
+
+    refused = {}
+    for label, text, loop, extra in (
+            ("quote_not_own_words", "> Ann will send the slides\nfyi", waiting("slides", quote="Ann will send the slides"), {}),
+            ("sensitive", "Waiting on the clinic to send my diagnosis", waiting("clinic diagnosis"), {}),
+            ("private", "Zed Quill will send the photos", waiting("photos", "Zed Quill"), {}),
+            ("tracked_elsewhere", "Remind me to chase Cy tomorrow", waiting("chase Cy"),
+             {"commitment": {"action": "add", "what": "chase Cy"}}),
+            ("tracked_elsewhere", "I should maybe chase Di", waiting("chase Di"),
+             {"commitment": {"action": "suggest", "what": "chase Di"}}),
+            ("tracked_elsewhere", "Still to chase Cy", {"kind": "follow_up", "what": "Chase  cy"}, {}),
+            ("open_loop.due", "The demo was yesterday", {"kind": "pre_event", "what": "demo", "due": "2020-01-01"}, {})):
+        try:
+            out, _ = said(text, loop, **extra)
+        except ValueError as exc:
+            out = {"error": str(exc)}
+        refused[text] = (label, out.get("open_loop_reason") or out.get("error"))
+    check("K13-T29 loops are refused for quoted words, sensitive topics, Sensitive people and cases another record owns",
+          rows() == ["draft contract"] and all(a in str(b) for a, b in refused.values()), [refused, rows()])
+    said("Still waiting on Bob for the draft contract", waiting("Draft  contract", "Bob"))
+    check("K13-T29 the same loop said again is not doubled", rows() == ["draft contract"], rows())
+
+    out, ref = said("I need the slides ready, the board review is in five days",
+                    {"kind": "pre_event", "what": "board review slides", "due": _iso(clock[0] + 5 * D, k)})
+    said("Can you come back to the trip question next week", {"kind": "bot_followup", "what": "flight options"})
+    check("K13-T29 a loop the user hands to Muse is owned by the bot", the("flight options")["payload"]["owner"] == "bot", rows())
+
+    clock[0] = the("draft contract")["payload"]["check_at"] + 1
+    k.tick(clock[0])
+    first = notices()
+    texts = sorted(notifier.text_of(n["payload"]) for n in first)
+    check("K13-T29 a stale loop raises one code notice with the user's words",
+          any("Still waiting on Bob: draft contract" in t and "Bob said he will" in t for t in texts), texts)
+    k.tick(clock[0] + H)
+    clock[0] += 2 * D
+    k.tick(clock[0])
+    check("K13-T29 after that one reminder the loop waits passively",
+          [n["payload"]["evidence"] for n in notices()].count([f"open_loop:{the('draft contract')['id']}"]) == 1
+          and the("draft contract")["state"] == "open", notices())
+    check("K13-T29 a pre-event loop closes by itself once the event passed",
+          (clock.__setitem__(0, the("board review slides")["payload"]["due_at"] + 1), k.tick(clock[0]))
+          and the("board review slides")["state"] == "resolved", the("board review slides"))
+    clock[0] += 15 * D
+    k.tick(clock[0])
+    check("K13-T29 an untouched loop is dropped by its deadline", the("draft contract")["state"] == "dropped",
+          the("draft contract"))
+
+    said("Eve owes me the invoice", waiting("invoice", "Eve"))
+    e = the("invoice")
+    loops.snooze(k, e["id"], clock[0] + D, clock[0])
+    check("K13-T29 a snoozed loop raises nothing while asleep",
+          (k.tick(clock[0] + H), the("invoice")["state"])[1] == "snoozed" and not [
+              n for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"]], notices())
+    clock[0] += D + 1
+    k.tick(clock[0])
+    check("K13-T29 a snooze that ends reopens the loop and reminds",
+          the("invoice")["state"] == "open"
+          and [n for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"]], the("invoice"))
+    loops.edit(k, e["id"], what="final invoice", now=clock[0])
+    check("K13-T29 an edit changes the words and withdraws the unsent reminder",
+          the("final invoice")["payload"]["reminded_at"] is None and all(
+              n["state"] == "withdrawn" for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"]), notices())
+    bad = []
+    for call in (lambda: loops.edit(k, e["id"], what="my diagnosis letter", now=clock[0]),
+                 lambda: loops.edit(k, e["id"], what="Zed Quill letter", now=clock[0]),
+                 lambda: loops.snooze(k, e["id"], clock[0] - 1, clock[0]),
+                 lambda: loops.reopen(k, e["id"], clock[0])):
+        try:
+            call()
+            bad.append(call)
+        except ValueError:
+            pass
+    check("K13-T29 sensitive edits, a snooze into the past and reopening an open loop are refused", not bad, bad)
+    out, _ = said("Eve sent it", {"action": "resolve", "ref": e["id"]})
+    check("K13-T29 the user saying so in chat resolves it", the("final invoice")["state"] == "resolved", [out, the("final invoice")])
+    loops.reopen(k, e["id"], clock[0])
+    check("K13-T29 a closed loop can be reopened", the("final invoice")["state"] == "open", the("final invoice"))
+    records.feedback(k, the("final invoice"), "stop", now=clock[0])
+    check("K13-T29 feedback stop drops a loop", the("final invoice")["state"] == "dropped", the("final invoice"))
+
+    said("Fay will confirm the venue", waiting("venue confirmation", "Fay"))
+    e = the("venue confirmation")
+    check("K13-T29 open loops reach the intake and look-back context",
+          e["id"] in [r["id"] for r in loops.open_list(k)] and e["id"] in [r["ref"] for r in lookback.open_loops(k)], None)
+    check("K13-T29 a job run reads a loop", surface.muse_manage_read({"kind": "open_loop", "id": e["id"]}, {"kind": "cron"})
+          ["payload"]["what"] == "venue confirmation", None)
+    (people_dir / "fay.md").write_text("# Fay\n\nSensitive: yes\n", encoding="utf-8")
+    hidden = surface.muse_manage_read({"kind": "open_loop"}, {"kind": "cron"})
+    seen_by_user = surface.muse_manage_read({"kind": "open_loop", "id": e["id"]}, {"kind": "user"})
+    traced = why.trace(k.store, clock[0], entity_id=e["id"], view=claims.veil(k))
+    check("K13-T29 a job run's trace of a hidden loop carries no words", "venue" not in json.dumps(traced), traced)
+    clock[0] = e["payload"]["check_at"] + 1
+    k.tick(clock[0])
+    check("K13-T29 a page that turns Sensitive hides the loop from job runs and stops its reminder, not from the user",
+          "venue" not in json.dumps(hidden) and seen_by_user["payload"]["what"] == "venue confirmation"
+          and e["id"] not in [r["id"] for r in loops.open_list(k)]
+          and not [n for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"]], hidden)
+    (people_dir / "fay.md").unlink()
+
+    out, ref = said("Gus will send the minutes of the offsite", waiting("offsite minutes", "Gus"))
+    e = the("offsite minutes")
+    clock[0] = e["payload"]["check_at"] + 1
+    k.tick(clock[0])
+    notice = next(n for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"])
+    k.build_packet("intake", clock[0])
+    records.forget(k, one(k.store, "signal", ref), now=clock[0])
+    left = json.dumps([k.store.get(e["id"])["payload"], k.store.get(notice["id"]),
+                       [p["payload"].get("context") for p in k.store.query("packet")]])
+    check("K13-T29 forgetting the message scrubs its loop, the notice drafted from it and stored copies",
+          "minutes" not in left and k.store.get(e["id"])["state"] == "dropped"
+          and "\"forgotten\": true" in json.dumps(why.trace(k.store, clock[0], entity_id=notice["id"])), left)
+    try:
+        loops.add(k, ref, kind="waiting_on", what="offsite minutes", quote="x", now=clock[0])
+        again = loops.add(k, ref, kind="waiting_on", what="offsite minutes", quote="x", now=clock[0])
+    except ValueError as exc:
+        again = str(exc)
+    check("K13-T29 a forgotten loop is not rebuilt from old evidence", again == (None, "forgotten"), again)
+    said("Hal will send the keys", waiting("spare keys", "Hal"))
+    records.forget(k, the("spare keys"), now=clock[0])
+    check("K13-T29 forget a loop scrubs it and leaves a tombstone",
+          "keys" not in json.dumps([x["payload"] for x in k.store.query("open_loop")])
+          and one(k.store, "tombstone", next(x for x in k.store.query("open_loop") if x["payload"].get("forgotten")
+                                             and x["payload"]["signal_ref"] != ref)["natural_key"]), None)
+    return k
+
+
+def _iso(at, k):
+    return datetime.fromtimestamp(at, k.tz()).isoformat()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -14291,7 +14471,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

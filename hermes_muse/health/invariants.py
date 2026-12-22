@@ -469,7 +469,7 @@ def deliver_stalled(store, job, now, readable=True):
     grace = 3 * period if period and period > 0 else None
     due = [n for n in store.query("notice", state="scheduled") if (n["payload"].get("next_eligible") or now) < now - (grace or 0)
            and (n["payload"].get("topic") in ("goal-fade", "muse-health", "muse-commitment", "muse-dates", "muse-brief",
-                                        "muse-commitment-suggestion", "muse-research", "muse-ingest")
+                                        "muse-commitment-suggestion", "muse-research", "muse-ingest", "muse-loops")
                 or (n["payload"].get("verified_at") or 0) >= now - stale_after(n["payload"]))] if store else []
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     quiet = not due or state == "unreadable" or state == "enabled" and not grace

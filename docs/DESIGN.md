@@ -33,7 +33,7 @@ inbound entries     __init__.py → runtime.register · cron_entry.py → entry.
                     · dashboard/plugin_api.py · command.py → command.register
 application         surface.py (model tools) · hooks.py (main session) · entry.py (job output)
                     · install.py · views.py (Dashboard views, read-only) · health/ (independent, read-only)
-kernel/             intake · notifier · brief · commitments · dates · suggestions · goals · assignments · review · sources · packets · ponder · research · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
+kernel/             intake · notifier · brief · commitments · dates · suggestions · loops · goals · assignments · review · sources · packets · ponder · research · runs · records · receipts · journal · preferences · opportunities · Kernel.tick
                     ← the only place that writes entity state
 kernel/store/       Store v2, keys, machines, migrate, bridge (stdlib only)
 shared              content_io (Files, revision) · locks · rules (RULES.md, pure) · calendar normalization
@@ -74,6 +74,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
 | decision | logged → expired (why a notice was held, dropped, withdrawn, refused as a duplicate or sent as urgent; not expiry or supersede; no notice text) | 90 days |
 | commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
+| open_loop | open ↔ snoozed → resolved / dropped, reopenable | open: code-set, check time + 14d → dropped; snoozed: wake time → open |
 | annual_date | active → removed | — |
 | opportunity | open → accepted / dismissed / expired | 30 days → expired |
 | suggestion | pending → accepted / dismissed / expired | 7 days → expired |
@@ -733,6 +734,19 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    cleanup invalidates it: an add applies if it still fits; a patch or remove is pinned to the entry it matched.
    `post_tool_call` records those receipts. `post_llm_call` runs a background tick and, after 5 quiet minutes, may
    wake intake (at most 3 times a day).
+
+## Open loops
+
+`kernel/loops.py` (K13-T29) keeps what is still hanging, captured by intake from the user's own private words:
+`waiting_on` (someone owes the user), `follow_up`, `pre_event` (needs a due time) and `bot_followup` (the user asked
+Muse to come back to it). One owner per case: an explicit promise or reminder is a commitment, a hedge or project a
+suggestion, a birthday or renewal an annual date; a loop is not added for a message or wording one of those or an open
+goal holds, look-back sees loops in `context.open_loops`, and detectors do not read them. Privacy follows claims (own
+words, sensitive word list, no one on a Sensitive page; a page that turns Sensitive later hides the loop from job runs
+and stops its reminder). Each open loop raises one code notice (`muse-loops`) at its due time, else after 3 days (a day
+before an event), then waits passively and is dropped 14 days later; a passed event resolves itself. The user resolves
+or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on the Manage tab (`GET /loops`,
+`POST /loops/{id}`, `POST /loops/{id}/forget`). Forget also blanks the notices drafted from it.
 
 ## What the main session receives
 

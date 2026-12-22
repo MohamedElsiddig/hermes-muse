@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact
-from . import claims, commitments, dates, people, suggestions
+from . import claims, commitments, dates, loops, people, suggestions
 from .common import D, count_today, one, patch
 from .sources import classify
 from .store import signal_key
@@ -20,6 +20,8 @@ PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
 CLAIM_FIELDS = (*claims.LIMITS, "quote")
+LOOP_ACTIONS = ("add", "resolve", "drop")
+LOOP_FIELDS = ("action", "ref", "kind", "what", "quote", "counterparty", "due")
 NOT_OWN = re.compile(r"forwarded message|original message|begin forwarded|转发的?邮件|原始邮件", re.I)
 MAIL_FROM, MAIL_SENT = re.compile(r"[\s*]*From:"), re.compile(r"\b(?:Sent|Date):")
 MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
@@ -109,6 +111,46 @@ def _prepare_claim(signal, raw):
     return {**values, "quote": quote}
 
 
+def _prepare_loop(k, signal, raw, allowed, now):
+    """Validate one open_loop object before any write: (action, values), or a reason code when the quote is not the
+    user's own words (the message is still disposed)."""
+    if not isinstance(raw, dict):
+        raise ValueError("open_loop must be an object")
+    extra = sorted(set(raw) - set(LOOP_FIELDS))
+    if extra:
+        raise ValueError(f"open_loop.{extra[0]} is not a field; fields: {', '.join(LOOP_FIELDS)}")
+    action = raw.get("action", "add")
+    if action not in LOOP_ACTIONS:
+        raise ValueError(f"open_loop.action must be one of {', '.join(LOOP_ACTIONS)}")
+    if action != "add":
+        ref = raw.get("ref")
+        if set(raw) != {"action", "ref"} or not isinstance(ref, str) or allowed is not None and ref not in allowed:
+            raise ValueError(f"open_loop.{action} takes only action and a ref from context.open_loops")
+        return action, {"ref": ref}
+    if "ref" in raw:
+        raise ValueError("open_loop.ref is not allowed for add")
+    if raw.get("kind") not in loops.KINDS:
+        raise ValueError(f"open_loop.kind must be one of {', '.join(loops.KINDS)}")
+    quote = commitments.text(raw.get("quote"), "open_loop.quote", loops.QUOTE_MAX, required=True)
+    values = {"kind": raw["kind"], "quote": quote,
+              "what": commitments.text(raw.get("what"), "open_loop.what", loops.WHAT_MAX, required=True),
+              "counterparty": None if raw.get("counterparty") is None
+              else commitments.text(raw["counterparty"], "open_loop.counterparty", loops.WHO_MAX),
+              "due_at": _parse_due(k, raw["due"], now, "open_loop.due") if "due" in raw else None}
+    if values["kind"] == "pre_event" and values["due_at"] is None:
+        raise ValueError("open_loop.due is required for a pre_event")
+    if not any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(signal["payload"].get("excerpt") or "")):
+        return "quote_not_own_words"
+    return action, values
+
+
+def _apply_loop(k, signal, action, values, now):
+    """The reason an add was not kept, else None."""
+    if action == "add":
+        return loops.add(k, signal["natural_key"], **values, now=now)[1]
+    loops.close(k, values["ref"], "resolved" if action == "resolve" else "dropped", now)
+
+
 def _prepare_annual_date(signal, raw):
     """Validate one annual_date object before any write; returns its validated fields."""
     if not isinstance(raw, dict):
@@ -170,14 +212,14 @@ def _prepare_project(signal, raw):
     return {"name": name, "summary": summary, "questions": questions, "weekday": weekday, "hour": hour}
 
 
-def _parse_due(k, value, now):
+def _parse_due(k, value, now, field="commitment.due"):
     if not isinstance(value, str):
-        raise ValueError("commitment.due must be an ISO 8601 date or time")
+        raise ValueError(f"{field} must be an ISO 8601 date or time")
     if len(value) > 40:
-        raise ValueError("commitment.due must be 1–40 characters of ISO 8601")
+        raise ValueError(f"{field} must be 1–40 characters of ISO 8601")
     raw = value.strip()
     if not raw:
-        raise ValueError("commitment.due must be 1–40 characters of ISO 8601")
+        raise ValueError(f"{field} must be 1–40 characters of ISO 8601")
     try:
         if DATE_ONLY.match(raw):
             day = datetime.strptime(raw, "%Y-%m-%d")
@@ -192,7 +234,7 @@ def _parse_due(k, value, now):
         raise ValueError(f"commitment.due {value!r} is not an ISO 8601 date or time") from None
     ts = at.timestamp()
     if not now - D <= ts <= now + 365 * D:
-        raise ValueError("commitment.due must be between yesterday and one year from now")
+        raise ValueError(f"{field} must be between yesterday and one year from now")
     return ts
 
 
@@ -307,12 +349,14 @@ def _apply_annual(k, signal, values, now):
 
 
 def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None,
-            project=None, claim=None):
+            project=None, claim=None, open_loop=None, allowed_loops=None):
     """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, suggest, or update/done/drop
     on an id from the packet's context.open_commitments), one annual_date (label, month_day, kind, optional quote), or
     one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
     disposal; and one claim (subject, predicate, value, quote), never applied again on a replay. A claim whose quote
-    does not carry it is left out and named in the returned `claim_refused`. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
+    does not carry it is left out and named in the returned `claim_refused`. One open_loop (add, or resolve/drop an id
+    from context.open_loops) likewise; an add that is not kept is named in `loop_refused`, and a message that also has a
+    commitment, annual_date or project is theirs, not a loop. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
     assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
@@ -324,9 +368,12 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         raise ValueError("project is allowed only with disposition=saved")
     if claim is not None and disposition != "saved":
         raise ValueError("claim is allowed only with disposition=saved")
+    if open_loop is not None and disposition != "saved":
+        raise ValueError("open_loop is allowed only with disposition=saved")
     facts = [str(f).strip()[:1000] for f in facts or () if str(f).strip()][:20]
     replayed = False
     moved = None
+    loop_refused = None
     with k.store.atomic():
         e = one(k.store, "signal", ref)
         if e is None:
@@ -338,6 +385,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         project_values = _prepare_project(e, project) if project is not None else None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         claim_values = _prepare_claim(e, claim) if claim is not None else None
+        loop_values = (None if open_loop is None else _prepare_loop(
+            k, e, open_loop, None if allowed_loops is None else set(allowed_loops), now))
         replayed = e["state"] == "disposed"
         if replayed:
             if action:
@@ -357,7 +406,14 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 _apply_annual(k, e, annual_values, now)
             if isinstance(claim_values, dict):
                 claims.assert_(k, claim_values, e["natural_key"], e["payload"].get("created") or now, now)
+            if isinstance(loop_values, str):
+                loop_refused = loop_values
+            elif loop_values:
+                owned = loop_values[0] == "add" and (commitment or annual_date or project)
+                loop_refused = "tracked_elsewhere" if owned else _apply_loop(k, e, *loop_values, now)
     refused = {"claim_refused": claim_values} if isinstance(claim_values, str) else {}
+    if loop_refused:
+        refused["loop_refused"] = loop_refused
     if replayed:
         return {**e, **refused}
     if goal_hint and goal_hint != "new":

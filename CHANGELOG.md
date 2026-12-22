@@ -28,6 +28,11 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   command-line sources (Apple Notes, iMessage, Apple PIM routes, `gog`) and connectors can no longer be checked by job
   runs.** Health `fence` shows what was refused and which command entries ran; probe `tool_fence` says whether the host
   can block. No schema change.
+- **Open loops (K13-T29, decision D21).** A new additive Store kind `open_loop` keeps what is still hanging (waiting on
+  someone, to follow up, preparation for an event, or something you asked Muse to come back to), captured from your own
+  private words, reminded once, and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,
+  `POST /loops/{id}/forget`) or in chat with `feedback`. No new action and no schema change; older code ignores the rows.
+
 - **Shared chats and threads are group chats. Upgrade note:** messages in `thread` sessions (such as Discord threads,
   including a conversation Hermes handed off into a thread) are no longer captured, read or given authority; `muse_manage`
   is refused there. Use a direct message, the CLI, the TUI or the Bot Chat. The same applies to sessions whose origin is

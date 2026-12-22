@@ -125,6 +125,8 @@ Forget what I told you about the move.
 
 Goals need a clear plan or commitment from you; passing interests expire after 14 days unless you bring them up again. Ask what was checked, what failed or what is still open; the assistant reads Muse state instead of guessing.
 
+Muse also keeps open loops you mention in a private chat (someone owes you a reply, something to get back to or prepare), reminds you once and lets you resolve, snooze, edit or forget them on the Manage tab.
+
 ## Rules and executors
 
 `muse/RULES.md` is yours and empty at first; nothing starts on its own until you add a rule. Its first line holds `executors` (the command templates of whatever does the work) and `rules` (which events go where); the file explains every field. Muse matches events and keeps the record, and never runs a command: the patrol starts and checks executors with the tools you authorized, and real permissions stay in the executor's own configuration. An executor gets the rule's one-sentence ask and a link, never the event's text. An event no rule matches can at most become a notice. Marking a goal done needs evidence (a link, commit, file or one checkable observation): tell the assistant what you saw and one reply still closes it. `muse/DECISIONS.md` holds what you decided, so you are not asked twice.

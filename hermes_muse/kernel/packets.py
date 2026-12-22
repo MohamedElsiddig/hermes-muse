@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, claims, commitments, dates, detectors, editions, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, claims, commitments, dates, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -57,6 +57,10 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
     "intake": obj(["ref", "disposition"], ref=REF, disposition=enum(*intake.DISPOSITIONS),
                   facts={"type": "array", "items": S, "maxItems": 20},
                   goal_hint={"type": "string", "description": "the id of the context.open_goals entry this message is about, or 'new' to propose a goal"},
+                  open_loop=obj([], action=enum(*intake.LOOP_ACTIONS), ref={"type": "string", "maxLength": 200, "description": "resolve/drop: an id from context.open_loops"},
+                                kind={**enum(*loops.KINDS), "description": "add: who has the ball"},
+                                what={"type": "string", "maxLength": loops.WHAT_MAX}, quote={"type": "string", "maxLength": loops.QUOTE_MAX, "description": "the user's own words from the excerpt"},
+                                counterparty={"type": "string", "maxLength": loops.WHO_MAX}, due={"type": "string", "maxLength": 40, "description": "ISO 8601; required for pre_event"}),
                   claim=obj([], subject=S, predicate=S, value=S,
                             quote={"type": "string", "description": "the user's own words from the excerpt"}),
                   commitment=obj([], action=enum(*intake.ACTIONS),
@@ -192,7 +196,8 @@ def intake_items(k, n, now, offered):
     """New signals not offered this period, oldest first."""
     rows = sorted((e for e in k.store.query("signal", state="new") if e["natural_key"] not in offered),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
-    return [intake.item(e) for e in rows], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k)}
+    return [intake.item(e) for e in rows], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k),
+                                                  "open_loops": loops.open_list(k)}
 
 
 def patrol_items(k, n, now, offered):
@@ -625,8 +630,11 @@ def due_notice_result(k, i, r, now):
 def intake_result(k, item, r, now):
     e = intake.dispose(k, item["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now,
                        commitment=r.get("commitment"), allowed=item.get("allowed_commitments"),
-                       annual_date=r.get("annual_date"), project=r.get("project"), claim=r.get("claim"))
+                       annual_date=r.get("annual_date"), project=r.get("project"), claim=r.get("claim"),
+                       open_loop=r.get("open_loop"), allowed_loops=item.get("allowed_loops"))
     refused = {"claim": "refused", "claim_reason": e["claim_refused"]} if "claim_refused" in e else {}
+    if "loop_refused" in e:
+        refused.update(open_loop="refused", open_loop_reason=e["loop_refused"])
     return {"state": e["state"], **refused}
 
 
@@ -660,8 +668,9 @@ def submit(k, packet_id, results, now):
         raise ValueError("results must be a list of at most 100")
     p = packet["payload"]
     commitment_ids = [c["id"] for c in (p.get("context") or {}).get("open_commitments", ())]
+    loop_ids = [c["id"] for c in (p.get("context") or {}).get("open_loops", ()) if "id" in c]
     items = {i["ref"]: {**i, "packet_id": packet["id"],
-                        **({"allowed_commitments": commitment_ids} if i["kind"] == "intake" else {})}
+                        **({"allowed_commitments": commitment_ids, "allowed_loops": loop_ids} if i["kind"] == "intake" else {})}
              for i in [*p["items"], *k.store.get(packet["id"])["payload"]["observed"]]}
     out, handled, sends, notices, seen, outcomes, logs = [], [], 0, 0, [], {}, []
     for r in results:

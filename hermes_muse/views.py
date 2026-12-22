@@ -11,7 +11,7 @@ from pathlib import Path
 from .content_io import Files, revision
 from .host import HostAdapter
 from .host.sessions import redact
-from .kernel import cards, commitments, dates, funnel, goals, journal, notifier, why as kernel_why
+from .kernel import cards, commitments, dates, funnel, goals, journal, loops, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -200,6 +200,26 @@ class Views:
             terminal = sorted((e for e in rows if e["state"] != "open"),
                               key=lambda e: (e["state_since"], e["id"]), reverse=True)
             items += [row(e) for e in terminal]
+        return page(items, cursor, limit)
+
+    def loops(self, state="open", cursor=None, limit=25):
+        """Open loops: open and snoozed by check time, `all` appends closed ones newest first; forgotten omitted."""
+        if state not in ("open", "all"):
+            raise ValueError("state must be open or all")
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+
+        def row(e):
+            p = e["payload"]
+            return {"id": e["id"], "state": e["state"], **{f: p.get(f) for f in
+                    ("kind", "owner", "what", "counterparty", "due_at", "check_at", "reminded_at", "created")}}
+        rows = [e for e in store.query("open_loop") if not e["payload"].get("forgotten")]
+        items = [row(e) for e in sorted((e for e in rows if e["state"] in loops.OPEN),
+                                        key=lambda e: (e["payload"].get("check_at") or 0, e["id"]))]
+        if state == "all":
+            items += [row(e) for e in sorted((e for e in rows if e["state"] not in loops.OPEN),
+                                             key=lambda e: (e["state_since"], e["id"]), reverse=True)]
         return page(items, cursor, limit)
 
     def _goal_title(self, slug, cache=None):

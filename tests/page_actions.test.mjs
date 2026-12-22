@@ -3052,3 +3052,40 @@ test('the card styles are added to the document once, however many cards are dra
     delete globalThis.document;
   }
 });
+
+test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confirmed Forget POST to /loops', async () => {
+  const calls = [];
+  let row = {id: 'loop-1', state: 'open', kind: 'waiting_on', what: 'draft contract', counterparty: 'Bob', due_at: null};
+  const request = async (path, scope, options) => {
+    if (options) { calls.push({path, options}); if (options.body?.state) row = {...row, state: options.body.state}; return {result: 'updated'}; }
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/loops')) return {items: [row], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  await page.settle();
+  await click(await page.settle(), 'Manage');
+  let tree = await page.settle();
+  const item = () => rowWith(tree, 'Open loops', row.what);
+  assert.match(text(item()), /waiting on · Bob/);
+  await click(item(), 'Done');
+  tree = await page.settle();
+  await click(item(), 'Reopen');
+  tree = await page.settle();
+  await click(item(), 'Snooze 1 week');
+  tree = await page.settle();
+  await click(item(), 'Edit');
+  tree = await page.settle();
+  await click(item(), 'Save');
+  tree = await page.settle();
+  await click(item(), 'Forget');
+  tree = await page.settle();
+  await click(item(), 'Confirm forget');
+  await page.settle();
+  assert.deepEqual(calls.map(c => c.path), ['/loops/loop-1', '/loops/loop-1', '/loops/loop-1', '/loops/loop-1', '/loops/loop-1/forget']);
+  assert.deepEqual(calls[0].options.body, {state: 'resolved'});
+  assert.deepEqual(calls[1].options.body, {state: 'open'});
+  assert.ok(calls[2].options.body.snooze_until > Date.now() / 1000 + 6 * 86400);
+  assert.deepEqual(calls[3].options.body, {what: 'draft contract'});
+  page.unmount();
+});

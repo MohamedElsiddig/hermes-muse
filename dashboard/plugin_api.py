@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, commitment close/forget, idea dismiss, learning reset)."""
+feedback, a notice card's button, commitment close/forget, open loop update/forget, idea dismiss, learning reset)."""
 
 import importlib.util
 import json
@@ -34,6 +34,7 @@ _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
+_loops = __import__(_package + ".kernel.loops", fromlist=["close"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
@@ -305,6 +306,43 @@ def _commitment_forget_action(home_dir, entity_id):
     return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
 
 
+def _loop_change(body):
+    """One change of an open loop: {state}, {snooze_until}, or {what and/or due_at}; times are epoch seconds."""
+    names = set(body)
+    if names not in ({"state"}, {"snooze_until"}, {"what"}, {"due_at"}, {"what", "due_at"}):
+        fail(400, "invalid_argument", "send state, snooze_until, or what and/or due_at", field="body")
+    if "state" in body and body["state"] not in ("open", "resolved", "dropped"):
+        fail(400, "invalid_argument", "state must be open, resolved or dropped", field="state")
+    for name in names & {"snooze_until", "due_at"}:
+        value = body[name]
+        if not (type(value) in (int, float) and 0 <= value < 1e11 or name == "due_at" and value is None):
+            fail(400, "invalid_argument", f"{name} must be epoch seconds", field=name)
+    if "what" in body and not (isinstance(body["what"], str) and 0 < len(body["what"].strip()) <= _loops.WHAT_MAX):
+        fail(400, "invalid_argument", f"what must be 1-{_loops.WHAT_MAX} characters", field="what")
+    return body
+
+
+def _loop_action(home_dir, entity_id, change):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(lambda: k.store.get(entity_id))
+    if e is None or e["kind"] != "open_loop" or e["payload"].get("forgotten"):
+        fail(404, "not_found", f"unknown open loop {entity_id!r}")
+    if change is None:
+        _kernel_call(_records.forget, k, e, now=time.time())
+        return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
+    now = time.time()
+    if change.get("state") == "open":
+        _kernel_call(_loops.reopen, k, entity_id, now)
+    elif "state" in change:
+        _kernel_call(_loops.close, k, entity_id, change["state"], now)
+    elif "snooze_until" in change:
+        _kernel_call(_loops.snooze, k, entity_id, change["snooze_until"], now)
+    else:
+        _kernel_call(_loops.edit, k, entity_id, now=now, **change)
+    state = _kernel_call(lambda: k.store.get(entity_id))["state"]
+    return JSONResponse({"result": "updated", "id": entity_id, "state": state}, headers=NO_STORE)
+
+
 def _idea_dismiss_action(home_dir, entity_id):
     k = _kernel_for(home_dir)
     e = _kernel_call(lambda: k.store.get(entity_id))
@@ -467,6 +505,17 @@ def commitments(selected_profile: str | None = None, state: str | None = None, c
     return read(_views.Views(home_dir).commitments, state=state_v, cursor=cursor_v, limit=limit_n)
 
 
+@router.get("/loops")
+def open_loops(selected_profile: str | None = None, state: str | None = None, cursor: str | None = None,
+               limit: str | None = None):
+    home_dir = home(selected_profile)
+    state_v = "open" if state is None else state
+    if state_v not in ("open", "all"):
+        fail(400, "invalid_argument", "state must be open or all", field="state")
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home_dir).loops, state=state_v, cursor=cursor_v, limit=limit_n)
+
+
 @router.get("/candidates")
 def candidates(selected_profile: str | None = None, query: str | None = None, cursor: str | None = None,
                limit: str | None = None):
@@ -561,6 +610,32 @@ async def _commitment_forget(request: Request, entity_id):
     home_dir = _write_prelude(request)
     _require_empty(await _read_body(request))
     return await run_in_threadpool(_commitment_forget_action, home_dir, entity_id)
+
+
+@router.post("/loops/{id}")
+async def loop_change(id: str, request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        change = _loop_change(_json_object(await _read_body(request)))
+        return await run_in_threadpool(_loop_action, home_dir, id, change)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse open loop write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the open loop change")
+
+
+@router.post("/loops/{id}/forget")
+async def loop_forget(id: str, request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        _require_empty(await _read_body(request))
+        return await run_in_threadpool(_loop_action, home_dir, id, None)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse open loop forget failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the open loop forget")
 
 
 @router.post("/ideas/{id}/dismiss")

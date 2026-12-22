@@ -885,7 +885,8 @@ def part_views(home):
     api.home = lambda selected_profile=None: home
     allowed_writes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
-                      ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST")}
+                      ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
+                      ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST")}
 
     def route_methods_ok():
         return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes

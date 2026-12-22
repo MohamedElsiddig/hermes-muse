@@ -238,6 +238,9 @@ def veil(k):
         return {people.fold(e["payload"]["value"]) for e in k.store.query("claim") if e["payload"].get("value") and not ok(e)}
 
     def view(e):
+        if e["kind"] == "open_loop":
+            words = " ".join(str(e["payload"].get(f) or "") for f in ("what", "quote", "counterparty"))
+            return e if ok({"payload": {"subject": words}}) else {**e, "natural_key": "", "payload": {"hidden": True}}
         if e["kind"] != "notice":
             return e
         p = e["payload"]

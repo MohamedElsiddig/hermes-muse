@@ -122,6 +122,16 @@ def commitment_key(signal_ref, what):
     return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]
 
 
+def loop_key(signal_ref, what):
+    """Open loop natural key: one per signal and normalized statement."""
+    return "loop:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]
+
+
+def loop_notice_key(entity_id, check_at):
+    """The reminder notice key of an open loop at one check time; a snooze or new due time is a new key."""
+    return f"loop:{entity_id}:{float(check_at)}"
+
+
 def claim_key(subject, predicate, value):
     """Claim natural key: one claim per normalized subject, predicate and value."""
     norm = [" ".join(str(v).replace("\0", " ").casefold().split()) for v in (subject, predicate, value)]

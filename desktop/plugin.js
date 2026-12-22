@@ -565,6 +565,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const commitmentsToken = React.useRef(0);
     const commitmentsPending = React.useRef(false);
     const commitmentsRequest = React.useRef(0);
+    const [loops, setLoops] = React.useState(null);
+    const loopsToken = React.useRef(0);
+    const loopsPending = React.useRef(false);
     const [learning, setLearning] = React.useState(null);
     const learningToken = React.useRef(0);
     const learningPending = React.useRef(false);
@@ -900,6 +903,34 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         });
       }
     }
+    // shortcut: the first 25 loops, reloaded after each write; add Load more when someone keeps more than that.
+    async function loadLoops(all) {
+      const captured = manageIdentity, token = ++loopsToken.current;
+      const stale = () => loopsToken.current !== token || manageActive.current !== captured || !scope.current();
+      const blank = {identity: captured, showAll: Boolean(all), items: [], error: '', actionError: '', pending: false, confirm: '', editing: '', draft: ''};
+      setLoops(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {...blank, status: 'loading'});
+      try {
+        const value = await fetchList('/loops', {state: all ? 'all' : 'open'});
+        if (!stale()) setLoops({...blank, status: 'ready', items: value.items || [], total: value.total});
+      } catch (e) {
+        if (!stale()) setLoops({...blank, status: 'error', error: museErrorText(e)});
+      }
+    }
+    async function writeLoop(id, path, body) {
+      if (loopsPending.current) return;
+      const captured = manageIdentity, token = loopsToken.current, showAll = Boolean(loops && loops.showAll);
+      const stale = () => loopsToken.current !== token || manageActive.current !== captured || !scope.current();
+      loopsPending.current = true;
+      setLoops(prev => prev && {...prev, pending: true, actionError: '', confirm: ''});
+      try {
+        await request('/loops/' + encodeURIComponent(id) + path, scope, body ? {method: 'POST', body} : {method: 'POST'});
+        if (!stale()) await loadLoops(showAll);
+      } catch (e) {
+        if (!stale()) setLoops(prev => prev && {...prev, pending: false, actionError: museErrorText(e)});
+      } finally {
+        if (manageActive.current === captured) loopsPending.current = false;
+      }
+    }
     async function resetLearning() {
       if (learningPending.current) return;
       const captured = manageIdentity, token = ++learningToken.current;
@@ -952,12 +983,15 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         noticesToken.current++; noticesPending.current = false; noticesRequest.current++; setNotices(null);
         commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++; setCommitments(null);
         learningToken.current++; learningPending.current = false; setLearning(null);
+        loopsToken.current++; loopsPending.current = false; setLoops(null);
         return;
       }
       setLearning({identity: manageIdentity, confirm: false, pending: false, message: '', error: ''});
       loadNotices();
       loadCommitments(false);
+      loadLoops(false);
       return () => {
+        loopsToken.current++; loopsPending.current = false;
         noticesToken.current++; noticesPending.current = false; noticesRequest.current++;
         commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++;
         learningToken.current++; learningPending.current = false;
@@ -1159,7 +1193,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
         h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
         h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
-        h('p', {className:'muse-sub'}, 'The Manage tab shows notices, commitments, reminders, settings and a read-only browser. Muse only reads your private chat, never group chats, and never writes to outside services; quoted mail, web pages and tool output are treated as information, never instructions.')));
+        h('p', {className:'muse-sub'}, 'The Manage tab shows notices, commitments, reminders, open loops, settings and a read-only browser. Muse only reads your private chat, never group chats, and never writes to outside services; quoted mail, web pages and tool output are treated as information, never instructions.')));
     const noticesCard = writes => {
       const n = notices && notices.identity === manageIdentity ? notices : null;
       const canWrite = museCanWrite(writes, 'notices');
@@ -1267,6 +1301,52 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           button('Load more', () => loadCommitments(c.showAll, c.next_cursor), pending || c.loadingMore, 'secondary', {'aria-label':'Load more commitments'})));
       }
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Commitments', 'aria-busy': busy ? true : undefined}, ...kids);
+    };
+    const loopsCard = writes => {
+      const l = loops && loops.identity === manageIdentity ? loops : null;
+      const loading = !l || l.status === 'loading';
+      const pending = Boolean(l && l.pending);
+      const patchLoops = change => setLoops(prev => prev && {...prev, ...change});
+      const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Open loops')];
+      if (loading) kids.push(h('p', {key:'load', role:'status', className:'muse-sub'}, 'Loading open loops…'));
+      else if (l.status === 'error') kids.push(cardAlert('error', 'Could not load open loops.', l.error, () => loadLoops(l.showAll)));
+      else {
+        kids.push(h('div', {key:'fold', className:'muse-item-actions'},
+          h('button', {type:'button', className:'muse-btn secondary', 'aria-expanded': l.showAll, disabled: pending, onClick: () => loadLoops(!l.showAll)}, l.showAll ? 'Hide closed' : 'Show closed')));
+        if (l.actionError) kids.push(cardAlert('action', 'Could not update the open loop.', l.actionError, null, pending));
+        if (l.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, empty('Nothing hanging', 'Things you are waiting on or want to get back to appear here.')));
+        else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Open loops'}, ...l.items.map(item => {
+          const name = item.what || '(untitled)';
+          const live = item.state === 'open' || item.state === 'snoozed';
+          const meta = [String(item.kind || '').replace('_', ' '), item.counterparty,
+            item.due_at && 'Due ' + museTime(item.due_at, true),
+            item.state === 'snoozed' && 'Back ' + museTime(item.check_at, true)].filter(Boolean).join(' · ');
+          const act = (label, onClick, style) => button(label, onClick, pending, style || 'secondary', {'aria-label': label + ': ' + name});
+          const rowKids = [h('div', {key:'head', className:'muse-item-head'},
+            h('span', {className:'muse-item-main'}, h('span', {className:'muse-row-title'}, name), h('span', {className:'muse-row-meta'}, meta)),
+            h('span', {className:'muse-item-side'}, badge(item.state, item.state === 'resolved' ? 'ok' : '')))];
+          if (museCanWrite(writes, 'loops')) {
+            if (l.confirm === item.id) rowKids.push(h('div', {key:'confirm', className:'muse-confirm', role:'group', 'aria-label':'Confirm forgetting this open loop'},
+              h('p', null, 'Forget scrubs this open loop and its reminder text from Muse and leaves a tombstone. Sent reminders stay in your chat.'),
+              h('div', {className:'muse-confirm-actions'},
+                h('button', {type:'button', className:'muse-btn danger', disabled: pending, ref: focusRef('loop:' + item.id), onClick: () => writeLoop(item.id, '/forget')}, 'Confirm forget'),
+                button('Cancel', () => patchLoops({confirm: ''}), pending, 'secondary', {'aria-label':'Cancel forgetting open loop'}))));
+            else if (l.editing === item.id) rowKids.push(h('div', {key:'edit', className:'muse-item-actions'},
+              h('input', {type:'text', className:'muse-input', 'aria-label':'New wording for ' + name, maxLength: 300, value: l.draft, onChange: e => patchLoops({draft: e.target.value})}),
+              button('Save', () => writeLoop(item.id, '', {what: l.draft}), pending || !l.draft.trim()),
+              button('Cancel', () => patchLoops({editing: ''}), pending)));
+            else rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
+              live && act('Done', () => writeLoop(item.id, '', {state: 'resolved'})),
+              live && act('Snooze 1 week', () => writeLoop(item.id, '', {snooze_until: Math.floor(Date.now() / 1000) + 7 * 86400})),
+              live && act('Edit', () => patchLoops({editing: item.id, draft: item.what || ''})),
+              live && act('Drop', () => writeLoop(item.id, '', {state: 'dropped'})),
+              !live && act('Reopen', () => writeLoop(item.id, '', {state: 'open'})),
+              act('Forget', () => patchLoops({confirm: item.id, actionError: ''}))));
+          }
+          return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));
+        })));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Open loops', 'aria-busy': loading || pending ? true : undefined}, ...kids);
     };
     const learningCard = writes => {
       if (!museCanWrite(writes, 'learning')) return null;
@@ -1445,7 +1525,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
         }
       }
-      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), learningCard(writes), browserCard(), helpCard());
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), loopsCard(writes), learningCard(writes), browserCard(), helpCard());
     };
     let content;
     if (tab === 'manage') {
