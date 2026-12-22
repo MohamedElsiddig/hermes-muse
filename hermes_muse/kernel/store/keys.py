@@ -70,6 +70,14 @@ def brief_notice_key(local_day):
     return f"brief:{local_day}"
 
 
+def edition_key(local_day, name, zone):
+    return f"edition:{local_day}:{name}:{zone}"
+
+
+def lookback_key(session_id, last_message_id):
+    return "lookback:" + hashlib.sha256(f"{session_id}|{last_message_id}".encode()).hexdigest()[:24]
+
+
 def health_notice_key(items):
     """The follow-up notice of a set of open health items (`[id, first_seen]` pairs): one per incident set."""
     return "health:" + hashlib.sha256(repr(sorted(map(tuple, items))).encode()).hexdigest()[:24]

@@ -56,7 +56,8 @@ LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment",
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
-MODEL_CATEGORIES = ("assignment", "goal", "feed", "patrol")
+MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
+LOOKBACK_OFFSET = 0.15  # a finished conversation is interrupted only for something well above the usual bar
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
 OPTIONS_MIN, OPTIONS_MAX, OPTION_MAX = 2, 4, 120
@@ -130,7 +131,7 @@ def topic_prefs(prefs, topic):
 
 
 def category(p):
-    """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/patrol."""
+    """Notice category for ratings: code topics by topic, otherwise assignment/goal/feed/lookback/patrol."""
     if p.get("topic") in TOPIC_CATEGORIES:
         return TOPIC_CATEGORIES[p["topic"]]
     if p.get("assignment_id"):
@@ -139,7 +140,7 @@ def category(p):
         return "goal"
     if p.get("interest_id"):
         return "feed"
-    return "patrol"
+    return "lookback" if p.get("lookback_session") else "patrol"
 
 
 def learned(store, now, name):
@@ -314,7 +315,7 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, artifact=None, contract=None, model_text=False, now):
+          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, artifact=None, contract=None, model_text=False, extra=None, now):
     """Create (or return the live) notice for this notice key and schedule it. A notice a model wrote (`origin`, or
     `model_text`) carries its candidate contract and must pass the hard gates (kernel.candidates): one that fails is
     withdrawn at once with a logged reason."""
@@ -340,7 +341,7 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         payload = {"text": check_text(text), "priority": priority, "title": str(title or "")[:200], "upstream_id": upstream_id,
                    "sources": [str(s)[:500] for s in sources or ()][:20], "source_id": source_id, "topic": topic or "",
                    "goal_id": goal_id, "interest_id": interest_id, "evidence": list(evidence)[:20], "strong_key": strong, "generation": 0, "verified_at": now,
-                   "kind": kind, "assignment_id": assignment_id}
+                   "kind": kind, "assignment_id": assignment_id, **(extra or {})}
         if origin:
             payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
         if options is not None:
@@ -362,7 +363,7 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
             if told:  # the same topic about the same thing: a real development is a supersede
                 candidates.record_decision(k.store, told, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
                 return {**told, "existing": True}
-            failed = gates(k.store, payload, deadline, now)
+            failed = gates(k, payload, deadline, now)
         e = k.store.create("notice", key, payload, deadline=max(deadline, now + 1), now=now,
                            dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
         if e["existing"]:
@@ -374,11 +375,17 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
     return {**schedule(k, e, now), "existing": False}  # outside: it may wake the deliver job
 
 
-def gates(store, p, deadline, now):
+def gates(k, p, deadline, now):
     """candidates.precheck with what the history says about this notice."""
+    try:
+        rule = candidates.topic_rule(preferences(k.home))
+    except ValueError:  # delivery is blocked anyway and claim applies the rule once repaired; drop nothing on a guess
+        rule = [0, 0]
+    store = k.store
     rows = candidates.history(store, now)
-    return candidates.precheck(p, deadline, now, offset=candidates.learned_offset(store, now, category(p), rows),
-                               cooldown=candidates.cooling(rows, p, now, reset=store.meta(candidates.RESET_AT) or 0))
+    higher = LOOKBACK_OFFSET if category(p) == "lookback" else 0.0
+    return candidates.precheck(p, deadline, now, offset=higher + candidates.learned_offset(store, now, category(p), rows),
+                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0))
 
 
 def drop(k, e, why, now, stage="schedule"):
@@ -482,7 +489,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_parked", "recheck_freed_at", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_parked", "recheck_freed_at", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -495,7 +502,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
             inherited = {"type": old["payload"]["type"]} if old["payload"].get("typed") else {}
             payload.update(candidates.fields(payload, {**inherited, **given}, now, origin=origin))
             deadline = now + candidates.expiry(payload)
-            failed = gates(k.store, payload, deadline, now)
+            failed = gates(k, payload, deadline, now)
             if failed:  # before the old notice is touched
                 raise ValueError(f"this update fails the {failed} gate, so the earlier notice stays as it is")
         if old["state"] in UNSENT:
@@ -582,12 +589,20 @@ def open_model_ask(store, now):
     return None
 
 
+def hold_until(k, e, reason, until, now, **record):
+    """Claim's hold: the notice stays scheduled until `until`, its typed lifetime moving with it."""
+    held = patch(k.store, e["id"], expect=("scheduled",), reason=f"hold:{reason}", now=now, payload={"next_eligible": until, **record},
+                 deadline=candidates.extended(e, until))
+    candidates.record_decision(k.store, held, stage="claim", reason=reason, verdict="held", now=now, tz=k.tz(), until=until)
+
+
 def claim(k, job, execution_id, now, presence=False):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
     now, in pacing.order, at most PER_MESSAGE; kernel.pacing holds or bundles the ones a model raised. Budgets are checked and notices claimed in one write
-    transaction, so two runs cannot both spend a budget or claim a notice. At most one question (kind=ask) goes in a
+    transaction, so two runs cannot both spend a budget, claim a notice or use an edition slot (kernel.editions, which
+    also defines the order of the holds). At most one question (kind=ask) goes in a
     message, and another model question waits while an earlier one is unanswered and open."""
-    from . import artifacts, pacing, recheck
+    from . import artifacts, editions, pacing, recheck
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -599,8 +614,15 @@ def claim(k, job, execution_id, now, presence=False):
         hint = store.meta("reply_hint") is None
         snap, paced, opened = pacing.snapshot(store, prefs, now, tz), 0, False
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
+        slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
+        rule = candidates.topic_rule(prefs)
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
+            if p.get("topic_rule") not in (None, rule) and (p.get("next_eligible") or 0) > now:
+                # the pause settings changed: judge the held notice again instead of waiting out the old ones
+                e = patch(store, e["id"], expect=("scheduled",), reason="hold:released", now=now,
+                          payload={"next_eligible": now, "topic_rule": None})
+                p = e["payload"]
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
                 drop(k, e, "brief_stale", now, stage="claim")
                 continue
@@ -635,19 +657,20 @@ def claim(k, job, execution_id, now, presence=False):
                     or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
+            if until := editions.hold(slot, e, now):
+                hold_until(k, e, "edition_window", until, now)
+                continue
             if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
                 continue  # the recheck job answers, or recheck.timeouts decides
             if not pacing.exempt(p):
                 if priority != "urgent" and paced >= prefs["bundle_max"]:
                     continue  # the next run gates it again
-                wait = (candidates.cooling(told, p, now, reset=reset, own=e["id"], soft=True)
+                wait = (candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
                         or pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, presence=presence))
                 if wait:
                     until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])
-                    held = patch(store, e["id"], expect=("scheduled",), reason=f"hold:{wait[0]}", now=now, payload={"next_eligible": until},
-                                 deadline=candidates.extended(e, until))
-                    candidates.record_decision(store, held, stage="claim", reason=wait[0], verdict="held", now=now, tz=tz, until=until)
+                    hold_until(k, e, wait[0], until, now, **({"topic_rule": rule} if wait[0] == "cooldown_active" else {}))
                     continue
             extra = {}
             made = p.get("artifact")
@@ -661,6 +684,8 @@ def claim(k, job, execution_id, now, presence=False):
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
                 if pacing.borrow(store, snap, prefs, paced, now, tz):
                     extra["borrowed"] = True
+            if slot and slot["opens"] <= now and editions.waits(p):
+                extra["edition"] = slot["key"]
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
                 "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now, **extra})
@@ -677,6 +702,9 @@ def claim(k, job, execution_id, now, presence=False):
                     store.set_meta("reply_hint", now)
                 if p.get("kind") == "ask":
                     ask_claimed = True
+                slot_used = slot_used or "edition" in extra
+        if slot_used:
+            editions.use(k, slot, now)
         bundle = "b:" + hashlib.sha256("|".join([str(execution_id), *sorted(e["payload"]["delivery_key"] for e in claimed)]).encode()).hexdigest()
         return [patch(store, e["id"], reason="bundle", payload={"bundle_key": bundle}, now=now) for e in claimed]
 

@@ -6,13 +6,15 @@ Usage: PYTHONPATH=<hermes-agent> <python> tests/proactivity_eval.py
 import sys
 import tempfile
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kernel_acceptance import FAILED, FakeHost, check, make_home  # noqa: E402  (puts the plugin on sys.path)
-from hermes_muse.kernel import Kernel, candidates, intake, notifier, records  # noqa: E402
+from hermes_muse.kernel import Kernel, candidates, editions, intake, notifier, records  # noqa: E402
 
 H, D = 3600, 86400
+NEW_YORK = ZoneInfo("America/New_York")
 DAY = datetime(2026, 11, 2, tzinfo=timezone.utc).timestamp()
 OPEN = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "daily_max": None,
         "min_gap_minutes": 0, "bundle_max": 5}
@@ -235,13 +237,66 @@ def shadow(base):
           w.deliver() == [code["id"]] and [w.reasons(e) for e in model] == [["shadow"], ["shadow"]])
 
 
-def editions(base):
-    try:
-        from hermes_muse.kernel import editions as _  # noqa: F401
-    except ImportError:
-        print("eval edition missed slot, DST and grace SKIP (no editions in this build)")
-        return
-    check("eval edition missed slot, DST and grace", False, "editions exist: add their scenarios here")
+def morning(w, day):
+    """When the morning window of local `day` of November 2026 (New York) opens, waking hours from 07:00."""
+    start = datetime(2026, 11, day, 7, tzinfo=NEW_YORK).timestamp()
+    return start + editions.jitter(w.k.home, datetime(2026, 11, day).date(), "morning")
+
+
+def local(w, day, hour, minute=0):
+    w.now = datetime(2026, 11, day, hour, minute, tzinfo=NEW_YORK).timestamp()
+    w.k.tick()
+
+
+def in_windows(base, name):
+    w = World(base, name, editions=True, start_hour=7)
+    w.k.adapter.now = lambda: datetime.fromtimestamp(w.now, NEW_YORK)
+    return w
+
+
+def slot(w, e):
+    return w.k.store.get(e["id"])["payload"].get("edition", "")
+
+
+def edition_missed(base):
+    w = in_windows(base, "missed")
+    local(w, 4, 7)
+    e = w.add()
+    w.now = datetime(2026, 11, 4, 11, 30, tzinfo=NEW_YORK).timestamp()  # nothing ran during the morning window
+    w.k.tick()
+    held = w.deliver() == [] and w.state(e) == "scheduled"
+    w.now = w.k.store.get(e["id"])["payload"]["next_eligible"]
+    check("eval a missed window is not caught up; the notice goes in the next one",
+          held and w.deliver() == [e["id"]] and ":2026-11-04:afternoon:" in slot(w, e)
+          and w.k.store.query("edition", state="skipped_missed"), [w.state(e), slot(w, e), w.reasons(e)])
+
+
+def edition_dst(base):
+    w = in_windows(base, "dst")
+    opened = []
+    for month, day in ((10, 31), (11, 1)):  # clocks go back in between
+        start = datetime(2026, month, day, 7, tzinfo=NEW_YORK).timestamp()
+        w.now = start - 3 * H
+        e = w.add()
+        opens = start + editions.jitter(w.k.home, datetime(2026, month, day).date(), "morning")
+        w.now = opens - 1
+        early = w.deliver()
+        w.now = opens
+        opened.append(early == [] and w.deliver() == [e["id"]] and f":2026-{month}-{day:02}:morning:" in slot(w, e))
+    check("eval a window keeps its local time across a clock change", opened == [True, True], opened)
+
+
+def edition_grace(base):
+    w = in_windows(base, "grace")
+    local(w, 4, 10, 30)  # the window ended at 10:00
+    e = w.add()
+    check("eval a late run inside the grace hour still gets the window",
+          w.deliver() == [e["id"]] and ":2026-11-04:morning:" in slot(w, e), [w.state(e), slot(w, e)])
+    w = in_windows(base, "late")
+    local(w, 4, 11, 1)
+    e = w.add()
+    check("eval after the grace hour the notice waits for the next window", w.deliver() == [] and w.state(e) == "scheduled",
+          w.reasons(e))
 
 
 def main():
@@ -249,7 +304,7 @@ def main():
         base = Path(temporary).resolve()
         for scenario in (already_handled, injection, restatement, stale_evidence, cooldowns, quiet_and_urgent, bundle,
                          expiry, recheck_timeout, score_threshold, daily_cap, min_gap, active_user, stop_all,
-                         learned_quiet, shadow, editions):
+                         learned_quiet, shadow, edition_missed, edition_dst, edition_grace):
             scenario(base)
     print(f"RESULT {'FAIL ' + ','.join(FAILED) if FAILED else 'PASS'}")
     return 1 if FAILED else 0

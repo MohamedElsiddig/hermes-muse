@@ -98,11 +98,15 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `daily_max` |  | integer/null; 0–50 — notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit |
 | `min_gap_minutes` |  | integer; 0–1440 — minutes between messages with such notices; 0 is no gap |
 | `bundle_max` |  | integer; 1–5 — such notices in one message |
+| `topic_pause_after` |  | integer; 0–10 — ignored notices on one topic that pause it; 0 never pauses for this |
+| `topic_pause_days` |  | integer; 1–90 — days such a pause lasts; not_useful and stop still pause for 30 days |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
 | `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
+| `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
+| `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
 | `goal_fade_days` |  | integer/null; 1–365 |

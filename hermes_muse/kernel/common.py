@@ -10,7 +10,8 @@ PREFIX = "<!-- hermes-muse "
 DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
                        "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
-                       "proactive": True, "recheck": "off", "shadow": False}
+                       "proactive": True, "recheck": "off", "shadow": False, "editions": False,
+                       "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False}
 
 
 def header(text):
@@ -33,11 +34,14 @@ def check_preferences(prefs):
     """Validate effective preferences; raises ValueError on invalid metadata instead of guessing."""
     valid = (all(type(prefs[k]) is int and low <= prefs[k] <= high
                  for k, low, high in (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50),
-                                      ("min_gap_minutes", 0, 1440), ("bundle_max", 1, 5)))
+                                      ("min_gap_minutes", 0, 1440), ("bundle_max", 1, 5),
+                                      ("topic_pause_after", 0, 10), ("topic_pause_days", 1, 90)))
              and (prefs["daily_max"] is None or type(prefs["daily_max"]) is int and 0 <= prefs["daily_max"] <= 50)
              and all(prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day"))
              and isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
-             and type(prefs.get("brief", False)) is bool and type(prefs.get("proactive", True)) is bool and type(prefs.get("shadow", False)) is bool and prefs.get("recheck", "off") in ("off", "shadow", "on"))
+             and type(prefs.get("brief", False)) is bool and type(prefs.get("proactive", True)) is bool
+             and type(prefs.get("shadow", False)) is bool and type(prefs.get("editions", False)) is bool
+             and type(prefs.get("lookback", False)) is bool and prefs.get("recheck", "off") in ("off", "shadow", "on"))
     if not valid:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
     return prefs

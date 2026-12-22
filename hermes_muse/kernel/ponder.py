@@ -6,6 +6,7 @@ user-edited schedule stops randomisation for both. Meta `ponder_times` records t
 """
 import secrets
 
+from ..locks import file_lock
 from . import common
 
 PONDER_KEYS = ("ponder-1", "ponder-2")
@@ -84,6 +85,12 @@ def _revert(k, key, day, expr):
 
 def tick(k, now):
     """Daily reschedule of the owned ponder jobs; one atomic claim, then host writes outside the transaction."""
+    # reading the jobs, claiming and writing them is one step: a tick that saw half of another's writes repeats them
+    with file_lock(k.home / "muse" / "mutations.lock"):
+        return _reschedule(k, now)
+
+
+def _reschedule(k, now):
     jobs = {key: k.adapter.cron.job(key) for key in PONDER_KEYS}
     if not all(jobs.values()):
         return {"applied": 0}

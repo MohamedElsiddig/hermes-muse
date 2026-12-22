@@ -17,6 +17,22 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   items (tenth result schema `maintenance`) when your people pages or `DECISIONS.md` changed; they only write
   `dreams/alignment/derived/relationships.md` and `alignment.md`. Any forget removes those files; Health `people_pages` reports unreadable pages; forgetting a person
   or group page leaves a tombstone so no job run recreates it. Notices marked private are withheld from shared routes.
+
+- **Editions (K13-T5).** New chat-only preference `editions` (default false, nothing changes while off): non-urgent
+  notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
+  kind `edition`; no schema change.
+
+- **Ignored-topic pause (K13-T3 change).** **Behaviour change:** one ignored notice no longer pauses its topic for 14
+  days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
+  are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
+
+- A look-back turn that names somebody on a `Sensitive:` page is withheld from the patrol whole (your recent messages in
+  the patrol context are still not filtered).
+- **Conversation-quiet look-back (K13-T7).** New chat-only preference `lookback` (default false): 30 minutes after a
+  private conversation goes quiet the patrol may review its last turn and raise one thing not yet handled. New additive
+  Store kind `lookback`, host read `conversation_activity` (ids and times), notice category `lookback`; its notices are
+  withheld from shared delivery routes. No Store schema change, no new action, job or schema.
+
 - **Source backoff, rate limits and grants design (K13-T10a/T12).** A source that keeps failing is checked less often
   (2x, 4x, ... capped at 24h plus 10% jitter, 6h for `not connected:`); an `error` starting `rate_limit:` stops that source for 24h. A
   successful or partial read restores the interval. Patrol packets gain `context.sources_paused`. Health now

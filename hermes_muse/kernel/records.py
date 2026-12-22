@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, commitments, dates, maintenance, notifier, suggestions
+from . import artifacts, commitments, dates, lookback, maintenance, notifier, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -178,6 +178,7 @@ def forget(k, e, *, now):
                   reason="forget", payload={**scrub, "forgotten": True}, now=now) or \
                 patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
         if kind == "signal":
+            lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)

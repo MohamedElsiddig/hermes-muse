@@ -87,10 +87,19 @@ can only hold a notice back, never push it through. Muse logs why each notice wa
 
 Notices you raise share a daily cap, a minimum gap and a bundle size (`daily_max`, `min_gap_minutes`, `bundle_max`), and
 wait while the user is in a conversation. Reminders, dates, the brief and health do not count. So one weak notice in the
-morning can cost the user a good one in the evening.
+morning can cost the user a good one in the evening. With `editions` on they also wait for a morning, afternoon or
+evening window, so write them to still read true a few hours later.
 
 A topic, type or goal the user just heard about, ignored or rated down rests for a while, and Muse enforces that: skip
-rather than rephrase. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
+rather than rephrase. An ignored topic pauses after `topic_pause_after` ignored notices (default 2) for
+`topic_pause_days`; change them with `preferences` when the user asks. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
+
+## Looking back at a quiet conversation
+
+With the `lookback` preference on, patrol gets `lookback` items: the last turn of a private conversation that went quiet.
+Raise only something concrete that changes what the user does next and that `open_loops` and `prior_offers` do not hold.
+No recap, no asking again, no new topic, no encouragement. Say it in your own words. A sensitive matter, or doubt, is a
+`skip`.
 
 ## Prepare to yes
 

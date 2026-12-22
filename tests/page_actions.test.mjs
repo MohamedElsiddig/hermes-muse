@@ -76,16 +76,19 @@ const deliverySchemas = {
   daily_max: {type: ['integer', 'null'], minimum: 0, maximum: 50},
   min_gap_minutes: {type: 'integer', minimum: 0, maximum: 1440},
   bundle_max: {type: 'integer', minimum: 1, maximum: 5},
+  topic_pause_after: {type: 'integer', minimum: 0, maximum: 10},
+  topic_pause_days: {type: 'integer', minimum: 1, maximum: 90},
 };
 const settingsFull = ({values = {}, revision = 'r1', writes, fields, prefs} = {}) => {
   const merged = {brief: false, start_hour: 9, end_hour: 22, ordinary_per_day: null,
-    time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [], daily_max: 3, min_gap_minutes: 180, bundle_max: 3, ...values};
+    time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [], daily_max: 3, min_gap_minutes: 180, bundle_max: 3,
+    topic_pause_after: 2, topic_pause_days: 14, ...values};
   return {
     profile: 'p',
     capabilities: {writes: writes || Object.keys(deliverySchemas)},
     preferences: {revision, values: merged, defaults: {brief: false, start_hour: 9, end_hour: 22,
       ordinary_per_day: null, time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [],
-      daily_max: 3, min_gap_minutes: 180, bundle_max: 3},
+      daily_max: 3, min_gap_minutes: 180, bundle_max: 3, topic_pause_after: 2, topic_pause_days: 14},
       fields: fields || deliverySchemas, parseable: true, valid: true, ...(prefs || {})},
   };
 };
@@ -1139,6 +1142,29 @@ test('Pacing fields show their labels, save as integers, and reject a bundle of 
   await click(tree, 'Save');
   await page.settle();
   assert.deepEqual(saves, [{expected_revision: 'r1', bundle_max: 2}]);
+  page.unmount();
+});
+
+test('Topic pause fields show their labels, save as integers, and reject 0 days', async () => {
+  const prefs = settingsFull().preferences, saves = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences' && opts) { saves.push(opts.body); return {preferences: savedPrefs(prefs, opts.body, 'r2')}; }
+    return path === '/settings' ? settingsFull() : {items: [], total: 0, next_cursor: null, complete: true};
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  for (const label of ['Pause a topic after ignored notices', '0 = never pause for this.', 'Days a paused topic rests']) assert.ok(text(tree).includes(label), label);
+  changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '0');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-topic_pause_days').props['aria-invalid'], true);
+  changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '30');
+  changeInput(inputById(tree, 'muse-pref-topic_pause_after'), '0');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(saves, [{expected_revision: 'r1', topic_pause_after: 0, topic_pause_days: 30}]);
   page.unmount();
 });
 

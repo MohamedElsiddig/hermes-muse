@@ -38,10 +38,10 @@ REASONS = (
     "cooldown_active", "already_offered_ignored", "proactive_off",
     "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
     "recheck_timeout", "recheck_fallback", "artifact_missing",
-    "open_question", "shadow",
+    "open_question", "shadow", "edition_window", "lookback_daily_cap",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
-TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D
+TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered
 ENTITY_AFTER = 2 * D
 IGNORES, IGNORES_AFTER = 3, 7 * D  # this many ignored of one type and category pause it
 OFFSET_MAX = 0.10
@@ -178,10 +178,27 @@ def sent_at(e):
     return p.get("sent_at") or p.get("dispatched_at") or e["state_since"]
 
 
-def ignored(e, now, reset=0):
+def ignored(e, now, reset=0, window=IGNORE_WINDOW):
     p = e["payload"]
     return (e["state"] == "sent" and not p.get("feedback") and not p.get("answer")
-            and max(now - IGNORE_WINDOW, reset) < sent_at(e) <= now - IGNORE_AFTER)
+            and max(now - window, reset) < sent_at(e) <= now - IGNORE_AFTER)
+
+
+def topic_rule(prefs):
+    """The configurable ignored-topic pause: [how many ignored notices pause a topic (0: never), for how many days]."""
+    return [prefs["topic_pause_after"], prefs["topic_pause_days"]]
+
+
+def topic_pause(times, rule):
+    """End of the pause caused by ignored notices of one topic sent at `times`, counted from the latest of them that
+    completes the count, or None. They count together within IGNORE_WINDOW per notice after the first: 14 days for
+    two, and wide enough for any count although a delivered topic rests TOPIC_AFTER."""
+    after, days = rule
+    if not after:
+        return None
+    times, span = sorted(times), max(1, after - 1) * IGNORE_WINDOW
+    return max((times[i] + days * D for i in range(after - 1, len(times)) if times[i] - times[i - after + 1] <= span),
+               default=None)
 
 
 def type_cooldowns(rows, now, reset=0):
@@ -195,7 +212,7 @@ def type_cooldowns(rows, now, reset=0):
     return {key: end for key, end in ends.items() if end > now}
 
 
-def cooling(rows, p, now, *, reset=0, own=None, soft=False):
+def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
     """(reason, until) when notice `p` is in a cooldown against `rows` (see history), else None; the latest end wins.
     A rated topic also stops updates and urgent notices; `soft` adds the per-entity pause, which only holds."""
     from .notifier import DONE_TOPIC, category
@@ -204,7 +221,7 @@ def cooling(rows, p, now, *, reset=0, own=None, soft=False):
     topic = p.get("topic_key") if p.get("topic") != DONE_TOPIC else None  # one code topic for every goal
     loose = p.get("priority") != "urgent" and not p.get("supersedes")
     offer = p.get("kind") == "ask" or p.get("decision_needed")
-    found = []
+    found, unread = [], []
     for e in rows:
         if e["id"] == own:
             continue
@@ -215,12 +232,16 @@ def cooling(rows, p, now, *, reset=0, own=None, soft=False):
             found.append((rated["at"] + TOPIC_RATED, "cooldown_active"))
         if not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
             continue
-        if same and ignored(e, now, reset):
-            found.append((sent_at(e) + TOPIC_IGNORED, "already_offered_ignored" if offer and q.get("kind") == "ask" else "cooldown_active"))
-        elif same:
+        if same:
             found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
+            if ignored(e, now, reset, window=float("inf")):
+                unread.append(sent_at(e))
+            if offer and q.get("kind") == "ask" and ignored(e, now, reset):  # one unanswered question is enough
+                found.append((sent_at(e) + TOPIC_IGNORED, "already_offered_ignored"))
         if soft and any(p.get(name) and p.get(name) == q.get(name) for name in ENTITIES):
             found.append((sent_at(e) + ENTITY_AFTER, "cooldown_active"))
+    if end := topic_pause(unread, rule):
+        found.append((end, "cooldown_active"))
     if loose and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
         end = type_cooldowns(rows, now, reset).get((category(p), p.get("type") or DEFAULT_TYPE))
         if end:
