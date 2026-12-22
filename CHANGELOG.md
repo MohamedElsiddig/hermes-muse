@@ -13,6 +13,10 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
   kind `edition`; no schema change.
 
+- **Ignored-topic pause (K13-T3 change).** **Behaviour change:** one ignored notice no longer pauses its topic for 14
+  days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
+  are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
+
 - **Source backoff, rate limits and grants design (K13-T10a/T12).** A source that keeps failing is checked less often
   (2x, 4x, ... capped at 24h plus 10% jitter, 6h for `not connected:`); an `error` starting `rate_limit:` stops that source for 24h. A
   successful or partial read restores the interval. Patrol packets gain `context.sources_paused`. Health now

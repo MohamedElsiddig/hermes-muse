@@ -444,8 +444,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    other notice) within `urgent_per_day` and borrows from the next day's cap
    (`meta.pacing_debt`). A hold moves `next_eligible`, so neither Health nor the patrol sees it as stuck.
    Cooldowns and learned offsets are derived on every read from the notices (an ignored notice writes nothing):
-   a topic pauses 7 days after delivery, 14 after being ignored (sent 48h-14d ago, unrated, unanswered) and 30 after
-   `not_useful`/`stop`; three ignored of one category and type pause it 7 days (questions are exempt from this one); `claim` adds one notice per goal or
+   a topic rests 7 days after delivery and 30 after `not_useful`/`stop`; `topic_pause_after` (default 2, 0 off)
+   ignored notices on it (sent 48h ago or more, unrated, unanswered, within 14 days per notice after the first) pause it
+   `topic_pause_days` (default 14) from the latest, and a changed setting re-judges held notices at the next claim; one
+   unanswered question still stops another question for 14 days; three ignored of one category and type pause it 7 days (questions are exempt from this one); `claim` adds one notice per goal or
    interest in 2 days and holds (moves `next_eligible`, logs) rather than drops. Urgent notices and updates obey only
    the rated-topic pause; code notices and assignment questions and results obey none. Ignores and ratings move the
    score threshold of their category within 0.10, with a 30-day half-life. `proactive: false` withdraws model-category

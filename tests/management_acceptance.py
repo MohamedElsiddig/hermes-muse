@@ -293,6 +293,19 @@ def main(base):
               and all(r.status_code == 400 and detail(r).get("field") == key for key, r in refused.items()),
               {"ok": ok.status_code, "refused": {key: detail(r) for key, r in refused.items()}})
 
+    home_t = make_home(base, "profile-topic-pause", {})
+    with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):
+        rev = client.get("/settings").json()["preferences"]["revision"]
+        numbers = {"topic_pause_after": 0, "topic_pause_days": 90}
+        ok = client.put("/preferences", json={"expected_revision": rev, **numbers})
+        rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
+        refused = {key: client.put("/preferences", json={"expected_revision": rev, key: value})
+                   for key, value in (("topic_pause_after", 11), ("topic_pause_days", 0))}
+        check("K13-T3 topic pause fields save through PUT /preferences and refuse values out of range with 400 and the field",
+              ok.status_code == 200 and header_of(home_t) == numbers
+              and all(r.status_code == 400 and detail(r).get("field") == key for key, r in refused.items()),
+              {"ok": ok.status_code, "refused": {key: detail(r) for key, r in refused.items()}})
+
     # malformed JSON / non-object / invalid UTF-8
     home_j = make_home(base, "profile-json")
     with patched(write_home=lambda: home_j, authorize=lambda request: None):

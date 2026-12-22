@@ -94,6 +94,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         daily_max=nullable({**count(0, 50), "description": "notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit"}),
                         min_gap_minutes={**count(0, 1440), "description": "minutes between messages with such notices; 0 is no gap"},
                         bundle_max={**count(1, 5), "description": "such notices in one message"},
+                        topic_pause_after={**count(0, 10), "description": "ignored notices on one topic that pause it; 0 never pauses for this"},
+                        topic_pause_days={**count(1, 90), "description": "days such a pause lasts; not_useful and stop still pause for 30 days"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
@@ -145,7 +147,7 @@ AUTOMATION = {
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
 PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
-                  "daily_max", "min_gap_minutes", "bundle_max", "blocked_topics")
+                  "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics")
 
 
 JOB_ACTIONS = {

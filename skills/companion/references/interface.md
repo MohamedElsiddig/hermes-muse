@@ -98,6 +98,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `daily_max` |  | integer/null; 0–50 — notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit |
 | `min_gap_minutes` |  | integer; 0–1440 — minutes between messages with such notices; 0 is no gap |
 | `bundle_max` |  | integer; 1–5 — such notices in one message |
+| `topic_pause_after` |  | integer; 0–10 — ignored notices on one topic that pause it; 0 never pauses for this |
+| `topic_pause_days` |  | integer; 1–90 — days such a pause lasts; not_useful and stop still pause for 30 days |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |

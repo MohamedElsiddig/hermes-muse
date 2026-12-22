@@ -91,7 +91,8 @@ morning can cost the user a good one in the evening. With `editions` on they als
 evening window, so write them to still read true a few hours later.
 
 A topic, type or goal the user just heard about, ignored or rated down rests for a while, and Muse enforces that: skip
-rather than rephrase. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
+rather than rephrase. An ignored topic pauses after `topic_pause_after` ignored notices (default 2) for
+`topic_pause_days`; change them with `preferences` when the user asks. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
 
 ## Prepare to yes
 

@@ -362,7 +362,7 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
             if told:  # the same topic about the same thing: a real development is a supersede
                 candidates.record_decision(k.store, told, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
                 return {**told, "existing": True}
-            failed = gates(k.store, payload, deadline, now)
+            failed = gates(k, payload, deadline, now)
         e = k.store.create("notice", key, payload, deadline=max(deadline, now + 1), now=now,
                            dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
         if e["existing"]:
@@ -374,11 +374,16 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
     return {**schedule(k, e, now), "existing": False}  # outside: it may wake the deliver job
 
 
-def gates(store, p, deadline, now):
+def gates(k, p, deadline, now):
     """candidates.precheck with what the history says about this notice."""
+    try:
+        rule = candidates.topic_rule(preferences(k.home))
+    except ValueError:  # delivery is blocked anyway and claim applies the rule once repaired; drop nothing on a guess
+        rule = [0, 0]
+    store = k.store
     rows = candidates.history(store, now)
     return candidates.precheck(p, deadline, now, offset=candidates.learned_offset(store, now, category(p), rows),
-                               cooldown=candidates.cooling(rows, p, now, reset=store.meta(candidates.RESET_AT) or 0))
+                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0))
 
 
 def drop(k, e, why, now, stage="schedule"):
@@ -470,7 +475,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -483,7 +488,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
             inherited = {"type": old["payload"]["type"]} if old["payload"].get("typed") else {}
             payload.update(candidates.fields(payload, {**inherited, **given}, now, origin=origin))
             deadline = now + candidates.expiry(payload)
-            failed = gates(k.store, payload, deadline, now)
+            failed = gates(k, payload, deadline, now)
             if failed:  # before the old notice is touched
                 raise ValueError(f"this update fails the {failed} gate, so the earlier notice stays as it is")
         if old["state"] in UNSENT:
@@ -570,9 +575,9 @@ def open_model_ask(store, now):
     return None
 
 
-def hold_until(k, e, reason, until, now):
+def hold_until(k, e, reason, until, now, **record):
     """Claim's hold: the notice stays scheduled until `until`, its typed lifetime moving with it."""
-    held = patch(k.store, e["id"], expect=("scheduled",), reason=f"hold:{reason}", now=now, payload={"next_eligible": until},
+    held = patch(k.store, e["id"], expect=("scheduled",), reason=f"hold:{reason}", now=now, payload={"next_eligible": until, **record},
                  deadline=candidates.extended(e, until))
     candidates.record_decision(k.store, held, stage="claim", reason=reason, verdict="held", now=now, tz=k.tz(), until=until)
 
@@ -596,8 +601,14 @@ def claim(k, job, execution_id, now, presence=False):
         snap, paced, opened = pacing.snapshot(store, prefs, now, tz), 0, False
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
         slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
+        rule = candidates.topic_rule(prefs)
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
+            if p.get("topic_rule") not in (None, rule) and (p.get("next_eligible") or 0) > now:
+                # the pause settings changed: judge the held notice again instead of waiting out the old ones
+                e = patch(store, e["id"], expect=("scheduled",), reason="hold:released", now=now,
+                          payload={"next_eligible": now, "topic_rule": None})
+                p = e["payload"]
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
                 drop(k, e, "brief_stale", now, stage="claim")
                 continue
@@ -638,11 +649,11 @@ def claim(k, job, execution_id, now, presence=False):
             if not pacing.exempt(p):
                 if priority != "urgent" and paced >= prefs["bundle_max"]:
                     continue  # the next run gates it again
-                wait = (candidates.cooling(told, p, now, reset=reset, own=e["id"], soft=True)
+                wait = (candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
                         or pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, presence=presence))
                 if wait:
                     until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])
-                    hold_until(k, e, wait[0], until, now)
+                    hold_until(k, e, wait[0], until, now, **({"topic_rule": rule} if wait[0] == "cooldown_active" else {}))
                     continue
             extra = {}
             made = p.get("artifact")

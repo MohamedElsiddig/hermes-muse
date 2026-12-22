@@ -8649,12 +8649,64 @@ def part_cooldowns(base):
           after_ignore["state"] == "withdrawn" and reasons(k, after_ignore) == ["cooldown_active"]
           and offer["state"] == "withdrawn" and all(e["state"] == "scheduled" for e in (loud, other, code, work)),
           {"after": reasons(k, after_ignore), "rest": [e["state"] for e in (offer, loud, other, code, work)]})
-    clock[0] = day + 10 * H + 12 * D
-    late = add(k, clock[0], topic="visa")
-    clock[0] = day + 10 * H + 15 * D
-    free = add(k, clock[0], topic="visa")
-    check("K13-T3 an ignored topic pauses 14 days from delivery, then opens again",
-          late["state"] == "withdrawn" and free["state"] == "scheduled", [late["state"], free["state"]])
+    clock[0] = day + 10 * H + 8 * D
+    once = add(k, clock[0], topic="visa")
+    check("K13-T3 one ignored notice adds no pause beyond the 7 days after delivery", once["state"] == "scheduled", reasons(k, once))
+
+    def ignoring(name, sends, gap=7 * D, **prefs):
+        """`sends` delivered and ignored notices of one topic, `gap` apart; returns the world and the last send time."""
+        k, clock = world(name, **prefs)
+        for n in range(sends):
+            clock[0] = day + 10 * H + n * gap
+            told(k, clock, topic="Visa")
+        return k, clock, clock[0]
+
+    def state_after(k, clock, last, days):
+        clock[0] = last + days * D
+        return add(k, clock[0], topic="visa")["state"]
+
+    k, clock, last = ignoring("two", 2)
+    seen_two = [state_after(k, clock, last, n) for n in (8, 13, 14)]
+    check("K13-T3 two ignored notices pause a topic 14 days from the later one",
+          seen_two == ["withdrawn", "withdrawn", "scheduled"], seen_two)
+    k, clock, last = ignoring("never-pause", 3, topic_pause_after=0)
+    short, clock2, last2 = ignoring("short-pause", 2, topic_pause_days=8)
+    one_, clock3, last3 = ignoring("one-pause", 1, topic_pause_after=1)
+    ten, clock4, last4 = ignoring("ten", 10, topic_pause_after=10)
+    nine, clock5, last5 = ignoring("nine", 9, topic_pause_after=10)
+    set_ = [state_after(k, clock, last, 8), state_after(short, clock2, last2, 8), state_after(one_, clock3, last3, 8),
+            state_after(ten, clock4, last4, 8), state_after(nine, clock5, last5, 8)]
+    check("K13-T3 topic_pause_after 0 never pauses, 1 and 10 count that many, topic_pause_days sets the length",
+          set_ == ["scheduled", "scheduled", "withdrawn", "withdrawn", "scheduled"], set_)
+
+    k, clock = world("release", topic_pause_after=0)
+    told(k, clock, topic="Visa")
+    clock[0] += 8 * D
+    held = add(k, clock[0], topic="visa")
+    pref_file = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+
+    def setting(old, new):
+        pref_file.write_text(pref_file.read_text().replace(f'"topic_pause_after": {old}', f'"topic_pause_after": {new}'), encoding="utf-8")
+
+    def deliver():
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-release-{clock[0]}", clock[0])
+        return [e["id"] for e in out]
+
+    setting(0, 1)
+    before = deliver()
+    until = k.store.get(held["id"])["payload"]["next_eligible"]
+    setting(1, 2)
+    clock[0] += 600
+    after = deliver()
+    check("K13-T3 a changed pause setting applies at the next claim and releases a held notice",
+          before == [] and until > clock[0] + D and after == [held["id"]], [before, until - clock[0], after, reasons(k, held)])
+    pref_file.write_text('<!-- hermes-muse {"topic_pause_after": 11} -->\n', encoding="utf-8")
+    try:
+        notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-invalid", clock[0])
+        blocked = False
+    except ValueError:
+        blocked = True
+    check("K13-T3 an out-of-range pause setting blocks delivery", blocked)
 
     k, clock = world("offer")
     asked = told(k, clock, topic="hotel", kind="ask")
