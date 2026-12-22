@@ -169,8 +169,8 @@ in [GRANTS.md](GRANTS.md).
 
 Prompts and toolsets are not enough to keep a model run from writing, so `pre_tool_call` refuses, in Muse's own cron runs
 only, every tool that is not proven to read (`kernel/fence.py`): `session_search`, lookups, a trusted MCP server's
-`readOnlyHint`, the Muse tools, native `memory` for intake, and, only for the research, feed, patrol, watch and check-in jobs,
-`web_search`, `web_extract` and `vision_analyze`/`video_analyze` of an `http(s)` URL. `read_file` and `search_files`
+`readOnlyHint`, the Muse tools, native `memory` for intake, and, only for the research, feed, patrol, watch and check-in jobs by default,
+`web_search`, `web_extract` and `vision_analyze`/`video_analyze` of an `http(s)` URL (the jobs are the `fence_web_jobs` preference). `read_file` and `search_files`
 are refused: Muse content comes from `muse_manage read` and skills from `skill_view`. A cron task whose run cannot be
 identified (identification throws or the job list is unreadable) gets the Muse tools only.
 
@@ -178,14 +178,15 @@ Three limits remain. A run that may use the web can still leak what it has read 
 configured without `trust:` counts as trusted, and its `readOnlyHint` is believed. `skill_view` can run a skill's
 inline shell, but only if you enabled `skills.inline_shell`.
 
-There is no preference. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and
+There is no preference that switches the fence off. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and
 count. The price is stated plainly: beyond the commands below, sources read through a shell command or a connector are out of reach
 of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
 
-**Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these (`fence.COMMANDS`).
-`<G>` is `python <profile home>/skills/productivity/google-workspace/scripts` (`python3` also). Adding one takes a code
-change; the chat-only `fence_allow` preference can only drop entries (null keeps all, `[]` none).
+**Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these built-ins
+(`fence.COMMANDS`; adding a built-in takes a code change). `<G>` is `python <profile home>/skills/productivity/google-workspace/scripts`
+(`python3` also). Each built-in can be switched off (`fence_allow`: null keeps all, a list keeps only those, `[]` none)
+and given other jobs (`fence_jobs`, entry name to job list; default patrol, watch and check-in).
 
 | Entry | Command and the flags it may carry |
 |---|---|
@@ -202,8 +203,25 @@ A call matches only as one foreground command (any argument besides `command` an
 letters, digits and `_@%+=:,./-`, or quoted text (no `$`, backtick, backslash or `!` inside double quotes); no newline,
 pipe, redirect, `;`, `&&`, subshell, assignment or glob; program and subcommand word for word; only the listed flags, no
 `--flag=value`, abbreviations or repeated flags, numbers in ASCII digits, and no value or positional starting with `-`. A matched command counts as a read and is
-audited as `terminal:<entry>`, never with its arguments. The commands run the user's own installed CLIs, so Muse takes
+audited as `terminal:<entry name>`, never with its arguments. The commands run the user's own installed CLIs, so Muse takes
 their read subcommands at their word (the Google scripts may refresh their own OAuth token).
+
+**Commands you add.** The Dashboard's Manage tab has a "Background job permissions" card (and chat's `preferences` the
+same fields) to switch built-ins on or off, change their jobs, choose the jobs that may use the web (`fence_web_jobs`) and
+add your own entries (`fence_commands`, at most 30): `{name, program, min_args, max_args, flags, required_flags, jobs, enabled}`.
+`program` is the exact start of the command word by word (first word a bare program name or an absolute path, ASCII letters,
+digits and `_@%+:,./-` only, no word starting with `-` or holding `..`); positionals are 0 to 20; `flags` maps each flag
+(`--max`) to `none` (a switch), `number` or `text`; `jobs` are logical job names (`patrol`, `watch`, `research`, ...,
+default patrol, watch and check-in). An entry is matched exactly like a built-in: one foreground command, no pipe, redirect, chaining,
+subshell, variable or glob, no repeated flag, ASCII digits. Refused when saved, naming the field: a first word that is a
+shell or runs other commands (`sh`, `bash`, `env`, `sudo`, `xargs`, `eval`, ...), an interpreter without the absolute path
+of a script as its second word (never inline code such as `python -c`), and any program word or flag containing a write
+verb (send, delete, rm, mv, write, upload, post, reply, forward, move, flag, mark, create, edit, set, update, install,
+push, commit, pay, buy, book). That list is by name, so a program that writes under a harmless name passes: these
+commands run unattended on the content of mail and the web, and the choice is yours. Health `fence_commands` (low) lists
+every added entry by name and job, never its arguments, and the audit names the entry that ran. If the preferences are
+invalid or unreadable the fence runs only the built-ins at their default jobs (Health `fence_commands`, medium; notices
+also wait until the file is repaired).
 
 ## Jobs and packets
 

@@ -97,6 +97,7 @@ def check(adapter, now=None):
     items.append(inv.edition_editor_stalled(store, adapter.cron.job("edition-editor"), now, readable=bool(owned)))
     items.append(inv.main_session(store, adapter.sessions.main_sessions(now - inv.MAIN_WINDOW), now))
     items.append(inv.rules_file(adapter.home))
+    items.append(inv.fence_commands(adapter.home))
     items.append(inv.people_pages(adapter.home))
     items.append(inv.memory(adapter.memory.stores()))
     items.append(inv.plugin_load(adapter.load_failed()))

@@ -14,7 +14,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import health, install
+from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
 from .kernel import assignments, claims, commitments, fence, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
@@ -105,7 +105,15 @@ MAIN = {  # action: (kind, summary, data schema)
                         edition_editor={**enum("off", "shadow", "on"), "description": "with editions, a model may drop, order or shorten what a window holds, never add to it; shadow only records what it would do"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
                         ingest={**BOOL, "description": "true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload"},
-                        fence_allow=nullable({"type": "array", "items": enum(*fence.COMMANDS), "maxItems": len(fence.COMMANDS), "description": "the read commands patrol and watch runs may use; a list keeps only those, [] none, null all"}),
+                        fence_allow=nullable({"type": "array", "items": enum(*fence.COMMANDS), "maxItems": len(fence.COMMANDS), "description": "the built-in read commands Muse job runs may use; a list keeps only those, [] none, null all"}),
+                        fence_jobs={"type": "object", "description": "built-in command name -> the jobs that may run it (default patrol, watch and checkin)"},
+                        fence_commands={"type": "array", "maxItems": fence_rules.MAX_ENTRIES, "description": "read commands the user adds for job runs (they run unattended on mail and web content): one exact start of a command, positionals, declared flags; names unique; a shell, inline code or a write verb is refused",
+                                        "items": obj(["name", "program"], name=text(64, "a-z 0-9 _ . -"), program={"type": "array", "maxItems": fence_rules.MAX_WORDS, "items": text(200), "description": "the command's words, e.g. [\"himalaya\",\"envelope\",\"list\"]; first word a program name or absolute path"},
+                                                     min_args=count(0, 20), max_args=count(0, 20),
+                                                     flags={"type": "object", "description": "flag -> none, number or text, e.g. {\"--page-size\": \"number\"}"},
+                                                     required_flags={"type": "array", "maxItems": 20, "items": text(64)},
+                                                     jobs={"type": "array", "items": enum(*fence_rules.JOBS), "description": "default patrol, watch and checkin"}, enabled=BOOL)},
+                        fence_web_jobs={"type": "array", "items": enum(*fence_rules.JOBS), "maxItems": len(fence_rules.JOBS), "description": "the jobs that may use the web tools (default research, feed, patrol, watch, checkin)"},
                         usage_probe={**BOOL, "description": "true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run)"},
                         checkin_enabled={**BOOL, "description": "true turns on the check-ins below: Muse looks at your live sources at the times you set and tells you what needs you (an opt-in; nothing is sent when nothing does, unless checkin_all_clear)"},
                         checkin_time={"type": "string", "description": "HH:MM profile time of the morning check-in, default 08:00"},
@@ -163,7 +171,8 @@ AUTOMATION = {
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
 PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
-                  "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics")
+                  "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
+                  "fence_allow", "fence_jobs", "fence_commands", "fence_web_jobs")
 
 
 JOB_ACTIONS = {
@@ -277,6 +286,9 @@ def check_preferences_changes(changes):
         else:
             raise DomainError("invalid_argument", f"{key} is not a field here; fields: {', '.join(PREFERENCES_UI)}", field=key)
         valid[key] = value
+    wrong = fence_rules.problem(valid, fence.COMMANDS)
+    if wrong:
+        raise DomainError("invalid_argument", f"{wrong[0]} {wrong[1]}", field=wrong[0])
     return valid
 
 
@@ -439,6 +451,9 @@ class Surface:
                 d["fade_question"].format(title="t", days=7, date="2026-01-01")
             except (KeyError, IndexError, ValueError) as exc:
                 raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
+        wrong = fence_rules.problem(d, fence.COMMANDS)
+        if wrong:
+            raise bad(f"data.{wrong[0]}", wrong[1])
         notes = d.pop("notes", None)
         if d or notes is not None:
             with self.lock():

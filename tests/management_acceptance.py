@@ -372,8 +372,7 @@ def main(base):
               {"unknown": detail(unknown), "empty": detail(empty), "wrong_type": detail(wrong_type), "bad_hour": detail(bad_hour)})
         chat_only = {key: value for key, value in {
             "notes": "chat note", "deliver": "telegram", "goal_dormant_days": 4, "goal_fade_days": 4,
-            "fade_question": "Question?", "weather_context": True, "pause_jobs": True,
-            "fence_allow": []}.items()}
+            "fade_question": "Question?", "weather_context": True, "pause_jobs": True}.items()}
         rejected_chat = {}
         for key, value in chat_only.items():
             response = client.put("/preferences", json={"expected_revision": rev1, key: value})
@@ -396,6 +395,36 @@ def main(base):
               ok.status_code == 200 and header_of(home_p) == numbers
               and all(r.status_code == 400 and detail(r).get("field") == key for key, r in refused.items()),
               {"ok": ok.status_code, "refused": {key: detail(r) for key, r in refused.items()}})
+
+    home_f = make_home(base, "profile-fence", {})
+    with patched(home=lambda selected_profile=None: home_f, write_home=lambda: home_f, authorize=lambda request: None):
+        settings = client.get("/settings").json()
+        rev = settings["preferences"]["revision"]
+        entry = {"name": "mail.count", "program": ["himalaya", "envelope", "list"], "max_args": 2,
+                 "flags": {"--page": "number"}, "jobs": ["patrol"]}
+        changes = {"fence_commands": [entry], "fence_allow": ["reminders.status"], "fence_jobs": {"reminders.status": ["watch"]},
+                   "fence_web_jobs": ["research"]}
+        ok = client.put("/preferences", json={"expected_revision": rev, **changes})
+        rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
+        before = (home_f / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes()
+        refused = {name: client.put("/preferences", json={"expected_revision": rev, "fence_commands": [{**entry, **change}]})
+                   for name, change in (("shell", {"program": ["bash", "x"]}), ("verb", {"program": ["himalaya", "message", "send"]}),
+                                        ("name", {"name": "Bad Name"}), ("builtin", {"name": "google.gmail.get"}),
+                                        ("jobs", {"jobs": ["nope"]}))}
+        refused["web"] = client.put("/preferences", json={"expected_revision": rev, "fence_web_jobs": ["nope"]})
+        catalog = settings.get("fence", {})
+        check("K13-T25b the Dashboard edits the fence: a valid write is saved, an invalid entry is 400 naming its field, "
+              "and GET /settings gives the built-ins and the rules the page checks with",
+              ok.status_code == 200 and header_of(home_f) == changes
+              and {k: refused[k].status_code for k in refused} == dict.fromkeys(refused, 400)
+              and [detail(refused[k]).get("field") for k in ("shell", "verb", "name", "builtin", "jobs", "web")]
+              == ["fence_commands[0].program", "fence_commands[0].program", "fence_commands[0].name",
+                  "fence_commands[0].name", "fence_commands", "fence_web_jobs"]
+              and "[0].jobs" in detail(refused["jobs"]).get("message", "")
+              and (home_f / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == before
+              and "himalaya envelope list" in [b["command"] for b in catalog.get("builtins", [])]
+              and "bash" in catalog.get("rules", {}).get("shells", []) and "watch" in catalog.get("jobs", []),
+              {"ok": ok.status_code, "refused": {k: detail(r) for k, r in refused.items()}, "fence": list(catalog)})
 
     home_t = make_home(base, "profile-topic-pause", {})
     with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):
@@ -1733,7 +1762,7 @@ def main(base):
           and nb_broken.status_code == 200 and nb_broken.json().get("next_brief") is None
           and nb_unreadable.status_code == 200 and nb_unreadable.json().get("next_brief") is None
           and nb_error.status_code == 200 and nb_error.json().get("next_brief") is None
-          and set(nb_off.json()) == {"profile", "capabilities", "preferences", "next_brief"}
+          and set(nb_off.json()) == {"profile", "capabilities", "preferences", "next_brief", "fence"}
           and "next_brief" not in nb_off.json().get("preferences", {}),
           {"off": nb_off.json().get("next_brief"), "before": nb_before.json().get("next_brief"),
            "inside": nb_inside.json().get("next_brief"), "after": nb_after.json().get("next_brief"),

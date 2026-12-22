@@ -10,9 +10,10 @@ Tests seed these through the kernel writers, never with hand-written payloads.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 
-from .. import rules
+from .. import fence_rules, rules
 from ..content_io import Files
 from ..kernel.store import MACHINES, paused, stale_after
 from ..kernel.store.keys import SOURCE_ID
@@ -369,6 +370,30 @@ def fence(store, now):
     return item("fence", "low" if refused else "ok", sum(r["count"] for r in refused), 0, detail, (),
                 "Muse runs are read-only. A source read through shell or a connector needs an approved read command "
                 "(DESIGN, the fence), an MCP server with read-only tools, or drop it from Coverage")
+
+
+def fence_commands(home):
+    """The commands the user added to the fence, by name and job, never their arguments (low while any exists, so an
+    added command is always visible); invalid fence preferences leave the built-ins at their defaults (medium)."""
+    try:
+        first = Files(home).read("PROACTIVE_PREFERENCES.md").decode("utf-8").partition("\n")[0].strip()
+        prefs = json.loads(first[len("<!-- hermes-muse "):-len(" -->")])
+        prefs = prefs if isinstance(prefs, dict) else {}
+    except FileNotFoundError:
+        prefs = {}
+    except Exception:  # unreadable or unparseable: the delivery check and the preferences snapshot say so
+        return item("fence_commands", "medium", 1, 0, "preferences unreadable: the fence runs only its built-in commands",
+                    (), "Repair the first line of muse/PROACTIVE_PREFERENCES.md")
+    wrong = fence_rules.problem(prefs)
+    if wrong:
+        return item("fence_commands", "medium", 1, 0, f"{wrong[0]} {wrong[1]}", (),
+                    "Until PROACTIVE_PREFERENCES.md is repaired, Muse job runs use only the built-in read commands at their "
+                    "default jobs and notices wait; repair the fence entry (or remove it) in the Dashboard or in chat")
+    added = [e for e in prefs.get("fence_commands", []) if e.get("enabled", True)]
+    return item("fence_commands", "low" if added else "ok", len(added), 0,
+                "; ".join(f"{e['name']} ({', '.join(e.get('jobs', fence_rules.COMMAND_JOBS)) or 'no job'})" for e in added)
+                or "no command added by the user",
+                (), "These commands run unattended on mail and web content: remove any you do not recognize")
 
 
 def shadow_forgotten(store, now):

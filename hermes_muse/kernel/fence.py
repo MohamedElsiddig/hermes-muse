@@ -1,13 +1,15 @@
 """The read-only fence of Muse's own cron runs (K13-T25): a tool runs only if it is proven to read, or is Muse's own.
 
 Refused everywhere else, unknown names included: shell, code, files, memory, cron, delegation, browser, messaging,
-connectors. There is no preference to switch it off. The one exception: patrol, watch and check-in runs may run the COMMANDS
-below, each one plain command matched word for word; the `fence_allow` preference can only narrow that list. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in the Store so
-it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job, tool name,
-reason and count: never arguments. A matched command is audited as `terminal:<entry>`.
+connectors. There is no preference to switch it off. The one exception: a run may run a plain command matched word
+for word: the built-in COMMANDS below (patrol, watch and check-in by default; `fence_allow` switches entries off, `fence_jobs`
+changes their jobs) and the entries the user adds in `fence_commands` (`hermes_muse/fence_rules.py` validates them). Invalid
+preferences leave the built-ins at their defaults and no user entry. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in
+the Store so it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job,
+tool name, reason and count: never arguments. A matched command is audited as `terminal:<entry name>`.
 
-Web tools run only in the jobs that read the web, and image or video analysis only of a web URL: file reads are not on
-the list, Muse content comes from muse_manage and skills from skill_view.
+Web tools run only in the jobs of `fence_web_jobs` (default research, feed, patrol, watch, checkin), and image or video analysis
+only of a web URL: file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
 
 shortcut: a run that may use the web can still leak what it has read through a query or URL; bound what it reads, or
 allow-list hosts, if Hermes ever offers that per job.
@@ -19,22 +21,22 @@ import json
 import re
 from collections import Counter
 
-from .common import D, local_day, preferences
+from .. import fence_rules
+from ..fence_rules import COMMAND_JOBS
+from .common import DEFAULT_PREFERENCES, D, local_day, preferences
 
 MUSE = frozenset({"muse_manage", "muse_job"})  # they authorize cron callers themselves
 READ = frozenset({"session_search"})
 WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
-WEB_JOBS = frozenset({"research", "feed", "patrol", "watch", "checkin"})
 MEDIA_URL = {"vision_analyze": "image_url", "video_analyze": "video_url"}  # these also open local files
 LOOKUP = frozenset({"tool_search", "tool_describe", "skills_list", "skill_view"})
 # intake saves what the user said with the native memory tool; kernel.upkeep.guard still refuses a deletion
 JOB_WRITES = {"intake": frozenset({"memory"})}
 READS, LOOKUPS, BLOCKS = 60, 40, 20  # per run
 AUDIT, RUNS, AUDIT_MAX, AUDIT_DAYS = "fence_audit", "fence_runs", 100, 7
-NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # `terminal:` and a 64-character entry name
 WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has used its read budget",
        "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call"}
-COMMAND_JOBS = frozenset({"patrol", "watch", "checkin"})  # the jobs that read sources
 READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
@@ -85,6 +87,7 @@ def _matches(words, home, spec):
     start, (fewest, most), flags, *required = spec
     scripts = f"{home}/skills/productivity/google-workspace/scripts"
     start = [w.format(scripts=scripts) for w in start]
+    start = ["python" if w == "python3" and n == 0 else w for n, w in enumerate(start)]
     if words[:1] == ["python3"]:
         words = ["python", *words[1:]]
     if words[:len(start)] != start:
@@ -104,8 +107,32 @@ def _matches(words, home, spec):
     return fewest <= positionals <= most and seen.issuperset(required)
 
 
-def command(args, home):
-    """The COMMANDS entry this terminal call is, or None. A plain foreground call only: any other option refuses."""
+def user_spec(e):
+    """A `fence_commands` entry as a COMMANDS spec."""
+    kinds = {"none": None, "number": NUMBER, "text": ANY}
+    return (tuple(e["program"]), (e.get("min_args", 0), e.get("max_args", 0)),
+            {f: kinds[k] for f, k in e.get("flags", {}).items()}, *e.get("required_flags", []))
+
+
+def settings(home):
+    """The preferences the fence reads; invalid or unreadable ones give the defaults: built-ins only (Health reports it)."""
+    try:
+        return preferences(home)
+    except (ValueError, OSError):
+        return DEFAULT_PREFERENCES
+
+
+def rules(home, job):
+    """[(entry name, spec)] a `job` run may run: the enabled built-ins and user entries that list it."""
+    prefs = settings(home)
+    keep, jobs = prefs["fence_allow"], prefs["fence_jobs"]
+    return [*((n, s) for n, s in COMMANDS.items() if (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)),
+            *((e["name"], user_spec(e)) for e in prefs["fence_commands"]
+              if e.get("enabled", True) and job in e.get("jobs", COMMAND_JOBS) and e["name"] not in COMMANDS)]
+
+
+def command(args, home, job="patrol"):
+    """The entry name this terminal call of `job` is, or None. A plain foreground call only: any other option refuses."""
     args = args if isinstance(args, dict) else {}
     text = args.get("command")
     if any(v for key, v in args.items() if key not in ("command", "timeout")):
@@ -113,24 +140,31 @@ def command(args, home):
     if not isinstance(text, str) or not text.isprintable() or not LINE.fullmatch(text):
         return None
     words = [w[1:-1] if w[0] in "'\"" else w for w in re.findall(WORD, text)]
-    return next((name for name, spec in COMMANDS.items() if _matches(words, home, spec)), None)
+    return next((name for name, spec in rules(home, job) if _matches(words, home, spec)), None)
 
 
-def approved(home):
-    """The entries the user keeps: all unless `fence_allow` lists fewer. Invalid preferences raise, so nothing runs."""
-    keep = preferences(home)["fence_allow"]
-    return [n for n in COMMANDS if keep is None or n in keep]
+def catalog():
+    """What the Dashboard needs to edit the fence: the built-in commands and the rules a user entry must meet, so the
+    page checks an entry with the server's own patterns."""
+    rules_ = {"name": fence_rules.NAME.pattern, "word": fence_rules.WORD.pattern, "flag": fence_rules.FLAG.pattern,
+              "interpreter": fence_rules.INTERPRETER.pattern, "shells": sorted(fence_rules.SHELLS),
+              "writes": sorted(fence_rules.WRITES), "kinds": list(fence_rules.KINDS), "max_words": fence_rules.MAX_WORDS,
+              "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES}
+    return {"builtins": [{"name": n, "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
+                         for n, s in COMMANDS.items()],
+            "jobs": list(fence_rules.JOBS), "command_jobs": list(fence_rules.COMMAND_JOBS),
+            "web_jobs": list(fence_rules.WEB_JOBS), "rules": rules_}
 
 
-def message(tool, reason, home=None):
-    """`home` set (a terminal call in a job that reads sources): say which commands do run."""
+def message(tool, reason, home=None, job=None):
+    """`home` set (a terminal call): say which commands this `job` may run."""
     text = (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
             "no shell, code, file writes, memory, messages, scheduling or connectors. Do not retry or work around it; "
             "report a source you cannot read as an error and submit your results with the Muse tools.")
     if home is None or reason != "not_read_only":
         return text
     scripts = "<profile home>/skills/productivity/google-workspace/scripts"  # the model gets no local path from us
-    lines = [" ".join((*COMMANDS[n][0], *COMMANDS[n][3:])).format(scripts=scripts) for n in approved(home)]
+    lines = [" ".join((*spec[0], *spec[3:])).format(scripts=scripts) for _, spec in rules(home, job)]
     return text if not lines else (text + " Only these commands run, one per call, no variables, pipes or redirects, "
                                    "and only their reading flags (write <profile home> "
                                    "as the absolute path of this Hermes profile):\n" + "\n".join(lines))
@@ -176,14 +210,12 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     tool = str(tool)
     if tool in MUSE or tool in JOB_WRITES.get(job, ()):
         return None
-    web = tool in WEB and job in WEB_JOBS
+    web = tool in WEB and job in settings(k.home)["fence_web_jobs"]
     if web and tool in MEDIA_URL:
         url = args.get(MEDIA_URL[tool]) if isinstance(args, dict) else None
         web = isinstance(url, str) and url.startswith(("https://", "http://"))
-    shell = k.home if tool == "terminal" and job in COMMAND_JOBS else None
-    entry = command(args, shell) if shell else None
-    if entry and entry not in approved(shell):
-        entry = None
+    shell = k.home if tool == "terminal" else None
+    entry = command(args, shell, job) if shell else None
     label = f"terminal:{entry}" if entry else tool
     if job == "unknown":  # a run that cannot be told apart gets Muse's tools only
         kind = None
@@ -192,11 +224,11 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     else:
         kind = "read" if entry or web or tool in READ or k.adapter.tool_info.read_only(tool) else None
     if not store:
-        return None if kind else message(tool, "not_read_only", shell)
+        return None if kind else message(tool, "not_read_only", shell, job)
     reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
     if reason is None:
         if entry:
             audit(k.store, job, label, "allowed", now, k.tz())
         return None
     audit(k.store, job, label, reason, now, k.tz())
-    return message(tool, reason, shell)
+    return message(tool, reason, shell, job)

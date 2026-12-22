@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from .. import fence_rules
 from .store import machine
 
 H, D = 3600, 86400
@@ -14,6 +15,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False, "edition_editor": "off",
                        "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False, "ingest": False,
                        "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence_allow": None,
+                       "fence_jobs": {}, "fence_commands": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
                        "checkin_enabled": False, "checkin_time": "08:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False}
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -56,9 +58,10 @@ def check_preferences(prefs):
              and all(isinstance(prefs.get(n, DEFAULT_PREFERENCES[n]), str) and CLOCK.fullmatch(prefs.get(n, DEFAULT_PREFERENCES[n]))
                      for n in ("checkin_time", "midday_time", "evening_time"))
              and (prefs.get("token_daily_max") is None
-                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
-             and (prefs.get("fence_allow") is None
-                  or isinstance(prefs["fence_allow"], list) and all(isinstance(n, str) for n in prefs["fence_allow"])))
+                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
+    wrong = fence_rules.problem(prefs)
+    if wrong:
+        raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
     if not valid:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
     if prefs.get("checkin_enabled"):  # a check-in outside the waking window would only ever wait for it

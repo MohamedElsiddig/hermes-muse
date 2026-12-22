@@ -30,6 +30,7 @@ _health = __import__(_package + ".health", fromlist=["load"])
 _content = __import__(_package + ".content_io", fromlist=["DomainError"])
 _surface = __import__(_package + ".surface", fromlist=["PREFERENCES_UI", "check_preferences_changes", "preferences_fields"])
 _prefs = __import__(_package + ".kernel.preferences", fromlist=["snapshot", "update"])
+_fence = __import__(_package + ".kernel.fence", fromlist=["catalog"])
 _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
 _checkins = __import__(_package + ".kernel.checkins", fromlist=["request"])
@@ -470,7 +471,7 @@ def settings(selected_profile: str | None = None):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return {"profile": selected_profile or Path(home_dir).name,
             "capabilities": {"writes": list(_surface.PREFERENCES_UI)},
-            "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap)}
+            "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap), "fence": _fence.catalog()}
 
 
 @router.put("/preferences")

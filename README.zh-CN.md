@@ -101,7 +101,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 | Bot Chat 会话的 `cwd` | 本机上存在的目录 | 该会话的 cwd 不存在时，Hermes 拒绝向 Bot Chat 投递（`invalid_params field=cwd`），Health 报 `probe.delivery_target` missing。不要靠改 `terminal.cwd` 来修。 |
 | gateway / cron 调度器 | 保持运行 | Muse 的所有 job 和 `muse-health` 都是 Hermes cron。调度器不跑就什么都不会执行，Health 会报 `jobs_late`。 |
 
-Muse 自己的 cron run 只读：shell、代码、写文件、记忆（intake 除外）、消息、定时和 connector 工具一律拒绝，没有开关。你自己的对话和其他 cron job 不受影响。唯一例外：patrol 和 watch 可以执行一份固定的 Google Workspace、Himalaya 邮件和 Apple 提醒事项读命令清单（见 [docs/DESIGN.md](docs/DESIGN.md)；偏好 `fence_allow` 可以缩减）。其他经命令行工具或 connector 读的来源，job run 查不了；把工具标为只读的 MCP 服务器可以。
+Muse 自己的 cron run 只读：shell、代码、写文件、记忆（intake 除外）、消息、定时和 connector 工具一律拒绝，没有开关。你自己的对话和其他 cron job 不受影响。唯一例外：patrol 和 watch 可以执行一份固定的 Google Workspace、Himalaya 邮件和 Apple 提醒事项读命令清单（见 [docs/DESIGN.md](docs/DESIGN.md)；Manage 标签的“Background job permissions”卡片可以关闭条目、改它们的 job，并添加你自己的读命令和可联网的 job）。其他经命令行工具或 connector 读的来源，job run 查不了；把工具标为只读的 MCP 服务器可以。
 
 ## 健康检查
 

@@ -3255,3 +3255,156 @@ test('Start cards: a notice row shows what Start would do, Hide and Undo POST to
   assert.deepEqual(calls.map(c => c.options.body), [{action: 'hide'}, {action: 'undo'}]);
   page.unmount();
 });
+
+
+// -- Background job permissions card (the fence) ----------------------------------------------------
+const fenceCatalog = {
+  builtins: [{name: 'himalaya.account.list', command: 'himalaya account list'}, {name: 'reminders.status', command: 'remindctl status'}],
+  jobs: ['intake', 'patrol', 'nightly', 'feed', 'weekly', 'ponder', 'research', 'recheck', 'edition', 'watch'],
+  command_jobs: ['patrol', 'watch'], web_jobs: ['feed', 'patrol', 'research', 'watch'],
+  rules: {name: '[a-z0-9_.-]{1,64}', word: '[A-Za-z0-9_@%+:,./-]{1,200}', flag: '--?[a-z0-9][a-z0-9-]*',
+    interpreter: 'python[0-9.]*|node(js)?|perl|ruby|php|lua|deno|bun|tclsh|osascript|pwsh|powershell',
+    shells: ['bash', 'env', 'sh', 'sudo'], writes: ['delete', 'send', 'rm'], kinds: ['none', 'number', 'text'],
+    max_words: 8, max_args: 20, max_entries: 30},
+};
+const fenceSchemas = {...deliverySchemas, fence_allow: {type: ['array', 'null']}, fence_jobs: {type: 'object'},
+  fence_commands: {type: 'array'}, fence_web_jobs: {type: 'array'}};
+const fenceValues = {fence_allow: null, fence_jobs: {}, fence_commands: [], fence_web_jobs: fenceCatalog.web_jobs};
+async function fenceManage(put, values = {}) {
+  const base = settingsFull({values: {...fenceValues, ...values}, fields: fenceSchemas, writes: Object.keys(fenceSchemas)});
+  const initial = base.preferences;
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') return put(opts, initial);
+    if (path === '/settings') return {...base, fence: fenceCatalog};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  return {page, tree, initial};
+}
+const checkbox = (tree, label) => {
+  const box = nodes(tree).find(n => n.tag === 'input' && n.props.type === 'checkbox' && n.props['aria-label'] === label);
+  assert.ok(box, 'checkbox ' + label);
+  return box;
+};
+const fill = async (page, id, value) => {
+  changeInput(inputById(await page.settle(), id) || nodes(await page.settle()).find(n => n.props.id === id), value);
+  return page.settle();
+};
+
+test('Background job permissions: the card warns, lists built-ins and their jobs, and the web jobs', async () => {
+  const {page, tree} = await fenceManage(async () => { throw new Error('no save yet'); });
+  const card = manageCardByLabel(tree, 'Background job permissions');
+  assert.ok(card, 'card');
+  assert.match(text(nodes(card).find(n => n.props.id === 'muse-fence-warning')), /run unattended.*mail and the web/);
+  assert.equal(card.props['aria-describedby'], 'muse-fence-warning');
+  assert.equal(checkbox(tree, 'Allow himalaya account list').props.checked, true);
+  assert.equal(checkbox(tree, 'remindctl status: patrol').props.checked, true);
+  assert.equal(checkbox(tree, 'remindctl status: intake').props.checked, false);
+  assert.equal(checkbox(tree, 'Jobs that may use the web: research').props.checked, true);
+  assert.equal(checkbox(tree, 'Jobs that may use the web: intake').props.checked, false);
+  assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, true);
+  assert.equal(nodes(tree).filter(n => n.props.id === 'muse-pref-fence_jobs').length, 0, 'no number field for the fence keys');
+  page.unmount();
+});
+
+test('Background job permissions: switching a built-in off, moving its jobs and the web jobs save only what changed', async () => {
+  const sent = [];
+  const {page, tree: first} = await fenceManage(async (opts, initial) => {
+    sent.push(opts.body);
+    return {preferences: savedPrefs(initial, opts.body, 'r2')};
+  });
+  checkbox(first, 'Allow remindctl status').props.onChange({});
+  let tree = await page.settle();
+  checkbox(tree, 'himalaya account list: intake').props.onChange({});
+  tree = await page.settle();
+  checkbox(tree, 'himalaya account list: watch').props.onChange({});
+  tree = await page.settle();
+  checkbox(tree, 'Jobs that may use the web: patrol').props.onChange({});
+  tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Unsaved permission changes'));
+  await click(tree, 'Save permissions');
+  tree = await page.settle();
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence_allow: ['himalaya.account.list'],
+    fence_jobs: {'himalaya.account.list': ['intake', 'patrol']}, fence_web_jobs: ['feed', 'research', 'watch']}]);
+  assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, true, 'draft cleared after the save');
+  page.unmount();
+});
+
+test('Background job permissions: an entry is checked on the page, errors are announced and nothing is sent', async () => {
+  let puts = 0;
+  const {page, tree: first} = await fenceManage(async () => { puts++; return {}; });
+  await click(first, 'Add command');
+  let tree = await page.settle();
+  const tries = [
+    [{'muse-fence-name': 'Bad Name', 'muse-fence-program': 'x'}, 'muse-fence-name'],
+    [{'muse-fence-name': 'ok.name', 'muse-fence-program': 'bash -c'}, 'muse-fence-program'],
+    [{'muse-fence-program': 'mailtool inbox delete'}, 'muse-fence-program'],
+    [{'muse-fence-program': 'python /opt/x.py', 'muse-fence-flags': '--send none'}, 'muse-fence-flags'],
+    [{'muse-fence-flags': '--max float'}, 'muse-fence-flags'],
+    [{'muse-fence-flags': '--max number', 'muse-fence-required': '--other'}, 'muse-fence-required'],
+    [{'muse-fence-required': '', 'muse-fence-max': '21'}, 'muse-fence-max'],
+    [{'muse-fence-name': 'reminders.status', 'muse-fence-max': '1'}, 'muse-fence-name'],
+  ];
+  for (const [values, id] of tries) {
+    for (const [field, value] of Object.entries(values)) tree = await fill(page, field, value);
+    await click(tree, 'Add to list');
+    tree = await page.settle();
+    const field = inputById(tree, id) || nodes(tree).find(n => n.props.id === id);
+    assert.equal(field.props['aria-invalid'], true, id + ' flagged');
+    assert.match(field.props['aria-describedby'], new RegExp(id + '-error'));
+    const error = alerts(tree).find(n => n.props.id === id + '-error');
+    assert.ok(error && text(error).length > 10, 'announced error for ' + id);
+  }
+  assert.equal(puts, 0);
+  page.unmount();
+});
+
+test('Background job permissions: a valid entry is added, edited and removed in the draft, then saved in one PUT', async () => {
+  const sent = [];
+  const {page, tree: first} = await fenceManage(async (opts, initial) => {
+    sent.push(opts.body);
+    return {preferences: savedPrefs(initial, opts.body, 'r2')};
+  });
+  await click(first, 'Add command');
+  let tree = await page.settle();
+  for (const [id, value] of [['muse-fence-name', 'mail.count'], ['muse-fence-program', 'mailtool inbox count'],
+    ['muse-fence-max', '1'], ['muse-fence-flags', '--limit number\n--account text'], ['muse-fence-required', '--account']])
+    tree = await fill(page, id, value);
+  checkbox(tree, 'Jobs for mail.count: watch').props.onChange({});
+  tree = await page.settle();
+  await click(tree, 'Add to list');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 0);
+  const row = rowWith(tree, 'Background job permissions', 'mail.count');
+  assert.ok(row && /mailtool inbox count/.test(text(row)) && /patrol/.test(text(row)) && !/watch/.test(text(row)));
+  await click(tree, 'Edit mail.count');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-fence-program').props.value, 'mailtool inbox count');
+  assert.equal(nodes(tree).find(n => n.props.id === 'muse-fence-flags').props.value, '--limit number\n--account text');
+  tree = await fill(page, 'muse-fence-max', '2');
+  await click(tree, 'Update entry');
+  tree = await page.settle();
+  await click(tree, 'Save permissions');
+  await page.settle();
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence_commands: [{name: 'mail.count', program: ['mailtool', 'inbox', 'count'],
+    min_args: 0, max_args: 2, flags: {'--limit': 'number', '--account': 'text'}, required_flags: ['--account'], jobs: ['patrol'], enabled: true}]}]);
+  page.unmount();
+});
+
+test('Background job permissions: a server refusal is shown as an alert and the draft stays', async () => {
+  const entry = {name: 'mail.count', program: ['mailtool', 'inbox', 'count'], min_args: 0, max_args: 1, flags: {}, required_flags: [], jobs: ['patrol'], enabled: true};
+  const {page, tree: first} = await fenceManage(async () => {
+    throw Object.assign(new Error('fence_commands[0].program has the write verb'), {status: 400, body: {detail: {code: 'invalid_argument', message: 'fence_commands[0].program has the write verb', field: 'fence_commands[0].program'}}});
+  }, {fence_commands: [entry]});
+  await click(first, 'Remove mail.count');
+  let tree = await page.settle();
+  assert.match(text(manageCardByLabel(tree, 'Background job permissions')), /No commands added/);
+  await click(tree, 'Save permissions');
+  tree = await page.settle();
+  assert.ok(alerts(tree).some(n => /Could not save settings/.test(text(n))), 'server error announced');
+  assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, false, 'the draft is kept');
+  page.unmount();
+});
