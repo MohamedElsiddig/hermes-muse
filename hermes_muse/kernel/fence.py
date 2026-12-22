@@ -1,16 +1,18 @@
 """The read-only fence of Muse's own cron runs (K13-T25): a tool runs only if it is proven to read, or is Muse's own.
 
 Refused everywhere else, unknown names included: shell, code, files, memory, cron, delegation, browser, messaging,
-connectors. There is no preference to switch it off. Each run has a budget of reads and lookups, kept in the Store so
+connectors. There is no preference to switch it off. The one exception: patrol and watch runs may run the COMMANDS
+below, each one plain command matched word for word; the `fence_allow` preference can only narrow that list. Each run has a budget of reads and lookups, kept in the Store so
 it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job, tool name,
-reason and count: never arguments.
+reason and count: never arguments. A matched command is audited as `terminal:<entry>`.
 
 shortcut: names are the whole proof (plus a trusted MCP server's readOnlyHint), so a multi-action or connector tool
 that could read is refused as a whole; add it here when Hermes says per action what only reads.
 """
+import json
 import re
 
-from .common import D, local_day
+from .common import D, local_day, preferences
 
 MUSE = frozenset({"muse_manage", "muse_job"})  # they authorize cron callers themselves
 READ = frozenset({"read_file", "search_files", "session_search", "web_search", "web_extract", "vision_analyze",
@@ -23,12 +25,104 @@ AUDIT, RUNS, AUDIT_MAX, AUDIT_DAYS = "fence_audit", "fence_runs", 100, 7
 NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has used its read budget",
        "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call"}
+COMMAND_JOBS = frozenset({"patrol", "watch"})  # the jobs that read sources
+
+# One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
+WORD = r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^']*'|"[^"$`\\!]*")"""
+LINE = re.compile(rf" *{WORD}(?: +{WORD})* *")
+ANY, NUMBER = lambda v: True, str.isdigit
 
 
-def message(tool, reason):
-    return (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
+def _object(value):
+    try:
+        return isinstance(json.loads(value), dict)
+    except ValueError:
+        return False
+
+
+GAPI = ("python", "{scripts}/google_api.py")
+GWS = ("python", "{scripts}/gws_bridge.py")
+FORMAT = {"--account": ANY, "--output": ("json", "plain").__contains__}
+FOLDER = {**FORMAT, "--folder": ANY}
+JSON = {"--json": None, "--plain": None}
+# entry -> (the words it starts with, fewest and most positionals, flags: value check or None for a switch, required)
+COMMANDS = {
+    "google.gmail.search": ((*GAPI, "gmail", "search"), (1, 1), {"--max": NUMBER}),
+    "google.gmail.get": ((*GAPI, "gmail", "get"), (1, 1), {}),
+    "google.gmail.labels": ((*GAPI, "gmail", "labels"), (0, 0), {}),
+    "google.calendar.list": ((*GAPI, "calendar", "list"), (0, 0),
+                             {"--calendar": ANY, "--start": ANY, "--end": ANY, "--max": NUMBER}),
+    "google.calendar.calendars": ((*GWS, "calendar", "calendarList", "list"), (0, 0), {}),
+    "google.calendar.events": ((*GWS, "calendar", "events", "list"), (0, 0), {"--params": _object}, "--params"),
+    "google.contacts.list": ((*GAPI, "contacts", "list"), (0, 0), {"--max": NUMBER}),
+    "google.drive.search": ((*GAPI, "drive", "search"), (1, 1), {"--max": NUMBER, "--raw-query": None}),
+    "google.drive.get": ((*GAPI, "drive", "get"), (1, 1), {}),
+    "google.sheets.get": ((*GAPI, "sheets", "get"), (2, 2), {}),
+    "google.docs.get": ((*GAPI, "docs", "get"), (1, 1), {"--tab": ANY}),
+    "himalaya.account.list": (("himalaya", "account", "list"), (0, 0), {"--output": FORMAT["--output"]}),
+    "himalaya.folder.list": (("himalaya", "folder", "list"), (0, 0), FORMAT),
+    "himalaya.envelope.list": (("himalaya", "envelope", "list"), (0, 20),
+                               {**FOLDER, "--page": NUMBER, "--page-size": NUMBER}),
+    # without --preview a read marks the mail as seen
+    "himalaya.message.read": (("himalaya", "message", "read"), (1, 20), {**FOLDER, "--preview": None}, "--preview"),
+    "reminders.status": (("remindctl", "status"), (0, 0), JSON),
+    "reminders.list": (("remindctl", "list"), (0, 1), JSON),
+    "reminders.show": (("remindctl", "show"), (0, 1), {**JSON, "--list": ANY}),
+}
+
+
+def _matches(words, home, spec):
+    start, (fewest, most), flags, *required = spec
+    scripts = f"{home}/skills/productivity/google-workspace/scripts"
+    start = [w.format(scripts=scripts) for w in start]
+    if words[:1] == ["python3"]:
+        words = ["python", *words[1:]]
+    if words[:len(start)] != start:
+        return False
+    rest, seen, positionals = iter(words[len(start):]), set(), 0
+    for word in rest:
+        if not word.startswith("-"):
+            positionals += 1
+        elif word not in flags:
+            return False
+        else:
+            seen.add(word)
+            if flags[word]:
+                value = next(rest, None)
+                if value is None or value.startswith("-") or not flags[word](value):
+                    return False
+    return fewest <= positionals <= most and seen.issuperset(required)
+
+
+def command(args, home):
+    """The COMMANDS entry this terminal call is, or None. A plain foreground call only: any other option refuses."""
+    args = args if isinstance(args, dict) else {}
+    text = args.get("command")
+    if any(v for key, v in args.items() if key not in ("command", "timeout")):
+        return None
+    if not isinstance(text, str) or not text.isprintable() or not LINE.fullmatch(text):
+        return None
+    words = [w[1:-1] if w[0] in "'\"" else w for w in re.findall(WORD, text)]
+    return next((name for name, spec in COMMANDS.items() if _matches(words, home, spec)), None)
+
+
+def approved(home):
+    """The entries the user keeps: all unless `fence_allow` lists fewer. Invalid preferences raise, so nothing runs."""
+    keep = preferences(home)["fence_allow"]
+    return [n for n in COMMANDS if keep is None or n in keep]
+
+
+def message(tool, reason, home=None):
+    """`home` set (a terminal call in a job that reads sources): say which commands do run."""
+    text = (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
             "no shell, code, file writes, memory, messages, scheduling or connectors. Do not retry or work around it; "
             "report a source you cannot read as an error and submit your results with the Muse tools.")
+    if home is None or reason != "not_read_only":
+        return text
+    scripts = f"{home}/skills/productivity/google-workspace/scripts"
+    lines = [" ".join((*COMMANDS[n][0], *COMMANDS[n][3:])).format(scripts=scripts) for n in approved(home)]
+    return text if not lines else (text + " Only these commands run, one per call, no variables, pipes or redirects, "
+                                   "and only their reading flags:\n" + "\n".join(lines))
 
 
 def spend(store, run, kind, now):
@@ -61,16 +155,24 @@ def audit(store, job, tool, reason, now, tz):
         store.set_meta(AUDIT, rows[-AUDIT_MAX:])
 
 
-def refuse(k, job, tool, run, now, *, store=True):
+def refuse(k, job, tool, run, now, args=None, *, store=True):
     """The message refusing this call, or None to let it run. `store` False (an install is running): classify only."""
     tool = str(tool)
     if tool in MUSE or tool in JOB_WRITES.get(job, ()):
         return None
-    kind = "lookup" if tool in LOOKUP else "read" if tool in READ or k.adapter.tool_info.read_only(tool) else None
+    shell = k.home if tool == "terminal" and job in COMMAND_JOBS else None
+    entry = command(args, shell) if shell else None
+    if entry and entry not in approved(shell):
+        entry = None
+    label = f"terminal:{entry}" if entry else tool
+    kind = ("lookup" if tool in LOOKUP
+            else "read" if entry or tool in READ or k.adapter.tool_info.read_only(tool) else None)
     if not store:
-        return None if kind else message(tool, "not_read_only")
+        return None if kind else message(tool, "not_read_only", shell)
     reason = spend(k.store, run, kind, now)
     if reason is None:
+        if entry:
+            audit(k.store, job, label, "allowed", now, k.tz())
         return None
-    audit(k.store, job, tool, reason, now, k.tz())
-    return message(tool, reason)
+    audit(k.store, job, label, reason, now, k.tz())
+    return message(tool, reason, shell)

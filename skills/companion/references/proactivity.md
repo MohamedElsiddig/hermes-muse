@@ -208,4 +208,7 @@ through the command's choice prompt; passive notices stay plain text.
 In a Muse cron run only reading tools work (files, web, session search, skills, trusted MCP tools marked read-only)
 and the Muse tools; intake may also save to native memory. Shell, code, writes, messages, scheduling and connectors are
 refused. Do not work around a refusal: report that source as an error and go on. In your own chat with the user nothing
-is restricted. A source that only has a shell or connector route cannot be checked by a job run: say so plainly.
+is restricted. Patrol and watch runs may also run the approved read commands of Google Workspace,
+Himalaya and remindctl, exactly as their source procedures give them: one command per call, foreground, no variables,
+pipes, redirects or other flags. A source that only has another shell route or a connector cannot be checked by a job
+run: say so plainly.

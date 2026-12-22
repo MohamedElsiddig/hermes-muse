@@ -301,7 +301,7 @@ class Hooks:
             job = "unknown"
         return (job, task_id if not run else f"cron:{job_id}:{run.execution_id}") if job else None
 
-    def fence(self, tool_name, task_id):
+    def fence(self, tool_name, args, task_id):
         """The refusal of a tool call in a Muse run; a failure to check refuses, Muse's own tools aside."""
         try:
             found = self.fenced_run(task_id)
@@ -311,13 +311,13 @@ class Hooks:
         if not found:
             return None
         try:
-            return fence.refuse(self.k, found[0], tool_name, found[1], self.clock(), store=not migrating(self.k.home))
+            return fence.refuse(self.k, found[0], tool_name, found[1], self.clock(), args, store=not migrating(self.k.home))
         except Exception as exc:
             log.warning("Muse fence failed: %s", type(exc).__name__)
             return None if tool_name in fence.MUSE else fence.message(str(tool_name), "fence_failed")
 
     def pre_tool(self, tool_name="", args=None, task_id="", tool_call_id="", **kwargs):
-        refused = None if self.closed else self.fence(tool_name, task_id)
+        refused = None if self.closed else self.fence(tool_name, args, task_id)
         if refused:
             return {"action": "block", "message": refused}
         if self.closed or tool_name != "memory" or not tool_call_id or not self.intake_run(task_id):

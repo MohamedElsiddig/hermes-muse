@@ -110,7 +110,23 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
    - 投递与对账（只在 muse-deliver run 里认领和打印）；清理已结清的 0.4.1 one-shot 投递 job；
    - drain job 的 run 结束后：把仍 issued 的 packet 置为 `expired`；run 失败或被放弃时释放其 submitted 批次中未作答的条目；本周期还有剩余时唤醒同一个 owned job（`cron.wake`），批数不设上限；只有本周期最近连续 `runs.STALLS`（3）批都没有处理任何条目时（run 反复失败）才停止接力，剩余留到下个周期，由 Health `drain_stopped` 报告；
    - 在 Muse 自己的 intake run（cron key `memory-upkeep`）里拒绝“直接删除条目”的原生 memory 写入（`pre_tool_call` 否决：同一次调用里 remove 数不得超过 patch 数，即合并；`operations` 按 Hermes 的真值判断，空列表视为单条动作），并记录每次改动的前后文本。
-6. **Muse 自己的 cron run 只读**（`kernel/fence.py`，`hooks.pre_tool`，没有关闭它的偏好）：run 按宿主的 `ctx.current_cron_execution()` 识别，旧版宿主按 task_id `cron:<job_id>:<execution_id>`，只算自有 job（含 watch 和 health）；用户自己的轮次和其他 cron job 不受影响。放行：`muse_manage`/`muse_job`（各自授权）、`fence.READ`（read_file、search_files、session_search、web_search、web_extract、vision_analyze、video_analyze）、`fence.LOOKUP`（tool_search、tool_describe、skills_list、skill_view）、受信 MCP 服务器标了 `readOnlyHint` 的工具（`host/tool_info.py`），以及 intake 的原生 `memory`（仍受流程 1 的整理守卫）。**其余一律拒绝，未知名字也拒绝**：shell、代码、文件写、记忆、定时、委派、浏览器、消息、connector 和 `tool_call` 包装。所以经终端 CLI 或 connector 读的来源（google-workspace、himalaya、apple-reminders 的命令行路线）在 job run 里读不到。每个 run 最多 60 次读、40 次查找，被拒 20 次后只剩 Muse 工具；计数在 `meta.fence_runs`（1 天）。`meta.fence_audit` 只记日期、job、工具名、原因和次数（7 天、最多 100 行），Health `fence`（low）报最近一天；围栏自身出错时拒绝。安装进行中只分类、不记账。宿主列不出 job 时，只有宿主给出的 job 名以 `muse-` 开头的 run 仍被围住；旧版宿主（没有该身份）此时认不出。不能阻断工具调用的宿主保持原行为，probe `tool_fence` 报缺失。
+6. **Muse 自己的 cron run 只读**（`kernel/fence.py`，`hooks.pre_tool`，没有关闭它的偏好）：run 按宿主的 `ctx.current_cron_execution()` 识别，旧版宿主按 task_id `cron:<job_id>:<execution_id>`，只算自有 job（含 watch 和 health）；用户自己的轮次和其他 cron job 不受影响。放行：`muse_manage`/`muse_job`（各自授权）、`fence.READ`（read_file、search_files、session_search、web_search、web_extract、vision_analyze、video_analyze）、`fence.LOOKUP`（tool_search、tool_describe、skills_list、skill_view）、受信 MCP 服务器标了 `readOnlyHint` 的工具（`host/tool_info.py`），以及 intake 的原生 `memory`（仍受流程 1 的整理守卫）。**其余一律拒绝，未知名字也拒绝**：shell、代码、文件写、记忆、定时、委派、浏览器、消息、connector 和 `tool_call` 包装。唯一例外是下面“读命令清单”里的命令（只限 patrol 和 watch）；其他经终端 CLI 或 connector 读的来源在 job run 里读不到。每个 run 最多 60 次读、40 次查找，被拒 20 次后只剩 Muse 工具；计数在 `meta.fence_runs`（1 天）。`meta.fence_audit` 只记日期、job、工具名、原因和次数（7 天、最多 100 行），Health `fence`（low）报最近一天；围栏自身出错时拒绝。安装进行中只分类、不记账。宿主列不出 job 时，只有宿主给出的 job 名以 `muse-` 开头的 run 仍被围住；旧版宿主（没有该身份）此时认不出。不能阻断工具调用的宿主保持原行为，probe `tool_fence` 报缺失。
+
+   **读命令清单**（`fence.COMMANDS`，只限 patrol 和 watch 调用 `terminal`；增删条目要改代码并同步本表和 DESIGN.md）。`<G>` = `python <profile home>/skills/productivity/google-workspace/scripts`（也可写 `python3`）：
+
+   | 条目 | 命令与允许的参数 |
+   |---|---|
+   | `google.gmail.search` / `.get` / `.labels` | `<G>/google_api.py gmail search QUERY [--max N]`、`gmail get ID`、`gmail labels` |
+   | `google.calendar.list` | `<G>/google_api.py calendar list [--calendar --start --end --max]` |
+   | `google.calendar.calendars` / `.events` | `<G>/gws_bridge.py calendar calendarList list`、`calendar events list --params JSON对象`（必填） |
+   | `google.contacts.list` / `drive.search` / `drive.get` / `sheets.get` / `docs.get` | `<G>/google_api.py contacts list [--max]`、`drive search QUERY [--max --raw-query]`、`drive get ID`、`sheets get ID RANGE`、`docs get ID [--tab]` |
+   | `himalaya.account.list` / `folder.list` | `himalaya account list [--output]`、`himalaya folder list [--account --output]` |
+   | `himalaya.envelope.list` | `himalaya envelope list [--account --folder --page --page-size --output] [查询词…]` |
+   | `himalaya.message.read` | `himalaya message read --preview [--account --folder --output] ID…`（`--preview` 必填，否则邮件会被标为已读） |
+   | `reminders.status` / `.list` / `.show` | `remindctl status`、`list [名字]`、`show [过滤词] [--list]`，都可带 `--json`/`--plain` |
+
+   只认一条前台命令（除 `command`、`timeout` 外任何参数非空即拒）：裸词只能含字母数字和 `_@%+=:,./-`，单引号内原样，双引号内不得有 `$`、反引号、`\`、`!`；不许控制字符和换行、管道、重定向、`;`、`&&`、子 shell、变量赋值、通配符；程序名和子命令逐词相等，参数只认表里的（不认 `--flag=值` 和缩写，值和位置参数不得以 `-` 开头）。偏好 `fence_allow`（仅主会话）只能缩小清单（`null` 全部，`[]` 全关），偏好文件无效时拒绝。放行的命令占读预算，以 `terminal:<条目>` 记入 `meta.fence_audit`（原因 `allowed`），Health `fence` 只列条目名，从不记参数。
+
 7. **Health** 只读，不修复任何东西。
 8. **决定日志和通知正文**：`cron`、`child`、`automation` 读不到决定日志（`read(kind=decision)`、按决定 id 的 `trace` 被拒，它们的 `trace` 不带 `decisions`），`group`/`other` 什么都不能读。**例外**：`recheck` 和 `edition` packet 带候选通知的完整正文（含 `private` 的），因为这两个 job 要判断的就是这段文字；它们仍读不到决定日志，版次编辑在同一窗口里有 `private` 通知时拒绝改写非 private 通知。这三类调用方读 `notice`（单条、列表、`trace`）以及 patrol/ponder 的 `context.notified`/`notices` 时，`private` 通知、提到 `Sensitive` 页面人物的通知和带私密主张值的通知只给 ID、枚举和时间（`claims.veil`，页面目录列不出时一律如此）。
 

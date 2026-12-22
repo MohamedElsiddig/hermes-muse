@@ -14116,6 +14116,108 @@ def part_fence(base):
               denied(call("read_file", run="broke")) and call("muse_job", run="broke") is None, None)
     finally:
         fence.spend = real
+
+    home = str(k.home)
+    api = f"python {home}/skills/productivity/google-workspace/scripts/google_api.py"
+    gws = f"python3 {home}/skills/productivity/google-workspace/scripts/gws_bridge.py"
+    approved = {
+        f'{api} gmail search "newer_than:2d in:inbox" --max 50': "google.gmail.search",
+        f"{api} gmail get 18c2a": "google.gmail.get",
+        f"{api} gmail labels": "google.gmail.labels",
+        f"{api} calendar list --calendar work@example.com --start 2026-01-01T00:00:00Z --max 250": "google.calendar.list",
+        f"{gws} calendar calendarList list": "google.calendar.calendars",
+        f'''{gws} calendar events list --params '{{"calendarId":"a!b","singleEvents":true}}' ''': "google.calendar.events",
+        f"{api} contacts list --max 20": "google.contacts.list",
+        f'{api} drive search "quarterly report" --raw-query --max 5': "google.drive.search",
+        f"{api} drive get abc": "google.drive.get",
+        f"{api} sheets get abc 'Sheet1!A1:D10'": "google.sheets.get",
+        f"{api} docs get abc --tab t1": "google.docs.get",
+        "himalaya account list": "himalaya.account.list",
+        "himalaya folder list --account work": "himalaya.folder.list",
+        'himalaya envelope list --account work --folder INBOX --page-size 50 --page 2 --output json "after 2026-01-01"':
+            "himalaya.envelope.list",
+        "himalaya message read --preview --account work 42": "himalaya.message.read",
+        "remindctl status": "reminders.status",
+        "remindctl list --json": "reminders.list",
+        "remindctl show upcoming --list Work --json": "reminders.show",
+    }
+    got = {c: fence.command({"command": c}, k.home) for c in approved}
+    check("K13-T25 every approved read command matches its entry", got == approved
+          and sorted(approved.values()) == sorted(fence.COMMANDS), {c: n for c, n in got.items() if n != approved[c]})
+    bad = [
+        "himalaya account list; rm -rf /", "himalaya account list && id", "himalaya account list | sh",
+        "himalaya account list > /tmp/x", "himalaya account list < /etc/passwd", "himalaya account list &",
+        "himalaya account list\nid", "himalaya account list $(id)", "himalaya account list `id`", "(himalaya account list)",
+        'himalaya account list "$(id)"', 'himalaya envelope list --account "`id`"', 'himalaya envelope list "a\\" ; id"',
+        "RUST_LOG=trace himalaya account list", "himalaya envelope list *", "himalaya envelope list ~/x",
+        "himalaya envelope list {a,b}", "himalaya envelope list a#b ?", "himalaya envelope list 'x'y",
+        "/tmp/himalaya account list", "himalaya --config /tmp/c.toml account list",
+        "himalaya account list --config /tmp/c.toml", "himalaya account configure", "himalaya message read 42",
+        "himalaya message read --account work 42", "himalaya message read --preview --account work",
+        "himalaya message read --preview 42 --raw", "himalaya message delete 42", "himalaya message send x",
+        "himalaya message move Archive 42", "himalaya flag add 42 --flag seen", "himalaya attachment download 42",
+        "himalaya envelope list --output /tmp/x", "himalaya envelope list --account=work", "himalaya envelope list --account",
+        "himalaya template send", "remindctl add milk", "remindctl complete 1", "remindctl delete 1 --force",
+        "remindctl edit 1", "remindctl list Work --delete", "remindctl list Work --create", 'remindctl list Work "--delete"',
+        "remindctl list Work -d", "remindctl authorize", "remindctl show all extra",
+        f"{api} gmail send --to a@example.com --subject s --body b", f"{api} gmail reply 1 --body b",
+        f"{api} gmail modify 1 --remove-labels UNREAD", f"{api} calendar create --summary s", f"{api} calendar delete e",
+        f"{api} drive download abc --output /tmp/x", f"{api} drive upload /etc/passwd", f"{api} drive share abc",
+        f"{api} sheets update abc A1 --values x", f"{api} docs append abc --text t", f"{api} gmail search -from:x",
+        f"{gws} gmail users messages send", f"{gws} calendar events list", f"{gws} calendar events list --params @f",
+        f"{gws} calendar events list --params '[1]'", f"{gws} calendar events list --params '{{}}' --output x",
+        f"{gws} calendar events delete --params '{{}}'", "python /tmp/google_api.py gmail labels",
+        f"python {home}/skills/productivity/google-workspace/scripts/setup.py --check",
+        f"python -c 'x' {home}", "python ${HERMES_HOME:-$HOME/.hermes}/skills/x.py gmail labels", "$GAPI gmail labels",
+        "ls", "", "   ",
+    ]
+    slipped = [c for c in bad if fence.command({"command": c}, k.home) is not None]
+    check("K13-T25 anything but one plain approved command is refused", not slipped, slipped)
+    plain = {"command": "himalaya account list"}
+    check("K13-T25 only a plain foreground call is matched; defaults a model fills in are fine",
+          fence.command({**plain, "timeout": 30, "background": False, "pty": False, "notify": [], "heartbeat": 0,
+                         "workdir": "", "persist_on_release": False}, k.home) == "himalaya.account.list"
+          and not any(fence.command({**plain, **extra}, k.home) for extra in (
+              {"background": True}, {"pty": True}, {"notify": True}, {"workdir": "/tmp"}, {"heartbeat": 60},
+              {"persist_on_release": True}, {"something_new": "x"}))
+          and fence.command({"command": ["himalaya"]}, k.home) is None and fence.command(None, k.home) is None, None)
+
+    sh = lambda command, job="j-patrol", run="cmd": call("terminal", job, run, {"command": command})
+    check("K13-T25 patrol and watch runs may run an approved command; other jobs may not",
+          sh("himalaya account list") is None and sh("remindctl status", "j-watch") is None
+          and denied(sh("himalaya account list", "j-intake")) and denied(sh("himalaya account list", "j-research"))
+          and denied(call("execute_code", run="cmd", args={"command": "himalaya account list"})), None)
+    out = sh("himalaya message send secret-body-x", run="cmd-no")
+    check("K13-T25 a refused command is told what does run, without its own arguments",
+          denied(out) and "himalaya account list" in out["message"] and "message read --preview" in out["message"] and f"{home}/skills/" in out["message"]
+          and "secret-body-x" not in out["message"], out)
+    sh('himalaya envelope list --account secretacct "after 2026-01-01"')
+    rows = k.store.meta("fence_audit")
+    mine = [r for r in rows if r["reason"] == "allowed"]
+    check("K13-T25 the audit names the entry that matched, never the arguments",
+          {"terminal:himalaya.envelope.list", "terminal:reminders.status"} <= {r["tool"] for r in mine}
+          and "secretacct" not in json.dumps(rows) and "2026-01-01" not in json.dumps([r["tool"] for r in rows]), mine)
+    health = invariants.fence(k.store, clock[0])
+    check("K13-T25 Health shows the matched entry", "terminal:himalaya.envelope.list" in health["detail"]
+          and "secretacct" not in health["detail"], health)
+    k.store.set_meta("fence_audit", mine)
+    quiet = invariants.fence(k.store, clock[0])
+    check("K13-T25 approved commands alone raise no Health item", quiet["level"] == "ok" and quiet["value"] == 0, quiet)
+
+    pref = Path(home) / "muse" / "PROACTIVE_PREFERENCES.md"
+    before = pref.read_text(encoding="utf-8")
+    narrow = lambda value: pref.write_text("<!-- hermes-muse " + json.dumps({"fence_allow": value}) + " -->\n", encoding="utf-8")
+    narrow(["reminders.status"])
+    check("K13-T25 fence_allow keeps only the listed entries",
+          sh("remindctl status", run="n") is None and denied(sh("himalaya account list", run="n")), None)
+    narrow([])
+    check("K13-T25 an empty fence_allow keeps none", denied(sh("remindctl status", run="n")), None)
+    narrow(["terminal", "himalaya message send", "*"])
+    check("K13-T25 fence_allow cannot widen the list",
+          denied(sh("himalaya message send x", run="n")) and denied(sh("ls", run="n")), None)
+    narrow("all")
+    check("K13-T25 unreadable preferences refuse the command", denied(sh("remindctl status", run="n")), None)
+    pref.write_text(before, encoding="utf-8")
     return k
 
 

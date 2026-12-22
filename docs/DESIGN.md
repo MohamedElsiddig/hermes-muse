@@ -170,9 +170,31 @@ Prompts and toolsets are not enough to keep a model run from writing, so `pre_to
 only, every tool that is not proven to read (`kernel/fence.py`): the listed Hermes read tools, lookups, a trusted MCP
 server's `readOnlyHint`, the Muse tools, and native `memory` for intake. Unknown names are refused. There is no
 preference. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and count. The
-price is stated plainly: sources read through a shell command or a connector are out of reach of job runs until Hermes
-can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
+price is stated plainly: beyond the commands below, sources read through a shell command or a connector are out of reach
+of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
+
+**Approved read commands.** Patrol and watch runs may also call `terminal` with exactly one of these (`fence.COMMANDS`).
+`<G>` is `python <profile home>/skills/productivity/google-workspace/scripts` (`python3` also). Adding one takes a code
+change; the chat-only `fence_allow` preference can only drop entries (null keeps all, `[]` none).
+
+| Entry | Command and the flags it may carry |
+|---|---|
+| `google.gmail.search`, `.get`, `.labels` | `<G>/google_api.py gmail search QUERY [--max N]`, `gmail get ID`, `gmail labels` |
+| `google.calendar.list` | `<G>/google_api.py calendar list [--calendar --start --end --max]` |
+| `google.calendar.calendars`, `.events` | `<G>/gws_bridge.py calendar calendarList list`, `calendar events list --params JSON-object` (required) |
+| `google.contacts.list`, `drive.search`, `drive.get`, `sheets.get`, `docs.get` | `<G>/google_api.py contacts list [--max]`, `drive search QUERY [--max --raw-query]`, `drive get ID`, `sheets get ID RANGE`, `docs get ID [--tab]` |
+| `himalaya.account.list`, `folder.list` | `himalaya account list [--output]`, `himalaya folder list [--account --output]` |
+| `himalaya.envelope.list` | `himalaya envelope list [--account --folder --page --page-size --output] [query words]` |
+| `himalaya.message.read` | `himalaya message read --preview [--account --folder --output] ID...` (`--preview` required, or the mail is marked seen) |
+| `reminders.status`, `.list`, `.show` | `remindctl status`, `list [name]`, `show [filter] [--list]`, each with `--json`/`--plain` |
+
+A call matches only as one foreground command (any argument besides `command` and `timeout` refuses): bare words of
+letters, digits and `_@%+=:,./-`, or quoted text (no `$`, backtick, backslash or `!` inside double quotes); no newline,
+pipe, redirect, `;`, `&&`, subshell, assignment or glob; program and subcommand word for word; only the listed flags, no
+`--flag=value` or abbreviations, and no value or positional starting with `-`. A matched command counts as a read and is
+audited as `terminal:<entry>`, never with its arguments. The commands run the user's own installed CLIs, so Muse takes
+their read subcommands at their word (the Google scripts may refresh their own OAuth token).
 
 ## Jobs and packets
 

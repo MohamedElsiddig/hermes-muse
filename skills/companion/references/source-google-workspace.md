@@ -27,6 +27,10 @@ Not connected when the check prints anything other than `AUTHENTICATED`, the tok
 - **Calendar (wrapper only):** `$GAPI calendar list --calendar <id> --start <window.start> --end <window.end> --max 250` reads one calendar, has no page token or calendar inventory, and drops recurrence identity, timezone and transparency. Treat such reads as partial with that limitation.
 - **Contacts/Drive:** only for a concrete in-scope item; never dump them during routine patrols.
 
+In a patrol or watch run only one plain reading command per call runs, so write the script's absolute path in place of
+`$GAPI`/`$GWS` (`python <profile home>/skills/productivity/google-workspace/scripts/google_api.py gmail search "..." --max 50`).
+`$GSETUP` does not run there; check the connection with the one-result search.
+
 ## Normalization
 
 Calendar events follow the strict [calendar](calendar.md) contract: `start.dateTime` (RFC3339) or `start.date` (all-day, end date already exclusive) with the event or calendar `timeZone`; `recurringEventId` plus `originalStartTime` as `occurrence_id`; `status:"cancelled"` instances stay as evidence; `transparency:"transparent"` or the user's declined response means `busy:false`; `iCalUID` as `uid`; `htmlLink` as locator. Patrol `source_id`s: `calendar:<address label>` and `mail:<address label>`; a Gmail message's `upstream_id` is its message id, and an event's is its id plus `updated`.

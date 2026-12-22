@@ -357,14 +357,18 @@ def token_cap(store, now):
 
 
 def fence(store, now):
-    """Tools refused to Muse's own cron runs in the last day (kernel.fence): a source the run could not read shows here."""
+    """Tools refused to Muse's own cron runs in the last day (kernel.fence): a source the run could not read shows here.
+    Approved commands that ran are listed after them, by entry name."""
     rows = [r for r in store.meta("fence_audit") or [] if now - r["at"] < D]
-    total = sum(r["count"] for r in rows)
-    return item("fence", "low" if rows else "ok", total, 0,
-                "; ".join(f"{r['job']}: {r['tool']} refused ({r['reason']}) x{r['count']}" for r in rows[-10:])
-                or "no tool refused", (),
-                "Muse runs are read-only. A source read through shell or a connector needs a route that only reads "
-                "(an MCP server with read-only tools), or drop it from Coverage")
+    refused = [r for r in rows if r["reason"] != "allowed"]
+    ran = [r for r in rows if r["reason"] == "allowed"]
+    detail = "; ".join(f"{r['job']}: {r['tool']} refused ({r['reason']}) x{r['count']}" for r in refused[-10:]) \
+        or "no tool refused"
+    if ran:
+        detail += ". Allowed: " + "; ".join(f"{r['job']}: {r['tool']} x{r['count']}" for r in ran[-10:])
+    return item("fence", "low" if refused else "ok", sum(r["count"] for r in refused), 0, detail, (),
+                "Muse runs are read-only. A source read through shell or a connector needs an approved read command "
+                "(DESIGN, the fence), an MCP server with read-only tools, or drop it from Coverage")
 
 
 def shadow_forgotten(store, now):

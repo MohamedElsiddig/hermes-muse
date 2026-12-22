@@ -12,7 +12,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False, "edition_editor": "off",
                        "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False, "ingest": False,
-                       "usage_probe": False, "token_daily_max": None, "native_ui": False}
+                       "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence_allow": None}
 
 
 def header(text):
@@ -48,7 +48,9 @@ def check_preferences(prefs):
              and type(prefs.get("usage_probe", False)) is bool
              and type(prefs.get("native_ui", False)) is bool
              and (prefs.get("token_daily_max") is None
-                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
+                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
+             and (prefs.get("fence_allow") is None
+                  or isinstance(prefs["fence_allow"], list) and all(isinstance(n, str) for n in prefs["fence_allow"])))
     if not valid:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
     return prefs

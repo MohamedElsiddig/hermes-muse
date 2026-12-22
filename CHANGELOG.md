@@ -20,10 +20,12 @@ Patrol packets gain an additive `context.recent_outcomes` list (last 24h, at mos
 The daily brief is opt-in (`preferences.brief`, default false); existing `PROACTIVE_PREFERENCES.md` files without the key stay off and are not overwritten, and unknown header keys and prose are preserved by the shared preference update path. `muse_manage preferences` gains the additive `brief` BOOL (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged and no cron job or model call was added. The Dashboard/Desktop page is no longer read-only: on top of the existing `GET` views it gains `GET /settings`, host-token-authenticated write routes (`PUT /preferences` and the four T10b POST routes listed below), and a Manage tab with a Daily brief switch and a Proactive delivery card (waking hours, daily caps, urgent cap and blocked topics). Preferences remain in `muse/PROACTIVE_PREFERENCES.md`; rollback to older code ignores the additive `brief` key. Notice ratings live only in meta `notice_feedback`; `muse_manage preferences` gains the additive chat-only `reset_learning` BOOL (`interface.md` regenerated), with the 16 actions, 6 schema names, Store schema and cron keys unchanged, no ML model and no new preference. The `/muse` slash command is registered on Hermes 0.22.5+ where `ctx.register_command` and `ctx.ask_choice` exist and skipped silently on older Hermes; passive notices stay plain text, with no Store schema, cron key, prompt, action or schema change. The T10b routes add no Store schema, kind, cron key, action or `interface.md` change.
 
 - **Job runs are read-only (K13-T25, decision D17). Upgrade note:** in Muse's own cron runs shell, code, file writes,
-  memory (except intake), messages, scheduling, browser and connector tools are now refused, with no switch. **Sources
-  that are read through a command line (Google Workspace, Himalaya, the Apple Reminders CLI) or a connector can no longer
-  be checked by patrol or watches.** Health `fence` shows what was refused; probe `tool_fence` says whether the host can
-  block. No schema change.
+  memory (except intake), messages, scheduling, browser and connector tools are now refused, with no switch. Patrol and
+  watch runs may still run an exact list of read commands for Google Workspace, Himalaya mail and the Apple Reminders CLI
+  (one plain command per call, listed in DESIGN.md); the chat-only `fence_allow` preference can only shorten it. **Other
+  command-line sources (Apple Notes, iMessage, Apple PIM routes, `gog`) and connectors can no longer be checked by job
+  runs.** Health `fence` shows what was refused and which command entries ran; probe `tool_fence` says whether the host
+  can block. No schema change.
 - **Shared chats and threads are group chats. Upgrade note:** messages in `thread` sessions (such as Discord threads,
   including a conversation Hermes handed off into a thread) are no longer captured, read or given authority; `muse_manage`
   is refused there. Use a direct message, the CLI, the TUI or the Bot Chat. The same applies to sessions whose origin is
