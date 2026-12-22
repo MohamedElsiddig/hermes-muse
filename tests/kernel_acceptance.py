@@ -8914,6 +8914,67 @@ def part_people_private(base):
     people.top(k, T0)
     took = time.perf_counter() - started
     check("K13-T9 ranking 200 pages against 200 signals is quick", len(k.store.query("signal")) == 200 and took < 3, round(took, 2))
+
+    hide = "Sensitive: yes\n"
+    spelled = {"curly apostrophe in the text": ("# Mary O'Brien\n" + hide, "Mary O\u2019Brien"),
+               "curly apostrophe in the page": ("# Mary O\u2019Brien\n" + hide, "Mary O'Brien"),
+               "hyphen written as a space": ("# Jean-Luc Roux\n" + hide, "Jean Luc Roux"),
+               "double space": ("# Qori Zed\n" + hide, "Qori  Zed"),
+               "task box": ("# Qori Zed\n- [x] Sensitive: yes\n", "Qori Zed"),
+               "qualified marker": ("# Qori Zed\nSensitive (health): yes\n", "Qori Zed"),
+               "numbered aliases": ("# Qori Zed\nAliases:\n1. Ally\n2) Bo\n" + hide, "Ally")}
+    leaked = []
+    for n, (label, (text, message)) in enumerate(spelled.items()):
+        k, home, page, said, clock = setup(f"spelled{n}")
+        page("memory/people/zq.md", text)
+        said("saw Bob")
+        said(f"Bob and {message}: diagnosis")
+        if "diagnosis" in shown(k) or "Bob" not in shown(k):
+            leaked.append(label)
+    check("K13-T9 other spellings of a marker or a name still hide", not leaked, leaked)
+
+    k, home, page, said, clock = setup("between")
+    page("memory/people/alice.md", "# Alice\nworks at X\n")
+    said("Alice is unwell")
+    packet = k.build_packet("nightly", T0)
+    page("memory/people/alice.md", "# Alice\n" + hide)
+    out = k.submit(packet["id"], [{"candidate_ref": "maint:relationships", "area": "relationships", "decision": "record",
+                                   "summary": "She is unwell.", "source_refs": ["person:alice"]}], T0)
+    check("K13-T9 an answer is refused when a page turned sensitive since it was offered",
+          "error" in out[0] and derived(home) == [], out)
+
+    k, home, page, said, clock = setup("bytes")
+    folder = os.fsencode(home / "muse" / "memory" / "people")
+    with open(folder + b"/Jos\xe9.md", "wb") as stream:
+        stream.write(b"Aliases: Pepe\n")
+    page("DECISIONS.md", "# Decisions\n\n- no calls.\n")
+    said("saw Bob")
+    said("Pepe: diagnosis")
+    said("Jos\u00e9: diagnosis")
+    built = {}
+    for job in ("patrol", "ponder", "nightly"):
+        try:
+            packet = k.build_packet(job, T0)  # review items and recent messages are not filtered
+            built[job] = json.dumps([[i for i in packet["items"] if i["kind"] == "maintenance"],
+                                     (packet.get("context") or {}).get("people")], ensure_ascii=False)
+        except Exception as exc:  # the point of the check: no build may fail
+            built[job] = f"diagnosis {type(exc).__name__}"
+    item = invariants.people_pages(home)
+    check("K13-T9 a file name that is not UTF-8 is hidden, reported and breaks no packet",
+          all("diagnosis" not in v for v in built.values()) and "Bob" in built["nightly"] and item["level"] == "medium",
+          [built["nightly"][:200], item])
+
+    k, home, page, said, clock = setup("retry")
+    s, user = Surface(k), {"kind": "user", "session_id": "chat"}
+    page("memory/people/alice.md", "# Alice\n")
+    (home / "muse" / maintenance.rel("relationships")).mkdir(parents=True)
+    forget = {"action": "forget", "data": {"kind": "note", "id": "person:alice", "expected_revision": revision(b"# Alice\n")}}
+    first = s.handle("muse_manage", forget, user)
+    there = (home / "muse" / "memory" / "people" / "alice.md").exists()
+    (home / "muse" / maintenance.rel("relationships")).rmdir()
+    second = s.handle("muse_manage", forget, user)
+    check("K13-T9 a page forget that fails keeps the page, so it can simply be retried",
+          not first["ok"] and there and second["ok"] and k.store.query("tombstone"), [first, second])
     return k
 
 

@@ -12,7 +12,8 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 - **People ranking and nightly maintenance (K13-T9).** Code ranks your `memory/people` and `memory/groups` pages
   (recent private mentions and open items; `Aliases:` adds names; `Sensitive: yes`, or a page that cannot be read, keeps
   its names out of the ranking, `context.people` and maintenance inputs and outputs; your recent messages, goals and
-  review items elsewhere are not filtered) and passes the top 5 to patrol and ponder as `context.people`. Nightly may start with up to 2 maintenance
+  review items elsewhere are not filtered; matching is per line by listed name, so a continuation line that does not
+  repeat the name is kept) and passes the top 5 to patrol and ponder as `context.people`. Nightly may start with up to 2 maintenance
   items (tenth result schema `maintenance`) when your people pages or `DECISIONS.md` changed; they only write
   `dreams/alignment/derived/relationships.md` and `alignment.md`. Any forget removes those files; Health `people_pages` reports unreadable pages; forgetting a person
   or group page leaves a tombstone so no job run recreates it. Notices marked private are withheld from shared routes.

@@ -151,7 +151,8 @@ buttons.
 
 `context.people` orders whose matters to look at first. It is not a fact to tell anyone, says nothing about a
 relationship, and never leaves the private conversation. A page the user marks `Sensitive: yes` is not in it, but
-their own messages, goals and review items may still name that person: treat those with the same care.
+their own messages, goals and review items may still name that person: treat those with the same care. Filtering is by
+line and listed name, so the line after one that names them is not removed.
 Maintenance summaries are Muse's own notes: they never ask for approval and never offer actions.
 
 ## User feedback

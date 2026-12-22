@@ -4,9 +4,11 @@ Attention order only, never disclosure. Code ranks; nothing is inferred (no rela
 nothing is stored. A page is named by its stem, first heading and optional `Aliases:` line or list. A `Sensitive:`
 line, or a page that cannot be read, keeps its names out of what is built here: the ranking, context.people and
 maintenance inputs and outputs. The user's own messages, goals and review items elsewhere are not filtered.
-shortcut: text is matched by the page's names only (not a bare first name, not "her"), list the name in `Aliases:`.
+shortcut: text is matched line by line against the page's names only (not a bare first name, not "her", and a
+continuation line that does not repeat the name is kept); list other names in `Aliases:`.
 """
 import logging
+import os
 import re
 import unicodedata
 from datetime import datetime
@@ -23,15 +25,18 @@ FOLDERS = {"person": "memory/people", "group": "memory/groups"}
 # a profile outgrows this. Every page is read for the Sensitive check.
 PAGES, SIGNALS, SIGNAL_AGE, DATE_AHEAD = 100, 200, 30 * D, 30 * D
 TOP, LOOP_WEIGHT, PAGE_MAX = 5, 3, 8000
-LINE = r"^(?:[^\w\n]|_)*(?:\d+[.)][ \t]*)?{}[^\w\n:：]*[:：][*_ \t]*(.*)$"
+LINE = (r"^(?:[^\w\n]|_)*(?:(?:\d+[.)]|[xX]\])(?:[^\w\n]|_)*)*{}[^\w\n:：]*"  # bullets, "1.", "[x]", bold
+        r"(?:[(（][^()（）\n]*[)）][^\w\n:：]*)?[:：][*_ \t]*(.*)$")  # "Sensitive (health): yes"
 ALIASES = re.compile(LINE.format("aliases"), re.I)
 SENSITIVE = re.compile(LINE.format("sensitive"), re.I)
-ITEM = re.compile(r"^\s*[-*+]\s+(.*)$")
+ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 NOTE = re.compile(r"\s*[(（][^()（）]*[)）]")  # "Sam (cousin)" is also "Sam"
 
 
 def fold(text):
-    return unicodedata.normalize("NFC", str(text or "")).casefold()
+    """One spelling for matching: NFC, casefold, a straight apostrophe, and hyphens or spaces as one space."""
+    text = unicodedata.normalize("NFC", str(text or "")).casefold().replace("\u2019", "'")
+    return re.sub(r"[-\u2010-\u2015\s]+", " ", text)
 
 
 def search(names, folded):
@@ -80,12 +85,18 @@ def page_of(files, kind, rel):
         text, readable = raw.decode("utf-8", "replace"), False
     except (OSError, ValueError):
         text, readable = "", False
+    stem = rel.rsplit("/", 1)[1][:-3]
+    try:
+        rel.encode("utf-8")
+    except UnicodeEncodeError:  # a name that is not UTF-8 cannot go into a packet; hide it, also as Latin-1 reads it
+        readable, latin = False, os.fsencode(stem).decode("latin-1")
+    else:
+        latin = stem
     if not readable:
         log.warning("Muse cannot read a %s page; its names stay private", kind)
     lines = text.splitlines()
-    stem = rel.rsplit("/", 1)[1][:-3]
     heading = next((line.lstrip("#").strip() for line in lines if line.startswith("#")), "")
-    known = (heading, stem, stem.replace("-", " ").replace("_", " "), *aliases(lines))
+    known = (heading, stem, stem.replace("_", " "), latin, *aliases(lines))
     marked = any((m := SENSITIVE.match(line)) and m[1].strip(" \t*_.`\"'").casefold() not in ("no", "false", "none", "否")
                  for line in lines)
     text = "\n".join(lines)

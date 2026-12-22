@@ -298,6 +298,7 @@ def people_pages(home):
             bad, names = bad + 1, []
         for name in names:
             try:
+                name.encode("utf-8")  # a name that is not UTF-8 counts as unreadable
                 files.read(f"{folder}/{name}", listed=True).decode("utf-8")
             except (OSError, ValueError):
                 bad += 1

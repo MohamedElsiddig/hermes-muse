@@ -196,11 +196,11 @@ def forget(k, e, *, now):
 def forget_content(k, rel, expected_revision, *, now):
     """Delete a note, dream or goal file and drop what was derived. A person or group page also leaves a tombstone so
     no job run recreates it."""
+    maintenance.forget(k, now)  # first: if it fails the file is still there and the forget can be retried
     with lock(k):
         Files(k.home).unlink(rel, expected_revision)
     if rel.startswith(("memory/people/", "memory/groups/")):
         k.store.create("tombstone", keys.page_key(rel), {"kind": "note", "at": now}, now=now)
-    maintenance.forget(k, now)
 
 
 def page_forgotten(k, rel):

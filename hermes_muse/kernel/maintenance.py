@@ -23,7 +23,7 @@ AGING = ("signal:", "date:", "text:", "page:", "private:")  # leaving on their o
 
 
 def digest(*parts):
-    return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:12]
+    return hashlib.sha256("\0".join(parts).encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
 def relationships(k, now, found):
@@ -100,6 +100,10 @@ def scrub(k, e, now):
         "items": [{**i, "inputs": []} if i["kind"] == "maintenance" else i for i in p["items"]]})
 
 
+def page_atoms(found):
+    return {f"{'private' if p['private'] else 'page'}:{digest(p['rel'])}" for p in found}
+
+
 def stale(seen, pages):
     """A page left, or one is newly private: a summary written before may still tell about them."""
     return bool(seen) and (any(a.startswith("page:") for a in seen - pages) or any(a.startswith("private:") for a in pages - seen))
@@ -110,7 +114,7 @@ def items(k, now, offered):
     Maintenance must never cost the night its goals and reviews: what cannot be read is skipped."""
     try:
         found = people.pages(k)
-        pages = {f"{'private' if p['private'] else 'page'}:{digest(p['rel'])}" for p in found}
+        pages = page_atoms(found)
         state = k.store.meta("maintenance", {})
         if any(stale(set(s.get("seen", ())), pages) for s in state.values()):
             with lock(k):
@@ -152,6 +156,12 @@ def record(k, item, r, now):
         raise ValueError(f"area must be {area!r} for {item['ref']}")
     if decision not in DECISIONS:
         raise ValueError(f"decision must be one of {', '.join(DECISIONS)}")
+    try:
+        found = people.pages(k)
+    except (OSError, ValueError):
+        raise ValueError("the people pages cannot be listed, so nothing was recorded") from None
+    if stale(set(item["seen"]), page_atoms(found)):
+        raise ValueError("a person or group page was removed or made private since this was offered; it comes back next night")
     if decision == "record":
         title, summary, refs = r.get("title") or "", r.get("summary"), r.get("source_refs") or []
         if not isinstance(title, str) or len(title) > TITLE_MAX:
@@ -161,11 +171,7 @@ def record(k, item, r, now):
         ids = {i["id"] for i in item["inputs"]}
         if not isinstance(refs, list) or len(refs) > REFS_MAX or any(x not in ids for x in refs):
             raise ValueError(f"source_refs must be at most {REFS_MAX} input ids of this item")
-        try:
-            secret = people.hidden(people.pages(k))
-        except (OSError, ValueError):
-            raise ValueError("the people pages cannot be listed, so nothing was recorded") from None
-        if people.mentions(secret, f"{title}\n{summary}"):
+        if people.mentions(people.hidden(found), f"{title}\n{summary}"):
             raise ValueError("the title or summary names a person kept private; leave them out")
     with lock(k):
         if k.store.meta("maintenance_forgot", -1) >= item["at"]:
