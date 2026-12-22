@@ -3,9 +3,9 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, commitments, dates, lookback, notifier, suggestions
-from .common import D, patch
-from .store import title_key
+from . import artifacts, claims, commitments, dates, lookback, maintenance, notifier, suggestions
+from .common import D, one, patch
+from .store import keys, title_key
 
 FEED_DIR = "workspace/your_files/feed"
 REMEMBER_FOR = 14 * D
@@ -149,14 +149,19 @@ def _forget_opportunity(k, e, now):
 
 
 def forget(k, e, *, now):
-    """Scrub a signal, interest, idea, commitment, annual date, opportunity or suggestion and leave a tombstone so
-    old evidence cannot recreate it; forgetting a signal also scrubs the commitments, annual dates, opportunities
+    """Scrub a signal, interest, idea, claim, commitment, annual date, opportunity or suggestion and leave a tombstone so
+    old evidence cannot recreate it; forgetting a signal also scrubs the claims, commitments, annual dates, opportunities
     and suggestions derived from it; a Feed item is deleted."""
+    maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
     if e["kind"] == "feed":
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
     kind, store = e["kind"], k.store
     with store.atomic():
+        if kind == "claim":
+            claims.forget(k, e, now)
+            claims.scrub_packets(k, [e["id"]])
+            return {"result": "forgotten", "id": e["id"]}
         if kind == "commitment":
             _forget_commitment(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
@@ -178,6 +183,10 @@ def forget(k, e, *, now):
                 patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
         if kind == "signal":
             lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
+            stated = [c for c in store.query("claim") if e["natural_key"] in c["payload"]["source_refs"]]
+            for derived in stated:
+                claims.forget(k, derived, now)
+            claims.scrub_packets(k, [c["id"] for c in stated], e["natural_key"], e["payload"].get("created"))
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)
@@ -193,6 +202,23 @@ def forget(k, e, *, now):
     if kind == "signal":  # outside the transaction: the file lock is always taken first
         lookback.forget_files(k, e["natural_key"], now)
     return {"result": "forgotten", "id": e["id"]}
+
+
+def forget_content(k, rel, expected_revision, *, now):
+    """Delete a note, dream or goal file and drop what was derived. A person or group page also leaves a tombstone so
+    no job run recreates it."""
+    maintenance.forget(k, now)  # first: if it fails the file is still there and the forget can be retried
+    page = rel.startswith(("memory/people/", "memory/groups/"))
+    if page:
+        claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive
+    with lock(k):
+        Files(k.home).unlink(rel, expected_revision)
+    if page:
+        k.store.create("tombstone", keys.page_key(rel), {"kind": "note", "at": now}, now=now)
+
+
+def page_forgotten(k, rel):
+    return one(k.store, "tombstone", keys.page_key(rel)) is not None
 
 
 def feed_path(e):

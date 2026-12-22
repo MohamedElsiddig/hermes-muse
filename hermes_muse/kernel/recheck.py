@@ -11,7 +11,7 @@ import unicodedata
 from datetime import datetime
 
 from ..host.sessions import redact
-from . import artifacts, candidates, intake, notifier, pacing
+from . import artifacts, candidates, claims, intake, notifier, pacing
 from .common import D, H, clip, header, patch, preferences
 
 MODES = ("off", "shadow", "on")
@@ -126,11 +126,12 @@ def delta(k, p, now):
         out["settings_changed"] = (k.home / "muse" / "PROACTIVE_PREFERENCES.md").stat().st_mtime > since
     except OSError:
         out["settings_changed"] = False
+    out["claims_changed"] = claims.changed_since(k, since)
     tail = k.adapter.sessions.transcript_tail(None, since, DELTA)
     if tail is not None:  # None: the host could not be read, which is not "nothing was said"
         out["transcript_tail"] = tail
     out["delta_refs"] = [x["ref"] for name in ("new_signals", "sent_notices", "goal_changes", "commitment_changes",
-                                               "transcript_tail") for x in out.get(name, ())]
+                                               "claims_changed", "transcript_tail") for x in out.get(name, ())]
     return out
 
 
@@ -333,7 +334,7 @@ def timeouts(k, now):
 
 def clipped(payload):
     """A recheck packet's items without the transcript and signal clips; delta_refs and delta_hash stay."""
-    return [{**i, "delta": {n: v for n, v in i["delta"].items() if n not in ("new_signals", "transcript_tail")}}
+    return [{**i, "delta": {n: v for n, v in i["delta"].items() if n not in ("new_signals", "claims_changed", "transcript_tail")}}
             if "delta" in i else i for i in payload["items"]]
 
 

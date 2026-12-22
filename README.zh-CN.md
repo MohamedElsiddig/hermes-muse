@@ -63,7 +63,7 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 |---|---|---|---|
 | intake（`memory-upkeep`） | 每小时，分批处理完为止 | 判断每条新私聊消息的含义和相关目标 | local |
 | patrol（`proactive-watch`） | 每 30 分钟 | 用你的工具读来源，按你的规则办事（启动执行者、转发后续事件、查进行中的工作），判断什么值得通知并写出通知 | 你的路由 |
-| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、记录或忽略挖掘出的工作流机会、写 dream 和 alignment | local |
+| nightly（`nightly-review`） | 03:20 | 评估全部到期目标、判断全部复盘候选、记录或忽略挖掘出的工作流机会、把变化过的人物与决定整理成派生摘要、写 dream 和 alignment | local |
 | feed（`feed-pulse`） | 08:00 | 每个 active interest 每天研究一次，写 Feed 文章，有真正的新进展时可发一条通知 | 静默；通知走通知门控 |
 | research（`project-research`） | 每小时，分批处理完为止 | 读取到期的项目研究轨道并写带引用的研究简报 | local |
 | weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要、7 天计数和最多五条开放工作流机会写一条周报 | 你的路由 |
@@ -80,7 +80,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ## 偏好
 
-在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`topic_pause_after`（同一话题被忽略几条后暂停该话题，默认 2，0 表示不因此暂停）和 `topic_pause_days`（暂停天数 8–90，默认 14，因为发出过的话题本就停 7 天；`not_useful`/`stop` 仍暂停 30 天）、`proactive`（默认 true；false 停止 Muse 主动发起的通知）、`recheck`（默认 `off`，可选 `shadow`、`on`：模型写的通知发出前再看一次）、`editions`（默认 false；开启后 Muse 主动发起的非紧急通知只在早、午、晚三个窗口各发一条消息；提醒、紧急通知和你交办的事不等）、`lookback`（默认 false；开启后私聊静默 30 分钟会由 patrol 回看一次，提出你还没处理的事，每个会话每天最多一条，只发到你自己的投递路由）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
+在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`topic_pause_after`（同一话题被忽略几条后暂停该话题，默认 2，0 表示不因此暂停）和 `topic_pause_days`（暂停天数 8–90，默认 14，因为发出过的话题本就停 7 天；`not_useful`/`stop` 仍暂停 30 天）、`proactive`（默认 true；false 停止 Muse 主动发起的通知）、`recheck`（默认 `off`，可选 `shadow`、`on`：模型写的通知发出前再看一次）、`editions`（默认 false；开启后 Muse 主动发起的非紧急通知只在早、午、晚三个窗口各发一条消息；提醒、紧急通知和你交办的事不等）、`lookback`（默认 false；开启后私聊静默 30 分钟会由 patrol 回看一次，提出你还没处理的事，每个会话每天最多一条，只发到你自己的投递路由）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。另有 `shadow`（默认 false）：为 true 时，Muse 自己主动提出的通知只计数而不投递（该计数是上限，未计冷却、预算和合并）。
 
 ## Hermes 配置
 

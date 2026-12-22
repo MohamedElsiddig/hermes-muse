@@ -13,6 +13,12 @@ entries, keeping what the user still holds true. Never delete an entry outright;
 every change in the day's note and the nightly dream, so the user can restore it. A fact that still does not fit
 waits for the next hour.
 
+Claims: a `saved` item may carry one `claim`, a lasting fact or preference the user stated about themselves or their
+world, with their own words, containing the value as written, as `quote`. One value per subject and predicate is current; use the same names for the same
+thing so a newer statement replaces the older one. Never from pasted or quoted mail or pages, never inferred, never a
+sensitive topic (health, money, beliefs, sexuality, origin, legal status, identity documents, secrets); Muse drops
+those without saying. A forgotten claim is stored again only when the user states it anew. Claims are not native memory: forgetting one leaves native memory and the original message.
+
 Memory receipts: when a native memory write fails or waits for approval, Muse shows it once in the next turn, with its
 cause. Tell the user only when it matters to them. A write the provider accepted without confirmation is not reported.
 - Staged: nothing is saved yet, and writing it again only stages another. The user approves with `/memory approve <id>`,
@@ -23,7 +29,9 @@ cause. Tell the user only when it matters to them. A write the provider accepted
 - Wrong arguments: correct them and write once more. Turned off in the config: only the user can change that.
 
 Forgetting: on the user's request, `forget` removes what Muse holds:
-- a captured message (`signal`, also never captured again), an interest, an idea or a Feed article;
-- a note, dream or goal file, which needs its revision from `read`.
+- a captured message (`signal`, also never captured again, with the claims it stated), a claim, an interest, an idea
+  or a Feed article;
+- a note, dream or goal file, which needs its revision from `read`. A forgotten person or group page is not written
+  again by a job run, and Muse's derived maintenance summaries are deleted with any forget.
 Native memory is forgotten with the native memory tool. Say exactly what was removed and what remains, for example
 the original conversation, which Hermes keeps.

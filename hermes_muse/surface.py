@@ -17,8 +17,8 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
-from .kernel.common import one
+from .kernel import assignments, claims, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .locks import file_lock
 from . import rules
@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -99,6 +99,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
+                        shadow={**BOOL, "description": "true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive"},
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
@@ -299,6 +300,8 @@ def page(field, text, offset):
 def row(e):
     p = e["payload"]
     label = p.get("title") or p.get("label") or p.get("text") or p.get("message") or p.get("reason") or p.get("excerpt") or p.get("handle") or p.get("what") or ""
+    if e["kind"] == "claim":
+        label = " ".join(filter(None, (p.get("subject"), p.get("predicate"), p.get("value"))))
     return {"id": e["id"], "state": e["state"], "title": str(label)[:200], "updated": e["updated"],
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 
@@ -460,8 +463,7 @@ class Surface:
         if kind in CONTENT:
             if not d.get("expected_revision"):
                 raise ValueError("forgetting a file needs expected_revision from read")
-            with self.lock():
-                self.files.unlink(content_path(kind, d["id"]), d["expected_revision"])
+            records.forget_content(self.k, content_path(kind, d["id"]), d["expected_revision"], now=self.now())
             return {"result": "deleted", "kind": kind, "id": d["id"]}
         return records.forget(self.k, self.entity(kind, d["id"]), now=self.now())
 
@@ -497,6 +499,8 @@ class Surface:
             raise KeyError(f"unknown goal {goal!r}")
         if d["kind"] == "rules":
             rules.parse(d["body"])
+        if call.get("kind") != "user" and d["expected_revision"] == "absent" and records.page_forgotten(self.k, rel):
+            raise PermissionError("the user forgot this page; only their own turn may write it again")
         raw = d["body"].encode("utf-8")
         with self.lock():
             changed = self.files.replace(rel, raw, d["expected_revision"])
@@ -523,8 +527,12 @@ class Surface:
         if kind in CONTENT:
             return self.read_content(kind, d)
         store, offset = self.k.store, d.get("offset", 0)
+        # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
+        shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
         if d.get("id"):
             e = self.entity(kind, d["id"])
+            if not shown(e):
+                raise KeyError(f"unknown {kind} {d['id']!r}; list them with read(kind={kind})")
             out = {**e, "events": store.events(e["id"])[-10:]}
             found = kind == "goal" and goals.read(self.k.home, e["natural_key"])
             if found:
@@ -542,7 +550,7 @@ class Surface:
                     if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
         else:
             rows = [row(e) for e in reversed(store.query(kind))
-                    if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
+                    if shown(e) and (not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold())]
         items, chars = [], 0
         for r in rows[offset:offset + limit]:
             chars += len(json.dumps(r, ensure_ascii=False, default=str))
@@ -575,7 +583,20 @@ class Surface:
                        "commitment": ("open",), "annual_date": ("active",), "opportunity": ("open",),
                        "signal": ("new", "parked"), "suggestion": ("pending",)}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
-        return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now())}
+        return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now()),
+                **self.shadow_status()}
+
+    def shadow_status(self):
+        try:
+            on = read_preferences(self.k.home)["shadow"]
+        except ValueError:  # Health and the settings view report it
+            return {}
+        if not on:
+            return {}
+        state = self.k.store.meta("shadow") or {}
+        since = state.get("since")
+        return {"shadow": {"on": True, "since": since and datetime.fromtimestamp(since, self.k.tz()).isoformat(),
+                           "withheld": state.get("withheld", 0)}}
 
     def muse_manage_calendar_view(self, d, call):
         from . import calendar

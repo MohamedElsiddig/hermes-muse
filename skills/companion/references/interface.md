@@ -103,6 +103,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
+| `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
 | `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
@@ -144,7 +145,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -195,7 +196,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -269,6 +270,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `disposition` | required | saved / ignored / context |
 | `facts` |  | array |
 | `goal_hint` |  | string — the id of the context.open_goals entry this message is about, or 'new' to propose a goal |
+| `claim` |  | object |
 | `commitment` |  | object |
 | `annual_date` |  | object |
 | `project` |  | object |
@@ -375,6 +377,17 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `text` |  | string; ≤2000 chars — revise: the corrected text, no longer than the original |
 | `defer_until` |  | string; ≤40 chars — defer: ISO 8601 within 24 hours |
 | `delta_ref` |  | string; ≤200 chars — already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it |
+
+### maintenance
+
+| field | | type |
+|---|---|---|
+| `candidate_ref` | required | string — a ref from this packet |
+| `area` | required | alignment / relationships |
+| `decision` | required | record / no_change |
+| `title` |  | string; ≤120 chars — record: a short heading |
+| `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
+| `source_refs` |  | array — record: ids from this item's inputs |
 
 ## Content kinds
 

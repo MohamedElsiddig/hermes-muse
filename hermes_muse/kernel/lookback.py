@@ -10,7 +10,7 @@ import logging
 
 from ..content_io import DomainError, Files, revision
 from ..host.sessions import redact
-from . import artifacts, candidates, commitments, goals, notifier, suggestions
+from . import artifacts, candidates, commitments, goals, notifier, people, suggestions
 from .common import D, H, clip, local_day, one, patch, preferences
 from .store import keys
 
@@ -125,14 +125,16 @@ def prior_offers(k, now):
     return [{"title": e["payload"].get("title"), "state": e["state"], "at": e["state_since"]} for e in rows[:PRIOR_OFFERS]]
 
 
-def turn(k, p):
-    """The episode's last turn, redacted and bounded; '' when it cannot be read."""
+def turn(k, p, *, hide=True):
+    """The episode's last turn, redacted and bounded; '' when it cannot be read. `hide`: a turn naming a Sensitive page's
+    person is withheld whole, as it counts for nobody in the ranking; without the pages nobody knows the names."""
     try:
         page = k.adapter.sessions.read(f"{p['session_id']}:{p['last_user_message_id']}", 0, EXCERPT, turn=True)
+        text = (page.get("text") or "")[:EXCERPT] if page.get("available") else ""
+        return "" if hide and text and people.mentions(people.hidden(people.pages(k)), text) else text
     except Exception as exc:  # the patrol still runs; the slot waits out its hour
         log.warning("Muse look-back could not read a conversation: %s", type(exc).__name__)
         return ""
-    return (page.get("text") or "")[:EXCERPT] if page.get("available") else ""
 
 
 def items(k, now):
@@ -171,7 +173,7 @@ def submit(k, i, r, origin, now):
         raise ValueError("a lookback item takes verdict send or skip")
     contract = candidates.contract(r)
     slot = k.store.get(i["ref"])
-    said = turn(k, slot["payload"]) if slot and slot["state"] == "ready" else ""
+    said = turn(k, slot["payload"], hide=False) if slot and slot["state"] == "ready" else ""
     if any(quotes(s, said) for s in strings(r)):
         raise ValueError("do not quote the conversation; say what you found in your own words")
     if verdict == "send":

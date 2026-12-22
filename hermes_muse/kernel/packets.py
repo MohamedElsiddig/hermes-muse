@@ -14,9 +14,10 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, lookback, notifier, opportunities, recheck, records, research, review, sources, suggestions, upkeep
-from .common import D, H, clip, one, patch, preferences
-from .store import keys, notice_key
+from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from .common import D, H, clip, local_day, one, patch, preferences
+from .pacing import tomorrow
+from .store import keys, notice_key, paused
 
 EXCERPT_TOTAL = 24000
 READ_MAX, READ_TOTAL = 12000, 24000
@@ -32,6 +33,9 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "research": {"type": "research", "period": H, "lease": H, "items": 2, "drain": True},
     "recheck": {"type": "recheck", "period": 300, "lease": 300, "items": 6},
 }
+PACKET_CAPS = {"recheck": 48}  # issued packets per local day; reaching it trips the job's breaker
+NEVER_TRIPPED = ("intake",)    # what the user says must keep being read
+CIRCUIT, COUNTS = "circuit", "packet_counts"  # meta: {job: {until, local, why}} and {job: {local day: issued}}
 PROPOSE_WITHIN = 7 * D
 CHECK_GAP = 20 * H  # an interest is researched at most once a day
 FEED_NOTICES, FEED_PRIORITIES = 1, ("ordinary", "time_sensitive")
@@ -52,6 +56,8 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
     "intake": obj(["ref", "disposition"], ref=REF, disposition=enum(*intake.DISPOSITIONS),
                   facts={"type": "array", "items": S, "maxItems": 20},
                   goal_hint={"type": "string", "description": "the id of the context.open_goals entry this message is about, or 'new' to propose a goal"},
+                  claim=obj([], subject=S, predicate=S, value=S,
+                            quote={"type": "string", "description": "the user's own words from the excerpt"}),
                   commitment=obj([], action=enum(*intake.ACTIONS),
                                  ref={"type": "string", "maxLength": 200, "description": "an id from context.open_commitments"},
                                  kind=enum(*commitments.KINDS),
@@ -141,11 +147,17 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                    text={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "revise: the corrected text, no longer than the original"},
                    defer_until={"type": "string", "maxLength": 40, "description": "defer: ISO 8601 within 24 hours"},
                    delta_ref={"type": "string", "maxLength": 200, "description": "already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it"}),
+    "maintenance": obj(["candidate_ref", "area", "decision"], candidate_ref=REF, area=enum(*maintenance.AREAS),
+                       decision=enum(*maintenance.DECISIONS),
+                       title={"type": "string", "maxLength": maintenance.TITLE_MAX, "description": "record: a short heading"},
+                       summary={"type": "string", "maxLength": maintenance.SUMMARY_MAX, "description": "record: the whole summary; it replaces the file"},
+                       source_refs={"type": "array", "items": {"type": "string", "maxLength": maintenance.REF_MAX},
+                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
-               "research": "research", "recheck": "recheck"}
-TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
+               "research": "research", "recheck": "recheck", "maintenance": "maintenance"}
+TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity", "maintenance"),
                 "feed": ("feed",), "ponder": ("patrol",), "research": ("research",), "recheck": ("recheck",)}
 
 
@@ -158,7 +170,8 @@ def intake_items(k, n, now, offered):
 
 
 def patrol_items(k, n, now, offered):
-    recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)][-5:]
+    recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
+              if not intake.forgotten(k.store, keys.signal_key(t["session_id"], t["ref"]))][-5:]
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
     quiet, around = lookback.items(k, now)
@@ -170,7 +183,13 @@ def patrol_items(k, n, now, offered):
         "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "notified": notifier.recent(k.store, now),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
-        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10]}
+        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now)}
+
+
+def people_context(k, now):
+    """{people: top ranked pages} for patrol and ponder, or nothing."""
+    top = people.top(k, now)
+    return {"people": top} if top else {}
 
 
 def blocked_topics(k):
@@ -184,14 +203,14 @@ def nightly_items(k, n, now, offered):
     """The whole queue, obligations first: due goals (earliest first), goal proposals (no more than cron may still
     create today; the rest wait for the next period), then review candidates oldest first up to the per-night cap
     (review.REVIEW_PER_NIGHT; turns left over wait for the next night and may age out of the 72h window), then mined
-    workflow opportunities."""
+    workflow opportunities. Up to maintenance.SLOTS changed maintenance areas go in front of all of these."""
     due = [goals.item(k, e) for e in k.store.due(now, kind="goal") if e["natural_key"] not in offered]
     proposals = [{**intake.item(e), "kind": "signal", "facts": e["payload"].get("facts", [])}
                  for e in reversed(k.store.query("signal", state="disposed", since=now - PROPOSE_WITHIN))
                  if e["payload"].get("goal_hint") == "new" and not e["payload"].get("proposed_at")
                  and not goals.read(k.home, goals.slug_for(e["natural_key"]))][:goals.cron_creates_left(k, now)]
     slots = max(0, review.REVIEW_PER_NIGHT - sum(1 for r in offered if r.startswith("review:")))
-    return due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
+    return maintenance.items(k, now, offered) + due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
         i for i in opportunities.mine(k, now) if i["ref"] not in offered], {
         "memory_changes": upkeep.unreported(k, now), "review_results": review.unreported(k, now)}
 
@@ -220,7 +239,7 @@ def ponder_items(k, n, now, offered):
         "signals": [{"at": e["payload"].get("created"), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
                      "excerpt": clip(intake.item(e)["excerpt"], 300)} for e in signals],
-        "send_limit": n, "blocked_topics": blocked_topics(k),
+        "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now),
     }
 
 
@@ -234,7 +253,8 @@ def empty(items, context):
 
 def view(e, spec):
     p = e["payload"]
-    out = {"id": e["id"], "type": spec["type"], "items": p["items"],
+    out = {"id": e["id"], "type": spec["type"],
+           "items": [{f: v for f, v in i.items() if f != "seen"} for i in p["items"]],  # seen: maintenance bookkeeping
            "schema": {name: SCHEMAS[name] for name in TYPE_SCHEMAS[spec["type"]]}, "budget": p["budget"]}
     return {**out, "context": p["context"]} if p.get("context") else out
 
@@ -333,6 +353,56 @@ def remember_seen(k, hashes, now):
         k.store.set_meta(PATROL_SEEN, seen)
 
 
+def trip(k, job, why, now):
+    """Cost breaker: `job` gets no new packet until the next local day. Only packet jobs: reminders, code notices and
+    delivery of what is already scheduled run without one. Health reports it (circuit_breaker)."""
+    if job in NEVER_TRIPPED:
+        return
+    with k.store.atomic():
+        end = tomorrow(now, k.tz())  # an ended entry stays: runs.breaker counts only failures after it
+        k.store.set_meta(CIRCUIT, {**(k.store.meta(CIRCUIT) or {}),
+                                   job: {"until": end.timestamp(), "local": end.isoformat(), "why": why}})
+
+
+def count_packet(k, job, now):
+    with k.store.atomic():
+        counts = k.store.meta(COUNTS) or {}
+        first, day = local_day(now - 6 * D, k.tz()), local_day(now, k.tz())
+        mine = {d: n for d, n in counts.get(job, {}).items() if d >= first}
+        mine[day] = mine.get(day, 0) + 1
+        k.store.set_meta(COUNTS, {**counts, job: mine})
+        if mine[day] >= PACKET_CAPS.get(job, float("inf")):
+            trip(k, job, "daily_cap", now)
+
+
+def shadow_tick(k, now):
+    """Tick step: note since when shadow mode is on; once it is off, drop the patrol's seen marks of the items it
+    withheld, so they can be raised again (through the normal gates and caps)."""
+    try:
+        on = preferences(k.home)["shadow"]
+    except ValueError:  # invalid preferences: nothing changed that code can trust
+        return 0
+    state = k.store.meta("shadow")
+    if on == bool(state):
+        return 0
+    if on:
+        k.store.set_meta("shadow", {"since": now, "withheld": 0})
+        return 0
+    freed = 0
+    with k.store.atomic():
+        seen = k.store.meta(PATROL_SEEN, {})
+        for d in k.store.query("decision", since=max(state["since"], now - SEEN_TTL)):
+            if d["payload"]["reason"] != "shadow":
+                continue
+            origin = (k.store.get(d["payload"]["subject"]) or {}).get("payload", {}).get("origin") or {}
+            packet = k.store.get(origin.get("packet_id")) or {"payload": {}}
+            item = next((i for i in packet["payload"].get("observed", ()) if i["ref"] == origin.get("item_ref")), None)
+            freed += bool(item) and seen.pop(seen_hash(item), None) is not None
+        k.store.set_meta(PATROL_SEEN, seen)
+        k.store.set_meta("shadow", None)
+    return freed
+
+
 def build(k, job, now):
     if job not in JOBS:
         raise ValueError(f"job must be one of {', '.join(JOBS)}")
@@ -342,7 +412,7 @@ def build(k, job, now):
         return view(issued, spec)
     budget = {"items": n, "excerpt_chars": EXCERPT_TOTAL,
               "read_chars": READ_MAX, "read_total_per_item": READ_TOTAL, "lease_until": now + spec["lease"]}
-    if empty(items, context) and job != "patrol":
+    if (empty(items, context) and job != "patrol") or paused(((store.meta(CIRCUIT) or {}).get(job) or {}).get("until", 0), now):
         return {"id": None, "type": spec["type"], "items": [], "schema": {}, "budget": budget}
     if job == "intake" and (full := upkeep.full(k, now)):  # counts an ask, so only for a packet being issued
         context = {**context, "memory_full": full}
@@ -358,6 +428,7 @@ def build(k, job, now):
             created = True
             store.attempt([store.query("signal", natural_key=i["ref"], limit=1)[0]["id"] for i in items if i["kind"] == "intake"], now)
             assignments.offered(k, items, now)
+            count_packet(k, job, now)
     if created and job == "recheck":
         recheck.stamp(k, items, e["id"], now)
     if created and job == "research":
@@ -521,12 +592,16 @@ def due_notice_result(k, i, r, now):
                            options=r.get("options"), recommendation=r.get("recommendation"), now=now)
 
 
+def intake_result(k, item, r, now):
+    e = intake.dispose(k, item["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now,
+                       commitment=r.get("commitment"), allowed=item.get("allowed_commitments"),
+                       annual_date=r.get("annual_date"), project=r.get("project"), claim=r.get("claim"))
+    refused = {"claim": "refused", "claim_reason": e["claim_refused"]} if "claim_refused" in e else {}
+    return {"state": e["state"], **refused}
+
+
 HANDLERS = {
-    "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"),
-                                                          r.get("goal_hint"), now, commitment=r.get("commitment"),
-                                                          allowed=i.get("allowed_commitments"),
-                                                          annual_date=r.get("annual_date"),
-                                                          project=r.get("project"))["state"]},
+    "intake": intake_result,
     "observed": observed_result,
     "notice": due_notice_result,
     "lookback": lambda k, i, r, now: lookback.submit(k, i, r, origin_of(i), now),
@@ -541,6 +616,7 @@ HANDLERS = {
     "interest": feed_result,
     "research": research.record,
     "recheck": recheck.apply,
+    "maintenance": maintenance.record,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref")
 

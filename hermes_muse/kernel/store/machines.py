@@ -15,6 +15,11 @@ ANY = None
 FRESHNESS = {"volatile": 6 * H, "schedule": 24 * H, "research": 7 * D, "standard": 24 * H}
 
 
+def paused(until, now):
+    """Whether a cost-breaker pause (kernel.packets.trip) holds; one ending over 2 days ahead came from a wrong clock."""
+    return now < until <= now + 2 * 86400
+
+
 def stale_after(p):
     return FRESHNESS.get(p.get("freshness"), FRESHNESS["standard"])
 
@@ -67,6 +72,9 @@ MACHINES = {
     "decision": Machine("logged", {"logged": (90 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
+    # What the user stated, one active value per (subject, predicate); replaced ones stay as history (kernel.claims).
+    "claim": Machine("active", {}, edges({"active": "superseded retracted", "superseded": "active retracted",
+                                          "retracted": "active"})),
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
     "annual_date": Machine("active", {}, edges({"active": "removed"})),
     # A soft commitment or described project awaiting the user's yes/no; one notice, 7 days, then expired.
