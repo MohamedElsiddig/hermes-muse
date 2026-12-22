@@ -449,8 +449,7 @@ class Surface:
         if kind in CONTENT:
             if not d.get("expected_revision"):
                 raise ValueError("forgetting a file needs expected_revision from read")
-            with self.lock():
-                self.files.unlink(content_path(kind, d["id"]), d["expected_revision"])
+            records.forget_content(self.k, content_path(kind, d["id"]), d["expected_revision"], now=self.now())
             return {"result": "deleted", "kind": kind, "id": d["id"]}
         return records.forget(self.k, self.entity(kind, d["id"]), now=self.now())
 
@@ -486,6 +485,8 @@ class Surface:
             raise KeyError(f"unknown goal {goal!r}")
         if d["kind"] == "rules":
             rules.parse(d["body"])
+        if call.get("kind") != "user" and d["expected_revision"] == "absent" and records.page_forgotten(self.k, rel):
+            raise PermissionError("the user forgot this page; only their own turn may write it again")
         raw = d["body"].encode("utf-8")
         with self.lock():
             changed = self.files.replace(rel, raw, d["expected_revision"])

@@ -558,6 +558,9 @@ def claim(k, job, execution_id, now, presence=False):
                 continue
             if len(claimed) == PER_MESSAGE:
                 break
+            if p.get("private") and not private_route(job.get("deliver")):
+                drop(k, e, "private_context_wrong_channel", now, stage="claim")
+                continue
             level = learned(store, now, category(p))
             if level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
                 schedule(k, e, now, prefs)
@@ -656,18 +659,25 @@ def health_followup(k, now):
     return len(fresh)
 
 
-def media_route(deliver):
-    """True only when a job's deliver route is one or more explicit platform targets (not local, origin, all, inbox,
-    bot-chat or room:*): only then is a notice attachment sent as a MEDIA: line. Anything uncertain is False."""
+def private_route(deliver):
+    """True only when a job's deliver route is a non-empty list of targets the user reads alone: not origin, all, inbox
+    or room:*. Anything uncertain is False.
+    shortcut: a platform target may itself be a group chat, check it when the host can tell."""
     if isinstance(deliver, (list, tuple)):
         deliver = ",".join(str(t) for t in deliver)
     if not isinstance(deliver, str):
         return False
-    targets = [t.strip().lower() for t in deliver.split(",")]
-    if not targets or any(not t for t in targets):
+    return all(t and t not in ("origin", "all", "inbox") and not t.startswith("room:")
+               for t in (t.strip().lower() for t in deliver.split(",")))
+
+
+def media_route(deliver):
+    """True only when a job's deliver route is one or more explicit platform targets (not local, origin, all, inbox,
+    bot-chat or room:*): only then is a notice attachment sent as a MEDIA: line. Anything uncertain is False."""
+    if not private_route(deliver):
         return False
-    return all(t not in ("local", "origin", "all", "inbox") and not t.startswith("bot-chat") and not t.startswith("room:")
-               for t in targets)
+    text = ",".join(str(t) for t in deliver) if isinstance(deliver, (list, tuple)) else deliver
+    return all(t != "local" and not t.startswith("bot-chat") for t in (t.strip().lower() for t in text.split(",")))
 
 
 def message(notices, *, home=None, media_ok=False):

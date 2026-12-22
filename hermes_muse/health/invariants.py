@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .. import rules
+from ..content_io import Files
 from ..kernel.store import MACHINES, stale_after
 from ..kernel.store.keys import SOURCE_ID
 
@@ -279,6 +280,24 @@ def rules_file(home):
     except ValueError as exc:
         return item("rules", "high", "unusable", "parses", str(exc)[:300], fix="Repair muse/RULES.md; until then no rule dispatches anything")
     return item("rules", "ok", len(table["rules"]), "parses", f"{len(table['rules'])} rules, {len(table['executors'])} executors")
+
+
+def people_pages(home):
+    """kernel.people keeps an unreadable page's names private and offers nothing when a folder cannot be listed; say
+    so, by count only: a name is not for this report."""
+    files, bad = Files(home), 0
+    for folder in ("memory/people", "memory/groups"):
+        try:
+            names = [n for n in files.names(folder) if n.lower().endswith(".md")]
+        except (OSError, ValueError):
+            bad, names = bad + 1, []
+        for name in names:
+            try:
+                files.read(f"{folder}/{name}", listed=True).decode("utf-8")
+            except (OSError, ValueError):
+                bad += 1
+    return item("people_pages", "medium" if bad else "ok", bad, 0, f"{bad} people or group pages or folders cannot be read",
+                fix="Make muse/memory/people and groups and their pages plain UTF-8 files under 1 MB; until then their people are left out")
 
 
 STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests, assignments)

@@ -31,7 +31,7 @@ REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
     "evidence_stale", "quiet_hours", "budget", "cooldown", "withdrawn",
-    "daily_max", "reserve", "min_gap", "active_user", "presence_active", "urgent_bypass",
+    "private_context_wrong_channel", "daily_max", "reserve", "min_gap", "active_user", "presence_active", "urgent_bypass",
 )
 
 

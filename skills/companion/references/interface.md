@@ -358,6 +358,17 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `summary` |  | string; ≤600 chars — brief: a short summary for the notice |
 | `next_step` |  | string; ≤300 chars — brief: one concrete next step |
 
+### maintenance
+
+| field | | type |
+|---|---|---|
+| `candidate_ref` | required | string — a ref from this packet |
+| `area` | required | alignment / relationships |
+| `decision` | required | record / no_change |
+| `title` |  | string; ≤120 chars — record: a short heading |
+| `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
+| `source_refs` |  | array — record: ids from this item's inputs |
+
 ## Content kinds
 
 | kind | id |

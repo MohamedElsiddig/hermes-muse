@@ -506,6 +506,14 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
+
+   Maintenance (K13-T9): code ranks the user's people and group pages for attention order only (never a relationship
+   inferred). Names on `Sensitive:` or unreadable pages, and lines naming them, are left out of that ranking, of
+   `context.people` and of maintenance inputs and outputs only: the user's recent messages, goals and review items are
+   not filtered. A folder that cannot be listed means no people context and no maintenance (Health `people_pages`), and offers nightly up to two changed areas first (`relationships`,
+   `alignment`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
+   item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader.
+
 5. **Feed.** Each active interest is researched at most once in 20h, longest unchecked first; the model writes
    articles with source refs and they are published silently. One article per packet may carry a notice: its
    source becomes the `src:` notice key (shared with patrol's 7-day history), it passes the same gates (no urgent),

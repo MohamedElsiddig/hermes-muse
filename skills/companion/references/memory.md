@@ -24,6 +24,7 @@ cause. Tell the user only when it matters to them. A write the provider accepted
 
 Forgetting: on the user's request, `forget` removes what Muse holds:
 - a captured message (`signal`, also never captured again), an interest, an idea or a Feed article;
-- a note, dream or goal file, which needs its revision from `read`.
+- a note, dream or goal file, which needs its revision from `read`. A forgotten person or group page is not written
+  again by a job run, and Muse's derived maintenance summaries are deleted with any forget.
 Native memory is forgotten with the native memory tool. Say exactly what was removed and what remains, for example
 the original conversation, which Hermes keeps.
