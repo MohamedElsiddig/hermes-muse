@@ -3,13 +3,15 @@
 Before a turn: up to TOP open items the message touches, and, when the user plainly dismisses or praises the one
 heads-up this conversation just showed, that rating. After a turn: Muse's own plain promises, kept PROMISE_TTL in
 meta `bot_promises` as short redacted sentences (no new entity) and offered back the same way; any forget empties them.
-The user's promises and asks are intake's job (commitments), so they are not captured twice.
+The user's promises and asks are intake's job (commitments, open loops), so they are not captured twice. Muse's own
+promises stay here and are not turned into open loops: a loop is the user's own words, forgotten with their message, and
+a code reminder of what Muse itself said would be a second voice for something the next turn offers back anyway.
 shortcut: relevance is shared words and the patterns are English; match on meaning if items are missed.
 """
 import re
 
 from ..host.sessions import redact
-from . import claims, commitments, goals, notifier, people, recheck
+from . import claims, commitments, goals, loops, notifier, people, recheck
 from .common import D, H, clip, preferences
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
@@ -52,7 +54,8 @@ def _plain(text, offerable):
 
 
 def relevant(k, message, now, taken):
-    """Up to TOP open goals, commitments and promises that share words with `message` and are not already in `taken`."""
+    """Up to TOP open goals, commitments, open loops and promises that share words with `message` and are not already in
+    `taken`."""
     said = _words(message)
     if not said:
         return []
@@ -60,6 +63,7 @@ def relevant(k, message, now, taken):
     # shortcut: only the 50 goals and 20 commitments the intake packet would list; widen if older items are missed
     rows = [{"ref": g["id"], "kind": "goal", "title": redact(str(g["title"] or ""))} for g in goals.open_list(k)]
     rows += [{"ref": c["id"], "kind": "commitment", "title": redact(c["what"])} for c in commitments.open_list(k)]
+    rows += [{"ref": l["id"], "kind": "open loop", "title": redact(l["what"])} for l in loops.open_list(k)]
     rows += [{"ref": "", "kind": "you said you would", "title": p["text"]} for p in _kept(k.store, now)]
     scored = sorted(((len(said & _words(r["title"])), n, r) for n, r in enumerate(rows)), key=lambda x: (-x[0], x[1]))
     if not scored or not scored[0][0]:

@@ -792,12 +792,15 @@ turn's card line quotes the notice title as untrusted data.
 
 ## In-turn companion
 
-`kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments or
+`kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments, open loops or
 promises of Muse's own that the message touches, with a nudge toward one read-only check or draft, within a 1500
 character total. A plain "not this" (or "that was helpful") answering a Muse delivery that showed exactly one unrated heads-up is
 recorded as its rating (also with `proactive: false`); anything longer, questioning, ambiguous or about something else is
 not learned. Muse's plain "I'll check …" sentences
-are kept three days in meta `bot_promises`, emptied by any forget. Nothing is sent or written outside Muse.
+are kept three days in meta `bot_promises`, emptied by any forget. They are not turned into `bot_followup` open loops:
+a loop is the user's own words and is forgotten with their message, a Muse sentence cannot be traced that way, and a code
+reminder of what Muse itself said would be a second voice for something the next turn offers back anyway. Nothing is
+sent or written outside Muse.
 
 ## Ops controls, packet preview and activity
 

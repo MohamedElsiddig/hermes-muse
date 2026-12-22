@@ -15239,6 +15239,16 @@ def part_companion(base):
     out = hk.pre_turn(session_id="s2", user_message="garden designer", conversation_history=[])["context"]
     check("K13-T27 an item another line already carries is not repeated",
           out.count("Call the garden designer") == 1, out)
+    from hermes_muse.kernel import loops
+    kept, refused = loops.add(k, "sig-loop", kind="waiting_on", what="Contract from Bob", quote="Bob owes me the contract",
+                              counterparty="Bob", now=clock[0])
+    hidden, why = loops.add(k, "sig-hidden", kind="waiting_on", what="Waiver from Zed Quill", quote="Zed Quill owes me the waiver",
+                            counterparty="Zed Quill", now=clock[0])
+    said = turn("Any news on the Bob contract?")
+    loops.close(k, kept["id"], "resolved", clock[0])
+    check("K13-T27 an open loop is offered with the goals and commitments; a closed one, or one naming a Sensitive person, is not",
+          'open loop "Contract from Bob"' in said and f'({kept["id"]})' in said and hidden is None and why
+          and "open loop" not in turn("Any news on the Bob contract?"), [said, why])
 
     promises = reply("Sure. I'll check the venue booking tomorrow. If you like, I could draft it. Shall I? "
                      "I will follow up on Zed Quill's photos. I'll look into your diagnosis results.\n> I'll watch the quoted thing\n"
