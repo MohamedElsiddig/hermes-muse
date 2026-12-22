@@ -52,8 +52,8 @@ const MUSE_CSS = `
 .muse-row-text.faint{color:var(--muse-muted)}
 .muse-row-meta{display:block;margin-top:6px;color:var(--muse-muted);font-size:.8rem;min-height:1.2em}
 .muse-badge{display:inline-flex;align-items:center;height:22px;padding:0 10px;border:1px solid var(--muse-border);border-radius:999px;font-size:.75rem;font-weight:600;white-space:nowrap;color:var(--muse-soft)}
-.muse-badge.warn{background:var(--muse-warn);border-color:var(--muse-warn);color:var(--muse-accent-fg)}
-.muse-badge.danger{background:var(--muse-danger);border-color:var(--muse-danger);color:var(--muse-accent-fg)}
+.muse-badge.warn{color:var(--muse-warn);border-color:currentColor;background:color-mix(in srgb,currentColor 14%,transparent)}
+.muse-badge.danger{color:var(--muse-danger);border-color:currentColor;background:color-mix(in srgb,currentColor 14%,transparent)}
 .muse-badge.ok{color:var(--muse-ok);border-color:currentColor}
 .muse-sect,.muse-fold{display:flex;align-items:center;gap:8px;width:100%;min-height:var(--muse-ctl);margin:0 0 8px;padding:0 8px;font-weight:600;font-size:.95rem}
 .muse-fold{margin:24px 0 0;padding:0 7px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);cursor:pointer;text-align:left}

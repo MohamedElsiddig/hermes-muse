@@ -3452,3 +3452,13 @@ test('Background job permissions: the switch turns the fence off with a warning,
   assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands and tools run unattended/.test(text(n))), 'save warning');
   page.unmount();
 });
+
+test('warn and danger badges draw their text in the tone colour on a tint of it, never a fill the text can vanish into', () => {
+  const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
+  for (const tone of ['warn', 'danger']) {
+    const rule = css.match(new RegExp('\\.muse-badge\\.' + tone + '\\{([^}]*)\\}'))[1];
+    assert.match(rule, new RegExp('(^|;)color:var\\(--muse-' + (tone === 'warn' ? 'warn' : 'danger') + '\\)'));
+    assert.match(rule, /background:color-mix\(in srgb,currentColor \d+%,transparent\)/);
+    assert.doesNotMatch(rule, /accent-fg/);
+  }
+});
