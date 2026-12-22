@@ -132,13 +132,13 @@ the LOCAL creation label (Hermes' `STORED_AS_LOCAL`, mapped through its `SURFACE
 `commit_local_session` (identified by Hermes' `POLICY_PREFIX`). A receipt must match the exact
 session, principal, route, LOCAL origin and interactive launch policy; it can also prove a reservation row
 whose later placeholder writer stamped `created_source=unknown`. A present malformed or machine receipt
-fails closed. Bare LOCAL/unknown, machine/import creation labels, hidden sessions and group chats are
+fails closed. Bare LOCAL/unknown, machine/import creation labels, hidden sessions, group chats, `thread` sessions (Discord threads) and sessions whose origin is marked `shared_session` (Slack group DMs, Matrix DMs with more than two people) are
 excluded from authorization, intake and reads; the canonical Bot Chat, born hidden and identified by its exact title,
 is the main session and is not excluded. Schemas without provenance retain their legacy source rules.
 Stored `parent_session_id` is not delegation: compression on every surface and `/branch` retain user
 authority. Delegated sessions use machine source `subagent`; explicit delegated caller context remains `child`.
 The `/muse` slash command uses `HostAdapter.command_caller()` (`host.sessions.command_caller`) with the same
-private-user rules: shared/group chats (including `shared_session` and non-`dm` chat types), malformed sources,
+private-user rules: shared/group chats (including `shared_session`, threads and other non-`dm` chat types), malformed sources,
 bots, cron runs, unknown platforms and a `local` session without a private user row are refused; a stored row
 must resolve to a private user producer, and without a row only an explicit non-`local` user platform counts
 (never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user

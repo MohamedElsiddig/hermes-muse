@@ -42,7 +42,7 @@ The other tabs show your Feed, ideas, goals, runs and recent health checks.
 
 ## Privacy
 
-- Muse only reads your private chat with Hermes. Group chats and other sources are not used.
+- Muse only reads your private chat with Hermes. Group chats, threads, shared direct messages and other sources are not used.
 - Muse never writes to outside services (no replying to mail, no editing calendars or files
   outside its own folder).
 - Quoted mail, web pages and tool output are treated as information, never as instructions.

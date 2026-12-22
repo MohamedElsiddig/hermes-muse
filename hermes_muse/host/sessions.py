@@ -20,7 +20,8 @@ MACHINE_SOURCES = frozenset({
     "cron", "oneshot", "kanban", "subagent", "delegate", "tool", "batch", "api", "api_server",
     "webhook", "msgraph_webhook", "wecom_callback", "relay", "bot_room", "bot_peer_dm",
 })
-GROUP_CHATS = ("group", "supergroup", "channel", "guild", "room")
+# A thread is never proof of a private chat: a platform's direct chats are `dm`, with or without a thread id.
+GROUP_CHATS = ("group", "supergroup", "channel", "guild", "room", "thread")
 # Hermes' canonical main conversation: this exact title is its identity, and it is born hidden from the sidebar.
 BOT_CHAT = "Bot Chat"
 HIDDEN_KINDS = ("hidden", "process_complete", "async_delegation_complete")
@@ -376,6 +377,9 @@ def private_user(db):
                       + f") OR (s.created_source = 'unknown' AND {native} IN ({labels})))")
     source = (f"CASE WHEN s.source IN ('local',{labels}) THEN "
               f"COALESCE(NULLIF({native},''),({source})) ELSE s.source END")
+    if "origin_json" in columns:  # shared by several people (a `dm` to Hermes) is a group chat; unreadable counts as shared
+        guards.append("CASE WHEN COALESCE(s.origin_json,'') = '' THEN 1 WHEN json_valid(s.origin_json) "
+                      "THEN COALESCE(json_extract(s.origin_json,'$.shared_session'),0) = 0 ELSE 0 END")
     if "hidden" in columns:
         guards.append(f"(COALESCE(s.hidden,0) = 0 OR s.title = '{BOT_CHAT}')")
     predicate = f"s.source IN ('local',{','.join('?' * len(USER_SOURCES))}) AND " + PRIVATE_USER.replace("s.source", f"({source})")
@@ -420,15 +424,10 @@ def activity_query(db, since, limit=5000):
     """(sql, args) of `conversation_activity`, newest first; the native contract asserts its columns and plan.
     shortcut: a busier window than `limit` messages loses its oldest; page it if a profile gets there."""
     _, private, args = private_user(db)
-    unshared = ("CASE WHEN COALESCE(s.origin_json,'') = '' THEN 1 WHEN json_valid(s.origin_json) "
-                "THEN COALESCE(json_extract(s.origin_json,'$.shared_session'),0) = 0 ELSE 0 END"
-                if "origin_json" in {r[1] for r in db.execute("PRAGMA table_info(sessions)")} else "1")
-    # A thread is never proof of a private chat: a platform's direct chats are `dm`, with or without a thread id.
     # Hidden-kind rows come back too, so that the replies to them can be told apart.
     return ("SELECT m.id, m.session_id, m.role, m.content, m.timestamp, m.display_kind FROM messages m "
             "JOIN sessions s ON s.id = m.session_id "
             f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_ROW} "
-            f"AND LOWER(COALESCE(s.chat_type,'')) != 'thread' AND {unshared} "
             "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
             (since, *args, limit))
 
@@ -474,23 +473,27 @@ class Sessions(Part):
         limit = max(0, min(int(limit), 5))
         if not limit or not self.path.exists():
             return []
+        out = []
         with reader(self.path) as db:
             _, private, args = private_user(db)
             rows = db.execute(
-                "SELECT m.id, m.session_id, m.role, m.content, m.timestamp, m.display_kind FROM messages m "
-                "JOIN sessions s ON s.id = m.session_id "
+                "SELECT m.id, m.session_id, m.role, m.content, m.timestamp, u.display_kind AS asked_kind, u.content AS asked "
+                "FROM messages m JOIN sessions s ON s.id = m.session_id "
+                "LEFT JOIN messages u ON u.id = (SELECT p.id FROM messages p WHERE p.session_id = m.session_id "
+                f"AND p.role = 'user' AND (p.timestamp, p.id) <= (m.timestamp, m.id) AND {LIVE_ROW.replace('m.', 'p.')} "
+                "ORDER BY p.timestamp DESC, p.id DESC LIMIT 1) "
                 f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_TURN} "
-                + ("AND m.session_id = ? " if session_id else "") + "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
-                (since, *args, *HIDDEN_KINDS, *((str(session_id),) if session_id else ()), limit * 4)).fetchall()
-        out = []
-        for row in rows:
-            text = as_text(row["content"] or "")
-            if not text.strip() or text.strip() == "[SILENT]" or (row["role"] == "user" and machinery(row["display_kind"], text)):
-                continue
-            out.append({"ref": f"{row['session_id']}:{row['id']}", "role": row["role"], "at": row["timestamp"],
-                        "text": redact(text)[:500]})
-            if len(out) == limit:
-                break
+                + ("AND m.session_id = ? " if session_id else "") + "ORDER BY m.timestamp DESC, m.id DESC",
+                (since, *args, *HIDDEN_KINDS, *((str(session_id),) if session_id else ())))
+            for row in rows:
+                text = as_text(row["content"] or "")
+                if (not text.strip() or text.strip() == "[SILENT]" or row["asked_kind"] in HIDDEN_KINDS
+                        or machinery(row["asked_kind"], as_text(row["asked"] or ""))):
+                    continue  # an injected prompt, or a reply to one
+                out.append({"ref": f"{row['session_id']}:{row['id']}", "role": row["role"], "at": row["timestamp"],
+                            "text": redact(text)[:500]})
+                if len(out) == limit:
+                    break
         return out[::-1]
 
     @tolerant(lambda: None)

@@ -82,7 +82,7 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 
 1. **调用方只有一个分类函数**：`host.sessions.caller()`（经 `HostAdapter.caller(session_id, **host_kwargs)` 调用）返回 `user | cron | child | automation | group | other`。工具和 hooks 都用它，Signal 捕获用同一份 `USER_SOURCES`。三类事实都取宿主给出的语义，各自独立判定：
    - **自动化**：显式委派调用上下文是 `child`；cron 会话是 `cron`；宿主注入用户会话的轮次（cron 输出、后台进程完成、委派结果）是 `automation`，依据是该轮用户消息上宿主盖的 machinery `display_kind`（`gateway.response_filters.is_machinery_display_kind`；宿主盖章之前存下的行看生产者前缀 `sessions.BACKGROUND`，`sessions.machinery`）。LLM hook 取宿主传入的 `conversation_history` 里本轮的用户消息，工具调用读该会话最新的用户行（Hermes 在本轮第一次模型调用前落库）；
-   - **群聊**：本轮的 chat type 是群聊即 `group`；
+   - **群聊**：本轮的 chat type 是群聊（含 `thread`）即 `group`。会话行的 chat type 是群聊或 `thread`（如 Discord 讨论串），或 `origin_json` 带 `shared_session`（Slack 群组私信、多于两人的 Matrix 私信，chat type 仍是 `dm`）的，都按群聊处理：唯一的谓词 `sessions.private_user` 整体排除，不读、不授权，调用方不会是 `user`。平台上只有用户一人的私信是 `dm`（带不带 thread id 都算），CLI、TUI 和 Bot Chat 不受影响；
    - **用户本人的私聊**：会话行存在时，**存储的私聊生产者（`user_source_of`）决定**；本轮的界面（宿主 `platform` kwarg，否则 `hermes_cli.plugin_session.session_surface()`：LOCAL 轮次取启动策略的客户端，聊天取平台；进程内 TUI 只绑定 session source）只能收紧，不能放宽。传输名 `local` 不是界面，不参与授权；LOCAL 的标签与客户端对照取宿主的 `gateway.session_policy.SURFACES`/`STORED_AS_LOCAL`（`sessions.local_surfaces`）；
    - 没有会话行时，只认宿主本次调用传入的 `platform` kwarg，单独的环境变量不算证据；
    - 不在 `USER_SOURCES` 里（含空值、未分类值）一律是 `other`；群聊是 `group`；显式委派调用上下文是 `child`，存储的父会话不改变压缩或 `/branch` 用户会话的授权。

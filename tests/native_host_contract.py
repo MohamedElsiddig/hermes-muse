@@ -496,6 +496,36 @@ def main():
         assert set(recent) == {"r-inj", "r-dm"} and recent["r-inj"]["last_at"] == t + 21, recent
         first = host.sessions.read(f"r-inj:{recent['r-inj']['last_user_message_id']}", turn=True)
         assert first["text"] == "user: a real synthetic question\n\nassistant: a real answer", first
+        # Shared chats (`shared_session` in the origin) and threads are group chats: no authority, never read. A direct chat
+        # with only the user, the CLI, the TUI and the Bot Chat stay the user's.
+        from hermes_muse.kernel import Kernel
+        from hermes_muse.surface import Surface
+        surface_ = Surface(Kernel(home, adapter=host))
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            for sid, source, origin in (("ok-discord", "discord", None), ("ok-slack", "slack", '{"chat_id": "D1"}'),
+                                        ("ok-matrix", "matrix", '{"shared_session": false}'), ("ok-tui", "tui", None), ("ok-cli", "cli", None),
+                                        ("r-matrix", "matrix", '{"shared_session": true}')):
+                db.execute("INSERT INTO sessions (id, source, chat_type, origin_json, started_at) VALUES (?,?,'dm',?,?)",
+                           (sid, source, origin, t))
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,'user',?,?,?)",
+                           (sid, f"words in {sid}", t + 29, f"chats-{sid}"))
+        private = (("ok-discord", "discord"), ("ok-slack", "slack"), ("r-dm", "telegram"), ("ok-matrix", "matrix"),
+                   ("ok-cli", "cli"), ("ok-tui", "tui"), ("bot", "desktop"))
+        refused = (("r-shared", "slack"), ("r-matrix", "matrix"), ("r-thread", "discord"))
+        for sid, platform in private + refused:
+            ok = (sid, platform) in private
+            caller = {"kind": host.caller(session_id=sid, platform=platform), "session_id": sid}
+            got = surface_.handle("muse_manage", {"action": "read", "data": {"kind": "status"}}, caller)
+            assert (caller["kind"] == "user") is ok and got["ok"] is ok and (ok or got["code"] == "permission_denied"), \
+                (sid, caller, got)
+        read_from = {t_["session_id"] for t_ in host.sessions.user_turns(t + 19)}
+        assert {"ok-discord", "ok-slack", "ok-matrix", "ok-cli", "ok-tui", "r-dm"} <= read_from \
+            and not {sid for sid, _ in refused} & read_from, read_from
+        assert all(host.sessions.transcript_tail(sid, t) == [] for sid, _ in refused)
+        for since in (t + 19, t + 22.5):  # the second starts between the injected prompt and its reply
+            tail = [x["text"] for x in host.sessions.transcript_tail(None, since)]
+            assert not {"REPLY TO CRON", "REPLY TO PROCESS", "shared words", "thread words"} & set(tail), (since, tail)
+        assert [x["text"] for x in host.sessions.transcript_tail("r-inj", t + 19)] == ["a real synthetic question", "a real answer"]
         route = host.cron.private_route
         job = {"id": "j", "name": "muse-deliver"}
         with mock.patch.dict(os.environ, {"TELEGRAM_HOME_CHANNEL": "111", "DISCORD_HOME_CHANNEL": "333"}):
