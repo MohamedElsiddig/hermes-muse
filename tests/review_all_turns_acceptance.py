@@ -136,9 +136,9 @@ class ReviewTurnRead(unittest.TestCase):
                                [("chat", "telegram", "dm"), ("group", "telegram", "group")])
                 ref = db.execute("INSERT INTO messages(session_id,role,content,timestamp) VALUES('chat','user','Durability?',1)").lastrowid
                 db.executemany("INSERT INTO messages(session_id,role,content,timestamp) VALUES('chat',?,?,?)", [
-                    ("assistant", "Process will not resume. api_key=secret12345", 1),
+                    ("assistant", "Process will not resume. api_key=secret12345 " + "x" * 13000, 1),
                     ("user", "[IMPORTANT: Background process completed]", 1.5),
-                    ("assistant", "Recovered files. " + "x" * 13000, 2),
+                    ("assistant", "Recovered files.", 2),
                     ("user", "Next question", 3), ("assistant", "Unrelated reply", 4)])
                 db.execute("INSERT INTO messages(session_id,role,content,timestamp,display_kind) "
                            "VALUES('chat','user','Injected event',1.7,'internal_notification')")
@@ -146,7 +146,7 @@ class ReviewTurnRead(unittest.TestCase):
             host = HostAdapter(home)
             first = host.sessions.read(f"chat:{ref}", turn=True)
             self.assertIn("Process will not resume", first["text"])
-            self.assertIn("Recovered files", first["text"])
+            self.assertNotIn("Recovered files", first["text"])  # a reply to an injected turn is not the user's
             self.assertNotIn("Background process", first["text"])
             self.assertNotIn("Injected event", first["text"])
             self.assertNotIn("secret12345", first["text"])
@@ -154,6 +154,7 @@ class ReviewTurnRead(unittest.TestCase):
             self.assertLessEqual(len(first["text"]), 12000)
             rest = host.sessions.read(f"chat:{ref}", offset=12000, turn=True)
             self.assertFalse(rest["more"])
+            self.assertNotIn("Recovered files", rest["text"])
             self.assertNotIn("Next question", rest["text"])
             self.assertNotIn("Unrelated reply", rest["text"])
             self.assertEqual(host.sessions.read(f"chat:{ref}")["text"], "Durability?")
