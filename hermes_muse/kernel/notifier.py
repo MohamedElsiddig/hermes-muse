@@ -693,9 +693,9 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
                 continue  # the recheck job answers, or recheck.timeouts decides
+            if not pacing.code(p) and priority != "urgent" and paced >= prefs["bundle_max"]:
+                continue  # the next run gates it again; awaited work fills a bundle but is never held by the pacing below
             if not pacing.exempt(p):
-                if priority != "urgent" and paced >= prefs["bundle_max"]:
-                    continue  # the next run gates it again
                 wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened,
@@ -731,11 +731,11 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 claimed.append(moved)
                 if candidates.learns(p):
                     told.append(moved)
-                if not pacing.exempt(p):
-                    if priority == "urgent":  # it skipped pacing: log that, with its urgent_reason on the notice
+                if not pacing.code(p):
+                    if priority == "urgent" and not pacing.exempt(p):  # it skipped pacing: log that, with its urgent_reason on the notice
                         candidates.record_decision(store, moved, stage="claim", reason="urgent_bypass", verdict="sent", now=now, tz=tz)
                     paced += 1
-                    opened = opened or priority != "urgent"
+                    opened = opened or priority != "urgent" and not pacing.exempt(p)
                 if hint and len(claimed) == 1:
                     store.set_meta("reply_hint", now)
                 if p.get("kind") == "ask":

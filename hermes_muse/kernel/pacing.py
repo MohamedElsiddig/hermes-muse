@@ -17,15 +17,27 @@ PRESENCE_HOLDS = 4  # then presence no longer holds that notice: someone always 
 DELIVERED = (*notifier.SPENT, "closed_unknown")
 
 
-def exempt(p):
+def code(p):
     return notifier.category(p) not in notifier.MODEL_CATEGORIES
+
+
+def awaited(p):
+    """Work the user is waiting on: an assignment, an `awaited` notice, a question tied to a goal or assignment."""
+    return (notifier.category(p) == "assignment" or p.get("type") == "awaited"
+            or p.get("kind") == "ask" and bool(p.get("goal_id") or p.get("assignment_id")))
+
+
+def exempt(p):
+    """Skips the daily cap, gap, reserve, typing delay and cooldowns. Awaited work still fills a bundle (`code` is the
+    one that does not)."""
+    return code(p) or awaited(p)
 
 
 def order(e):
     """Queue order: model notices by urgency, type and priority, then code notices; the longest waiting first."""
     p = e["payload"]
     rank = notifier.PRIORITIES.index(p["priority"]) if p.get("priority") in notifier.PRIORITIES else 2
-    if exempt(p):
+    if code(p):
         return 9, rank, 0, e["state_since"], e["id"]
     kind = p.get("type") if p.get("typed") else {"assignment": "awaited", "goal": "goal"}.get(notifier.category(p), "alert")
     group = 0 if rank == 0 else candidates.TYPE_INTERRUPTION[kind]

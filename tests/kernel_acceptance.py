@@ -8721,6 +8721,23 @@ def part_pacing(base):
           and held(k, five["alert"]) == (["min_gap"], clock[0] + 180 * 60)
           and claim(k, clock[0] + 180 * 60) == [five["alert"], five["delight"]], {"top": top, "second": second, "alert": held(k, five["alert"])})
 
+    k, clock = world("awaited", daily_max=1, min_gap_minutes=180, bundle_max=3)
+    now = clock[0]
+    add(k, now)
+    claim(k, now)  # the day's one notice, sent
+    k.store.create("signal", "chat:2", {"created": now + 59}, now=now)  # the user is typing
+    question = add(k, now + 60, assignment_id="assignment:synthetic", kind="ask")
+    awaited = add(k, now + 61, type="awaited")
+    plain = add(k, now + 62)
+    sent = claim(k, now + 120)
+    check("K13 an assignment question and an awaited notice go out at the daily cap, inside the gap and while the user types; an alert waits",
+          sent == [question, awaited] and held(k, plain)[0][-1] in ("daily_max", "min_gap"), {"sent": sent, "plain": held(k, plain)})
+    k, clock = world("awaited_bundle", bundle_max=1)
+    now = clock[0]
+    first, second = add(k, now, assignment_id="assignment:synthetic", kind="ask"), add(k, now + 1, type="awaited")
+    check("K13 awaited work still fills a bundle: bundle_max 1 sends one, the next run the other",
+          claim(k, now + 2) == [first] and claim(k, now + 3) == [second], {})
+
     k, clock = world("urgent", daily_max=1, min_gap_minutes=180, urgent_per_day=2)
     now = clock[0]
     add(k, now)
@@ -10646,7 +10663,7 @@ def part_w1_review(base):
     a = add(k, clock[0])
     verdict(k, k.build_packet("recheck"), a)
     claim(k, clock[0])
-    b = add(k, clock[0], contract={"type": "awaited"})
+    b = add(k, clock[0], kind="ask")
     clock[0] += 900
     k.tick()  # nobody answers: let through
     held = claim(k, clock[0])
