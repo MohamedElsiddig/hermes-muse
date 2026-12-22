@@ -9177,7 +9177,7 @@ def part_claims(base):
     _, ref = said("My cat is Momo", submit=False)
     packet = k.build_packet("intake", clock[0])
     bad = {"subject": "user", "predicate": "cat", "value": "Momo"}
-    for label, claim in (("invented quote", {**bad, "quote": "my dog is Rex"}), ("no quote", bad),
+    for label, claim in (("no quote", bad), ("number value", {**bad, "value": 7, "quote": "My cat is Momo"}),
                          ("long value", {**bad, "value": "x" * 501, "quote": "My cat is Momo"}),
                          ("own type", {**bad, "quote": "My cat is Momo", "source_type": "model_inferred"})):
         out = k.submit(packet["id"], [{"ref": ref, "disposition": "saved", "claim": claim}])[0]
@@ -9190,8 +9190,23 @@ def part_claims(base):
     packet, ref = out, _
     out = k.submit(packet["id"], [{"ref": ref, "disposition": "saved", "claim": {
         "subject": "user", "predicate": "employer", "value": "Initech", "quote": "my employer is Initech"}}])[0]
-    check("K13-T8 words quoted from someone else are not the user's", "error" in out and rows() == ["Lisbon"], out)
-    k.submit(packet["id"], [{"ref": ref, "disposition": "ignored"}])
+    check("K13-T8 words quoted from someone else are not the user's",
+          out.get("claim") == "refused" and out.get("claim_reason") == "quote_not_own_words" and rows() == ["Lisbon"], out)
+
+    for label, claim, code in (("an invented quote", {"value": "Rex", "quote": "my dog is Rex"}, "quote_not_own_words"),
+                               ("a reworded value", {"value": "a tabby", "quote": "call mum"}, "value_not_in_quote")):
+        _, ref = said(f"I will call mum, {label}; her birthday is 3 May", submit=False)
+        packet = k.build_packet("intake", clock[0])
+        out = k.submit(packet["id"], [{
+            "ref": ref, "disposition": "saved", "goal_hint": "new", "claim": {"subject": "user", "predicate": "pet", **claim},
+            "commitment": {"action": "add", "what": f"call mum ({label})", "quote": "call mum"},
+            "annual_date": {"label": f"mum {label}", "month_day": "05-03", "kind": "birthday"}}])[0]
+        p = one(k.store, "signal", ref)["payload"]
+        check(f"K13-T8 {label} drops only the claim",
+              out.get("state") == "disposed" and out.get("claim") == "refused" and out.get("claim_reason") == code
+              and p["goal_hint"] == "new" and rows() == ["Lisbon"]
+              and any(e["payload"]["signal_ref"] == ref for e in k.store.query("commitment"))
+              and any(e["payload"]["signal_ref"] == ref for e in k.store.query("annual_date")), out)
 
     for text, claim in (("I was diagnosed with asthma", ("user", "condition", "asthma")),
                         ("My salary is 5000", ("user", "salary", "5000")),
@@ -9331,13 +9346,21 @@ def part_claims_review(base):
     (folder / "alex_m.md").write_text("# Alex Morgan\nSensitive: yes\n")
     (folder / "a.md").write_text("# إِيمَان\nSensitive: yes\n")
     (folder / "r.md").write_text("# Ren\u00e9e\nSensitive: yes\n")
+    (folder / "s.md").write_text("# The Smiths\nSensitive: yes\n")
     said("Alex likes jazz", ("Alex", "music", "jazz"))
+    said("my friend is Alex", ("user", "friend", "Alex"))
+    said("my neighbours are the Smiths", ("user", "neighbours", "Smiths"))
+    said("my hobby is the theatre", ("user", "hobby", "the theatre"))
+    said("my cousin is Alexandra", ("user", "cousin", "Alexandra"))
     said("ايمان تحب الشاي", ("ايمان", "مشروب", "الشاي"))
     said("Renee likes chess", ("Renee", "game", "chess"))
     said("Alex Morgan likes golf", ("Alex Morgan", "sport", "golf"))
     said("Bo likes rugby", ("Bo", "team", "rugby"))
     check("K13-T8 a first name, another spelling or missing marks still name a sensitive person",
           seen("jazz", "الشاي", "chess", "golf", "rugby") == ["rugby"], cron())
+
+    check("K13-T8 a value naming a hidden person by first word is hidden; articles name nobody",
+          seen('"Alex"', "Smiths", "theatre", "Alexandra") == ["theatre", "Alexandra"], cron())
 
     records.forget_content(k, "memory/people/alex_m.md", revision((folder / "alex_m.md").read_bytes()), now=clock[0])
     hidden = seen("jazz", "golf")
@@ -9377,13 +9400,35 @@ def part_claims_review(base):
              "My city is Oslo"),
             ("a quote joined across quoted lines", ("user", "likes", "Globex"), "I love\n> not mine\nGlobex", "I love Globex")):
         out, _ = said(text, claim, quote)
-        check(f"K13-T8 refused: {label}", "error" in out and claim[2] not in values(), out)
+        check(f"K13-T8 refused: {label}", out.get("claim") == "refused" and claim[2] not in values(), out)
     out, _ = said("From: now on I drink oolong", ("user", "drink", "Oolong"))
     check("K13-T8 a value matches the quote after folding, and a lone From: is the user's",
-          "error" not in out and "Oolong" in values(), out)
+          "error" not in out and "claim" not in out and "Oolong" in values(), out)
     check("K13-T8 claim keys cannot collide on a separator",
           keys.claim_key("x|y", "z", "w") != keys.claim_key("x", "y|z", "w")
           and keys.claim_key("x\x00y", "z", "w") != keys.claim_key("x", "y\x00z", "w"))
+    def stored():
+        return json.dumps([e["payload"] for e in k.store.query("packet")], ensure_ascii=False)
+
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    clock[0] += 7 * H
+    host.add("chat", "user", "Remember the zanzibar trip", clock[0] - 2)
+    host.add("chat", "user", "And water the plants", clock[0] - 1)
+    intake.capture(k, clock[0])
+    ref = next(e["natural_key"] for e in k.store.query("signal") if "zanzibar" in e["payload"]["excerpt"])
+    k.build_packet("patrol", clock[0])
+    tail = [{"ref": ref, "role": "user", "at": clock[0] - 2, "text": "Remember the zanzibar trip"}]
+    k.store.create("packet", "recheck:tail", {"job": "recheck", "context": {}, "items": [
+        {"kind": "recheck", "ref": "n", "delta": {"transcript_tail": tail}}]}, deadline=clock[0] + H, now=clock[0])
+    held = "zanzibar" in stored()
+    records.forget(k, one(k.store, "signal", ref), now=clock[0])
+    check("K13-T8 forgetting a message blanks it in stored patrol and recheck packets, and only it",
+          held and "zanzibar" not in stored() and "water the plants" in stored(), stored()[-600:])
+    clock[0] += H
+    patrol = k.build_packet("patrol", clock[0])
+    check("K13-T8 a forgotten message is not copied into a later patrol packet",
+          "zanzibar" not in json.dumps(patrol) and "water the plants" in json.dumps(patrol), patrol["context"])
+
     before = people.pages
     try:
         people.pages = lambda k: (_ for _ in ()).throw(AssertionError("read"))

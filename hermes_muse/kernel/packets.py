@@ -166,7 +166,8 @@ def intake_items(k, n, now, offered):
 
 
 def patrol_items(k, n, now, offered):
-    recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)][-5:]
+    recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
+              if not intake.forgotten(k.store, keys.signal_key(t["session_id"], t["ref"]))][-5:]
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
     return due_notices + due, {
@@ -534,12 +535,16 @@ def due_notice_result(k, i, r, now):
                            options=r.get("options"), recommendation=r.get("recommendation"), now=now)
 
 
+def intake_result(k, item, r, now):
+    e = intake.dispose(k, item["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now,
+                       commitment=r.get("commitment"), allowed=item.get("allowed_commitments"),
+                       annual_date=r.get("annual_date"), project=r.get("project"), claim=r.get("claim"))
+    refused = {"claim": "refused", "claim_reason": e["claim_refused"]} if "claim_refused" in e else {}
+    return {"state": e["state"], **refused}
+
+
 HANDLERS = {
-    "intake": lambda k, i, r, now: {"state": intake.dispose(k, i["ref"], r.get("disposition"), r.get("facts"),
-                                                          r.get("goal_hint"), now, commitment=r.get("commitment"),
-                                                          allowed=i.get("allowed_commitments"),
-                                                          annual_date=r.get("annual_date"),
-                                                          project=r.get("project"), claim=r.get("claim"))["state"]},
+    "intake": intake_result,
     "observed": observed_result,
     "notice": due_notice_result,
     "goal": lambda k, i, r, now: goals.assess(k, i["ref"], r.get("assessment"), r.get("progress_note"), r.get("evidence"), r.get("text"), now),

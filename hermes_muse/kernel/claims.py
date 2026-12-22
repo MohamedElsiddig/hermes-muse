@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 
 SUBJECT_MAX, VALUE_MAX, CHANGED = 120, 500, 5
 LIMITS = {"subject": SUBJECT_MAX, "predicate": SUBJECT_MAX, "value": VALUE_MAX}
+ARTICLES = ("the",)  # shorter ones are already under three letters
 # Doubt means "do not store": health, money, beliefs, politics, sexuality, origin, legal status, identity documents and
 # secrets. Matched on people.fold(text), so the Chinese and Arabic terms are folded the same way.
 # shortcut: a word list in English, Chinese and Arabic misses paraphrases, look-alike letters and other languages, and
@@ -126,10 +127,12 @@ def assert_(k, claim, source_ref, stated_at, now):
 
 
 def _names(names, payload):
-    """True when the claim names one of the folded `names`, or its subject is the first word of one."""
-    firsts = {w for n in names for w in n.split()[:1] if len(w) >= 2}
+    """True when the claim names one of the folded `names`, or its subject or value holds the first telling word of
+    one (not an article or a word under three letters)."""
+    firsts = {next((w for w in (part.strip(",.:;()") for part in n.split()) if len(w) >= 3 and w not in ARTICLES), "")
+              for n in names} - {""}
     return (people.search(names, people.fold(" ".join(str(payload.get(f) or "") for f in LIMITS)))
-            or people.search(firsts, people.fold(payload.get("subject"))))
+            or any(people.search(firsts, people.fold(payload.get(f))) for f in ("subject", "value")))
 
 
 def hide_page(k, rel):
@@ -176,19 +179,26 @@ def forget(k, e, now):
           payload={"subject": "", "predicate": "", "value": "", "source_refs": [], "forgotten": True})
 
 
-def scrub_packets(k, claim_ids=(), signal_ref=None):
-    """Remove the copies stored packets hold of forgotten claims, and of the forgotten signal's own text."""
+def scrub_packets(k, claim_ids=(), signal_ref=None, said_at=None):
+    """Remove the copies stored packets hold of forgotten claims, and of the forgotten signal's own text. A patrol's
+    recent messages carry only their time, which is the signal's `created`."""
     for packet in k.store.query("packet"):
-        items = []
+        items, context = [], packet["payload"].get("context") or {}
+        recent = context.get("recent_user_messages") or []
+        kept = [m for m in recent if m["at"] != said_at]
         for i in packet["payload"]["items"]:
             if i.get("kind") == "intake" and i["ref"] == signal_ref:
                 i = {**i, "excerpt": ""}
             elif "delta" in i:
                 delta = dict(i["delta"])
-                for name, gone in (("claims_changed", set(claim_ids)), ("new_signals", {signal_ref})):
+                for name, gone in (("claims_changed", set(claim_ids)), ("new_signals", {signal_ref}),
+                                   ("transcript_tail", {signal_ref})):
                     if name in delta:
                         delta[name] = [x for x in delta[name] if x["ref"] not in gone]
                 i = {**i, "delta": delta}
             items.append(i)
-        if items != packet["payload"]["items"]:
-            patch(k.store, packet["id"], reason="forget", payload={"items": items})
+        changed = {"items": items} if items != packet["payload"]["items"] else {}
+        if kept != recent:
+            changed["context"] = {**context, "recent_user_messages": kept}
+        if changed:
+            patch(k.store, packet["id"], reason="forget", payload=changed)

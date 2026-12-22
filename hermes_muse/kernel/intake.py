@@ -25,6 +25,11 @@ MAIL_FROM, MAIL_SENT = re.compile(r"[\s*]*From:"), re.compile(r"\b(?:Sent|Date):
 MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
 
 
+def forgotten(store, key):
+    """True when the user forgot this message."""
+    return bool(one(store, "tombstone", key) or one(store, "tombstone", "signal:" + key))
+
+
 def capture(k, now):
     """Store new user turns since the intake watermark; returns how many were new."""
     store = k.store
@@ -38,8 +43,8 @@ def capture(k, now):
         if classify(turn.get("source")) != "user":
             continue
         key = signal_key(turn["session_id"], turn["ref"])
-        if one(store, "tombstone", key) or one(store, "tombstone", "signal:" + key):
-            continue  # forgotten by the user
+        if forgotten(store, key):
+            continue
         e = store.create("signal", key, {
             "session_id": turn["session_id"], "source": turn.get("source"), "created": turn["at"],
             "excerpt": turn["text"], "chars": turn["chars"], "attachment": turn["attachment"],
@@ -85,8 +90,8 @@ def _own_blocks(text):
 
 
 def _prepare_claim(signal, raw):
-    """Validate one claim object before any write; the quote must be the user's own words in the excerpt and hold the
-    value."""
+    """Validate one claim object before any write: its values, or a reason code when the quote does not carry it (not
+    the user's own words, or without the value). A reworded claim is dropped, never holding up its message."""
     if not isinstance(raw, dict):
         raise ValueError("claim must be an object")
     extra = sorted(set(raw) - set(CLAIM_FIELDS))
@@ -96,9 +101,9 @@ def _prepare_claim(signal, raw):
     quote = commitments.text(raw.get("quote"), "claim.quote", commitments.QUOTE_MAX, required=True)
     # shortcut: pasted text without a ">" mark reads as the user's own; mark pasted blocks when the host reports them
     if not any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(signal["payload"].get("excerpt") or "")):
-        raise ValueError("claim.quote must be one unbroken part of the user's own lines in the excerpt")
+        return "quote_not_own_words"
     if people.fold(values["value"]) not in people.fold(quote):
-        raise ValueError("claim.value must appear in claim.quote")
+        return "value_not_in_quote"
     return {**values, "quote": quote}
 
 
@@ -304,7 +309,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
     """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, suggest, or update/done/drop
     on an id from the packet's context.open_commitments), one annual_date (label, month_day, kind, optional quote), or
     one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
-    disposal; and one claim (subject, predicate, value, quote), never applied again on a replay. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
+    disposal; and one claim (subject, predicate, value, quote), never applied again on a replay. A claim whose quote
+    does not carry it is left out and named in the returned `claim_refused`. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
     assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
@@ -347,14 +353,15 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 _apply_project(k, e, project_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
-            if claim_values is not None:
+            if isinstance(claim_values, dict):
                 claims.assert_(k, claim_values, e["natural_key"], e["payload"].get("created") or now, now)
+    refused = {"claim_refused": claim_values} if isinstance(claim_values, str) else {}
     if replayed:
-        return e
+        return {**e, **refused}
     if goal_hint and goal_hint != "new":
         from . import goals
         goals.touch_if_open(k, goal_hint, now, "; ".join(facts)[:1000] or None)
-    return moved or one(k.store, "signal", ref)
+    return {**(moved or one(k.store, "signal", ref)), **refused}
 
 
 def captured_sources(store, since):

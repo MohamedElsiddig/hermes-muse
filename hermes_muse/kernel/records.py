@@ -185,7 +185,7 @@ def forget(k, e, *, now):
             stated = [c for c in store.query("claim") if e["natural_key"] in c["payload"]["source_refs"]]
             for derived in stated:
                 claims.forget(k, derived, now)
-            claims.scrub_packets(k, [c["id"] for c in stated], e["natural_key"])
+            claims.scrub_packets(k, [c["id"] for c in stated], e["natural_key"], e["payload"].get("created"))
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)

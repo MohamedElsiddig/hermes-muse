@@ -281,11 +281,12 @@ Claims (kind `claim`, `kernel/claims.py`, decision D8) hold what the user stated
 source_type: "user_stated", source_refs, confidence: 1.0, stated_at, learned_at, supersedes?, superseded_by?}`, key
 `claim:<sha256(normalized subject|predicate|value)[:24]>`. Intake is the only writer and needs a quote from one
 unbroken run of the user's own lines in the redacted excerpt (not `>` lines, not what follows a forwarded or replied
-mail header) that contains the value. Text pasted without such a mark is taken as the user's. One value per (subject, predicate) is active; the one stated last wins and the
+mail header) that contains the value; otherwise the claim alone is dropped and reported as `claim: refused`. Text pasted without such a mark is taken as the user's. One value per (subject, predicate) is active; the one stated last wins and the
 others stay as history. Topics on a word list (health, money, beliefs and similar) are not stored; a claim naming a
-person on a Sensitive page, or whose subject is the first word of such a name, is not shown to a job run, and keeps that
+person on a Sensitive page, or whose subject or value holds the first telling word of such a name, is not shown to a job run, and keeps that
 after the page is forgotten (claims made later are not covered). Forget scrubs and tombstones the claim and the copies
-in stored packets; only a statement made after the forget brings it back. There is no inference, expiry,
+in stored packets; only a statement made after the forget brings it back. Forgetting a message also removes it from
+stored patrol packets and keeps it out of new ones. There is no inference, expiry,
 consolidation or native memory write.
 
 Suggestions (kind `suggestion`, keys `suggest:commitment:<sha256(signal_ref)[:24]>` one per signal and
