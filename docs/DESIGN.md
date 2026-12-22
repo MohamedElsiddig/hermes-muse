@@ -735,6 +735,32 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `post_tool_call` records those receipts. `post_llm_call` runs a background tick and, after 5 quiet minutes, may
    wake intake (at most 3 times a day).
 
+10. **Check-ins** (`kernel/checkins.py`; off until `checkin_enabled`). The `daily-checkin` job runs every 15 minutes but code
+    decides whether a model wakes: only when a slot is due (morning at `checkin_time`; optional midday and night-before
+    slots; `checkin_days` daily or weekdays, the night-before slot looks at the next active day), the slot is not done,
+    it is within 3 hours of its start and was offered at most once before (a retry comes 30 minutes after the first
+    offer), and `proactive` is on. A midday slot with nothing due within 4 hours and nothing new since the last slot is
+    closed quietly without a packet. Each slot is once per local day; a slot not answered 185 minutes after its start is
+    never sent late and is reported by Health `checkin_missed`. The packet carries the Store's part (overdue and
+    soon-due commitments, unanswered questions, prepared work, due goals, at most three of each, titles redacted) and
+    the user's standing rules; the model reads the user's live sources with its own read-only tools (at most 10 reads)
+    and answers `send` with up to three findings (overdue first, then prepared work, goals, then connection or delight)
+    and the sources it really read, or `nothing`. Code writes the text (and says when no live source was read) and drafts
+    one model-category `awaited` notice, so every gate applies: quiet hours, budgets, pacing and its daily cap, shadow,
+    `proactive`, the final check, learned quieting, the ignored-type pause. Its topic key is per slot, so a daily check-in
+    is not held by a topic's seven-day rest. A quiet morning sends nothing unless `checkin_all_clear`.
+
+    Ownership with the other voices: the daily brief, detectors, maintenance and fade questions and reminders write
+    notices that cite goals or commitments; for 2 days a check-in leaves those out, and on a day with a brief it omits
+    all the categories the brief is made of. It never reads conversations (the look-back owns a finished chat; open loops will
+    own what was raised in one) and takes no external action. Prepared Start/Hide cards wait for the task-deck work.
+
+    **Check In Now** (dashboard `POST /checkin`, kernel `checkins.request`) works with check-ins off: one packet for the next run
+    of the job, which is woken at once. It always answers, urgent and outside the unprompted gates: findings, "Nothing needs
+    you right now.", or, when no run answered within 20 minutes (a paused job is refused at once), a plain failure notice.
+    It is one-shot and never retried. Under the token budget the job stays silent, so the answer is that failure notice.
+    Forgetting a cited commitment blanks the notice, and a packet keeps only refs after it is answered or expires.
+
 ## Open loops
 
 `kernel/loops.py` (K13-T29) keeps what is still hanging, captured by intake from the user's own private words:
@@ -848,7 +874,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`). Reads pick a profile with
+`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
 profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,
@@ -908,7 +934,8 @@ terminal returns `unchanged`, other terminal or expired 409, re-reads after a cl
 /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
-after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`. The
+after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`; `POST /checkin` takes an empty body and calls kernel `checkins.request` (Check In Now: 409 with
+the reason when the check-in job is missing or paused, `pending` while an earlier request waits). The
 router only validates requests and calls kernel functions; it never writes the Store or files directly.
 
 Six further read-only GET routes browse the other Store kinds with the same paging shape (`items`, `total`,

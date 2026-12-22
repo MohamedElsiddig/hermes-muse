@@ -189,7 +189,7 @@ def main(base):
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
-                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST")}
+                    ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
@@ -1121,6 +1121,37 @@ def main(base):
           and r_mig.status_code == 503 and detail(r_mig).get("code") == "host_unavailable"
           and r_mig.headers.get("cache-control") == "no-store",
           {"nodb": detail(r_nodb), "auth": r_unauth.status_code, "mig": detail(r_mig)})
+
+    # -- K13-T26: POST /checkin ------------------------------------------------------------------
+    asked = []
+    real_request = api._checkins.request
+    api._checkins.request = lambda k, now: asked.append(now) or {"result": "requested"}
+    try:
+        with patched(write_home=lambda: home_l, authorize=lambda request: None):
+            r_ok = client.post("/checkin")
+            r_body = client.post("/checkin", content=b"{}")
+            r_selected = client.post("/checkin", params={"selected_profile": "x"})
+        with patched(write_home=lambda: home_l_nodb, authorize=lambda request: None):
+            r_nodb = client.post("/checkin")
+    finally:
+        api._checkins.request = real_request
+    with patched(write_home=lambda: home_l, authorize=lambda request: None):
+        r_nojob = client.post("/checkin")
+    with patched(write_home=lambda: home_l):
+        old_require = api._host.require_token
+        api._host.require_token = require_bad_token
+        try:
+            r_unauth = client.post("/checkin")
+        finally:
+            api._host.require_token = old_require
+    check("M44b POST /checkin asks the kernel for one Check In Now: empty body only, no-store, 404 without a database, 401 without a token, "
+          "409 with the reason when the job is not installed, GET is 405",
+          r_ok.status_code == 200 and r_ok.json() == {"ok": True, "result": "requested"} and len(asked) == 1
+          and r_ok.headers.get("cache-control") == "no-store"
+          and r_body.status_code == 400 and r_selected.status_code == 400 and r_nodb.status_code == 404
+          and not (home_l_nodb / "muse" / "state-v2.db").exists() and r_unauth.status_code == 401
+          and r_nojob.status_code == 409 and "not installed" in json.dumps(r_nojob.json()) and client.get("/checkin").status_code == 405,
+          {"ok": r_ok.status_code, "nojob": r_nojob.status_code, "nojob_body": r_nojob.json(), "nodb": r_nodb.status_code})
 
     # -- T10b: profile isolation A/B -------------------------------------------------------
     home_ia, kia = seed_home(base, "profile-t10b-iso-a", now)

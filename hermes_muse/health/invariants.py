@@ -494,6 +494,17 @@ def recheck_stalled(store, job, now, readable=True):
                 "Resume or reinstall the muse-deliver-recheck job, read its last runs, or set the recheck preference to off")
 
 
+def checkin_missed(store, job, now, readable=True):
+    """Check-in slots of the last 2 days that started over 185 minutes ago and were never answered (the rows
+    kernel.checkins.tick keeps); nothing is sent late. Rows exist only while check-ins are on."""
+    rows = (store.meta("checkins", {}) or {}) if store else {}
+    late = sorted(key for key, r in rows.items() if r["start"] <= now - 185 * 60 and not r.get("done_at") and r["start"] > now - 2 * D)
+    state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
+    return item("checkin_missed", "ok" if not late else "medium" if state in ("missing", "paused") else "low", len(late), 0,
+                f"{len(late)} check-ins in 2 days were not answered; muse-daily-checkin {state}", late,
+                "Resume or reinstall the muse-daily-checkin job and read its last runs, or turn checkin_enabled off")
+
+
 def edition_editor_stalled(store, job, now, readable=True):
     """Windows the edition editor did not answer in 3 days (they went out whole): the job is missing, paused or failing."""
     rows = [e["payload"] for e in store.query("edition", since=now - 3 * D)

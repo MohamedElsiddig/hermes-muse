@@ -111,6 +111,14 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `ingest` |  | boolean — true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload |
 | `fence_allow` |  | array/null — the read commands patrol and watch runs may use; a list keeps only those, [] none, null all |
 | `usage_probe` |  | boolean — true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run) |
+| `checkin_enabled` |  | boolean — true turns on the check-ins below: Muse looks at your live sources at the times you set and tells you what needs you (an opt-in; nothing is sent when nothing does, unless checkin_all_clear) |
+| `checkin_time` |  | string — HH:MM profile time of the morning check-in, default 08:00 |
+| `checkin_days` |  | daily / weekdays — the days check-ins happen; the night-before heads-up is for the next such day |
+| `midday_checkin` |  | boolean — true adds a midday check-in, sent only when something is due within 4 hours or changed since the last check-in |
+| `midday_time` |  | string — HH:MM profile time of the midday check-in, default 13:00 |
+| `evening_lookahead` |  | boolean — true adds a heads-up in the evening about tomorrow (early starts, travel, weather for known plans) |
+| `evening_time` |  | string — HH:MM profile time of the night-before heads-up, default 20:30 |
+| `checkin_all_clear` |  | boolean — true also sends a short note when a check-in found nothing; false keeps quiet mornings silent |
 | `token_daily_max` |  | integer/null; 0–10000000 — tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit |
 | `native_ui` |  | boolean — true posts notices as cards in Bot Chat from the gateway (needs the conversation.cards grant); text delivery takes over whenever that cannot work |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
@@ -409,6 +417,15 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `order` |  | array — candidate refs, the most important first; at most context.bundle_max |
 | `drop` |  | array; of {ref*, reason*} |
 | `rewrite` |  | array; of {ref*, text*} |
+
+### checkin
+
+| field | | type |
+|---|---|---|
+| `slot_ref` | required | string — a ref from this packet |
+| `verdict` | required | send / nothing |
+| `findings` |  | array; of {text*, category*, ref} — send: what needs the user, most important first |
+| `sources` |  | array — the live sources you actually read, by name; empty when none |
 
 ## Content kinds
 

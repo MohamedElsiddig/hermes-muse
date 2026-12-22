@@ -33,6 +33,17 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   private words, reminded once, and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,
   `POST /loops/{id}/forget`) or in chat with `feedback`. No new action and no schema change; older code ignores the rows.
 
+- **Check-ins (K13-T26, decision D18). Upgrade note:** a new owned job `daily-checkin` (every 15 minutes, a `checkin` packet
+  job with the `checkin` result schema) is created on upgrade; it does nothing until you turn on `checkin_enabled`
+  (default false). Then Muse looks at your live sources at `checkin_time` (default 08:00, `checkin_days` daily or
+  weekdays) and tells you up to three findings, naming the sources it read; `midday_checkin` (13:00, only when something
+  is due within 4 hours or changed) and `evening_lookahead` (20:30, tomorrow, only before an active day) are separate opt-ins,
+  and `checkin_all_clear` (default false) also sends a note when nothing needs you. Check-ins go through every existing gate
+  (quiet hours, budgets, pacing, shadow, proactive, final check, learned quieting). The dashboard's `POST /checkin`
+  (Check In Now) answers once, urgent, even with check-ins off; it is never retried, and ends in a plain failure notice if no run
+  answers in 20 minutes. Health `checkin_missed` reports a slot unanswered after 185 minutes. No schema change; a new
+  preference group is chat-only.
+
 - **Shared chats and threads are group chats. Upgrade note:** messages in `thread` sessions (such as Discord threads,
   including a conversation Hermes handed off into a thread) are no longer captured, read or given authority; `muse_manage`
   is refused there. Use a direct message, the CLI, the TUI or the Bot Chat. The same applies to sessions whose origin is

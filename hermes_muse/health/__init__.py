@@ -93,6 +93,7 @@ def check(adapter, now=None):
     items += inv.jobs(owned, now)
     items.append(inv.deliver_stalled(store, adapter.cron.job("deliver"), now, readable=bool(owned)))  # Health's own job is owned
     items.append(inv.recheck_stalled(store, adapter.cron.job("deliver-recheck"), now, readable=bool(owned)))
+    items.append(inv.checkin_missed(store, adapter.cron.job("daily-checkin"), now, readable=bool(owned)))
     items.append(inv.edition_editor_stalled(store, adapter.cron.job("edition-editor"), now, readable=bool(owned)))
     items.append(inv.main_session(store, adapter.sessions.main_sessions(now - inv.MAIN_WINDOW), now))
     items.append(inv.rules_file(adapter.home))

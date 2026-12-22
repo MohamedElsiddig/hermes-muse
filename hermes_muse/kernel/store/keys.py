@@ -82,6 +82,11 @@ def detector_key(kind, target):
     return f"detector:{kind}:" + hashlib.sha256(" ".join(str(target).split()).encode()).hexdigest()[:24]
 
 
+def checkin_notice_key(slot_key, outcome=""):
+    """The notice of one check-in slot (`<local day>:<slot>`, or `now:<requested epoch>`); `outcome` names a failure notice."""
+    return f"checkin:{slot_key}" + (f":{outcome}" if outcome else "")
+
+
 def detector_notice_key(entity_id, fire_key):
     """The notice of one fire; the entity id already reads `detector:<hex>`."""
     return f"{entity_id}:{fire_key}"

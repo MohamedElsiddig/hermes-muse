@@ -229,6 +229,14 @@ def part_install(home, ids):
           and "hermes-muse:companion" in (editors[0].get("skills") or [])
           and editors[0].get("prompt") == (ROOT / "prompts" / "jobs" / "edition.md").read_text(encoding="utf-8").strip(),
           {f: editors[0].get(f) for f in ("name", "schedule", "deliver", "enabled_toolsets")} if editors else None)
+    checkin = [j for j in jobs.values() if j.get("script") == "hermes-muse/hermes-muse-daily-checkin.py"]
+    check("install: daily-checkin owned job once (every 15 minutes, local, companion skill, the user's toolsets, checkin prompt of at most 15 lines)",
+          len(checkin) == 1 and checkin[0].get("name") == "muse-daily-checkin" and checkin[0]["schedule"].get("expr") == "*/15 * * * *"
+          and checkin[0].get("deliver") == "local" and not checkin[0].get("no_agent") and not checkin[0].get("enabled_toolsets")
+          and "hermes-muse:companion" in (checkin[0].get("skills") or [])
+          and checkin[0].get("prompt") == (ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8").strip()
+          and len((ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8").strip().splitlines()) <= 15,
+          {f: checkin[0].get(f) for f in ("name", "schedule", "deliver", "enabled_toolsets")} if checkin else None)
     skills = ROOT / "skills" / "companion"
     briefings_text = (skills / "references" / "briefings.md").read_text(encoding="utf-8")
     check("install: research reference exists and is linked from SKILL.md and goals.md; briefings.md explains its brief file read",
@@ -886,7 +894,7 @@ def part_views(home):
     allowed_writes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
-                      ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST")}
+                      ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST")}
 
     def route_methods_ok():
         return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes

@@ -218,3 +218,11 @@ is restricted. Patrol and watch runs may also run the approved read commands of 
 Himalaya and remindctl, exactly as their source procedures give them: one command per call, foreground, no variables,
 pipes, redirects or other flags. A source that only has another shell route or a connector cannot be checked by a job
 run: say so plainly.
+
+## Check-ins
+
+With `checkin_enabled` on, the `daily-checkin` run reads the user's live sources and gives at most three findings,
+overdue or awaited first, then prepared work, goals, then something connecting or pleasant. Name only the sources you
+really read. A quiet morning is silence (`nothing`), not a report; never repeat what Muse already said (the context
+leaves it out) and never read conversations. Check In Now is the user's explicit ask: always answer. Change the times,
+days, the midday and night-before slots and `checkin_all_clear` with `preferences` when the user asks.

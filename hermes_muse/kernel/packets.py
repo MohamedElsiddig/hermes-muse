@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, claims, commitments, dates, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -33,6 +33,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "research": {"type": "research", "period": H, "lease": H, "items": 2, "drain": True},
     "recheck": {"type": "recheck", "period": 300, "lease": 300, "items": 6},
     "edition": {"type": "edition", "period": 900, "lease": 900, "items": 1},
+    "checkin": {"type": "checkin", "period": 900, "lease": 900, "items": 1},
 }
 PACKET_CAPS = {"recheck": 48}  # issued packets per local day; reaching it trips the job's breaker
 NEVER_TRIPPED = ("intake",)    # what the user says must keep being read
@@ -182,13 +183,19 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                    rewrite={"type": "array", "maxItems": editions.CANDIDATES,
                             "items": obj(["ref", "text"], ref={"type": "string", "maxLength": 100},
                                          text={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "no longer than the original, nothing new in it"})}),
+    "checkin": obj(["slot_ref", "verdict"], slot_ref=REF, verdict=enum("send", "nothing"),
+                   findings={"type": "array", "maxItems": checkins.MAX_FINDINGS, "description": "send: what needs the user, most important first",
+                             "items": obj(["text", "category"], text={"type": "string", "maxLength": 300}, category=enum(*checkins.CATEGORIES),
+                                          ref={"type": "string", "maxLength": 200, "description": "a context ref this finding is about"})},
+                   sources={"type": "array", "maxItems": checkins.MAX_SOURCES, "items": {"type": "string", "maxLength": 100},
+                            "description": "the live sources you actually read, by name; empty when none"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
-               "research": "research", "recheck": "recheck", "maintenance": "maintenance", "edition": "edition"}
+               "research": "research", "recheck": "recheck", "maintenance": "maintenance", "edition": "edition", "checkin": "checkin"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity", "maintenance"),
                 "feed": ("feed",), "ponder": ("patrol",), "research": ("research",), "recheck": ("recheck",),
-                "edition": ("edition",)}
+                "edition": ("edition",), "checkin": ("checkin",)}
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
@@ -276,7 +283,7 @@ def ponder_items(k, n, now, offered):
 
 BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_items, "feed": feed_items,
             "ponder": ponder_items, "research": research.items, "recheck": recheck.items,
-            "edition": editions.items}
+            "edition": editions.items, "checkin": checkins.items}
 
 
 def empty(items, context):
@@ -466,6 +473,8 @@ def build(k, job, now):
         recheck.stamp(k, items, e["id"], now)
     if created and job == "edition":
         editions.stamp(k, items, now)
+    if created and job == "checkin":
+        checkins.offered(k, items, now)
     if created and job == "research":
         research.issued(k, [i["ref"] for i in items if i.get("kind") == "research"], now)
     return view(e, spec)
@@ -657,6 +666,7 @@ HANDLERS = {
     "recheck": recheck.apply,
     "maintenance": lambda k, i, r, now: maintenance.record(k, i, {**r, "origin": origin_of(i)}, now),
     "edition": editions.editor_result,
+    "checkin": lambda k, i, r, now: checkins.submit(k, i, r, now),
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref", "slot_ref")
 
@@ -722,6 +732,8 @@ def submit(k, packet_id, results, now):
             payload["results"] = {**(e["payload"].get("results") or {}), **outcomes}
         if e["payload"].get("job") in ("recheck", "edition"):
             payload["items"] = recheck.clipped(e["payload"])
+        elif e["payload"].get("job") == "checkin":
+            payload["context"] = checkins.clipped(e["payload"])
         elif e["payload"].get("job") == "patrol":
             payload["items"] = lookback.clipped(e["payload"]["items"])
         return payload

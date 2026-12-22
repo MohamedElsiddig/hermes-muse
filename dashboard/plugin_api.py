@@ -32,6 +32,7 @@ _surface = __import__(_package + ".surface", fromlist=["PREFERENCES_UI", "check_
 _prefs = __import__(_package + ".kernel.preferences", fromlist=["snapshot", "update"])
 _install = __import__(_package + ".install", fromlist=["migrating"])
 _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forget", "reset_learning"])
+_checkins = __import__(_package + ".kernel.checkins", fromlist=["request"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
@@ -371,6 +372,24 @@ def _learning_reset_action(home_dir):
     k = _kernel_for(home_dir)
     _kernel_call(_records.reset_learning, k)
     return JSONResponse({"ok": True, "result": "reset"}, headers=NO_STORE)
+
+
+def _checkin_action(home_dir):
+    k = _kernel_for(home_dir)
+    return JSONResponse({"ok": True, **_kernel_call(_checkins.request, k, time.time())}, headers=NO_STORE)
+
+
+@router.post("/checkin")
+async def checkin(request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        _require_empty(await _read_body(request))
+        return await run_in_threadpool(_checkin_action, home_dir)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse check-in request failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the check-in request")
 
 
 @router.get("/capabilities")

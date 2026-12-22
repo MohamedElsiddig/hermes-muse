@@ -51,6 +51,7 @@ JOBS = {
     "project-research": ("research", "0 * * * *", False),
     "deliver-recheck": ("recheck", "*/5 * * * *", False),
     "edition-editor": ("edition", "*/15 * * * *", False),
+    "daily-checkin": ("checkin", "*/15 * * * *", False),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
 TOOLSETS = {"research": ["muse", "web"], "recheck": ["muse"], "edition": ["muse"]}  # other jobs keep the user's
