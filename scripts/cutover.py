@@ -69,7 +69,8 @@ def rollback(adapter):
         job = owned(adapter, key)
         if job and not job.get("enabled") and reason in str(job.get("paused_reason") or ""):
             out["resumed"] += [job["id"]] if adapter.cron.resume(job["id"]) else []
-    for key in ("health", "deliver"):  # jobs whose old output must not be delivered after rollback
+    # jobs 0.3.x does not have, or whose output must not be delivered after rollback
+    for key in ("health", "deliver", "project-research", "deliver-recheck", "edition-editor"):
         job = owned(adapter, key)
         out[f"{key}_cron_paused"] = bool(job and adapter.cron.pause(job["id"], ROLLED_BACK))
     out["next"] = ["reinstall the 0.3.x plugin version (catalog 0.3.1 SHA, or the previous local checkout)",
