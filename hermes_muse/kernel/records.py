@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import commitments, dates, notifier, suggestions
+from . import artifacts, commitments, dates, notifier, suggestions
 from .common import D, patch
 from .store import title_key
 
@@ -44,7 +44,7 @@ def feedback(k, e, value, note="", *, now, choice=None):
         options = [str(o) for o in p.get("options") or () if str(o)]
         if options and choice and choice not in options:
             raise ValueError(f"choice must be one of the notice's options: {', '.join(options)}")
-        moved = patch(k.store, e["id"], reason="feedback:answered", payload={"answer": {"choice": choice, "note": note, "at": now}}, now=now)
+        moved = patch(k.store, e["id"], reason="feedback:answered", payload={"answer": {"choice": choice, "note": note, "at": now}, **artifacts.acted(p)}, now=now)
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if choice:
         raise ValueError("choice applies only to value=answered")
@@ -72,7 +72,8 @@ def feedback(k, e, value, note="", *, now, choice=None):
                 return {"result": "recorded", "id": current["id"], "state": current["state"]}
             if value == "stop":
                 notifier.withdraw(k, e["id"], reason="user_feedback", now=now)
-            moved = patch(k.store, e["id"], reason=f"feedback:{value}", payload=mark, now=now)
+            moved = patch(k.store, e["id"], reason=f"feedback:{value}", now=now,
+                          payload={**mark, **(artifacts.acted(current["payload"]) if value == "useful" else {})})
             notifier.record_feedback(k.store, current["payload"], value, now)
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if e["kind"] == "commitment" and value == "stop":
@@ -95,8 +96,8 @@ def feedback(k, e, value, note="", *, now, choice=None):
 
 
 def reset_learning(k):
-    """Clear the learned notice-rating history (meta.notice_feedback); idempotent."""
-    notifier.reset_learning(k.store)
+    """Clear what was learned from ratings and ignored notices; idempotent."""
+    notifier.reset_learning(k.store, k.clock())
     return {"result": "reset"}
 
 

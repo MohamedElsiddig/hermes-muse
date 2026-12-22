@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, candidates, commitments, dates, goals, intake, journal, notifier, opportunities, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, commitments, dates, goals, intake, journal, notifier, opportunities, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -30,6 +30,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "feed": {"type": "feed", "period": D, "lease": 2 * H, "items": 3, "drain": True},
     "ponder": {"type": "ponder", "period": 6 * H, "lease": H, "items": 4},
     "research": {"type": "research", "period": H, "lease": H, "items": 2, "drain": True},
+    "recheck": {"type": "recheck", "period": 300, "lease": 300, "items": 6},
 }
 PROPOSE_WITHIN = 7 * D
 CHECK_GAP = 20 * H  # an interest is researched at most once a day
@@ -83,6 +84,16 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                   freshness={**enum(*candidates.FRESHNESS), "description": "send: how fast the evidence ages"},
                   urgent_reason={"type": "string", "maxLength": candidates.TEXTS["urgent_reason"], "description": "priority=urgent: the concrete harm of waiting; required"},
                   score=obj(candidates.COMPONENTS, **{c: {"type": "number", "minimum": 0, "maximum": 1} for c in candidates.COMPONENTS}),
+                  prepared={**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artifacts.KINDS),
+                                  title={"type": "string", "maxLength": artifacts.TITLE_MAX},
+                                  body={"type": "string", "maxLength": artifacts.BODY_MAX, "description": "the draft, options or findings themselves, in markdown"},
+                                  decision_needed={"type": "string", "maxLength": artifacts.DECISION_MAX},
+                                  commit_boundary={"type": "string", "maxLength": artifacts.BOUNDARY_MAX, "description": "what has not been done and waits for the user"},
+                                  checked_at={"type": "string", "maxLength": artifacts.CHECKED_MAX},
+                                  options={"type": "array", "minItems": artifacts.OPTIONS_MIN, "maxItems": artifacts.OPTIONS_MAX,
+                                           "items": obj(["label", "verification"], label={"type": "string", "maxLength": artifacts.LABEL_MAX},
+                                                        verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})}),
+                            "description": "send of an observed item: work you already did for it, kept as a file that goes with the notice"},
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
                   expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"},
@@ -126,12 +137,16 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                  "description": "brief: 1-20 clean http(s) links the brief cites"},
                     summary={"type": "string", "maxLength": research.SUMMARY_MAX, "description": "brief: a short summary for the notice"},
                     next_step={"type": "string", "maxLength": research.NEXT_STEP_MAX, "description": "brief: one concrete next step"}),
+    "recheck": obj(["notice_ref", "verdict", "reason"], notice_ref=REF, verdict=enum(*recheck.VERDICTS), reason=enum(*recheck.REASONS),
+                   text={"type": "string", "maxLength": notifier.TEXT_MAX, "description": "revise: the corrected text, no longer than the original"},
+                   defer_until={"type": "string", "maxLength": 40, "description": "defer: ISO 8601 within 24 hours"},
+                   delta_ref={"type": "string", "maxLength": 200, "description": "already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
-               "research": "research"}
+               "research": "research", "recheck": "recheck"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity"),
-                "feed": ("feed",), "ponder": ("patrol",), "research": ("research",)}
+                "feed": ("feed",), "ponder": ("patrol",), "research": ("research",), "recheck": ("recheck",)}
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
@@ -207,7 +222,7 @@ def ponder_items(k, n, now, offered):
 
 
 BUILDERS = {"intake": intake_items, "patrol": patrol_items, "nightly": nightly_items, "feed": feed_items,
-            "ponder": ponder_items, "research": research.items}
+            "ponder": ponder_items, "research": research.items, "recheck": recheck.items}
 
 
 def empty(items, context):
@@ -340,6 +355,8 @@ def build(k, job, now):
             created = True
             store.attempt([store.query("signal", natural_key=i["ref"], limit=1)[0]["id"] for i in items if i["kind"] == "intake"], now)
             assignments.offered(k, items, now)
+    if created and job == "recheck":
+        recheck.stamp(k, items, e["id"], now)
     if created and job == "research":
         research.issued(k, [i["ref"] for i in items if i.get("kind") == "research"], now)
     return view(e, spec)
@@ -476,6 +493,8 @@ def observed_result(k, item, r, now):
     contract = candidates.contract(r)
     if contract and verdict not in ("send", "supersede"):
         raise ValueError(f"{', '.join(f for f in candidates.FIELDS if r.get(f) is not None)} apply only to send or supersede")
+    if r.get("prepared") is not None and verdict != "send":
+        raise ValueError("prepared applies only to send")
     if verdict in ASSIGNED and (options is not None or recommendation is not None):
         raise ValueError("options and recommendation apply only to a question (do=ask)")
     if verdict == "dispatch":
@@ -489,7 +508,14 @@ def observed_result(k, item, r, now):
             raise ValueError("an executor has this thread; pass it on and answer `forwarded`, or skip")
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
                            kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item),
-                           options=options, recommendation=recommendation, contract=contract, now=now)
+                           options=options, recommendation=recommendation, contract=contract, prepared=r.get("prepared"), now=now)
+
+
+def due_notice_result(k, i, r, now):
+    if r.get("prepared") is not None:
+        raise ValueError("prepared applies only to send of an observed item")
+    return notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
+                           options=r.get("options"), recommendation=r.get("recommendation"), now=now)
 
 
 HANDLERS = {
@@ -499,8 +525,7 @@ HANDLERS = {
                                                           annual_date=r.get("annual_date"),
                                                           project=r.get("project"))["state"]},
     "observed": observed_result,
-    "notice": lambda k, i, r, now: notifier.decide(k, i, r.get("verdict"), text=r.get("text"), priority=r.get("priority"),
-                                                   options=r.get("options"), recommendation=r.get("recommendation"), now=now),
+    "notice": due_notice_result,
     "goal": lambda k, i, r, now: goals.assess(k, i["ref"], r.get("assessment"), r.get("progress_note"), r.get("evidence"), r.get("text"), now),
     "assignment": lambda k, i, r, now: assignments.report(k, i["ref"], r.get("state"), conclusion=r.get("conclusion"), evidence=r.get("evidence"),
                                                           question=r.get("question"), expected_end=r.get("expected_end"),
@@ -511,8 +536,9 @@ HANDLERS = {
     "opportunity": lambda k, i, r, now: opportunities.decide(k, i, r, origin=origin_of(i), now=now),
     "interest": feed_result,
     "research": research.record,
+    "recheck": recheck.apply,
 }
-REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref")
+REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref")
 
 
 def submit(k, packet_id, results, now):
@@ -573,6 +599,8 @@ def submit(k, packet_id, results, now):
         payload = {"handled": total, "submitted_at": e["payload"].get("submitted_at", now)}
         if outcomes:
             payload["results"] = {**(e["payload"].get("results") or {}), **outcomes}
+        if e["payload"].get("job") == "recheck":
+            payload["items"] = recheck.clipped(e["payload"])
         return payload
     with k.store.atomic():
         if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):

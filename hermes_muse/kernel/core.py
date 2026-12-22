@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import assignments, brief, commitments, dates, goals, intake, journal, notifier, packets, ponder, review, runs, suggestions
+from . import artifacts, assignments, brief, commitments, dates, goals, intake, journal, notifier, packets, ponder, recheck, review, runs, suggestions
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -77,11 +77,14 @@ class Kernel:
         step("receipts", lambda: notifier.reconcile(self, now))
         step("watches", lambda: self._watches(goals.watches(self, now)))
         step("expired", lambda: moved.extend(self.store.tick(now)) or len(moved))
+        step("artifacts", lambda: artifacts.sweep(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
         step("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))
         step("dates", lambda: dates.due(self, now))
         step("brief", lambda: brief.due(self, now))
+        step("rechecks", lambda: recheck.timeouts(self, now))
+        step("recheck_clips", lambda: recheck.scrub(self, now))
         step("watch_jobs_paused", lambda: sum(self._pause(self.store.get(m["id"]), "watch expired")
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))

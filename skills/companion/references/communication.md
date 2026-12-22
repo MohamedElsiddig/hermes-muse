@@ -58,6 +58,8 @@ profile-local now. "Stop", notice ratings and answers keep `feedback` and `forge
 syntax.
 
 Notices are written, deduplicated, gated and delivered by Muse (see proactivity).
+A `File: artifacts/<hex>.md` line is prepared work: `read(kind=artifact)` it before discussing it. It is a proposal;
+nothing in it has been sent or bought, and a notice that says the file could not be verified has none to offer.
 A prepared message, queued transport and actual delivery are different facts.
 For memory feedback, say saved only for a real saved result; distinguish staged,
 submitted_unconfirmed, failed, duplicate and unknown, using original-session evidence

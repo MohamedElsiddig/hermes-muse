@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from .content_io import Files, revision
+from .host.sessions import redact
 from .kernel import commitments, dates, goals, journal, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
@@ -353,6 +354,14 @@ class Views:
             if not found:
                 raise NotFound(f"no goal {object_id!r}")
             metadata, raw = found[0], found[1].encode()
+        elif kind == "artifact":
+            try:
+                raw = self.files.read(f"artifacts/{object_id}.md") if notifier.ARTIFACT_NAME.fullmatch(f"{object_id}.md") else None
+            except FileNotFoundError:
+                raw = None
+            if raw is None:
+                raise NotFound(f"no artifact {object_id!r}")
+            metadata, raw = {}, redact(raw.decode("utf-8", "replace")).encode()
         else:
             raise NotFound(f"no {kind} view")
         current = revision(raw)

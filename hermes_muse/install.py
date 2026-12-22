@@ -49,8 +49,10 @@ JOBS = {
     "ponder-1": ("ponder", "17 9 * * *", "bot-chat"),
     "ponder-2": ("ponder", "42 15 * * *", "bot-chat"),
     "project-research": ("research", "0 * * * *", False),
+    "deliver-recheck": ("recheck", "*/5 * * * *", False),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
+TOOLSETS = {"research": ["muse", "web"], "recheck": ["muse"]}  # other jobs keep the user's
 RETIRED = {"monthly-system-audit": "merged into the weekly digest"}
 ROLLED_BACK = "rolled back to 0.3.x"  # pause reason of scripts/cutover.py rollback; a reinstall undoes only that pause
 SKILLS = [f"{PLUGIN}:companion"]
@@ -59,7 +61,7 @@ Check: {check}
 Stop condition: {stop}
 Use only read-only tools. If the stop condition is met, or something the user must act on changed, answer in one or two
 short sentences in the user's language with the evidence link. Otherwise answer exactly [SILENT]."""
-FOLDERS = ("memory/people", "memory/groups", "dreams/alignment/derived", "workspace/goals", "workspace/your_files/feed")
+FOLDERS = ("memory/people", "memory/groups", "dreams/alignment/derived", "workspace/goals", "workspace/your_files/feed", "artifacts")
 
 
 def migrating(home):
@@ -156,7 +158,7 @@ def jobs(adapter, root, store):
                                     prompt=None if quiet else job_prompt(root, job),
                                     deliver=route(adapter) if delivered is True else delivered or "local",
                                     failure_deliver="local" if job == "ponder" else None,
-                                    toolsets=["muse", "web"] if job == "research" else None)
+                                    toolsets=TOOLSETS.get(job))
         out[key] = found["id"] if found else None
     for key, reason in RETIRED.items():
         job = owned(adapter, key)

@@ -173,6 +173,7 @@ Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses 
 | ponder-1 | ponder | 09:17 (daily randomised) | bot-chat |
 | ponder-2 | ponder | 15:42 (daily randomised) | bot-chat |
 | project-research | research | hourly | local |
+| deliver-recheck | recheck | every 5 minutes | local |
 
 The two ponder jobs start at 09:17 and 15:42 local time (`failure_deliver` is `local`) and are rescheduled once a day
 by the kernel tick step `ponder_times` (`kernel/ponder.py`): it draws a pair of cron expressions in the profile's
@@ -200,7 +201,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of eight result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of nine result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -429,6 +430,21 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    user is writing. An urgent notice skips these (and opens the message for no
    other notice) within `urgent_per_day` and borrows from the next day's cap
    (`meta.pacing_debt`). A hold moves `next_eligible`, so neither Health nor the patrol sees it as stuck.
+   Cooldowns and learned offsets are derived on every read from the notices (an ignored notice writes nothing):
+   a topic pauses 7 days after delivery, 14 after being ignored (sent 48h-14d ago, unrated, unanswered) and 30 after
+   `not_useful`/`stop`; three ignored of one category and type pause it 7 days (questions are exempt from this one); `claim` adds one notice per goal or
+   interest in 2 days and holds (moves `next_eligible`, logs) rather than drops. Urgent notices and updates obey only
+   the rated-topic pause; code notices and assignment questions and results obey none. Ignores and ratings move the
+   score threshold of their category within 0.10, with a 30-day half-life. `proactive: false` withdraws model-category
+   notices except assignment ones.
+   With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
+   `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
+   only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach;
+   suppressing something the user waits for, or `already_handled`, must cite the delta. An approval lapses when a later
+   hold moves the notice; the two defers are counted per notice across approvals. An unanswered check defers at most
+   twice and then sends, logged. A submitted or expired packet keeps no transcript or signal clips.
+   A patrol `send` may bring `prepared` work, written by code to `artifacts/<hex>.md` and attached; its sha256 is
+   checked at claim, and a missing or changed file is left off, never announced. A delivered file is never written over.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the

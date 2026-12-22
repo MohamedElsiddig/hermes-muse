@@ -57,12 +57,13 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
     "working_lessons": "current (AGENTS.md)",
     "preferences": "current (read only; change it with preferences)",
     "goal_file": "<goal id>/<name>.md",
+    "artifact": "<hex>: the name in a notice's `File: artifacts/<hex>.md` line (read and forget only)",
     "rules": "current (RULES.md: first-line JSON with executors and rules; a broken one is refused)",
     "decisions": "current (DECISIONS.md: what the user decided, in their words; read it before asking again)",
 }
 CRON_CONTENT = ("note", "dream", "alignment")
-WRITABLE = tuple(k for k in CONTENT if k != "preferences")
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion")
+WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -95,6 +96,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         bundle_max={**count(1, 5), "description": "such notices in one message"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
+                        recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
+                        proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),
                         fade_question=nullable(text(500, "dormancy question in the user's language with {title}, {days}, {date}")),
@@ -269,6 +272,10 @@ def content_path(kind, key):
         raise ValueError("note id must be daily:YYYY-MM-DD, person:<name> or group:<name>")
     if kind == "dream":
         return f"dreams/{datetime.strptime(key, '%Y-%m-%d').date().isoformat()}.md"
+    if kind == "artifact":
+        if not notifier.ARTIFACT_NAME.fullmatch(f"{key}.md"):
+            raise ValueError("artifact id must be the 16-character name from the notice's File: line")
+        return f"artifacts/{key}.md"
     if kind == "goal_file":
         goal, _, name = key.partition("/")
         if not goal or not name.endswith(".md") or "/" in name:
@@ -548,8 +555,8 @@ class Surface:
         return e
 
     def read_content(self, kind, d):
-        if not d.get("id") and kind in ("note", "dream", "goal_file"):
-            base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT}[kind]
+        if not d.get("id") and kind in ("note", "dream", "goal_file", "artifact"):
+            base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT, "artifact": "artifacts"}[kind]
             return {"kind": kind, "names": self.files.names(base)[-(d.get("limit", 25)):]}
         rel = content_path(kind, d.get("id") or "current")
         try:

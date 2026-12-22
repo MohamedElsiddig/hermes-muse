@@ -441,6 +441,32 @@ class Sessions(Part):
                 self.adapter.fault("sessions.user_turns.row", exc)
         return turns
 
+    @tolerant(lambda: None)
+    def transcript_tail(self, session_id, since, limit=5):
+        """The last `limit` (at most 5) user and assistant messages after `since` in private user sessions (one session
+        when `session_id` is given), oldest first, redacted and clipped to 500 chars; None when the host is unreadable."""
+        limit = max(0, min(int(limit), 5))
+        if not limit or not self.path.exists():
+            return []
+        with reader(self.path) as db:
+            _, private, args = private_user(db)
+            rows = db.execute(
+                "SELECT m.id, m.session_id, m.role, m.content, m.timestamp, m.display_kind FROM messages m "
+                "JOIN sessions s ON s.id = m.session_id "
+                f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_TURN} "
+                + ("AND m.session_id = ? " if session_id else "") + "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
+                (since, *args, *HIDDEN_KINDS, *((str(session_id),) if session_id else ()), limit * 4)).fetchall()
+        out = []
+        for row in rows:
+            text = as_text(row["content"] or "")
+            if not text.strip() or text.strip() == "[SILENT]" or (row["role"] == "user" and machinery(row["display_kind"], text)):
+                continue
+            out.append({"ref": f"{row['session_id']}:{row['id']}", "role": row["role"], "at": row["timestamp"],
+                        "text": redact(text)[:500]})
+            if len(out) == limit:
+                break
+        return out[::-1]
+
     @tolerant(list)
     def recent_outcomes(self, since, limit=40):
         """Tool-result rows after `since` from private user sessions and Muse-owned cron sessions, newest first

@@ -4839,7 +4839,7 @@ def part_research_job(base):
     calls_by_key = dict(install_calls)
     research_kwargs = calls_by_key.get("project-research", {})
     prompt_file = ROOT / "prompts" / "jobs" / "research.md"
-    check("T28b install.jobs: project-research gets toolsets [muse, web], hourly local schedule, companion skill and the research prompt; every other owned job passes toolsets None",
+    check("T28b install.jobs: project-research gets toolsets [muse, web], hourly local schedule, companion skill and the research prompt; deliver-recheck gets [muse], every other owned job passes toolsets None",
           [key for key, _ in install_calls] == list(install.JOBS) and job_ids.get("project-research") == "job-project-research"
           and research_kwargs.get("toolsets") == ["muse", "web"]
           and research_kwargs.get("schedule") == "0 * * * *" and research_kwargs.get("deliver") == "local"
@@ -4847,7 +4847,8 @@ def part_research_job(base):
           and research_kwargs.get("prompt") == prompt_file.read_text(encoding="utf-8")
           and research_kwargs.get("skills") == install.SKILLS and research_kwargs.get("no_agent") is False
           and research_kwargs.get("failure_deliver") is None
-          and all(kw.get("toolsets") is None for key, kw in install_calls if key != "project-research")
+          and all(kw.get("toolsets") is None for key, kw in install_calls if key not in ("project-research", "deliver-recheck"))
+          and calls_by_key.get("deliver-recheck", {}).get("toolsets") == ["muse"]
           and calls_by_key.get("deliver", {}).get("no_agent") is True
           and calls_by_key.get("ponder-1", {}).get("failure_deliver") == "local"
           and len(research_kwargs.get("prompt", "").strip().splitlines()) <= 15,
@@ -4913,11 +4914,11 @@ def part_suggestions(base):
           and project_schema["properties"]["hour"]["type"] == "integer"
           and project_schema["properties"]["hour"]["minimum"] == 0 and project_schema["properties"]["hour"]["maximum"] == 23
           and commitment_schema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
-          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck"]
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
-                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research"]
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
-          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research"]
+          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research", "recheck"]
           and packets.JOBS["research"]["drain"] is True and packets.JOBS["research"]["items"] == 2
           and install.NO_AGENT == {"deliver"} and "suggestion" not in install.JOBS and "suggestion" not in packets.JOBS,
           {"project": project_schema, "action": commitment_schema["properties"]["action"]["enum"]})
@@ -8499,6 +8500,578 @@ def part_pacing(base):
     return k
 
 
+def part_cooldowns(base):
+    """K13-T3: ignored notices, cooldowns, learned offsets, reset and the proactive switch."""
+    from hermes_muse.kernel import candidates, records
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    seq = [0]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50}
+        return Kernel(make_home(base / name, {**off, **prefs}), adapter=host, clock=lambda: clock[0]), clock
+
+    def add(k, now, topic="", model=True, kind="tell", contract=None, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:cool-{seq[0]}")
+        return notifier.draft(k, text=f"Notice {seq[0]}", title=f"N{seq[0]}", topic=topic, kind=kind,
+                              contract={"urgent_reason": "synthetic harm", **(contract or {})}, evidence=["o1"],
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"} if model else None, now=now, **extra)
+
+    def send(k, now):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{now}-{seq[0]}", now)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def reasons(k, e):
+        return [d["reason"] for d in candidates.decisions_of(k.store, e["id"])]
+
+    def told(k, clock, **extra):
+        e = add(k, clock[0], **extra)
+        assert send(k, clock[0]) == [e["id"]], (e["state"], reasons(k, e))
+        return k.store.get(e["id"])
+
+    k, clock = world("topic")
+    first = told(k, clock, topic="Visa")
+    clock[0] += 3 * D
+    after_ignore = add(k, clock[0], topic="visa")
+    offer = add(k, clock[0], topic="visa", kind="ask")
+    loud = add(k, clock[0], topic="visa", priority="urgent")
+    other = add(k, clock[0], topic="passport")
+    code = add(k, clock[0], topic=notifier.DATES_TOPIC, model=False)
+    work = add(k, clock[0], topic="visa", assignment_id="assignment:synthetic", kind="ask")
+    check("K13-T3 topic cooldown: a delivered, ignored topic stops a new notice; urgent, other topics, code and assignment notices pass",
+          after_ignore["state"] == "withdrawn" and reasons(k, after_ignore) == ["cooldown_active"]
+          and offer["state"] == "withdrawn" and all(e["state"] == "scheduled" for e in (loud, other, code, work)),
+          {"after": reasons(k, after_ignore), "rest": [e["state"] for e in (offer, loud, other, code, work)]})
+    clock[0] = day + 10 * H + 12 * D
+    late = add(k, clock[0], topic="visa")
+    clock[0] = day + 10 * H + 15 * D
+    free = add(k, clock[0], topic="visa")
+    check("K13-T3 an ignored topic pauses 14 days from delivery, then opens again",
+          late["state"] == "withdrawn" and free["state"] == "scheduled", [late["state"], free["state"]])
+
+    k, clock = world("offer")
+    asked = told(k, clock, topic="hotel", kind="ask")
+    clock[0] += 49 * H
+    again = add(k, clock[0], topic="hotel", kind="ask")
+    answered_world, answered_clock = world("answered")
+    question = told(answered_world, answered_clock, topic="hotel", kind="ask")
+    records.feedback(answered_world, question, "answered", note="yes", now=answered_clock[0])
+    answered_clock[0] += 8 * D
+    next_one = add(answered_world, answered_clock[0], topic="hotel", kind="ask")
+    check("K13-T3 an unanswered offer is not repeated (already_offered_ignored); an answered one frees the topic after 7 days",
+          reasons(k, again) == ["already_offered_ignored"] and next_one["state"] == "scheduled",
+          [reasons(k, again), next_one["state"]])
+
+    k, clock = world("rated")
+    liked = told(k, clock, topic="news")
+    queued = add(k, clock[0] + 1, topic="other-news")
+    records.feedback(k, liked, "stop", now=clock[0])
+    clock[0] += 20 * D
+    stopped_loud = add(k, clock[0], topic="news", priority="urgent")
+    try:
+        notifier.supersede(k, liked["id"], text="Update", evidence=["o2"], now=clock[0],
+                           origin={"packet_id": "packet:synthetic", "item_ref": "o2"})
+        refused = ""
+    except ValueError as exc:
+        refused = str(exc)
+    check("K13-T3 a stopped topic stays off for 30 days, for urgent notices and updates too",
+          reasons(k, stopped_loud) == ["cooldown_active"] and "cooldown_active" in refused and k.store.get(queued["id"]),
+          [reasons(k, stopped_loud), refused])
+    notifier.reset_learning(k.store, clock[0])
+    reopened = add(k, clock[0] + 1, topic="news")
+    check("K13-T3 reset clears the rated cooldown", reopened["state"] == "scheduled", reasons(k, reopened))
+
+    k, clock = world("kind")
+    for _ in range(3):
+        told(k, clock, contract={"type": "followup", "decision_needed": "choose"})
+        clock[0] += H
+    rows = candidates.history(k.store, clock[0])
+    early = candidates.learned_offset(k.store, clock[0], "patrol", rows)
+    clock[0] = day + 10 * H + 3 * D
+    paused = add(k, clock[0], contract={"type": "followup", "decision_needed": "choose"})
+    alert = add(k, clock[0], contract={"type": "alert"})
+    offset = candidates.learned_offset(k.store, clock[0], "patrol")
+    score = dict.fromkeys(candidates.COMPONENTS, candidates.LOW + 0.03)
+    weak = add(k, clock[0], contract={"type": "alert", "score": candidates.score(score)[1], "components": score})
+    unscored = add(k, clock[0], contract={"type": "alert"})
+    summary = notifier.learned_summary(k.store, clock[0])
+    check("K13-T3 three ignored of one type pause that type for 7 days and raise the category's score threshold",
+          reasons(k, paused) == ["cooldown_active"] and alert["state"] == "scheduled" and early == 0 and 0.05 < offset <= 0.1
+          and reasons(k, weak) == ["below_threshold"] and unscored["state"] == "scheduled"
+          and summary["patrol"]["ignored"] == 3 and summary["patrol"]["cooldown_until"] > clock[0]
+          and summary["goal"]["offset"] == 0 and candidates.learned_offset(k.store, clock[0], "assignment") == 0,
+          {"paused": reasons(k, paused), "offset": offset, "weak": reasons(k, weak), "summary": summary["patrol"]})
+    later = candidates.learned_offset(k.store, clock[0] + 10 * D, "patrol")
+    records.reset_learning(k)
+    cleared = notifier.learned_summary(k.store, clock[0])["patrol"]
+    check("K13-T3 offsets decay, and reset_learning clears offsets, ignores and pauses",
+          0 < later < offset and (cleared["offset"], cleared["ignored"], cleared["cooldown_until"]) == (0, 0, None),
+          [offset, later, cleared])
+    useful_world, useful_clock = world("useful")
+    good = told(useful_world, useful_clock)
+    records.feedback(useful_world, good, "useful", now=useful_clock[0])
+    records.feedback(useful_world, useful_world.store.get(good["id"]), "useful", now=useful_clock[0])
+    check("K13-T3 useful lowers the threshold once and only for its category",
+          candidates.learned_offset(useful_world.store, useful_clock[0], "patrol") == -0.02
+          and candidates.learned_offset(useful_world.store, useful_clock[0], "feed") == 0)
+
+    k, clock = world("entity")
+    one_, two = add(k, clock[0], goal_id="g1"), add(k, clock[0] + 1, goal_id="g1", topic="second")
+    now = clock[0] + 2
+    sent = send(k, now)
+    held = k.store.get(two["id"])
+    first_hold = reasons(k, held)
+    notifier.decide(k, {"kind": "notice", "ref": two["id"]}, "send", now=now + 2 * D + 1)  # patrol re-verifies it
+    check("K13-T3 one model notice per goal in 2 days: the second is held with a later next_eligible and a logged reason",
+          sent == [one_["id"]] and held["state"] == "scheduled" and held["payload"]["next_eligible"] == now + 2 * D
+          and first_hold[-1] == "cooldown_active" and send(k, now + 2 * D + 1) == [two["id"]],
+          [sent, held["state"], first_hold])
+
+    k, clock = world("switch")
+    queued = add(k, clock[0])
+    prefs = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+    prefs.write_text(prefs.read_text(encoding="utf-8").replace('"start_hour"', '"proactive": false, "start_hour"'), encoding="utf-8")
+    refused = add(k, clock[0])
+    reminder = add(k, clock[0], topic=notifier.DATES_TOPIC, model=False)
+    answer = add(k, clock[0], assignment_id="assignment:synthetic", kind="ask")
+    sent = send(k, clock[0])
+    check("K13-T3 proactive false withdraws what Muse raises on its own; reminders and answers to handed-out work still go",
+          reasons(k, refused) == ["proactive_off"] and reasons(k, queued) == ["proactive_off"]
+          and sorted(sent) == sorted([reminder["id"], answer["id"]]), [sent, reasons(k, queued)])
+    return k
+
+
+def part_recheck(base):
+    """K13-T4: the final check before a model-written notice is sent: off, shadow, on, and every timeout path."""
+    from hermes_muse.health import invariants as inv
+    from hermes_muse.kernel import candidates, recheck
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    seq = [0]
+
+    def world(name, mode="on", tail=()):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: None if tail is None else list(tail)
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "recheck": mode}
+        return Kernel(make_home(base / name, off), adapter=host, clock=lambda: clock[0]), clock
+
+    def add(k, now, model=True, kind="tell", contract=None, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:check-{seq[0]}")
+        extra.setdefault("sources", [f"https://example.org/{seq[0]}"])
+        return notifier.draft(k, text=f"Gate notice {seq[0]}: it has been closed all morning https://example.org/{seq[0]}", title=f"N{seq[0]}", kind=kind,
+                              contract={"urgent_reason": "synthetic harm", **(contract or {})}, evidence=["o1"],
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"} if model else None, now=now, **extra)
+
+    def claim(k, now):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{now}-{seq[0]}", now)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def reasons(k, e):
+        return [d["reason"] for d in candidates.decisions_of(k.store, e["id"])]
+
+    def verdict(k, packet, e, verdict="send", reason="still_true", **extra):
+        return k.submit(packet["id"], [{"notice_ref": e["id"], "verdict": verdict, "reason": reason, **extra}])[0]
+
+    def p(k, e):
+        return k.store.get(e["id"])["payload"]
+
+    k, clock = world("off", "off")
+    plain = add(k, clock[0])
+    before = k.store.get(plain["id"])
+    off_packet, off_tick = k.build_packet("recheck"), k.tick()
+    unchanged = k.store.get(plain["id"]) == before
+    check("K13-T4 off: no packet, no model, no decision, and delivery as before",
+          off_packet["id"] is None and unchanged and off_tick.get("rechecks") == 0 and claim(k, clock[0]) == [plain["id"]]
+          and not [r for r in reasons(k, plain) if r.startswith("recheck")], [off_packet["id"], off_tick.get("rechecks")])
+
+    k, clock = world("shadow", "shadow")
+    a = add(k, clock[0])
+    packet = k.build_packet("recheck")
+    result = verdict(k, packet, a, "suppress", "not_worth_interrupting")
+    k.submit(packet["id"], [])
+    check("K13-T4 shadow logs the verdict and changes nothing that is delivered",
+          result["result"] == "logged" and k.store.get(a["id"])["state"] == "scheduled" and reasons(k, a) == ["recheck_suppressed"]
+          and candidates.decisions_of(k.store, a["id"])[0]["stage"] == "shadow" and k.build_packet("recheck")["id"] is None
+          and claim(k, clock[0]) == [a["id"]], [result, reasons(k, a)])
+
+    k, clock = world("on", tail=[{"ref": "s1:1", "role": "user", "at": day + 11 * H, "text": "Already booked it"}])
+    a, urgent, code = add(k, clock[0]), add(k, clock[0], priority="urgent"), add(k, clock[0], model=False)
+    clock[0] += 60
+    first = claim(k, clock[0])
+    packet = k.build_packet("recheck")
+    entry = packet["items"][0]
+    check("K13-T4 on: urgent and code notices go at once; a model notice waits and is offered with its delta",
+          sorted(first) == sorted([urgent["id"], code["id"]]) and "recheck_pending" in reasons(k, a)
+          and [i["ref"] for i in packet["items"]] == [a["id"]] and entry["delta"]["transcript_tail"][0]["ref"] == "s1:1"
+          and "s1:1" in entry["delta"]["delta_refs"] and urgent["id"] in entry["delta"]["delta_refs"]
+          and set(packet["schema"]) == {"recheck"} and p(k, a)["recheck_packet"] == packet["id"]
+          and k.build_packet("recheck")["id"] == packet["id"], {"first": first, "items": packet["items"]})
+    bad = verdict(k, packet, a, "revise", text="See https://evil.example.org/x")
+    bad_media = verdict(k, packet, a, "revise", text="Gate notice\nMEDIA:/etc/passwd")
+    bad_time = verdict(k, packet, a, "defer", defer_until="2030-01-01T00:00:00Z")
+    revised_ = verdict(k, packet, a, "revise", text="Gate closed, token: abc123456 " + p(k, a)["sources"][0])
+    again = verdict(k, packet, a, "suppress", "duplicate")
+    check("K13-T4 revise cannot add a link or attachment; the first settled verdict wins and delivers the redacted text",
+          "error" in bad and "error" in bad_media and "error" in bad_time and revised_["result"] == "revised"
+          and again["result"] == "existing" and "abc123456" not in p(k, a)["text"] and claim(k, clock[0]) == [a["id"]]
+          and "recheck_revised" in reasons(k, a), [bad, bad_media, bad_time, revised_, again])
+
+    k, clock = world("handled", tail=[{"ref": "s1:1", "role": "user", "at": day + 11 * H, "text": "Done"}])
+    a, b, c = add(k, clock[0]), add(k, clock[0] + 1), add(k, clock[0] + 2)
+    packet = k.build_packet("recheck")
+    uncited = verdict(k, packet, a, "suppress", "already_handled", delta_ref="made-up")
+    cited = verdict(k, packet, b, "suppress", "already_handled", delta_ref="s1:1")
+    injected = verdict(k, packet, c, "suppress", "untrusted_instruction")
+    check("K13-T4 already_handled needs a real delta ref, else it only defers; a cited one and an injection withdraw",
+          uncited["result"] == "deferred" and reasons(k, a)[-1] == "recheck_uncited" and k.store.get(a["id"])["state"] == "scheduled"
+          and cited["result"] == injected["result"] == "suppressed" and k.store.get(b["id"])["state"] == "withdrawn"
+          and reasons(k, c) == ["recheck_suppressed"], [uncited, cited, injected])
+
+    k, clock = world("timeout")
+    news, ask = add(k, clock[0]), add(k, clock[0], kind="ask")
+    packet = k.build_packet("recheck")
+    clock[0] += recheck.TIMEOUT - 1
+    early = k.tick()["rechecks"]
+    clock[0] += 1
+    fired = k.tick()["rechecks"]
+    deferred, late = p(k, news), verdict(k, packet, news, "suppress", "duplicate")
+    check("K13-T4 timeout: the awaited question goes out unchecked and logged, news is deferred, a late verdict is ignored",
+          early == 0 and fired == 2 and reasons(k, ask)[-1] == "recheck_fallback" and claim(k, clock[0]) == [ask["id"]]
+          and deferred["next_eligible"] == clock[0] + recheck.TIMEOUT_DEFER and reasons(k, news)[-1] == "recheck_timeout"
+          and late["result"] == "existing" and k.store.get(news["id"])["state"] == "scheduled", [early, fired, late])
+    sent = []
+    for _ in range(40):  # the job never answers
+        clock[0] += 300
+        k.tick()
+        k.build_packet("recheck")
+        sent += claim(k, clock[0])
+    check("K13-T4 a job that never answers delays a notice but cannot lose it or hold it forever",
+          sent == [news["id"]] and "recheck_fallback" in reasons(k, news), [sent, reasons(k, news), clock[0] - day])
+
+    k, clock = world("missing")
+    a = add(k, clock[0])
+    sent, at = [], None
+    for _ in range(40):  # no recheck job at all: nothing is ever offered
+        clock[0] += 600
+        k.tick()
+        got = claim(k, clock[0])
+        sent, at = sent + got, at or (got and clock[0])
+    stalled = inv.recheck_stalled(k.store, None, clock[0])
+    check("K13-T4 without the job the notice is still sent, logged, and Health reports recheck_stalled",
+          sent == [a["id"]] and at - (day + 10 * H) <= 2 * H and stalled["level"] == "medium"
+          and inv.recheck_stalled(k.store, {"enabled": True}, clock[0] + 2 * D)["level"] == "ok"
+          and "recheck_fallback" in reasons(k, a), [sent, stalled])
+
+    k, clock = world("defers")
+    a = add(k, clock[0], contract={"type": "alert"})
+    outcomes = []
+    for _ in range(3):
+        packet = k.build_packet("recheck")
+        until = datetime.fromtimestamp(clock[0] + H, UTC).isoformat()
+        outcomes.append(verdict(k, packet, a, "defer", "user_active", defer_until=until)["result"])
+        clock[0] += H
+    check("K13-T4 a model cannot defer forever: after two defers the notice is let through",
+          outcomes == ["deferred", "deferred", "approved"] and claim(k, clock[0]) == [a["id"]], outcomes)
+
+    k, clock = world("again")
+    a = add(k, clock[0])
+    packet = k.build_packet("recheck")
+    verdict(k, packet, a)
+    clock[0] += D + H  # evidence stale: patrol re-verifies it, so the approval no longer covers it
+    notifier.decide(k, {"kind": "notice", "ref": a["id"]}, "send", now=clock[0])
+    fired = k.tick()["rechecks"]  # the old offer says nothing about the new evidence
+    held = claim(k, clock[0])
+    second = k.build_packet("recheck")
+    check("K13-T4 a re-verified notice is checked again, and an unreadable transcript only leaves its field out",
+          fired == 0 and held == [] and [i["ref"] for i in second["items"]] == [a["id"]], [fired, held, second["items"]])
+    k, clock = world("unreadable", tail=None)
+    a = add(k, clock[0])
+    k.store.set_meta("live_turn", {"abc": {"at": clock[0]}})
+    busy = k.build_packet("recheck")
+    later = p(k, a)["next_eligible"]
+    clock[0] += 601
+    free = k.build_packet("recheck")
+    check("K13-T4 a live turn defers an ordinary notice; an unreadable host omits the transcript",
+          busy["id"] is None and later == clock[0] - 601 + 600 and reasons(k, a) == ["active_user"]
+          and "transcript_tail" not in free["items"][0]["delta"], [busy["id"], reasons(k, a)])
+    return k
+
+
+def part_artifacts(base):
+    """K13-T6: prepared files: written and hashed by code, announced only while intact, removed when never sent."""
+    from hermes_muse.kernel import artifacts, candidates, records
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    k = Kernel(make_home(base, {"ordinary_per_day": None, "time_sensitive_per_day": None, "blocked_topics": ["crypto"]}),
+               adapter=host, clock=lambda: clock[0])
+    ready = {"kind": "options", "title": "Flights", "body": "Two fares. password: hunter2xyz", "decision_needed": "Pick a fare",
+             "options": [{"label": "Morning", "verification": "checked on the airline page"},
+                         {"label": "Evening", "verification": "unverified"}]}
+
+    def submit(upstream, verdict="send", **result):
+        packet = k.build_packet("patrol")
+        ref = k.observe(packet["id"], "mail:work", [{"upstream_id": upstream, "title": upstream, "url": f"https://example.org/{upstream}"}])["items"][0]["ref"]
+        return k.submit(packet["id"], [{"candidate_ref": ref, "verdict": verdict, "text": f"Prepared {upstream}", **result}])[0]
+
+    def files():
+        return sorted((k.home / "muse" / "artifacts").glob("*.md"))
+
+    def claim():
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{clock[0]}", clock[0])
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+        return {e["id"]: e for e in out}
+
+    bad = [submit(f"bad-{i}", prepared=value) for i, value in enumerate((
+        {**ready, "kind": "purchase"}, {**ready, "body": "x" * 8001}, {**ready, "options": ready["options"][:1]},
+        {**ready, "decision_needed": ""}, "text"))] + [submit("bad-skip", "skip", prepared=ready)]
+    check("K13-T6 a malformed prepared result, or one on a skip, is a per-item error that writes no file and no notice",
+          all("error" in r for r in bad) and not files() and not k.store.query("notice"), bad)
+
+    first = submit("trip", type="prepared", prepared=ready)
+    n = k.store.get(first["notice"])
+    meta = n["payload"]["artifact"]
+    raw = (k.home / "muse" / meta["path"]).read_bytes()
+    check("K13-T6 the file is written once, redacted and hashed, and goes with the notice as its attachment",
+          n["state"] == "scheduled" and n["payload"]["attachment"] == meta["path"] == artifacts.path(n["natural_key"])
+          and meta["sha256"] == __import__("hashlib").sha256(raw).hexdigest() and meta["bytes"] == len(raw)
+          and meta["state"] == "attached" and b"hunter2xyz" not in raw and b"Nothing has been sent" in raw
+          and n["payload"]["decision_needed"] == "Pick a fare"
+          and notifier.message([n]).endswith("File: " + meta["path"])
+          and notifier.message([n], home=k.home, media_ok=True).endswith(f"MEDIA:{k.home / 'muse' / meta['path']}"), meta)
+    again = submit("trip", prepared={**ready, "body": "Something else"})
+    check("K13-T6 the same event again keeps the notice and its file unchanged",
+          again["notice"] == n["id"] and (k.home / "muse" / meta["path"]).read_bytes() == raw and len(files()) == 1, again)
+    sent = claim()
+    k.tick()
+    records.feedback(k, k.store.get(n["id"]), "useful", now=clock[0])
+    check("K13-T6 a delivered file stays and is marked acted_on when the user finds it useful",
+          n["id"] in sent and (k.home / "muse" / meta["path"]).exists() and k.store.get(n["id"])["payload"]["artifact"]["state"] == "acted_on")
+
+    gated = submit("coin", prepared=ready, topic="crypto")
+    k.tick()
+    check("K13-T6 the file of a notice that will never be sent is removed; a delivered one is not",
+          gated["state"] == "withdrawn" and len(files()) == 1 and k.store.get(gated["notice"])["payload"]["artifact"]["state"] == "expired",
+          [gated, [f.name for f in files()]])
+
+    clock[0] += 60
+    changed, gone = submit("hotel", prepared=ready), submit("train", prepared=ready)
+    paths = [k.store.get(r["notice"])["payload"]["artifact"]["path"] for r in (changed, gone)]
+    (k.home / "muse" / paths[0]).write_text("edited", encoding="utf-8")
+    (k.home / "muse" / paths[1]).unlink()
+    out = claim()
+    told = [out.get(r["notice"]) for r in (changed, gone)]
+    check("K13-T6 a changed or missing file is not announced: the notice still goes, without it, saying so, and logged",
+          all(e and e["payload"]["attachment"] is None and e["payload"]["artifact"]["state"] == "missing"
+              and artifacts.UNVERIFIED in e["payload"]["text"] and "File:" not in notifier.message([e])
+              and "artifact_missing" in [d["reason"] for d in candidates.decisions_of(k.store, e["id"])] for e in told),
+          [e and e["payload"].get("artifact") for e in told])
+
+    (base / "surface").mkdir()
+    from hermes_muse import surface as s, views
+    s_ = s.Surface(k)
+    hex_ = Path(meta["path"]).stem
+    shown = s_.muse_manage_read({"kind": "artifact", "id": hex_}, {})
+    page = views.Views(k.home).article("artifact", hex_)
+    refused = []
+    for wrong in ("../AGENTS", "zz"):
+        for fn in (lambda: s.content_path("artifact", wrong), lambda: views.Views(k.home).article("artifact", wrong)):
+            try:
+                fn()
+            except (ValueError, views.NotFound):
+                refused.append(wrong)
+    gone_ = s_.muse_manage_forget({"kind": "artifact", "id": hex_, "expected_revision": shown["revision"]}, {})
+    check("K13-T6 the user reads and forgets a prepared file; it cannot be written and no other path is readable",
+          "Two fares" in shown["body"] and "Two fares" in page["body"] and len(refused) == 4 and "artifact" not in s.WRITABLE
+          and gone_["result"] == "deleted" and not (k.home / "muse" / meta["path"]).exists(), [refused, gone_])
+    return k
+
+
+def part_w1_review(base):
+    """Review and QA findings on K13-W1: revise, artifacts, stale approvals, sweep, suppress, pause, clips, skip logs."""
+    from hermes_muse.kernel import artifacts, candidates, recheck
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    seq = [0]
+
+    def world(name, mode="on", **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: [{"ref": "s1:1", "role": "user", "at": since + 1, "text": "PRIVATE CLIP"}]
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "recheck": mode, **prefs}
+        return Kernel(make_home(base / name, off), adapter=host, clock=lambda: clock[0]), clock
+
+    def add(k, now, contract=None, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:w1-{seq[0]}")
+        extra.setdefault("text", f"Notice {seq[0]} with some room to be shortened")
+        return notifier.draft(k, title=f"N{seq[0]}", contract={"urgent_reason": "synthetic harm", **(contract or {})},
+                              evidence=["o1"], origin={"packet_id": "packet:synthetic", "item_ref": "o1"}, now=now, **extra)
+
+    def claim(k, now):
+        seq[0] += 1
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{seq[0]}", now)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def verdict(k, packet, e, verdict="send", reason="still_true", **extra):
+        return k.submit(packet["id"], [{"notice_ref": e["id"], "verdict": verdict, "reason": reason, **extra}])[0]
+
+    def reasons(k, e):
+        return [d["reason"] for d in candidates.decisions_of(k.store, e["id"])]
+
+    original = {"text": "Bank e.g. notes.txt v3.11.2: see https://bank.com/x and https://example.com.au/page, long enough to revise",
+                "sources": ["https://example.com.au/page"]}
+    attacks = ("https://bank.co", "https://example.co", "https://ex", "MEDIA: /home/u/n.txt", 'media : "/home/u/n.txt"',
+               "Media:/tmp/a.md", "ftp://evil.example/x", "evil.example/pay", "evil.example.net", "mail x@evil.example",
+               "/home/u/notes.pdf", "see https://bank.com/x more " + "x" * 200)
+    through = []
+    for attack in attacks:
+        try:
+            recheck.revised(original, attack)
+            through.append(attack)
+        except ValueError:
+            pass
+    fine = [recheck.revised(original, t) for t in ("Bank e.g. notes.txt v3.11.2: https://bank.com/x.", "See (https://example.com.au/page), v3.11.2")]
+    check("W1-1 a revision adds no attachment, link, domain or path, and is never longer than the original", not through and len(fine) == 2, through)
+
+    k, clock = world("artifact", "off")
+    ready = {"kind": "draft", "title": "T", "body": "delivered body", "decision_needed": "choose"}
+    notice = dict(text="t", title="T", evidence=["o1"], origin={"packet_id": "p", "item_ref": "o1"}, notice_key="src:again")
+    first = artifacts.draft(k, "src:again", ready, contract={}, now=clock[0], **notice)
+    claim(k, clock[0])
+    path = k.home / "muse" / first["payload"]["artifact"]["path"]
+    kept = path.read_bytes()
+    clock[0] += 8 * D
+    score = dict.fromkeys(candidates.COMPONENTS, 0.0)
+    gated = artifacts.draft(k, "src:again", {**ready, "body": "NEVER SENT"}, contract={"score": 0.0, "components": score}, now=clock[0], **notice)
+    k.tick()
+    again = artifacts.draft(k, "src:again", {**ready, "body": "second round"}, contract={}, now=clock[0], **notice)
+    notifier.withdraw(k, again["id"], reason="test", now=clock[0])
+    k.tick()
+    check("W1-2 neither a gated nor a later recurrence overwrites or removes a delivered file",
+          gated["state"] == "withdrawn" and path.read_bytes() == kept and len(list(path.parent.glob("*.md"))) == 1
+          and again["payload"]["artifact"]["path"] != first["payload"]["artifact"]["path"],
+          [gated["state"], sorted(f.name for f in path.parent.glob("*.md"))])
+
+    k, clock = world("approval", min_gap_minutes=180)
+    a = add(k, clock[0])
+    verdict(k, k.build_packet("recheck"), a)
+    claim(k, clock[0])
+    clock[0] += 60
+    b = add(k, clock[0])
+    verdict(k, k.build_packet("recheck"), b)
+    held = claim(k, clock[0])
+    clock[0] = k.store.get(b["id"])["payload"]["next_eligible"] + 1
+    k.tick()
+    stale_approval = claim(k, clock[0])
+    packet = k.build_packet("recheck")
+    offered = [i["ref"] for i in packet["items"]]
+    check("W1-3 an approval does not survive a later hold: the notice is offered again and waits for the new answer",
+          held == [] and stale_approval == [] and offered == [b["id"]], [held, stale_approval, offered])
+    verdict(k, packet, b)
+    check("W1-3 and goes out once answered", claim(k, clock[0]) == [b["id"]])
+    c = add(k, clock[0])
+    results = []
+    for _ in range(3):
+        clock[0] = max(clock[0], k.store.get(c["id"])["payload"]["next_eligible"])
+        results.append(verdict(k, k.build_packet("recheck"), c, "defer", "user_active",
+                               defer_until=datetime.fromtimestamp(clock[0] + H, UTC).isoformat())["result"])
+        claim(k, clock[0])  # the gap may hold it too
+        clock[0] += H
+    sent = []
+    for _ in range(40):
+        clock[0] += 600
+        k.tick()
+        sent += claim(k, clock[0])
+    check("W1-3 two defers per notice in all, however often it is approved and held: it is sent, not looped",
+          results[:2] == ["deferred", "deferred"] and results[2] == "approved" and (c["id"] in sent or k.store.get(c["id"])["state"] == "sent")
+          and k.store.get(c["id"])["payload"]["recheck_defers"] == 2, [results, sent])
+
+    k, clock = world("dead_job", min_gap_minutes=180)
+    add(k, clock[0], priority="urgent")
+    a = add(k, clock[0])
+    verdict(k, k.build_packet("recheck"), a)
+    claim(k, clock[0])
+    b = add(k, clock[0], contract={"type": "awaited"})
+    clock[0] += 900
+    k.tick()  # nobody answers: let through
+    held = claim(k, clock[0])
+    clock[0] = k.store.get(b["id"])["payload"]["next_eligible"]
+    k.tick()
+    check("W1-3 with the job dead, a notice let through and then held goes out at its new time, with no second wait",
+          held == [] and claim(k, clock[0]) == [b["id"]], [held, reasons(k, b)])
+
+    k, clock = world("sweep", "off")
+    pair = [artifacts.draft(k, f"src:sw{i}", ready, contract={}, now=clock[0], **{**notice, "notice_key": f"src:sw{i}"}) for i in range(2)]
+    files = [k.home / "muse" / e["payload"]["artifact"]["path"] for e in pair]
+    order = sorted(range(2), key=lambda i: pair[i]["id"])
+    files[order[0]].unlink()
+    files[order[0]].symlink_to(k.home / "muse" / "PROACTIVE_PREFERENCES.md")
+    for e in pair:
+        notifier.withdraw(k, e["id"], reason="test", now=clock[0])
+    report = k.tick()
+    check("W1-4 an unsafe file is skipped and the other ended notices are still cleaned",
+          "errors" not in report and not files[order[1]].exists() and files[order[0]].is_symlink(), report.get("errors"))
+
+    k, clock = world("suppress")
+    work = add(k, clock[0], assignment_id="assignment:synthetic")
+    ask = add(k, clock[0], kind="ask")
+    waited = add(k, clock[0], contract={"type": "awaited"})
+    news = add(k, clock[0])
+    packet = k.build_packet("recheck")
+    got = [verdict(k, packet, e, "suppress", "not_worth_interrupting")["result"] for e in (work, ask, waited, news)]
+    kept_hash = k.store.get(work["id"])["payload"]["recheck"]["delta_hash"]
+    clock[0] += 1800
+    cited = verdict(k, k.build_packet("recheck"), ask, "suppress", "superseded", delta_ref="s1:1")
+    check("W1-5 suppressing something the user waits for needs a cited delta ref, else it is deferred",
+          got == ["deferred", "deferred", "deferred", "suppressed"] and reasons(k, work)[-1] == "recheck_uncited", [got, cited])
+    stored = json.dumps(packet)  # as offered to the model
+    k.tick()
+    cleared = k.store.get(packet["id"])["payload"]
+    unanswered = add(k, clock[0])
+    clock[0] += 400
+    second = k.build_packet("recheck")
+    clock[0] += 400
+    k.tick()
+    expired = k.store.get(second["id"])
+    check("W1-7 the transcript and signal clips leave a submitted or expired recheck packet; refs and hash stay",
+          "PRIVATE CLIP" in stored and "PRIVATE CLIP" not in json.dumps(cleared) and cleared["items"][0]["delta"]["delta_refs"]
+          and cleared["items"][0]["delta_hash"] and kept_hash == cleared["items"][0]["delta_hash"]
+          and expired["state"] == "expired" and "PRIVATE CLIP" not in json.dumps(expired["payload"]), expired["state"])
+
+    k, clock = world("pause", "off")
+    for i in range(3):
+        add(k, clock[0])
+        claim(k, clock[0])
+        clock[0] += H
+    clock[0] = day + 10 * H + 3 * D
+    tell, ask = add(k, clock[0]), add(k, clock[0], kind="ask")
+    check("W1-6 three ignored of a type pause news of that type, never a question",
+          tell["state"] == "withdrawn" and ask["state"] == "scheduled", [tell["state"], ask["state"]])
+
+    k, clock = world("open", "off")
+    add(k, clock[0], kind="ask")
+    claim(k, clock[0])
+    waiting = add(k, clock[0], kind="ask", priority="urgent")
+    claim(k, clock[0])
+    claim(k, clock[0])
+    check("W1-8 a question skipped because another is still open says so, once a day",
+          reasons(k, waiting) == ["open_question"], reasons(k, waiting))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -8509,7 +9082,8 @@ def main():
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
-                           ("candidates", part_candidates), ("pacing", part_pacing)):
+                           ("candidates", part_candidates), ("pacing", part_pacing),
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

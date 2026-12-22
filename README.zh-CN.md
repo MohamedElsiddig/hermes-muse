@@ -68,6 +68,7 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 | research（`project-research`） | 每小时，分批处理完为止 | 读取到期的项目研究轨道并写带引用的研究简报 | local |
 | weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要、7 天计数和最多五条开放工作流机会写一条周报 | 你的路由 |
 | deliver（`deliver`） | 每 10 分钟 | 不调用模型。把到期的通知合成一条消息发出（urgent 会立即唤醒它） | 你的路由 |
+| recheck（`deliver-recheck`） | 每 5 分钟；`recheck` 偏好未设为 on 或 shadow 时不唤醒模型 | 对 Muse 自己写的通知在发出前再看一次 | local |
 
 每个 job 的 launcher 先运行内核、组装有界 packet；intake、nightly 和 feed 的 packet 为空时不唤醒模型；nightly 和 feed 分批处理队列，Muse 会接着唤醒它们直到处理完；patrol 每轮都唤醒，因为只有模型能读你的来源。代码负责捕获消息、派生所有 ID 和键、对 7 天历史去重、执行静默时段和预算、投递、读投递回执、推进下次检查、询问并关闭休眠目标。模型只返回引用、枚举值和文本。行为写在 `prompts/jobs/<job>.md`，字段见生成的[接口](skills/companion/references/interface.md)。详见[设计文档](docs/DESIGN.md)和[功能覆盖](docs/FEATURE-COVERAGE.zh-CN.md)。
 
@@ -79,7 +80,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ## 偏好
 
-在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
+在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`proactive`（默认 true；false 停止 Muse 主动发起的通知）、`recheck`（默认 `off`，可选 `shadow`、`on`：模型写的通知发出前再看一次）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
 
 ## Hermes 配置
 

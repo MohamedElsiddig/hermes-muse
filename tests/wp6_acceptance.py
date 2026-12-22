@@ -216,6 +216,12 @@ def part_install(home, ids):
           and len(research_prompt.strip().splitlines()) <= 15
           and (home / "scripts" / "hermes-muse" / "hermes-muse-project-research.py").is_file(),
           {f: research_job.get(f) for f in ("id", "name", "schedule", "deliver", "enabled", "skills", "enabled_toolsets")})
+    checks = [j for j in jobs.values() if j.get("script") == "hermes-muse/hermes-muse-deliver-recheck.py"]
+    check("install: deliver-recheck owned job once (every 5 minutes, local, companion skill, muse toolset only, recheck prompt)",
+          len(checks) == 1 and checks[0].get("name") == "muse-deliver-recheck" and checks[0]["schedule"].get("expr") == "*/5 * * * *"
+          and checks[0].get("deliver") == "local" and not checks[0].get("no_agent") and checks[0].get("enabled_toolsets") == ["muse"]
+          and checks[0].get("prompt") == (ROOT / "prompts" / "jobs" / "recheck.md").read_text(encoding="utf-8").strip(),
+          {f: checks[0].get(f) for f in ("name", "schedule", "deliver", "enabled_toolsets")} if checks else None)
     skills = ROOT / "skills" / "companion"
     briefings_text = (skills / "references" / "briefings.md").read_text(encoding="utf-8")
     check("install: research reference exists and is linked from SKILL.md and goals.md; briefings.md explains its brief file read",
@@ -237,7 +243,13 @@ def part_install(home, ids):
         legacy[key] = create_job(prompt=None, schedule="2099-01-01T00:00:00+00:00", name=f"muse-deliver-{key}",
                                  deliver="bot-chat", script=f"hermes-muse/hermes-muse-deliver-{key}.py", no_agent=True)["id"]
         update_job(legacy[key], {"enabled": False, "state": "completed"})
+    adapter.cron.pause(checks[0]["id"], "paused by the user")  # a paused job must not read as a finished one-shot
     again = install(adapter, ROOT)
+    after = {j["id"]: j for j in __import__("cron.jobs", fromlist=["x"]).list_jobs(include_disabled=True)}
+    check("install: a paused deliver-recheck survives the one-shot sweep and stays paused; Health still watches it",
+          checks[0]["id"] in after and not after[checks[0]["id"]].get("enabled")
+          and "recheck" not in adapter.deliver.legacy_jobs(), after.get(checks[0]["id"], {}).get("state"))
+    adapter.cron.resume(checks[0]["id"])
     after = {j["id"]: j for j in __import__("cron.jobs", fromlist=["x"]).list_jobs(include_disabled=True)}
     check("install: idempotent (already migrated, same jobs, backup kept)",
           again["migration"].get("reason") == "already_migrated" and again["jobs"] == first["jobs"]
@@ -347,6 +359,11 @@ def part_entry(home, ids):
           research_ok and bool(research_out.strip())
           and json.loads(research_out.strip().splitlines()[-1]).get("wakeAgent") is False,
           {"ok": research_ok, "out": research_out[:200]})
+    recheck_ok, recheck_out = _run_job_script("hermes-muse/hermes-muse-deliver-recheck.py")
+    check("pre-run: deliver-recheck launcher stays silent and wakes no model while the recheck preference is off",
+          recheck_ok and json.loads(recheck_out.strip().splitlines()[-1]).get("wakeAgent") is False
+          and not Store.for_home(home, readonly=True).query("packet", natural_key=f"recheck:{int(time.time() // 300)}"),
+          {"ok": recheck_ok, "out": recheck_out[:200]})
     patrol = entry.run(home, "proactive-watch")
     weekly = entry.run(home, "weekly-governance-review")
     check("pre-run: patrol always wakes with a packet; weekly digest wakes with health + 7-day counts",

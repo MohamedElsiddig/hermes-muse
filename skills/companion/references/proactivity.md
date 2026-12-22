@@ -74,6 +74,16 @@ Notices you raise share a daily cap, a minimum gap and a bundle size (`daily_max
 wait while the user is in a conversation. Reminders, dates, the brief and health do not count. So one weak notice in the
 morning can cost the user a good one in the evening.
 
+A topic, type or goal the user just heard about, ignored or rated down rests for a while, and Muse enforces that: skip
+rather than rephrase. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
+
+## Prepare to yes
+
+When you can do the reversible part of the work now, do it and send it as `prepared` with the `send`: the draft, two or
+three options you actually checked, or the finding itself, not a description of what you could do. Spend effort in
+proportion to how easily it can be thrown away. Mark what you could not verify as unverified, state the one decision the
+user has to make, and say what has not been done (`commit_boundary`): nothing is sent, booked or bought.
+
 ## Priority
 
 `ordinary` waits for waking hours and the daily allowance. `time_sensitive` matters today and has its own allowance.
@@ -126,8 +136,9 @@ buttons.
 
 - "Already handled" updates the related goal.
 - "Not this time" is `feedback(value=not_useful)`.
-- "Stop this" is `feedback(value=stop)`. For a whole topic, add it to the topics to avoid in the preferences
-  `notes`, which the patrol reads.
+- "Stop this" is `feedback(value=stop)`. For a whole topic, confirm once, then add it to `blocked_topics` with
+  `preferences`; ask if it is unclear what they meant. "Stop bringing me things" is `proactive: false` (reminders,
+  dates, health and results of work they asked for still arrive).
 - "Later" sets a real date on the goal.
 
 Ask what the user meant instead of treating every reaction as a permanent opt-out.
