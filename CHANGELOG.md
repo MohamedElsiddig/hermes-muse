@@ -15,6 +15,11 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   marked `shared_session` (Slack group DMs, Matrix DMs with more than two people), which Hermes types `dm` and Muse
   treated as your private chat. Direct messages with only you are unchanged. The recent-messages excerpt also leaves out
   replies to scheduled or background turns.
+- **Claim provenance (K13-T19, decision D8).** A new nightly maintenance area `claims` may add claims read from your
+  Feed articles (`source_read`, 90 days) or inferred (`model_inferred`, 14 days), labelled as such. They never replace
+  what you stated; a contradiction is kept beside it and flagged. It offers your own saved lines of the last week, so
+  most nights with new messages use one of the two maintenance slots. Forgetting a message or article forgets the
+  claims taken from it.
 - **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a
   `saved` message: the quote must be in your own lines of the message and contain the value (pasted text without a
   `>` mark or a mail header can still pass). A claim whose quote fails this is dropped on its own (`claim: refused`)

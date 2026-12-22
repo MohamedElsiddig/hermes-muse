@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import artifacts, assignments, brief, commitments, dates, editions, funnel, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions
+from . import artifacts, assignments, brief, claims, commitments, dates, editions, funnel, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,7 @@ class Kernel:
         step("receipts", lambda: notifier.reconcile(self, now))
         step("watches", lambda: self._watches(goals.watches(self, now)))
         step("expired", lambda: moved.extend(self.store.tick(now)) or len(moved))
+        step("claims", lambda: claims.expire(self, now))
         step("lookback", lambda: lookback.tick(self, now))
         step("editions", lambda: editions.tick(self, now))
         step("artifacts", lambda: artifacts.sweep(self, now))

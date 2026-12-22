@@ -302,7 +302,9 @@ def row(e):
     p = e["payload"]
     label = p.get("title") or p.get("label") or p.get("text") or p.get("message") or p.get("reason") or p.get("excerpt") or p.get("handle") or p.get("what") or ""
     if e["kind"] == "claim":
-        label = " ".join(filter(None, (p.get("subject"), p.get("predicate"), p.get("value"))))
+        stated = p.get("source_type") == "user_stated"
+        label = " ".join(filter(None, (not stated and f"[{p.get('source_type')}]", p.get("subject"), p.get("predicate"),
+                                       p.get("value"))))
     return {"id": e["id"], "state": e["state"], "title": str(label)[:200], "updated": e["updated"],
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 

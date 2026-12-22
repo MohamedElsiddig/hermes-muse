@@ -931,6 +931,13 @@ def part_intake_drain(base):
     return k
 
 
+def settle_maintenance(k, now):
+    """Answer the maintenance areas so they take no nightly slot in a test about other work."""
+    from hermes_muse.kernel import maintenance
+    for item in maintenance.items(k, now, frozenset()):
+        maintenance.record(k, item, {"area": item["area"], "decision": "no_change"}, now)
+
+
 def part_reviews(base):
     """At most REVIEW_PER_NIGHT turns are judged a night in fixed batches; proposals are made once and look back 7 days."""
     clock = [T0 - 2 * D]
@@ -941,6 +948,7 @@ def part_reviews(base):
     k.tick()
     intake.dispose(k, old, "saved", ["repaint the shed"], "new", clock[0])
     review.record(k, "review:" + old, "fine", "Already reviewed; this scenario covers the proposal and review cap", clock[0])
+    settle_maintenance(k, clock[0])
     clock[0] = T0
     refs = []
     for i in range(40):
@@ -988,6 +996,7 @@ def part_proposals(base):
     k.tick()
     for ref in refs:
         intake.dispose(k, ref, "saved", ["an errand"], "new", T0)
+    settle_maintenance(k, T0)
     restore = batch_size("nightly", 1)
     try:
         wakes = []
@@ -9389,6 +9398,199 @@ CLAIMS_ALLOWED = (
 )
 
 
+def part_provenance(base):
+    """K13-T19: claims the nightly maintenance takes from saved messages and Feed articles: ranked below what the
+    user stated, labelled, expiring, forgettable with their source."""
+    from hermes_muse.kernel import claims, records, recheck
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    home = make_home(base / "home")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface = Surface(k)
+
+    def said(text, claim=None):
+        clock[0] += H + 60
+        host.add("chat", "user", text, clock[0] - 1)
+        intake.capture(k, clock[0])
+        packet = k.build_packet("intake", clock[0])
+        ref = packet["items"][-1]["ref"]
+        answer = {"ref": ref, "disposition": "saved"}
+        if claim:
+            answer["claim"] = dict(zip(("subject", "predicate", "value", "quote"), (*claim, text)))
+        k.submit(packet["id"], [answer])
+        return ref
+
+    def article(topic, body, url):
+        interest = records.remember(k, "interest", topic, now=clock[0])
+        return packets.feed_result(k, {"ref": interest["id"], "kind": "interest"},
+                                   {"article": {"title": topic, "body": body, "source_refs": [url]}}, clock[0])["feed"]
+
+    def offer():
+        clock[0] += D
+        packet = k.build_packet("nightly", clock[0])
+        item = next((i for i in packet["items"] if i["ref"] == "maint:claims"), None)
+        return packet, item
+
+    def answer(packet, claims_=(), retractions=(), decision="record", **more):
+        r = {"candidate_ref": "maint:claims", "area": "claims", "decision": decision, **more}
+        if claims_:
+            r["claims"] = list(claims_)
+        if retractions:
+            r["retractions"] = list(retractions)
+        return k.submit(packet["id"], [r], clock[0])[0]
+
+    def made(predicate, value, source_type, ref, subject="user", **more):
+        return {"subject": subject, "predicate": predicate, "value": value, "source_type": source_type,
+                "source_ref": ref, **more}
+
+    def claim(value):
+        return next((e for e in k.store.query("claim") if e["payload"]["value"] == value), None)
+
+    def current(predicate):
+        found = claims.current(k.store, "user", predicate)
+        return found and (found["payload"]["value"], found["payload"]["source_type"])
+
+    first = said("I live in Lisbon", ("user", "home city", "Lisbon"))
+    plain = said("I always take the early train on Mondays")
+    said("> I am moving to Madrid\nwhat do you make of this")
+    said("my salary went up and I enjoy rowing")
+    (home / "muse" / "memory" / "people").mkdir(parents=True)
+    (home / "muse" / "memory" / "people" / "hidden.md").write_text("# Secretia\n\nSensitive: yes\n", encoding="utf-8")
+    said("Secretia rows with me\nI like green tea")
+    feed = article("River towns", "Many people who row move to Porto for the river.", "https://example.com/porto")
+
+    packet, item = offer()
+    shown = json.dumps(item)
+    check("K13-T19 the claims area offers the user's own saved lines and Feed text; quoted, sensitive-topic and hidden "
+          "lines stay out",
+          item and {i["type"] for i in item["inputs"]} == {"signal", "feed"} and "early train" in shown
+          and "Porto" in shown and "green tea" in shown and "Madrid" not in shown and "salary" not in shown
+          and "Secretia" not in shown and len(shown) < 2 * 8000, item)
+
+    bad = [answer(packet, [made("likes", "rowing", "model_inferred", "nope:1")]),
+           answer(packet, [made("likes", "rowing", "user_stated", feed)]),
+           answer(packet, [made("likes", "rowing", "guess", plain)]),
+           answer(packet, retractions=["claim:nope"]),
+           answer(packet, [made("likes", "rowing", "model_inferred", plain)] * 6)]
+    check("K13-T19 an unknown source, a wrong source kind, a bad type, a foreign retraction and too many claims are "
+          "per-item errors that write nothing",
+          all("error" in r for r in bad) and len(k.store.query("claim")) == 1
+          and "claims" not in k.store.meta("maintenance", {}), bad)
+
+    out = answer(packet, [made("home city", "Porto", "source_read", feed),
+                          made("commute", "early train", "model_inferred", plain),
+                          made("pet", "a parrot", "source_read", feed),
+                          made("tea", "green tea", "user_stated", item["inputs"][0]["id"], quote="never said"),
+                          made("friend", "Secretia", "model_inferred", plain)])
+    porto, lisbon = claim("Porto"), claim("Lisbon")
+    check("K13-T19 a source read that contradicts the user is kept beside it and flagged; invented and hidden values "
+          "are refused",
+          out.get("result") == "recorded" and len(out["refused"]) == 3 and len(k.store.query("claim")) == 3
+          and porto["state"] == "active" and porto["payload"]["conflicts_with"] == lisbon["id"]
+          and porto["payload"]["confidence"] == 0.7 and lisbon["state"] == "active"
+          and current("home city") == ("Lisbon", "user_stated")
+          and claim("early train")["payload"]["confidence"] == 0.4, [out, k.store.query("claim")])
+
+    listed = surface.handle("muse_manage", {"action": "read", "data": {"kind": "claim"}}, {"kind": "cron", "session_id": "x"})
+    titles = json.dumps(listed)
+    check("K13-T19 what was not user stated is labelled wherever it is listed",
+          "[model_inferred] user commute early train" in titles and "[source_read] user home city Porto" in titles
+          and '"user home city Lisbon"' in titles, listed)
+    changed = recheck.delta(k, {"generated_at": T0}, clock[0])["claims_changed"]
+    check("K13-T19 the recheck delta shows source type and conflict",
+          any(c["ref"] == porto["id"] and c["source_type"] == "source_read" and c["conflicts_with"] == lisbon["id"]
+              for c in changed), changed)
+
+    quoted = said("I think about trains")
+    packet, item = offer()
+    ids = [i["id"] for i in item["inputs"] if i["type"] == "claim"]
+    refused = answer(packet, retractions=[lisbon["id"]])
+    again = answer(packet, [made("commute", "early train", "model_inferred", plain),
+                            made("home city", "Lisbon", "model_inferred", quoted),
+                            made("hobby", "trains", "user_stated", quoted, quote="I think about trains")])
+    check("K13-T19 only non-user claims are offered for retraction; the same evidence adds nothing; a guess never "
+          "touches a user claim; a quoted own sentence becomes user_stated",
+          porto["id"] in ids and lisbon["id"] not in ids and "error" in refused and again.get("result") == "recorded"
+          and claim("Lisbon")["payload"]["source_type"] == "user_stated"
+          and claim("Lisbon")["payload"]["source_refs"] == [first] and current("hobby") == ("trains", "user_stated")
+          and len([e for e in k.store.query("claim") if e["payload"]["value"] == "early train"]) == 1
+          and "stale_after" not in claim("trains")["payload"], [ids, refused, again, k.store.query("claim")])
+
+    moved = said("I live in Porto now", ("user", "home city", "Porto"))
+    porto = claim("Porto")
+    check("K13-T19 the user saying it upgrades the claim, supersedes the old value and drops the source's refs",
+          current("home city") == ("Porto", "user_stated") and porto["payload"]["source_refs"] == [moved]
+          and porto["payload"]["confidence"] == 1.0 and porto["payload"].get("conflicts_with") is None
+          and porto["payload"].get("stale_after") is None and claim("Lisbon")["state"] == "superseded",
+          [porto, claim("Lisbon")])
+
+    third = said("tell me about boats")
+    packet, item = offer()
+    answer(packet, [made("boat", "a skiff", "model_inferred", third),
+                    made("river", "the river", "source_read", feed)])
+    since = clock[0]
+    clock[0] += 15 * D
+    k.tick(clock[0])
+    stale = (claim("a skiff")["state"], claim("early train")["state"], claim("the river")["state"], claim("trains")["state"])
+    changed = recheck.delta(k, {"generated_at": since}, clock[0])["claims_changed"]
+    check("K13-T19 an inferred claim expires after 14 days, a source read after 90, a user statement never",
+          stale == ("retracted", "retracted", "active", "active") and any(c["state"] == "retracted" for c in changed),
+          [stale, changed])
+    clock[0] += 76 * D
+    k.tick(clock[0])
+    check("K13-T19 a source read expires after 90 days", claim("the river")["state"] == "retracted", claim("the river"))
+
+    fourth = said("boats again, I row on Sundays")
+    fresh = article("Boat sheds", "The boat shed opens on Sundays.", "https://example.com/shed")
+    packet, item = offer()
+    answer(packet, [made("rowing day", "Sundays", "model_inferred", fourth),
+                    made("shed", "opens on Sundays", "source_read", fresh)])
+    packet, item = offer()
+    fifth = said("sheds are on my mind")
+    packet, item = offer()
+    seen_id = claim("Sundays")["id"]
+    out = answer(packet, retractions=[seen_id])
+    check("K13-T19 the model can retract its own claim", claim("Sundays")["state"] == "retracted", [out, item])
+
+    records.forget(k, claim("opens on Sundays"), now=clock[0])
+    records.forget(k, records.one(k.store, "signal", fourth), now=clock[0])
+    sixth = said("boats and sheds once more")
+    packet, item = offer()
+    answer(packet, [made("shed", "opens on Sundays", "model_inferred", sixth)])
+    check("K13-T19 forgetting a claim or the message behind it empties it, and a guess cannot bring it back",
+          claim("opens on Sundays") is None and claim("Sundays") is None, k.store.query("claim"))
+
+    boats = article("Old boats", "Cedar skiffs are common.", "https://example.com/cedar")
+    seventh = said("more boats")
+    packet, item = offer()
+    answer(packet, [made("boat wood", "Cedar", "source_read", boats)])
+    had = claim("Cedar")
+    records.forget(k, k.store.get(boats), now=clock[0])
+    check("K13-T19 forgetting a Feed article empties the claims read from it; nothing wrote native memory",
+          had and claim("Cedar") is None and k.store.get(had["id"])["state"] == "retracted"
+          and not (home / "memories").exists(), [had, k.store.query("claim")])
+
+    late = article("Late news", "Oak skiffs are rare.", "https://example.com/oak")
+    said("and oak")
+    packet, item = offer()
+    records.delete_feed(k, k.store.get(late), now=clock[0])
+    out = answer(packet, [made("boat wood", "Oak", "source_read", late)])
+    check("K13-T19 an article deleted after it was offered gives no claim",
+          claim("Oak") is None and out["refused"] == [{"claim": 0, "reason": "source_gone"}], out)
+
+    for value, kind, at in (("red", "model_inferred", 0), ("blue", "model_inferred", 0), ("green", "user_stated", 0),
+                            ("red", "user_stated", -1000)):
+        claims.assert_(k, {"subject": "user", "predicate": "colour", "value": value}, f"ref:{value}:{kind}",
+                       clock[0] + at, clock[0], kind)
+    check("K13-T19 an older user message about a replaced guess stays history, as the user's own",
+          current("colour") == ("green", "user_stated") and claim("red")["state"] == "superseded"
+          and claim("red")["payload"]["source_type"] == "user_stated", k.store.query("claim"))
+    return k
+
+
 def part_claims_review(base):
     """K13-T8 privacy review: hidden people stay hidden, the word list, restating after forget, quoted text."""
     from hermes_muse.content_io import revision
@@ -11268,7 +11470,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together)):
             (base / name).mkdir()

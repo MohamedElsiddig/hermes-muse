@@ -384,11 +384,13 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | field | | type |
 |---|---|---|
 | `candidate_ref` | required | string — a ref from this packet |
-| `area` | required | alignment / relationships |
+| `area` | required | alignment / relationships / claims |
 | `decision` | required | record / no_change |
 | `title` |  | string; ≤120 chars — record: a short heading |
 | `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
 | `source_refs` |  | array — record: ids from this item's inputs |
+| `claims` |  | array; of {subject*, predicate*, value*, source_type*, source_ref*, quote} — area claims only |
+| `retractions` |  | array — area claims only: claim input ids |
 
 ### edition
 

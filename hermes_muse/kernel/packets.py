@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, commitments, dates, editions, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, claims, commitments, dates, editions, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -153,7 +153,18 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                        title={"type": "string", "maxLength": maintenance.TITLE_MAX, "description": "record: a short heading"},
                        summary={"type": "string", "maxLength": maintenance.SUMMARY_MAX, "description": "record: the whole summary; it replaces the file"},
                        source_refs={"type": "array", "items": {"type": "string", "maxLength": maintenance.REF_MAX},
-                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"}),
+                                    "maxItems": maintenance.REFS_MAX, "description": "record: ids from this item's inputs"},
+                       claims={"type": "array", "maxItems": maintenance.CONSOLIDATE, "description": "area claims only",
+                               "items": obj([*claims.LIMITS, "source_type", "source_ref"],
+                                            subject={"type": "string", "maxLength": claims.SUBJECT_MAX},
+                                            predicate={"type": "string", "maxLength": claims.SUBJECT_MAX},
+                                            value={"type": "string", "maxLength": claims.VALUE_MAX},
+                                            source_type=enum(*claims.TRUST),
+                                            source_ref={"type": "string", "maxLength": maintenance.REF_MAX},
+                                            quote={"type": "string", "maxLength": commitments.QUOTE_MAX,
+                                                   "description": "user_stated: the user's own words holding the value"})},
+                       retractions={"type": "array", "maxItems": maintenance.CONSOLIDATE, "description": "area claims only: claim input ids",
+                                    "items": {"type": "string", "maxLength": maintenance.REF_MAX}}),
     "edition": obj(["slot_ref", "verdict"], slot_ref=REF, verdict=enum(*editions.VERDICTS),
                    order={"type": "array", "items": {"type": "string", "maxLength": 100}, "maxItems": 5,
                           "description": "candidate refs, the most important first; at most context.bundle_max"},
