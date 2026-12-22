@@ -2805,12 +2805,46 @@ def part_ponder_times(base):
     finally:
         ponder.pick = original_pick
 
+    # A second tick that arrives between the first one's two host writes; ponder-1 keeps its default expression,
+    # which looks to a stale reader like one write done and one missing.
+    pair = {"ponder-1": ponder.DEFAULTS["ponder-1"], "ponder-2": "53 14 * * *"}
+    hmid = [FakeHost(lambda: T0), FakeHost(lambda: T0)]
+    for hh in hmid:
+        seed(hh)
+    hmid[1].cron_jobs = hmid[0].cron_jobs  # one jobs.json
+    home_mid = make_home(base / "race-mid")
+    first, second = (Kernel(home_mid, adapter=hh, clock=lambda: T0) for hh in hmid)
+    first.store, second.store
+    other = threading.Thread(target=second.tick, args=(T0,))
+    write = hmid[0].cron.set_schedule
+
+    def interrupted_write(job_id, schedule):
+        done = write(job_id, schedule)
+        if not other.ident:
+            other.start()
+            other.join(0.5)  # without the lock it finishes here; with it, it waits for this tick
+        return done
+
+    hmid[0].cron.set_schedule = interrupted_write
+    original_pick = ponder.pick
+    ponder.pick = lambda prefs: dict(pair)
+    try:
+        first.tick(T0)
+        other.join(10)
+    finally:
+        ponder.pick = original_pick
+    mid_calls = hmid[0].schedule_calls + hmid[1].schedule_calls
+    check("F6 a tick arriving mid-apply waits and writes nothing: each job is set once",
+          mid_calls == [("job-ponder-1", pair["ponder-1"]), ("job-ponder-2", pair["ponder-2"])]
+          and {key: hmid[0].cron_jobs[key]["schedule"]["expr"] for key in ponder.PONDER_KEYS} == pair, mid_calls)
+
     # Concurrent ticks on the same store file: only one pair is applied.
     race_ok, race_detail = True, []
     for round_no in range(3):
         hrace = [FakeHost(lambda: T0), FakeHost(lambda: T0)]
         for hh in hrace:
             seed(hh)
+        hrace[1].cron_jobs = hrace[0].cron_jobs  # one jobs.json: each process sees the other's writes
         home_race = make_home(base / f"race-{round_no}")
         kernels = [Kernel(home_race, adapter=hh, clock=lambda: T0) for hh in hrace]
         for kk in kernels:
