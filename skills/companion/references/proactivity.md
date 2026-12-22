@@ -220,7 +220,9 @@ what your job may run), exactly as their source procedures give them: one comman
 pipes, redirects or other flags. A source that only has another shell route or a connector cannot be checked by a job
 run: say so plainly. The same jobs may read the paired phone with Hermes Mobile's read tools (calendar events,
 reminders list, Health summary, location, contacts search, alarms list, devices and request results); its tools that
-create, change, log or cancel are refused.
+create, change, log or cancel are refused. Pass `notify_when_ready: false` on every phone read (a read without it is
+refused); if the phone has not answered yet, collect the result later in the run with `mobile_request_result`. Tools the
+user added by name under Background job permissions may be called in their jobs like any other read.
 
 ## Check-ins
 

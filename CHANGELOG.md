@@ -10,11 +10,13 @@
   (every 15 minutes). The first two stay silent unless you turn on `recheck` or `edition_editor`, `daily-checkin` unless you turn on
   `checkin_enabled`, but each still costs a tick when it runs. A cutover rollback pauses all three (and a reinstall resumes them).
 - Muse's own job runs are now read-only. Shell, code, file reads and writes, memory (except intake's own), messages, scheduling,
-  browser and connector tools are refused in every owned cron run, with no switch. Only patrol, watch and check-in runs may run an
+  browser and connector tools are refused in every owned cron run. It is on after upgrading; the new `fence` switch turns
+  it off only from the Manage tab (chat can only turn it back on) and Health `fence_off` warns while it is off. Only patrol, watch and check-in runs may run an
   exact list of read commands (Google Workspace, Himalaya, the Apple Reminders CLI) plus any you add yourself in the Dashboard;
   the web tools stay on for research, feed, patrol, watch and check-in runs. Patrol, watch and check-in runs may also read a
-  paired phone through Hermes Mobile's read-only tools (calendar, reminders, Health summary, location, contacts, alarms);
-  its write tools are refused. A run that may read the web can still leak what it
+  paired phone through Hermes Mobile's read-only tools (calendar, reminders, Health summary, location, contacts, alarms),
+  each call with `notify_when_ready: false` (a phone read without it is refused, so a pending request cannot schedule an
+  unfenced follow-up run); its write tools are refused. You can also add read-only tools by exact name in the Dashboard. A run that may read the web can still leak what it
   has read through a search query or URL (the fence cannot see arguments of allowed web tools). Other command-line sources and
   connectors can no longer be checked by job runs, so a source you relied on that way will show as unreadable.
 - In your private chat each ordinary turn may now carry a `[Muse companion]` line naming up to three open items your message
@@ -53,6 +55,19 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   runs.** Health `fence` shows what was refused and which command entries ran; probe `tool_fence` says whether the host
   can block. No schema change. Those patrol, watch and check-in runs also keep Hermes Mobile's read-only phone tools;
   the phone write tools are refused.
+- **Fence switch and editable read tools (owner change to D17). Upgrade note:** phone reads are allowed in patrol, watch
+  and check-in runs, but only with `notify_when_ready: false` (refused otherwise, `phone_follow_up`; a pending result is
+  collected with `mobile_request_result`), because Hermes Mobile's default would let a pending request schedule an
+  unfenced follow-up run where `cron.allow_agent_scheduling` is on. New preference `fence` (default true): false runs
+  Muse's job runs unfenced (their own toolsets still apply); only the Dashboard (`PUT /preferences`) can turn it off,
+  chat may only turn it on, invalid or unreadable preferences keep it on, and Health `fence_off` (medium) stays up while
+  it is off. The phone read tools are built-ins like the commands: `fence_allow` and `fence_jobs` now also take their names,
+  so a saved `fence_allow` list that does not name them turns them off. New preference `fence_tools` (`[{name, jobs}]`,
+  default `[]`) adds read-only tools by exact name; names with a write word or of a refused family (shell, code, files,
+  memory, cron, delegation, browser, messaging, web, Muse, ...) are refused when saved; adding or widening is
+  Dashboard-only, chat may only remove or narrow; they count as reads and Health `fence_commands` lists them. The Manage
+  tab's "Background job permissions" card gains the switch, the phone tools and an added-tools list. Existing preference
+  files without the new keys keep their defaults; no schema change, `interface.md` regenerated.
 - **Open loops (K13-T29, decision D21).** A new additive Store kind `open_loop` keeps what is still hanging (waiting on
   someone, to follow up, preparation for an event, or something you asked Muse to come back to), captured from your own
   private words, reminded once (at most three reminders a day, the rest wait for the next day), and managed on the Manage tab (new routes `GET /loops`, `POST /loops/{id}`,

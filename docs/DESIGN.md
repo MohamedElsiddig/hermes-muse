@@ -178,7 +178,12 @@ Three limits remain. A run that may use the web can still leak what it has read 
 configured without `trust:` counts as trusted, and its `readOnlyHint` is believed. `skill_view` can run a skill's
 inline shell, but only if you enabled `skills.inline_shell`.
 
-There is no preference that switches the fence off. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and
+**The switch.** Preference `fence` (default true) keeps the fence on. Turning it off is done only on the Dashboard's
+Manage tab (the "Keep background jobs read-only" box; the request carries the host token); chat's `preferences` may only
+turn it back on (`false` from chat is `permission_denied`). Off, Muse's job runs are not fenced at all, as before K13-T25:
+only each job's own `enabled_toolsets` applies, and nothing is counted or audited. Invalid or unreadable preferences keep
+it on. Health `fence_off` (medium) stays raised while it is off and says where to turn it back on; probe `tool_fence` and
+Health `fence` work either way. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and
 count. The price is stated plainly: beyond the commands below, sources read through a shell command or a connector are out of reach
 of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
@@ -187,9 +192,24 @@ fence is unavailable.
 Hermes tools reference lists them): `mobile_devices`, `mobile_request_result`, `mobile_calendar_events`,
 `mobile_reminders_list`, `mobile_health_summary`, `mobile_location`, `mobile_contacts_search` and `mobile_alarms_list`.
 Every other `mobile_*` tool, the writes and unknown names, stays refused. Each call counts as a read; what the phone
-shares is still decided by the grants on the phone, and no Muse preference changes this set. If
-`cron.allow_agent_scheduling` is on, a read the phone has not answered yet can make Hermes Mobile schedule a follow-up
-reply, which is not a Muse run and so is not fenced.
+shares is still decided by the grants on the phone. They are built-in tools: `fence_allow` switches each off and
+`fence_jobs` gives it other jobs, as for built-in commands (the Manage tab lists them with a tick and their jobs).
+A phone read that sends a device request (every one but `mobile_devices` and `mobile_request_result`) runs only when its
+arguments carry `notify_when_ready: false`, and so does any user-added tool named `mobile_*`; otherwise it is refused
+(`phone_follow_up`) with a message saying to call again with the flag and to collect a pending result with
+`mobile_request_result`. With the flag on (Hermes Mobile's default) and `cron.allow_agent_scheduling` set, a pending
+request would schedule a follow-up agent run in the profile that is not a Muse run and so not fenced.
+
+**Tools you add.** The same card adds read-only tools by exact name (`fence_tools`, at most 30: `{name, jobs}`, jobs
+default patrol, watch and check-in), for example a connector or MCP tool without a read-only hint. A name is 1-128
+letters, digits and `_ . : -`; it is split into words (on those characters and camelCase) and refused when a word is a
+write word (the command write verbs plus log, start, stop, complete, add, schedule, submit, toggle, enable, disable,
+insert, put, patch, modify, rename, share, invite, call, dial, play, generate, manage, execute, launch, kill) or names a
+family Muse refuses or rules separately (terminal, shell, code, file, process, memory, cron, delegate, subagent, browser,
+computer, message, web, vision, video, image, muse, skill, todo, clarify, connection, connector, ...), or when it is a
+built-in name. An added tool counts as a read, in its jobs only; every other unknown name stays refused. Chat may only
+remove an added tool or give it fewer jobs. The check is by name, so a tool that writes under a harmless name passes:
+the choice is yours, and Health `fence_commands` lists every added tool by name and job.
 
 **Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these built-ins
 (`fence.COMMANDS`; adding a built-in takes a code change). `<G>` is `python <profile home>/skills/productivity/google-workspace/scripts`
@@ -232,10 +252,10 @@ without the absolute path of a script as its second word (never inline code such
 verb (send, delete, rm, mv, write, upload, post, reply, forward, move, flag, mark, create, edit, set, update, install,
 push, commit, pay, buy, book, trash, archive, cancel, save, download, export, copy, expunge, purge, remove, unlink, rmdir,
 truncate, drop, clear, empty, exec, run, accept, approve, unsubscribe). `fence_allow` names and `fence_jobs` keys must be
-built-in commands. That list is by name, so a program that writes under a harmless name passes: these
+built-in commands or tools. That list is by name, so a program that writes under a harmless name passes: these
 commands run unattended on the content of mail and the web, and the choice is yours. Health `fence_commands` (low) lists
 every added entry by name and job, never its arguments, and the audit names the entry that ran. If the preferences are
-invalid or unreadable the fence fails closed: no shell command at all, built-in or yours, while web jobs keep their defaults (Health `fence_commands`, medium; notices
+invalid or unreadable the fence fails closed: on, no shell command, phone read or added tool at all, built-in or yours, while web jobs keep their defaults (Health `fence_commands`, medium; notices
 also wait until the file is repaired).
 
 ## Jobs and packets
