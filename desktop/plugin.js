@@ -474,7 +474,7 @@ function museInitialDrafts(prefs) {
   const fields = prefs && prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
   const values = {};
   for (const name of Object.keys(fields)) {
-    if (name === 'brief' || name.startsWith('fence_') || museIsTopicField(fields[name])) continue;
+    if (name === 'brief' || MUSE_FENCE_FIELDS.includes(name) || museIsTopicField(fields[name])) continue;
     values[name] = museSavedText(prefs, name);
   }
   return {values, topics: museSavedTopics(prefs), topicInput: ''};
@@ -527,19 +527,22 @@ function museFieldHint(name, schema) {
 
 // -- Background job permissions (the fence): the entry rules come from the server (GET /settings `fence.rules`), so the
 // page checks a command with the patterns the server uses; the server still validates every write.
-const MUSE_FENCE_FIELDS = ['fence_allow', 'fence_jobs', 'fence_commands', 'fence_web_jobs'];
+const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 function museFenceOrder(catalog, jobs) { return catalog.jobs.filter(j => (jobs || []).includes(j)); }
 function museFenceInitial(prefs, catalog) {
   const names = catalog.builtins.map(b => b.name), allow = museSavedValue(prefs, 'fence_allow');
   const saved = museSavedValue(prefs, 'fence_jobs'), jobs = {};
   for (const name of names) jobs[name] = museFenceOrder(catalog, saved && Array.isArray(saved[name]) ? saved[name] : catalog.command_jobs);
-  const commands = museSavedValue(prefs, 'fence_commands'), web = museSavedValue(prefs, 'fence_web_jobs');
-  return {allow: Array.isArray(allow) ? names.filter(n => allow.includes(n)) : names, jobs,
-    commands: Array.isArray(commands) ? commands.map(c => ({...c})) : [], web: museFenceOrder(catalog, Array.isArray(web) ? web : catalog.web_jobs), form: null};
+  const commands = museSavedValue(prefs, 'fence_commands'), web = museSavedValue(prefs, 'fence_web_jobs'), tools = museSavedValue(prefs, 'fence_tools');
+  return {on: museSavedValue(prefs, 'fence') !== false, allow: Array.isArray(allow) ? names.filter(n => allow.includes(n)) : names, jobs,
+    commands: Array.isArray(commands) ? commands.map(c => ({...c})) : [], tools: Array.isArray(tools) ? tools.map(t => ({...t})) : [],
+    web: museFenceOrder(catalog, Array.isArray(web) ? web : catalog.web_jobs), form: null, toolForm: null};
 }
 function museFenceChanges(draft, prefs, catalog) {
   const initial = museFenceInitial(prefs, catalog), names = catalog.builtins.map(b => b.name), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const changes = {};
+  if (draft.on !== initial.on) changes.fence = draft.on;
+  if (!same(draft.tools, initial.tools)) changes.fence_tools = draft.tools;
   if (!same(draft.allow, initial.allow)) changes.fence_allow = draft.allow.length === names.length ? null : draft.allow;
   if (!same(draft.jobs, initial.jobs)) {
     const jobs = {};
@@ -583,6 +586,17 @@ function museFenceProblem(e, r) {
   const whole = v => Number.isInteger(v) && v >= 0 && v <= r.max_args;
   if (!whole(e.min_args) || !whole(e.max_args) || e.min_args > e.max_args)
     return {field: 'max', message: 'Positional arguments must be whole numbers from 0 to ' + r.max_args + ', fewest not above most.'};
+  return null;
+}
+// A user tool: one exact name with no doing word and of no family Muse refuses (fence_rules.tool).
+function museFenceToolProblem(name, r, taken) {
+  if (!new RegExp('^(?:' + r.tool + ')$').test(name)) return 'Tool names are 1-128 characters of letters, digits, _ . : -';
+  if (taken.includes(name)) return 'There is already a tool named ' + name + '.';
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_.:]+/);
+  const verb = words.find(w => r.tool_writes.includes(w));
+  if (verb) return 'Contains the write word "' + verb + '"; only tools that read can be allowed.';
+  const family = words.find(w => r.families.includes(w));
+  if (family) return 'This is a ' + family + ' tool: Muse refuses that family, or gives it by its own rule (the web below).';
   return null;
 }
 function museFenceParse(form, catalog, taken) {
@@ -1765,7 +1779,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const setFence = patch => setFenceState({key, draft: {...fd, ...patch}});
               const toggle = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
               const fenceChanges = museFenceChanges(fd, prefs, fenceCatalog), fenceDirty = Object.keys(fenceChanges).length > 0;
-              const form = fd.form, setForm = patch => setFence({form: {...form, ...patch, error: null}});
+              const form = fd.form, toolForm = fd.toolForm, setForm = patch => setFence({form: {...form, ...patch, error: null}});
               const jobBoxes = (id, legend, jobs, onChange) => h('fieldset', {id, className:'muse-fieldset'},
                 h('legend', null, legend),
                 ...fenceCatalog.jobs.map(job => h('label', {key: job, className:'muse-check'},
@@ -1792,17 +1806,24 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               };
               fenceCard = h('section', {className:'muse-fence', 'aria-label':'Background job permissions', 'aria-describedby':'muse-fence-warning'},
                 h('h3', {className:'muse-card-head'}, 'Background job permissions'),
-                h('p', {id:'muse-fence-warning', className:'muse-sub'}, 'These commands run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Allow only commands that read and never change anything. Muse refuses shells, inline code and commands that send, delete or write.'),
-                settingsCurrent.fenceSaved && h('p', {role:'status', className:'muse-sub'}, 'Saved. These commands run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Remove any you do not recognize. Chat can only narrow them; adding or widening is done here.'),
-                h('h4', null, 'Built-in read commands'),
-                h('ul', {className:'muse-list', 'aria-label':'Built-in read commands'}, ...fenceCatalog.builtins.map(b => {
-                  const jobs = fd.jobs[b.name] || [];
-                  return h('li', {key: b.name, className:'muse-row'},
-                    h('label', null, h('input', {id:'muse-fence-b-' + b.name, type:'checkbox', checked: fd.allow.includes(b.name), disabled,
-                      'aria-label':'Allow ' + b.command, onChange: () => setFence({allow: fenceCatalog.builtins.map(x => x.name).filter(n => toggle(fd.allow, b.name).includes(n))})}), ' ', h('code', null, b.command)),
-                    h('details', null, h('summary', null, 'Jobs: ' + (jobs.length ? jobs.join(', ') : 'none')),
-                      jobBoxes('muse-fence-bj-' + b.name, b.command, jobs, next => setFence({jobs: {...fd.jobs, [b.name]: next}}))));
-                })),
+                h('p', {id:'muse-fence-warning', className:'muse-sub'}, 'These commands and tools run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Allow only commands and tools that read and never change anything. Muse refuses shells, inline code and commands or tools that send, delete or write.'),
+                settingsCurrent.fenceSaved && h('p', {role:'status', className:'muse-sub'}, 'Saved. These commands and tools run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Remove any you do not recognize. Chat can only narrow them; adding or widening, or turning the fence off, is done here.'),
+                h('label', {className:'muse-check'}, h('input', {id:'muse-fence-on', type:'checkbox', checked: fd.on, disabled,
+                  'aria-label':'Keep background jobs read-only', 'aria-describedby': fd.on ? undefined : 'muse-fence-off',
+                  onChange: () => setFence({on: !fd.on})}), ' Keep background jobs read-only'),
+                !fd.on && h('p', {id:'muse-fence-off', role:'alert', className:'muse-field-error'}, 'Off: Muse\'s background jobs may use every tool Hermes gives them, including shell, file writes and messages, unattended. The lists below apply only while this is on.'),
+                ...[['command', 'Built-in read commands'], ['tool', 'Built-in read tools (phone)']].map(([kind, title]) => {
+                  const list = fenceCatalog.builtins.filter(b => (b.kind === 'tool') === (kind === 'tool'));
+                  return list.length ? h('div', {key: kind}, h('h4', null, title),
+                    h('ul', {className:'muse-list', 'aria-label': title}, ...list.map(b => {
+                      const jobs = fd.jobs[b.name] || [];
+                      return h('li', {key: b.name, className:'muse-row'},
+                        h('label', null, h('input', {id:'muse-fence-b-' + b.name, type:'checkbox', checked: fd.allow.includes(b.name), disabled,
+                          'aria-label':'Allow ' + b.command, onChange: () => setFence({allow: fenceCatalog.builtins.map(x => x.name).filter(n => toggle(fd.allow, b.name).includes(n))})}), ' ', h('code', null, b.command)),
+                        h('details', null, h('summary', null, 'Jobs: ' + (jobs.length ? jobs.join(', ') : 'none')),
+                          jobBoxes('muse-fence-bj-' + b.name, b.command, jobs, next => setFence({jobs: {...fd.jobs, [b.name]: next}}))));
+                    }))) : null;
+                }),
                 h('h4', null, 'Commands you added'),
                 fd.commands.length === 0 ? h('p', {className:'muse-sub'}, 'No commands added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Commands you added'}, ...fd.commands.map((c, i) => h('li', {key: c.name, className:'muse-row'},
@@ -1828,6 +1849,26 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('div', {className:'muse-manage-actions'}, button(form.edit === undefined ? 'Add to list' : 'Update entry', submit, disabled, 'primary'),
                     button('Cancel entry', () => setFence({form: null}), disabled)))
                   : button('Add command', () => setFence({form: museFenceForm(null, fenceCatalog)}), disabled),
+                h('h4', null, 'Tools you added'),
+                fd.tools.length === 0 ? h('p', {className:'muse-sub'}, 'No tools added.') :
+                  h('ul', {className:'muse-list', 'aria-label':'Tools you added'}, ...fd.tools.map((t, i) => h('li', {key: t.name, className:'muse-row'},
+                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')),
+                    button('Remove', () => setFence({tools: fd.tools.filter((x, j) => j !== i)}), disabled, 'secondary', {'aria-label':'Remove tool ' + t.name})))),
+                toolForm ? h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
+                  h('div', {className:'muse-field'},
+                    h('label', {htmlFor:'muse-fence-tool', className:'muse-field-label'}, 'Tool name'),
+                    h('input', {id:'muse-fence-tool', className:'muse-input', type:'text', value: toolForm.name, disabled,
+                      'aria-describedby': 'muse-fence-tool-hint' + (toolForm.error ? ' muse-fence-tool-error' : ''), 'aria-invalid': toolForm.error ? true : undefined,
+                      onChange: e => setFence({toolForm: {...toolForm, name: e.target.value, error: null}})}),
+                    h('p', {id:'muse-fence-tool-hint', className:'muse-field-hint'}, 'The exact name of a tool that only reads, for example mcp_notes_search.'),
+                    toolForm.error && h('p', {id:'muse-fence-tool-error', role:'alert', className:'muse-field-error'}, toolForm.error)),
+                  jobBoxes('muse-fence-tool-jobs', 'Jobs for ' + (toolForm.name || 'this tool'), toolForm.jobs, next => setFence({toolForm: {...toolForm, jobs: next}})),
+                  h('div', {className:'muse-manage-actions'}, button('Add tool', () => {
+                    const name = toolForm.name.trim(), error = museFenceToolProblem(name, fenceCatalog.rules, [...fenceCatalog.builtins.map(b => b.name), ...fd.tools.map(t => t.name)]);
+                    if (error) { setFence({toolForm: {...toolForm, error}}); return; }
+                    setFence({tools: [...fd.tools, {name, jobs: toolForm.jobs}], toolForm: null});
+                  }, disabled, 'primary'), button('Cancel tool', () => setFence({toolForm: null}), disabled)))
+                  : button('Add read tool', () => setFence({toolForm: {name: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled),
                 h('h4', null, 'Web access'),
                 jobBoxes('muse-fence-web', 'Jobs that may use the web', fd.web, next => setFence({web: next})),
                 h('div', {className:'muse-manage-actions'},
