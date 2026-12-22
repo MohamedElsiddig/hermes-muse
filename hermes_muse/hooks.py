@@ -14,6 +14,7 @@ output, background process and delegation results) and group chats are ignored.
 The one exception is Muse's own intake run (cron key memory-upkeep): pre_tool_call refuses a native memory
 write that deletes an entry outright and snapshots the stores, post_tool_call records what changed (upkeep).
 """
+import contextvars
 import json
 import logging
 import threading
@@ -21,15 +22,20 @@ import time
 from datetime import datetime
 
 from . import health
+from .host.cron import key_of
 from .host.sessions import memory_result, run_of
-from .install import migrating, owned
-from .kernel import commitments, dates, intake, receipts, suggestions, upkeep
-from .kernel.common import clip
+from .install import JOBS, migrating, owned
+from .kernel import commitments, dates, intake, receipts, recheck, suggestions, upkeep
+from .kernel import usage as kernel_usage
+from .kernel.common import clip, local_day, preferences
 
 log = logging.getLogger(__name__)
 MEMORY_TOOLS = frozenset({"memory", "skill_manage", "hindsight_retain"})
 READ_ACTIONS = frozenset({"list", "view", "read", "search", "get"})
 SHOWN_TITLES = 3
+USAGE_WAIT = 2  # seconds the last flush of a cron run may wait for the Store
+TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
+          "cache_write": "cache_write_tokens", "total": "total_tokens"}
 
 
 def _one_line(value, limit):
@@ -165,8 +171,10 @@ def titles(goals):
 
 
 class Hooks:
-    def __init__(self, kernel, *, quiet_seconds=intake.QUIET_WAKE_AFTER, clock=time.time):
+    def __init__(self, kernel, *, quiet_seconds=intake.QUIET_WAKE_AFTER, clock=time.time, execution=None):
         self.k, self.quiet, self.clock = kernel, quiet_seconds, clock
+        self.execution = execution  # ctx.current_cron_execution; None on a Hermes without it: nothing is counted
+        self.marked, self.jobs, self.pending, self.routes = set(), {}, {}, {}
         self.lock, self.ticking = threading.Lock(), threading.Lock()
         self.timers, self.shown = {}, {}  # shortcut: per-process memory; a restart re-injects the summary once
         self.snapshots = {}  # tool_call_id -> memory stores before an intake write (pre and post run in one process)
@@ -174,10 +182,12 @@ class Hooks:
 
     # -- pre_llm_call ---------------------------------------------------------------------------------
     def pre_turn(self, session_id="", **kwargs):
-        if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
+        if self.closed or not isinstance(session_id, str) or not session_id \
+                or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return None
         self._cancel(session_id)
         now = self.clock()
+        self._mark(session_id, now, True)
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
                  self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
                  self.suggestion_hint()]
@@ -264,6 +274,7 @@ class Hooks:
 
     # -- post_llm_call --------------------------------------------------------------------------------
     def post_turn(self, session_id="", **kwargs):
+        self.turn_end(session_id)
         if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
             return
         self.tick_soon()
@@ -275,6 +286,83 @@ class Hooks:
                 old.cancel()
             self.timers[session_id] = timer
         timer.start()
+
+    # -- live-turn mark, and the cost of Muse's own cron runs (post_api_request, on_session_end) ------
+    def _mark(self, session_id, now, on):
+        try:
+            key = recheck.live_key(session_id)
+            if not (on or key in self.marked) or migrating(self.k.home):
+                return
+            recheck.mark_live(self.k.store, key, now, on=on)
+            (self.marked.add if on else self.marked.discard)(key)
+        except Exception as exc:  # a busy Store: a missed mark costs one early check, a missed clear expires
+            log.debug("Muse live-turn mark skipped: %s", exc)
+
+    def muse_run(self):
+        """(job, execution id) when the running code is one of Muse's own cron runs, by job ownership; else None."""
+        run = self.execution() if self.execution else None
+        if run is None:
+            return None
+        if run.job_id not in self.jobs:
+            found = self.k.adapter.cron.jobs()
+            if not found:  # unreadable: ask again rather than remember it as someone else's job
+                return None
+            key = key_of((found.get(run.job_id) or {}).get("script"))
+            self.jobs[run.job_id] = key and ("watch" if key.startswith("watch-") else JOBS.get(key, (key,))[0])
+        job = self.jobs[run.job_id]
+        return (job, run.execution_id) if job else None
+
+    def post_api(self, usage=None, provider="", base_url="", **_):
+        tokens = usage if isinstance(usage, dict) else {}  # `usage` is the hook's own keyword
+        try:
+            run = None if self.closed else self.muse_run()
+            if not run:
+                return
+            self.routes[run[1]] = (provider, base_url)
+            with self.lock:
+                had = self.pending.setdefault((local_day(self.clock(), self.k.tz()), run[0]), {})
+                for name, value in {"requests": 1, **{n: tokens.get(f) for n, f in TOKENS.items()}}.items():
+                    had[name] = had.get(name, 0) + (value if type(value) is int and value > 0 else 0)
+            self.flush(recheck.HOOK_WAIT)
+        except Exception as exc:
+            log.warning("Muse usage count failed: %s", exc)
+
+    def flush(self, wait):
+        """Write what is pending; taken out first, so two threads never write one count twice. Put back when busy."""
+        if migrating(self.k.home):
+            return
+        with self.lock:
+            counts, self.pending = self.pending, {}
+        if not counts:
+            return
+        try:
+            kernel_usage.record(self.k.store, counts, self.clock(), self.k.tz(), wait)
+        except Exception as exc:
+            log.debug("Muse usage kept for the next flush: %s", exc)
+            with self.lock:
+                for key, add in counts.items():
+                    had = self.pending.setdefault(key, {})
+                    for name, value in add.items():
+                        had[name] = had.get(name, 0) + value
+
+    def turn_end(self, session_id="", **_):
+        """post_llm_call and on_session_end (which also covers an interrupted or failed turn)."""
+        try:
+            if self.closed:
+                return
+            if session_id:
+                self._mark(session_id, self.clock(), False)
+            run = self.muse_run()
+            if not run:
+                return
+            self.flush(USAGE_WAIT)
+            route = self.routes.pop(run[1], None)
+            if route and route[0] and preferences(self.k.home)["usage_probe"]:
+                # not a daemon: a short-lived cron process finishes the read; the copied context keeps the profile
+                threading.Thread(target=contextvars.copy_context().run, name="muse-usage-probe",
+                                 args=(kernel_usage.probe, self.k, *route, self.clock())).start()
+        except Exception as exc:
+            log.warning("Muse turn-end accounting failed: %s", exc)
 
     def tick_soon(self):
         """One background tick at a time; a tick already running covers this turn's signal next time."""

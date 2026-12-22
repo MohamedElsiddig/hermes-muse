@@ -1,14 +1,15 @@
 """Funnel: what happened between a job run and the user, counted from the Store. Counts and enums only, never notice
 text. `rollup` keeps the counts per local day in meta.funnel, so they outlive the 90-day decision log.
 
-shortcut: tokens, requests and native-UI outcomes are not counted (nothing records them yet, K13-T21/T23); packets
-and deliveries stand in for cost.
+Tokens and requests per job (meta.usage, kernel.usage) appear only where the host's hooks recorded any.
+
+shortcut: native-UI outcomes are not counted (nothing records them yet, K13-T21).
 """
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from statistics import mean, median
 
-from . import candidates, notifier
+from . import candidates, notifier, usage
 from .common import D
 
 META = "funnel"
@@ -109,7 +110,14 @@ def report(store, now, days=7, tz=timezone.utc):
     totals = count(rows, start, now + 1, now)
     delivered, checked = sum(totals["delivered"].values()), sum(totals["rechecked"].values())
     first = datetime.fromtimestamp(start, tz).date().isoformat()
+    used = {}
+    for day, jobs in ((store.meta(usage.META) if store else None) or {}).items():
+        for job, n in jobs.items() if day >= first else ():
+            used.setdefault(job, Counter()).update(n)
+    probed = store.meta(usage.PROBE) if store else None
     return {"days": days, **totals,
+            **({"usage": {job: dict(n) for job, n in sorted(used.items())}} if used else {}),
+            **({"account": probed} if probed else {}),
             "rates": {"urgent": ratio(totals["delivered_urgent"], delivered),
                       "ignored": ratio(totals["ignored"], totals["delivered_unprompted"]),
                       "recheck_suppressed": ratio(totals["rechecked"].get("suppress", 0), checked),
@@ -128,6 +136,9 @@ def rollup(k, now):
     starts = [midnight - timedelta(days=i) for i in range(REDO_DAYS)]
     rows = load(k.store, starts[-1].timestamp())
     fresh = {d.date().isoformat(): count(rows, d.timestamp(), (d + timedelta(days=1)).timestamp(), now) for d in starts}
+    for day, jobs in (k.store.meta(usage.META) or {}).items():
+        if day in fresh:
+            fresh[day]["usage"] = jobs
     oldest = (midnight - timedelta(days=KEEP_DAYS)).date().isoformat()
     with k.store.atomic():
         stored = k.store.meta(META) or {}

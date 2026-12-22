@@ -169,8 +169,8 @@ def eligible(k, now):
 def editor_job(k, now):
     """The owned job, when it can run now; else None and the window does not wait for it. A host that cannot be read
     counts as cannot run: keep-all loses nothing."""
-    # hook (K13-T23): also return None while `token_daily_max` blocks Muse cron turns
-    if paused(((k.store.meta("circuit") or {}).get("edition") or {}).get("until", 0), now):
+    from . import usage  # usage imports packets, which imports this module
+    if usage.over(k, now) or paused(((k.store.meta("circuit") or {}).get("edition") or {}).get("until", 0), now):
         return None
     job = k.adapter.cron.job(EDITOR_JOB)
     return job if job and job.get("enabled") else None

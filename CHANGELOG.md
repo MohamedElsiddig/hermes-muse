@@ -15,6 +15,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   marked `shared_session` (Slack group DMs, Matrix DMs with more than two people), which Hermes types `dm` and Muse
   treated as your private chat. Direct messages with only you are unchanged. The recent-messages excerpt also leaves out
   replies to scheduled or background turns.
+- **Live turns and usage (K13-T23).** The re-check now sees when you are in a turn (a hashed session id and a time,
+  no text) and holds an ordinary notice for it twice at most. Muse counts requests and tokens of its own job runs
+  (`GET /funnel` `usage`). New chat-only preferences `token_daily_max` (default off: once reached, no job except
+  intake and the weekly report wakes the model until local midnight; reminders and delivery still run) and `usage_probe` (default false:
+  reads the provider's account usage at most once in 6 hours). `provides_hooks` adds `post_api_request` and
+  `on_session_end`.
 - **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a
   `saved` message: the quote must be in your own lines of the message and contain the value (pasted text without a
   `>` mark or a mail header can still pass). A claim whose quote fails this is dropped on its own (`claim: refused`)

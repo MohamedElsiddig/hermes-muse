@@ -184,5 +184,9 @@ two `not_useful` cap that category's notices at ordinary priority; two `stop` or
 new notices are withdrawn; `useful` never raises a ceiling. `preferences` with `reset_learning` clears the
 learned history.
 
+`token_daily_max` (off unless the user asks) stops Muse's own job runs for the day once they used that many tokens;
+intake, the weekly report, reminders and delivery still run. `usage_probe` reads the provider account's usage; turn either on only when
+asked. An unread usage is unknown, never "used up".
+
 On Hermes 0.22.5+, the user can rate a recent sent notice with `/muse` (`useful`, `not_useful` or `stop`)
 through the command's choice prompt; passive notices stay plain text.

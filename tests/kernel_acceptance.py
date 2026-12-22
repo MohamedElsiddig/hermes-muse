@@ -9711,6 +9711,189 @@ def part_recheck(base):
     check("K13-T4 a live turn defers an ordinary notice; an unreadable host omits the transcript",
           busy["id"] is None and later == clock[0] - 601 + 600 and reasons(k, a) == ["active_user"]
           and "transcript_tail" not in free["items"][0]["delta"], [busy["id"], reasons(k, a)])
+
+    k, clock = world("chatting")
+    a = add(k, clock[0])
+    offered = []
+    for _ in range(3):  # the user is in a turn whenever the job runs
+        k.store.set_meta("live_turn", {"abc": {"at": clock[0]}})
+        offered.append(bool(k.build_packet("recheck")["id"]))
+        clock[0] += 601
+    check("K13-T23 a user who chats all day holds a notice twice at most; the model's two defers are untouched",
+          offered == [False, False, True] and p(k, a)["recheck_busy"] == 2 and not p(k, a).get("recheck_defers"),
+          [offered, reasons(k, a)])
+    return k
+
+
+def part_usage(base):
+    """K13-T23: the live-turn mark, what Muse's own cron runs cost, the daily token budget and the usage probe."""
+    from hermes_muse import entry
+    from hermes_muse.kernel import funnel, recheck, usage
+    from hermes_muse.kernel.store import Store
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.caller = lambda session_id="", **kw: {"c": "cron", "g": "group"}.get(session_id[0], "user")
+    owned_job = {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"}, "j-intake": {"script": "hermes-muse/hermes-muse-memory-upkeep.py"}}
+    host.cron.jobs = lambda: dict(owned_job)
+    asked, answer = [], [None]
+    host.account = SimpleNamespace(windows=lambda *a: asked.append(a) or answer[0])
+    k = Kernel(base / "usage", adapter=host, clock=lambda: clock[0])
+    k.store.meta("x")  # opened
+    running = [None]
+    hk = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
+    hk.tick_soon = lambda: None
+    marks = lambda: k.store.meta("live_turn") or {}
+
+    hk.pre_turn(session_id="s-one", platform="cli")
+    hk.pre_turn(session_id="s-two", platform="cli")
+    hk.pre_turn(session_id="c-run", platform="cli")
+    hk.pre_turn(session_id="g-room", platform="cli")
+    two = marks()
+    hk.turn_end(session_id="s-one", turn_id="t1", interrupted=True)
+    one_left = marks()
+    hk.post_turn(session_id="s-two", platform="cli")
+    hk.close()
+    check("K13-T23 only the user's own turns are marked, by hash and time; each clears its own mark",
+          sorted(two) == sorted(map(recheck.live_key, ("s-one", "s-two"))) and all(set(m) == {"at"} for m in two.values())
+          and list(one_left) == [recheck.live_key("s-two")] and marks() == {}, [two, one_left, marks()])
+    hk = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
+    hk.pre_turn(session_id="s-crash", platform="cli")
+    clock[0] += recheck.LIVE_TURN_TTL + 1
+    hk.pre_turn(session_id="s-next", platform="cli")
+    check("K13-T23 a crashed turn's mark expires and is dropped by the next write",
+          list(marks()) == [recheck.live_key("s-next")], marks())
+
+    blocker = sqlite3.connect(k.store.path, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        fresh = hooks.Hooks(Kernel(base / "usage", adapter=host, clock=lambda: clock[0]), clock=lambda: clock[0])
+        started = time.monotonic()
+        fresh.pre_turn(session_id="s-busy", platform="cli")
+        fresh.turn_end(session_id="s-busy")
+        took = time.monotonic() - started
+    finally:
+        blocker.rollback()
+    check("K13-T23 a busy Store writer neither breaks nor stalls a turn, even the first of a process", took < 1, took)
+
+    say = {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 100, "cache_write_tokens": 1, "total_tokens": 116,
+           "raw_usage": "SECRET"}
+    hk.post_api(usage=say, provider="p")  # a user's turn: no cron execution
+    running[0] = SimpleNamespace(job_id="someone-else", execution_id="e0")
+    hk.post_api(usage=say, provider="p")
+    check("K13-T23 users' turns and other cron jobs are not counted", k.store.meta("usage") is None, k.store.meta("usage"))
+    running[0] = SimpleNamespace(job_id="j-patrol", execution_id="e1")
+    hk.post_api(usage=say, provider="p", response={"content": "SECRET"}, assistant_message="SECRET")
+    blocker.execute("BEGIN IMMEDIATE")
+    hk.post_api(usage=None, provider="p")  # kept while the Store is busy
+    blocker.rollback()
+    blocker.close()
+    hk.turn_end(session_id="c-run")
+    hk.turn_end(session_id="c-run")
+    day = k.store.meta("usage")[datetime.fromtimestamp(clock[0], UTC).date().isoformat()]
+    check("K13-T23 a Muse run's requests are counted once, numbers only, with no probe unless opted in",
+          day == {"patrol": {"requests": 2, "input": 10, "output": 5, "cache_read": 100, "cache_write": 1, "total": 116}}
+          and "SECRET" not in json.dumps(k.store.meta("usage")) and asked == [], [day, asked])
+    k.store.set_meta("usage", {**k.store.meta("usage"), "2026-01-01": {"patrol": {"total": 1}}})
+    hk.post_api(usage=say)
+    hk.turn_end()
+    funnel.rollup(k, clock[0])
+    r = funnel.report(k.store, clock[0], 7)
+    check("K13-T23 counts older than 90 days are pruned; the funnel shows requests and tokens per job",
+          "2026-01-01" not in k.store.meta("usage") and r["usage"]["patrol"]["total"] == 232
+          and r["usage"]["patrol"]["requests"] == 3 and any("usage" in v for v in r["daily"].values()), r.get("usage"))
+
+    prefs = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+    prefs.write_bytes(render({"token_daily_max": 200, "usage_probe": True}, ""))
+    k.tick()
+    blocked = {key: entry.output(k, key).get("reason") for key in ("proactive-watch", "weekly-governance-review", "watch-x",
+                                                                   "memory-upkeep")}
+    held = invariants.circuit_breaker(k.store, clock[0])
+    check("K13-T23 over the daily budget no new agent run starts, except intake and weekly, and Health says which",
+          all(blocked[n] == "daily token budget reached" for n in ("proactive-watch", "watch-x"))
+          and all(blocked[n] != "daily token budget reached" for n in ("memory-upkeep", "weekly-governance-review"))
+          and held["level"] == "medium" and "daily token budget reached" in held["detail"] and "patrol" in held["detail"]
+          and "intake, the weekly report, reminders and delivery continue" in held["detail"], [blocked, held])
+    clock[0] += D
+    k.tick()
+    check("K13-T23 the budget resets at local midnight",
+          not usage.over(k, clock[0]) and invariants.circuit_breaker(k.store, clock[0])["level"] == "ok"
+          and "agent jobs" not in k.store.meta("circuit"), k.store.meta("circuit"))
+
+    def run(execution_id):
+        running[0] = SimpleNamespace(job_id="j-patrol", execution_id=execution_id)
+        hk.post_api(usage=say, provider="openrouter", base_url="https://example.invalid/v1")
+        hk.turn_end()
+        [t.join() for t in threading.enumerate() if t.name == "muse-usage-probe"]
+        return k.store.meta("usage_probe")
+
+    unknown = run("e2")
+    throttled = run("e3")
+    clock[0] += usage.PROBE_EVERY + 1
+    answer[0] = [{"label": "Session", "used_percent": 100.0, "reset_at": None}]
+    known = run("e4")
+    check("K13-T23 the probe asks at most once in 6 hours, from a Muse run only, and a failure is unknown",
+          len(asked) == 2 and asked[0] == ("openrouter", "https://example.invalid/v1") and unknown == throttled
+          and unknown["available"] is None and known["available"] is True and known["windows"] == answer[0], [asked, unknown, known])
+
+    k.store.set_meta("usage_probe", None)
+    owned_job.clear()
+    old = hooks.Hooks(k)  # a Hermes without current_cron_execution
+    old.post_api(usage=say)
+    old.turn_end(session_id="c-run")
+    check("K13-T23 without the host's cron identity nothing is counted and nothing fails", not old.pending, old.pending)
+
+    answer[0] = None
+    owned_job["j-patrol"] = {"script": "hermes-muse/hermes-muse-proactive-watch.py"}
+    clock[0] += usage.PROBE_EVERY + 1
+    k.store.set_meta("usage_probe", known)
+    failed = run("e5")
+    check("K13-T23 a failed probe keeps the last good windows and records the attempt and the failure",
+          failed == {**known, "at": clock[0], "failed": True}, [known, failed])
+
+    raised, host.caller = [], lambda session_id="", **kw: "user"
+    for sid in (5, b"x", ["a"]):
+        try:
+            hk.pre_turn(session_id=sid, platform="cli")
+        except Exception as exc:
+            raised.append(repr(exc))
+    check("K13-T23 a session id of the wrong type never raises out of pre_llm_call", not raised, raised)
+
+    (k.home / "muse" / "migrating.json").write_text(json.dumps({"at": clock[0]}))
+    hk.pending = {("2026-01-01", "patrol"): {"requests": 3}}
+    hk.flush(1)
+    (k.home / "muse" / "migrating.json").unlink()
+    check("K13-T23 counts are kept while a migration marker exists", hk.pending == {("2026-01-01", "patrol"): {"requests": 3}},
+          str(hk.pending))
+
+    cap = lambda: invariants.token_cap(k.store, clock[0])["level"]
+    k.tick()
+    clock[0] += 2 * D + 1
+    k.tick()
+    silent_cap = cap()
+    usage.record(k.store, {("2026-01-01", "patrol"): {"total": 0, "requests": 1}}, clock[0], UTC, 1)
+    zero = cap()
+    usage.record(k.store, {("2026-01-01", "patrol"): {"total": 5}}, clock[0], UTC, 1)
+    counted = cap()
+    clock[0] += 2 * D + 1
+    prefs.write_bytes(render({"token_daily_max": None}, ""))
+    k.tick()
+    check("K13-T23 a cap with nothing counted for 2 days is a low Health item; counting or no cap clears it",
+          [silent_cap, zero, counted, cap()] == ["low", "low", "ok", "ok"] and invariants.token_cap in invariants.STORE_CHECKS,
+          [silent_cap, zero, counted, cap()])
+
+    fresh_db = base / "race.db"
+    other = sqlite3.connect(fresh_db, isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")  # another process creating the same new file
+    release = threading.Timer(0.3, other.rollback)
+    release.start()
+    try:
+        Store(fresh_db).set_meta("x", 1)
+        outcome = "opened"
+    except sqlite3.OperationalError as exc:
+        outcome = str(exc)
+    release.join()
+    other.close()
+    check("K13-T23 first creation waits for another creator instead of failing", outcome == "opened", outcome)
     return k
 
 
@@ -10779,6 +10962,14 @@ def part_editor(base):
     fallback("job is missing", 0, offer=False, job=False, reason="unavailable")
     k2, clock2 = fallback("is stopped by the breaker", 0, offer=False, reason="unavailable",
                           prepare=lambda k, clock: k.store.set_meta("circuit", {"edition": {"until": clock[0] + D, "why": "failed_runs"}}))
+
+    def spent(k, clock):
+        from hermes_muse.kernel import usage
+        pref = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+        pref.write_text(pref.read_text().replace('"edition_editor": "on"', '"edition_editor": "on", "token_daily_max": 1'))
+        usage.record(k.store, {(datetime.fromtimestamp(clock[0], UTC).date().isoformat(), "patrol"): {"total": 5}}, clock[0], UTC, 1)
+
+    fallback("is over the daily token budget", 0, offer=False, reason="unavailable", prepare=spent)
     stalled = inv.edition_editor_stalled(k2.store, {"enabled": False}, clock2[0])
     fine = inv.edition_editor_stalled(k2.store, {"enabled": True}, clock2[0])
     check("K13-T17 health reports windows that went out unedited while the job is paused",
@@ -11687,7 +11878,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas)):
             (base / name).mkdir()
