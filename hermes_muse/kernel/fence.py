@@ -1,7 +1,8 @@
 """The read-only fence of Muse's own cron runs (K13-T25): a tool runs only if it is proven to read, or is Muse's own.
 
 Refused everywhere else, unknown names included: shell, code, files, memory, cron, delegation, browser, messaging,
-connectors. There is no preference to switch it off. The one exception: a run may run a plain command matched word
+connectors. The preference `fence` (default true) switches it off; only the Dashboard can (`fence_rules.widens`), invalid
+preferences keep it on and Health warns while it is off. The one exception: a run may run a plain command matched word
 for word: the built-in COMMANDS below (patrol, watch and check-in by default; `fence_allow` switches entries off, `fence_jobs`
 changes their jobs) and the entries the user adds in `fence_commands` (`hermes_muse/fence_rules.py` validates them). Invalid
 or unreadable preferences fail closed: no command at all, web jobs at their defaults. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in
@@ -9,7 +10,11 @@ the Store so it holds across processes; after BLOCKS refusals only Muse's tools 
 tool name, reason and count: never arguments. A matched command is audited as `terminal:<entry name>`.
 
 Patrol, watch and check-in runs may also read the paired phone with Hermes Mobile's read-only tools (PHONE); its
-write tools are refused.
+write tools are refused. A phone read runs only with `notify_when_ready: false`: by default a pending device request
+schedules a follow-up agent run in the profile (when `cron.allow_agent_scheduling` is on), which this fence would not
+cover; the run collects a pending result with mobile_request_result instead. They are built-in tools: `fence_allow`
+and `fence_jobs` treat them like built-in commands. The user adds tools by exact name in `fence_tools` (with their jobs;
+a `mobile_` one needs the same flag); they count as reads. Invalid preferences turn both off.
 
 Web tools run only in the jobs of `fence_web_jobs` (default research, feed, patrol, watch, checkin), and image or video analysis
 only of a web URL: file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
@@ -19,9 +24,6 @@ allow-list hosts, if Hermes ever offers that per job.
 
 shortcut: names are the whole proof (plus a trusted MCP server's readOnlyHint), so a multi-action or connector tool
 that could read is refused as a whole; add it here when Hermes says per action what only reads.
-
-shortcut: a phone read still pending can have Hermes Mobile schedule a follow-up reply outside this fence, only if the
-user set `cron.allow_agent_scheduling`; require `notify_when_ready: false` if that is ever not enough.
 """
 import json
 import re
@@ -37,6 +39,8 @@ READ = frozenset({"session_search"})
 PHONE = frozenset({"mobile_devices", "mobile_request_result", "mobile_calendar_events", "mobile_reminders_list",
                    "mobile_health_summary", "mobile_location", "mobile_contacts_search", "mobile_alarms_list"})
 WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
+# phone tools that send no device request, so they take no notify_when_ready (Hermes tools reference)
+NO_REQUEST = frozenset({"mobile_devices", "mobile_request_result"})
 MEDIA_URL = {"vision_analyze": "image_url", "video_analyze": "video_url"}  # these also open local files
 LOOKUP = frozenset({"tool_search", "tool_describe", "skills_list", "skill_view"})
 # intake saves what the user said with the native memory tool; kernel.upkeep.guard still refuses a deletion
@@ -45,7 +49,8 @@ READS, LOOKUPS, BLOCKS = 60, 40, 20  # per run
 AUDIT, RUNS, AUDIT_MAX, AUDIT_DAYS = "fence_audit", "fence_runs", 100, 7
 NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # `terminal:` and a 64-character entry name
 WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has used its read budget",
-       "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call"}
+       "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call",
+       "phone_follow_up": "a phone read must pass notify_when_ready=false"}
 READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
@@ -90,6 +95,7 @@ COMMANDS = {
     "reminders.list": (("remindctl", "list"), (0, 1), JSON),
     "reminders.show": (("remindctl", "show"), (0, 1), {**JSON, "--list": ANY}),
 }
+BUILTINS = (*COMMANDS, *sorted(PHONE))  # the names `fence_allow` and `fence_jobs` take
 
 
 def _matches(words, home, spec):
@@ -124,12 +130,12 @@ def user_spec(e):
 
 
 def settings(home):
-    """The preferences the fence reads. Invalid or unreadable ones fail closed: no shell command at all (built-ins and
-    user entries off), web jobs at their defaults (Health reports it)."""
+    """The preferences the fence reads. Invalid or unreadable ones fail closed: the fence on, no shell command or phone
+    or added tool at all (built-ins and user entries off), web jobs at their defaults (Health reports it)."""
     try:
         return preferences(home)
     except (ValueError, OSError):
-        return {**DEFAULT_PREFERENCES, "fence_allow": [], "fence_commands": []}
+        return {**DEFAULT_PREFERENCES, "fence": True, "fence_allow": [], "fence_commands": [], "fence_tools": []}
 
 
 def rules(home, job):
@@ -139,6 +145,13 @@ def rules(home, job):
     return [*((n, s) for n, s in COMMANDS.items() if (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)),
             *((e["name"], user_spec(e)) for e in prefs["fence_commands"]
               if e.get("enabled", True) and job in e.get("jobs", COMMAND_JOBS) and e["name"] not in COMMANDS)]
+
+
+def tools(prefs, job):
+    """The tool names a `job` run may call besides the commands: the enabled built-in tools and the user's that list it."""
+    keep, jobs = prefs["fence_allow"], prefs["fence_jobs"]
+    return {*(n for n in PHONE if (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)),
+            *(e["name"] for e in prefs["fence_tools"] if job in e.get("jobs", COMMAND_JOBS))}
 
 
 def command(args, home, job="patrol"):
@@ -160,15 +173,21 @@ def catalog():
               "interpreter": fence_rules.INTERPRETER.pattern, "shells": sorted(fence_rules.SHELLS),
               "denied": sorted(fence_rules.DENIED), "bad_flags": sorted(fence_rules.BAD_FLAGS),
               "writes": sorted(fence_rules.WRITES), "kinds": list(fence_rules.KINDS), "max_words": fence_rules.MAX_WORDS,
-              "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES}
-    return {"builtins": [{"name": n, "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
-                         for n, s in COMMANDS.items()],
+              "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES, "tool": fence_rules.TOOL.pattern,
+              "tool_writes": sorted(fence_rules.TOOL_WRITES), "families": sorted(fence_rules.FAMILIES)}
+    return {"builtins": [*({"name": n, "kind": "command", "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
+                           for n, s in COMMANDS.items()),
+                         *({"name": n, "kind": "tool", "command": n} for n in sorted(PHONE))],
             "jobs": list(fence_rules.JOBS), "command_jobs": list(fence_rules.COMMAND_JOBS),
             "web_jobs": list(fence_rules.WEB_JOBS), "rules": rules_}
 
 
 def message(tool, reason, home=None, job=None):
     """`home` set (a terminal call): say which commands this `job` may run."""
+    if reason == "phone_follow_up":
+        return (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. Call it again with "
+                "notify_when_ready set to false; if the phone has not answered yet, collect the result later in this run "
+                "with mobile_request_result.")
     text = (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
             "no shell, code, file writes, memory, messages, scheduling or connectors. Do not retry or work around it; "
             "report a source you cannot read as an error and submit your results with the Muse tools.")
@@ -218,10 +237,10 @@ def audit(store, job, tool, reason, now, tz):
 
 def refuse(k, job, tool, run, now, args=None, *, store=True):
     """The message refusing this call, or None to let it run. `store` False (an install is running): classify only."""
-    tool = str(tool)
-    if tool in MUSE or tool in JOB_WRITES.get(job, ()):
+    tool, prefs = str(tool), settings(k.home)
+    if not prefs["fence"] or tool in MUSE or tool in JOB_WRITES.get(job, ()):
         return None
-    web = tool in WEB and job in settings(k.home)["fence_web_jobs"]
+    web = tool in WEB and job in prefs["fence_web_jobs"]
     if web and tool in MEDIA_URL:
         url = args.get(MEDIA_URL[tool]) if isinstance(args, dict) else None
         web = isinstance(url, str) and url.startswith(("https://", "http://"))
@@ -233,11 +252,15 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     elif tool in LOOKUP:
         kind = "lookup"
     else:
-        phone = tool in PHONE and job in COMMAND_JOBS
-        kind = "read" if entry or web or phone or tool in READ or k.adapter.tool_info.read_only(tool) else None
+        kind = "read" if entry or web or tool in tools(prefs, job) or tool in READ or k.adapter.tool_info.read_only(tool) else None
+    # a phone request left to notify when ready would start an agent run outside this fence
+    follow = kind == "read" and tool.startswith("mobile_") and tool not in NO_REQUEST \
+        and not (isinstance(args, dict) and args.get("notify_when_ready") is False)
+    kind = None if follow else kind
     if not store:
-        return None if kind else message(tool, "not_read_only", shell, job)
+        return None if kind else message(tool, "phone_follow_up" if follow else "not_read_only", shell, job)
     reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
+    reason = "phone_follow_up" if follow and reason == "not_read_only" else reason
     if reason is None:
         if entry:
             audit(k.store, job, label, "allowed", now, k.tz())

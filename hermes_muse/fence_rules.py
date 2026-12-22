@@ -1,8 +1,10 @@
-"""Validation of the fence preferences (K13-T25): the commands and web access of Muse's own job runs the user may
-change. Pure stdlib, shared by the preference check, the model surface, the fence and Health.
+"""Validation of the fence preferences (K13-T25): the switch, commands, tools and web access of Muse's own job runs the
+user may change. Pure stdlib, shared by the preference check, the model surface, the fence and Health.
 
 A user command is one exact argv prefix plus positionals and declared flags, matched by `kernel.fence` like a built-in
-one. Nothing here can name a shell, an interpreter running inline code or a word that writes.
+one. Nothing here can name a shell, an interpreter running inline code or a word that writes. A user tool is one exact
+tool name; a name with a doing word or of a family Muse refuses (shell, code, files, memory, cron, delegation, browser,
+messaging, and the web, lookup and Muse tools, which have their own rules) is refused.
 
 shortcut: write verbs are caught by name (whole words of the program and flag names), so a program that writes under a
 harmless name passes; the user owns that choice, the Dashboard says so and Health lists every added command.
@@ -31,6 +33,14 @@ WRITES = frozenset("""send delete rm mv write upload post reply forward move fla
 commit pay buy book trash archive cancel save download export copy expunge purge remove unlink rmdir truncate drop clear
 empty exec run accept approve unsubscribe""".split())
 KEYS = {"name", "program", "min_args", "max_args", "flags", "required_flags", "jobs", "enabled"}
+TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+# a tool acts when called, so a tool name may not carry any doing word (git `log` is a read, a `log` tool writes)
+TOOL_WRITES = WRITES | frozenset("""log start stop complete add schedule submit toggle enable disable insert put patch modify
+rename share invite call dial play generate manage execute launch kill""".split())
+FAMILIES = frozenset("""terminal shell bash exec code file files process memory cron cronjob delegate delegation subagent
+browser computer message messages messaging web vision video image muse skill skills todo clarify connection connections
+connector connectors""".split())
+TOOL_KEYS = {"name", "jobs"}
 
 
 def _jobs(value):
@@ -39,6 +49,26 @@ def _jobs(value):
 
 def _writes(word):
     return next((t for t in re.split(r"[-_.:,/@%+]+", word.lower()) if t in WRITES), None)
+
+
+def tool(e):
+    """(field, problem) of the first thing wrong with one user tool entry, or None."""
+    if not isinstance(e, dict):
+        return "", "must be an object"
+    for key in sorted(set(e) - TOOL_KEYS):
+        return key, f"is not a field; fields: {', '.join(sorted(TOOL_KEYS))}"
+    name = e.get("name")
+    if not (isinstance(name, str) and TOOL.fullmatch(name)):
+        return "name", "must be 1-128 characters of letters, digits, _ . : -"
+    words = re.split(r"[-_.:]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
+    if verb := next((w for w in words if w in TOOL_WRITES), None):
+        return "name", f"has the write word {verb!r}; only tools that read can be allowed"
+    if family := next((w for w in words if w in FAMILIES), None):
+        return "name", (f"is a {family} tool: Muse refuses that family, or gives it by its own rule "
+                       "(the web by fence_web_jobs)")
+    if not _jobs(e.get("jobs", [])):
+        return "jobs", f"must be a list of job names from: {', '.join(JOBS)}"
+    return None
 
 
 def _int(value, low, high):
@@ -95,16 +125,18 @@ def entry(e):
 
 def problem(prefs, builtins=()):
     """(field, problem) of the first invalid fence preference among the keys of `prefs`, or None. `builtins`: the
-    built-in command names a user name may not reuse."""
+    built-in command and tool names a user name may not reuse."""
+    if type(prefs.get("fence", True)) is not bool:
+        return "fence", "must be true or false"
     allow, jobs = prefs.get("fence_allow"), prefs.get("fence_jobs", {})
     if allow is not None and not (isinstance(allow, list) and all(isinstance(n, str) for n in allow)):
-        return "fence_allow", "must be null or a list of built-in command names"
+        return "fence_allow", "must be null or a list of built-in command and tool names"
     if builtins and allow and (unknown := next((n for n in allow if n not in builtins), None)):
-        return "fence_allow", f"{unknown!r} is not a built-in command; names: {', '.join(builtins)}"
+        return "fence_allow", f"{unknown!r} is not a built-in command or tool; names: {', '.join(builtins)}"
     if not (isinstance(jobs, dict) and all(isinstance(n, str) and _jobs(j) for n, j in jobs.items())):
-        return "fence_jobs", f"must map built-in command names to lists of job names from: {', '.join(JOBS)}"
+        return "fence_jobs", f"must map built-in command and tool names to lists of job names from: {', '.join(JOBS)}"
     if builtins and (unknown := next((n for n in jobs if n not in builtins), None)):
-        return "fence_jobs", f"{unknown!r} is not a built-in command; names: {', '.join(builtins)}"
+        return "fence_jobs", f"{unknown!r} is not a built-in command or tool; names: {', '.join(builtins)}"
     if not _jobs(prefs.get("fence_web_jobs", [])):
         return "fence_web_jobs", f"must be a list of job names from: {', '.join(JOBS)}"
     entries = prefs.get("fence_commands", [])
@@ -118,14 +150,28 @@ def problem(prefs, builtins=()):
         if e["name"] in names:
             return f"fence_commands[{n}].name", f"{e['name']} is already a command name"
         names.add(e["name"])
+    tools = prefs.get("fence_tools", [])
+    if not (isinstance(tools, list) and len(tools) <= MAX_ENTRIES):
+        return "fence_tools", f"must be a list of at most {MAX_ENTRIES} entries"
+    names = set(builtins)
+    for n, e in enumerate(tools):
+        bad = tool(e)
+        if bad:
+            return f"fence_tools[{n}]" + (f".{bad[0]}" if bad[0] else ""), bad[1]
+        if e["name"] in names:
+            return f"fence_tools[{n}].name", f"{e['name']} is already a tool name"
+        names.add(e["name"])
     return None
 
 
 def widens(current, changes, builtins):
     """The first fence field `changes` would widen against the effective `current` preferences, or None. Chat may only
-    narrow what unattended runs can do; adding or widening needs the Dashboard (its request carries the host token)."""
+    narrow what unattended runs can do; adding or widening, and switching the fence off, needs the Dashboard (its request
+    carries the host token)."""
     def jobs(prefs, name):
         return set(prefs.get("fence_jobs", {}).get(name, COMMAND_JOBS))
+    if changes.get("fence") is False and current.get("fence", True):
+        return "fence"
     if "fence_allow" in changes:
         had = set(builtins) if current.get("fence_allow") is None else set(current["fence_allow"])
         if not (set(builtins) if changes["fence_allow"] is None else set(changes["fence_allow"])) <= had:
@@ -142,4 +188,8 @@ def widens(current, changes, builtins):
                     or not set(e.get("jobs", COMMAND_JOBS)) <= set(old.get("jobs", COMMAND_JOBS)) \
                     or (e.get("enabled", True) and not old.get("enabled", True)):
                 return "fence_commands"
+    if "fence_tools" in changes:
+        had = {e["name"]: set(e.get("jobs", COMMAND_JOBS)) for e in current.get("fence_tools", [])}
+        if any(e.get("name") not in had or not set(e.get("jobs", COMMAND_JOBS)) <= had[e["name"]] for e in changes["fence_tools"]):
+            return "fence_tools"
     return None

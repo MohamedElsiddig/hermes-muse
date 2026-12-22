@@ -14,8 +14,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False, "edition_editor": "off",
                        "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False, "ingest": False,
-                       "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence_allow": None,
-                       "fence_jobs": {}, "fence_commands": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
+                       "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence": True, "fence_allow": None,
+                       "fence_jobs": {}, "fence_commands": [], "fence_tools": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
                        "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False}
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -59,8 +59,8 @@ def check_preferences(prefs):
                      for n in ("checkin_time", "midday_time", "evening_time"))
              and (prefs.get("token_daily_max") is None
                   or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
-    from .fence import COMMANDS  # imported here: fence reads these preferences
-    wrong = fence_rules.problem(prefs, tuple(COMMANDS))
+    from .fence import BUILTINS  # imported here: fence reads these preferences
+    wrong = fence_rules.problem(prefs, BUILTINS)
     if wrong:
         raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
     if not valid:
