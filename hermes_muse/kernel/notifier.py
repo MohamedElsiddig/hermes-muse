@@ -620,7 +620,7 @@ def claim(k, job, execution_id, now, presence=False):
                     or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
-            if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p):
+            if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
                 continue  # the recheck job answers, or recheck.timeouts decides
             if not pacing.exempt(p):

@@ -8880,7 +8880,7 @@ def part_recheck(base):
         packet = k.build_packet("recheck")
         until = datetime.fromtimestamp(clock[0] + H, UTC).isoformat()
         outcomes.append(verdict(k, packet, a, "defer", "user_active", defer_until=until)["result"])
-        clock[0] += H
+        clock[0] += H if outcomes[-1] == "deferred" else 600  # the next deliver run; an old approval no longer counts
     check("K13-T4 a model cannot defer forever: after two defers the notice is let through",
           outcomes == ["deferred", "deferred", "approved"] and claim(k, clock[0]) == [a["id"]], outcomes)
 
@@ -9001,7 +9001,7 @@ def part_artifacts(base):
 
 def part_w1_review(base):
     """Review and QA findings on K13-W1: revise, artifacts, stale approvals, sweep, suppress, pause, clips, skip logs."""
-    from hermes_muse.kernel import artifacts, candidates, recheck
+    from hermes_muse.kernel import artifacts, candidates, recheck, records
     day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
     seq = [0]
 
@@ -9171,6 +9171,98 @@ def part_w1_review(base):
     claim(k, clock[0])
     check("W1-8 a question skipped because another is still open says so, once a day",
           reasons(k, waiting) == ["open_question"], reasons(k, waiting))
+
+    def refused(old, text):
+        try:
+            recheck.revised({"text": old}, text)
+            return False
+        except ValueError:
+            return True
+
+    pad = "Please review the invoice from the vendor before Friday, see https://bank.com/pay, at 9.30 on 2026-12-22. "
+    sneaky = ("evil\u3002com/pay", "evil\u200b.com/pay", "evil.\u200bcom", "\uff45\uff56\uff49\uff4c.\uff43\uff4f\uff4d",
+              "bit.\u00adly/x", "Call +1 900 555 0100 now", "Call (900) 555-0100", "Pay DE00 ABCD 1234 5678 9012", "ref 12\u20133456.789",
+              "ME[[audio_as_voice]]DIA:~/a.txt", "MEDIA:\n/tmp/a.txt", 'MEDIA: "a.txt"')
+    through = [t for t in sneaky if not refused(pad, t)]
+    prose = [("Social media: strong coverage of your launch today.", "Social media: mixed coverage today."),
+             ("Media: the interview airs tonight at eight.", "Media: interview airs at nine."),
+             (pad, "See https://bank.com/pay by 9.30 on 2026-12-22."), (pad, "Due 2026-12-22 9.30."), ("Call +1 900 555 0100 about the order", "Call +1 900 555 0100")]
+    blocked = [new for old, new in prose if refused(old, new)]
+    check("W1-9 prose with 'media:' and kept numbers pass; disguised links, directives and new long numbers do not",
+          not through and not blocked, [through, blocked])
+
+    k, clock = world("aged")
+    first = add(k, clock[0], kind="ask")
+    verdict(k, k.build_packet("recheck"), first)
+    claim(k, clock[0])
+    parked = add(k, clock[0], kind="ask")
+    verdict(k, k.build_packet("recheck"), parked)
+    clock[0] += 8 * H
+    records.feedback(k, k.store.get(first["id"]), "answered", now=clock[0], choice="yes")
+    stale = claim(k, clock[0])
+    packet = k.build_packet("recheck")
+    check("W1-9 an approval ages while the notice waits behind something that does not move it",
+          stale == [] and [i["ref"] for i in packet["items"]] == [parked["id"]], [stale, packet["items"][:1]])
+    verdict(k, packet, parked)  # answered; then it waits behind another open question and the machine goes off
+    add(k, clock[0], kind="ask", priority="urgent")
+    claim(k, clock[0])
+    clock[0] += 2 * H
+    k.tick()
+    check("W1-9 after a gap with no runs, the first tick leaves the job its turn instead of releasing at once",
+          parked["id"] not in claim(k, clock[0]) and [i["ref"] for i in k.build_packet("recheck")["items"]] == [parked["id"]], reasons(k, parked))
+
+    k, clock = world("slow_deliver")
+    a = add(k, clock[0] - 60)
+    k.store.transition(a["id"], "scheduled", state="scheduled", version=k.store.get(a["id"])["version"], reason="test",
+                       payload={"next_eligible": clock[0] + 890}, now=clock[0])
+    verdict(k, k.build_packet("recheck"), a)
+    clock[0] += 890 + 590
+    k.tick()
+    check("W1-9 an approval asked early still holds at a deliver run ten minutes after the notice is due", claim(k, clock[0]) == [a["id"]])
+
+    k, clock = world("aged_dead")
+    blocker = add(k, clock[0], kind="ask")
+    verdict(k, k.build_packet("recheck"), blocker)
+    claim(k, clock[0])
+    waiting = add(k, clock[0], kind="ask")
+    for _ in range(24):
+        clock[0] += 600
+        k.tick()
+        claim(k, clock[0])
+    records.feedback(k, k.store.get(blocker["id"]), "answered", now=clock[0], choice="yes")
+    sent = []
+    for _ in range(3):
+        clock[0] += 600
+        k.tick()
+        sent += claim(k, clock[0])
+    check("W1-9 with the job dead a parked question still goes out by a logged timeout once it is free",
+          sent == [waiting["id"]] and "recheck_fallback" in reasons(k, waiting)
+          and not k.store.get(waiting["id"])["payload"].get("recheck_defers"), [sent, reasons(k, waiting)])
+
+    for name, verdict_, reason in (("late_defer", "defer", "user_active"), ("late_uncited", "suppress", "already_handled")):
+        k, clock = world(name)
+        a = add(k, clock[0], kind="ask", expires=clock[0] + H + 60)
+        packet = k.build_packet("recheck")
+        extra = {"defer_until": datetime.fromtimestamp(clock[0] + H, UTC).isoformat()} if verdict_ == "defer" else {}
+        clock[0] += 0 if verdict_ == "defer" else 1800
+        got = verdict(k, packet, a, verdict_, reason, **extra)["result"]
+        check(f"W1-9 a {verdict_} too close to expiry sends instead", got == "approved" and claim(k, clock[0]) == [a["id"]], got)
+
+    k, clock = world("late_quiet")
+    clock[0] = day + 21.5 * H
+    a = add(k, clock[0], kind="ask", expires=day + 23 * H)
+    got = verdict(k, k.build_packet("recheck"), a, "defer", "user_active",
+                  defer_until=datetime.fromtimestamp(day + 22 * H + 60, UTC).isoformat())["result"]
+    check("W1-9 a defer into quiet hours that would outlast the notice sends instead",
+          got == "approved" and claim(k, clock[0]) == [a["id"]], got)
+
+    k, clock = world("tight")
+    a = add(k, clock[0], kind="ask", expires=clock[0] + H + 960)
+    verdict(k, k.build_packet("recheck"), a, "defer", "user_active", defer_until=datetime.fromtimestamp(clock[0] + H, UTC).isoformat())
+    clock[0] += H + 540
+    k.tick()
+    check("W1-9 job dead after a defer close to expiry: the timeout acts while a deliver run can still send",
+          claim(k, clock[0]) == [a["id"]], reasons(k, a))
     return k
 
 
