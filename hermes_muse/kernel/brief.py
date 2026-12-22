@@ -88,6 +88,20 @@ def _sections(k, now, tz):
     return [f"{heading}: " + "; ".join(items) for heading, items in lines if items]
 
 
+def mentioned(k, goal, since):
+    """Whether a brief written and sent at or after `since` listed this goal as due or waiting."""
+    label = _label(goal["payload"].get("title") or "(untitled)")
+    for e in k.store.query("notice", state="sent", since=since):
+        p = e["payload"]
+        if p.get("topic") != notifier.BRIEF_TOPIC or (p.get("verified_at") or 0) < since:
+            continue
+        for line in p["text"].split("\n"):
+            heading, _, listed = line.partition(": ")
+            if heading in ("Goals due", "Waiting on you") and label in listed.split("; "):
+                return True
+    return False
+
+
 def next_brief(prefs, now, tz):
     """Profile-local ISO 8601 time of the next brief (seconds precision), or None when `brief` is not on.
     Inside the waking window it is now; otherwise the next local start_hour:00, matching notifier.awake."""

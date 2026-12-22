@@ -467,10 +467,15 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    both. These notices are `private`: on a room, `all` or unknown delivery route they are withdrawn.
    Detectors (`kernel/detectors.py`) let code watch its own records and wake the model only on a fire. Each open goal
    gets `goal_deadline` and `goal_field`; `entity_field` (whitelisted kinds and fields, change/equals/threshold) is a
-   kernel API with no user-facing action yet. The baseline is the present, so an upgrade raises nothing. A change made
+   kernel API with no user-facing action yet. The baseline is the present, so an upgrade raises nothing (only a deadline
+   passed within the hour before the first tick still fires). A change made
    in chat, by Muse or by an executor is absorbed; a goal the user heard of in the last 2 days, and a second change
-   within 6 hours, wait. A fire becomes a `detector` patrol item (at most 2 per packet, `send` or `skip`) whose draft
-   passes the same gates as any notice. Failing detectors back off and appear in Health only. `detectors.push` records
+   within 6 hours, wait. With the daily brief on, a reached deadline waits a day for a sent brief that lists the goal.
+   A fire becomes a `detector` patrol item (at most 2 per packet, least offered first, `send` or `skip`) offered until
+   answered or 24 hours old (3 days for a deadline; the drop is logged). Its notice passes the same gates as any notice,
+   lives at least 3 days, and cools down per target; a deadline notice is not paused for ignored ones. Moving a deadline
+   or closing the goal drops the pending fire and withdraws the unsent notice. Detectors run before fade, so a deadline is
+   told before the dormant question. Failing detectors back off and appear in Health only. `detectors.push` records
    events delivered by someone else; nothing calls it yet, and polling an external source still needs the user's own
    webhook or tool.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
@@ -581,7 +586,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    gets one question (`goal:<id>:fade:<episode>:<attempt>`), at most 3 new ones a day;
    a withdrawn, expired, failed or unknown question is asked again up to 3 times, then `fade_blocked` is reported.
    Code cancels the goal `goal_fade_days` (default 3) after the question's `dispatched_at`, only once it is really
-   sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a future deadline, an active watch, a live
+   sent, and `goal_update(status=active)` revives it. Waiting goals fade too; a deadline not yet 2 days past (or first noticed by its detector within 2 days), an active watch, a live
    assignment, a running owner, `no_fade` or `research` metadata hold a goal, and a waiting assignment stalls in 3 days and stops holding it.
 9. **Hooks** (user callers only, except the intake guard of flow 1 in `pre_tool_call`/`post_tool_call`). `pre_llm_call` (`pre_turn`) injects at most three things: a high Health line, a
    one-line summary when it changed, and memory_receipts for failed or staged native memory writes (once each). For each of at most 3 `suggestions.live_pending` (pending suggestions whose suggestion notice is live, oldest first) it also appends one uncached line with the suggestion id, kind, title/what, due or schedule and (for commitment) quote; the line repeats each turn until resolved. When the user's message already answers it, the assistant records `muse_manage feedback(kind=suggestion, id=…, value=useful|not_useful)`; otherwise it asks once in that reply with native `clarify` choices `Yes`/`No`/`Change time` (Yes records `useful`; No records `not_useful`; Change time records `useful` then moves the created commitment's `due_at` with `muse_manage commitment_update`, asking for the time first if unknown) and records the answer the same way, falling back to one plain-text question and recording the user's reply when `clarify` is unavailable or cancelled. It never creates the commitment or goal directly, never shows internal ids to the user and does not use `/muse`. It also appends at most two uncached read-only hint lines for live user turns: `[Muse open commitments]` for open commitments due today (profile-local) or reminded in the last 24h, with id, what and profile-local time, pointing to `muse_manage commitment_update`, and quick-action `clarify` choices `Done`/`Snooze 1 hour`/`Snooze until tomorrow 9`/`Drop` (mapping to `state=done`, `state=dropped`, `due_at` now+1h or tomorrow 09:00 profile-local time); and `[Muse annual dates]` for active annual dates on a lead day today, with id, label, kind and occurrence date, pointing to `muse_manage feedback` kind `annual_date` value `stop`, with choices `Keep`/`Stop` (Keep or cancel writes nothing). A user reply that already answers one is applied directly without `clarify`; an unavailable or cancelled `clarify` falls back to one plain-text question and the reply is applied the same way. Passive notices stay plain text with no buttons, and no `/muse` command is involved. A receipt names its cause (waiting for

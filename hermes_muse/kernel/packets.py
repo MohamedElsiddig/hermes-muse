@@ -573,8 +573,8 @@ def submit(k, packet_id, results, now):
                     raise ValueError(f"why must be a string of at most {journal.WHY_MAX} characters")
                 if r.get("verdict") != "skip":
                     raise ValueError("why applies only to verdict skip")
-                if item["kind"] not in ("observed", "notice", "lookback", "detector"):
-                    raise ValueError("why applies only to observed or notice items")
+                if item["kind"] not in ("observed", "notice", "lookback"):
+                    raise ValueError(f"why applies only to observed or notice items (and lookback ones); this is a {item['kind']} item")
             if item["kind"] == "observed" and r.get("verdict") in ("send", "supersede"):
                 sends += 1
                 if sends > p["budget"]["items"]:

@@ -9948,12 +9948,6 @@ def part_detectors(base):
           one_fire["fired"] == 1 and fire[0]["diff"] == {"title": ["Synthetic goal 3", "Edited outside chat"]}
           and cooled["fired"] == 0 and after["fired"] == 1, [fire, cooled, after])
 
-    k, clock, host = world("brief", brief=True, goal_dormant_days=None)
-    goal(k, clock, 1, clock[0] + H)
-    tick(k)
-    clock[0] += 2 * H
-    check("K13-T18 with the daily brief on, a due goal is the brief's to tell", tick(k)["fired"] == 0 and pending(k) == [], pending(k))
-
     # -- offers, the cap, due notices stay ------------------------------------------------------------
     k, clock, host = world("offers", goal_dormant_days=None)
     for n in range(3):
@@ -9963,26 +9957,24 @@ def part_detectors(base):
     clock[0] += D / 3 + H
     tick(k)
     pk, items = patrol(k)
-    offered = [f["offers"] for e in k.store.query("detector") for f in e["payload"]["fires"]]
-    for _ in range(2):
+    rounds = [items]
+    for _ in range(5):
         clock[0] += 31 * 60
         tick(k)
-        pk2, items2 = patrol(k)
-    clock[0] += 31 * 60
-    tick(k)
-    check("K13-T18 at most 2 fires per packet, oldest first, beside due notices; an unanswered one is offered once more",
-          len(items) == 2 and sorted(offered) == [0, 1, 1]
-          and any(i["ref"] == due["id"] for i in pk["items"]) and {i["title"] for i in items2} == {f"Synthetic goal {n}" for n in range(3)} - {i["title"] for i in items}
-          and len(patrol(k)[1]) == 1, [items, offered, items2])
-    clock[0] += 31 * 60
-    tick(k)
+        rounds.append(patrol(k)[1])
+    offered = sorted(f["offers"] for e in k.store.query("detector") for f in e["payload"]["fires"])
+    check("K13-T18 at most 2 fires per packet beside due notices; the least offered go first, and none is used up",
+          [len(r) for r in rounds] == [2] * 6 and len({i["title"] for i in rounds[0] + rounds[1]}) == 3
+          and offered == [4, 4, 4] and any(i["ref"] == due["id"] for i in pk["items"]), [offered, rounds[:2]])
     pk, items = patrol(k)
-    skipped = answer(k, pk, items[0], "skip", why="not worth it") if items else None
-    clock[0] += D
+    refused = answer(k, pk, items[0], "skip", why="not worth it")
+    skipped = answer(k, pk, items[0], "skip")
+    clock[0] += 3 * D
     tick(k)
-    check("K13-T18 skip logs a decision and clears; an unanswered fire is dropped after a day",
-          pending(k) == [] and (not items or skipped == {"ref": items[0]["ref"], "result": "skipped"}
-          and any(d["payload"]["reason"] == "detector_skip" for d in k.store.query("decision"))), [skipped, pending(k)])
+    reasons = [d["payload"]["reason"] for d in k.store.query("decision")]
+    check("K13-T18 why is refused on a detector item; skip logs; a deadline fire unanswered for 3 days is logged when dropped",
+          "detector item" in refused.get("error", "") and skipped["result"] == "skipped" and pending(k) == []
+          and reasons.count("detector_skip") == 1 and reasons.count("detector_dropped") == 2, [refused, skipped, reasons])
 
     # -- closed, reopened, stopped ---------------------------------------------------------------------
     k, clock, host = world("reopen", goal_dormant_days=None)
@@ -10092,7 +10084,7 @@ def part_detectors(base):
         return {"platform": "webhook", "route_hash": "r1", "message_id": f"m{n}", "title": f"Synthetic build {n} failed",
                 "text": "token: abcd1234efgh", "url": "https://example.com/b", "at": clock[0], **extra}
     results = [detectors.push(k.store, "webhook:ci", event(1), clock[0]), detectors.push(k.store, "webhook:ci", event(1), clock[0])]
-    for n in (2, 3):
+    for n in (2, 3, 3):
         results.append(detectors.push(k.store, "webhook:ci", event(n), clock[0] + n))
     d = k.store.query("detector")[0]
     clock[0] += 60
@@ -10101,8 +10093,8 @@ def part_detectors(base):
     polled = len(k.store.events(d["id"])) - before
     pk, items = patrol(k)
     check("K13-T18 push: deduped, two pending at most, redacted, no polling, offered as a detector item",
-          results == ["recorded", "duplicate", "recorded", "recorded"] and d["natural_key"].startswith("detector:push:")
-          and [i["title"] for i in items] == ["Synthetic build 2 failed", "Synthetic build 3 failed"]
+          results == ["recorded", "duplicate", "recorded", "full", "full"] and d["natural_key"].startswith("detector:push:")
+          and [i["title"] for i in items] == ["Synthetic build 1 failed", "Synthetic build 2 failed"]
           and "abcd1234" not in seen(json.dumps(items)) and "next_check_at" not in d["payload"]
           and polled == 0, [results, items])
     out = answer(k, pk, items[1])
@@ -10116,6 +10108,160 @@ def part_detectors(base):
     check("K13-T18 push: its notice carries the source; a stopped one refuses; expiry, then a new event re-arms",
           out["result"] == "drafted" and own(k)[0]["payload"]["source_id"] == "webhook:ci" and stopped == "stopped" and late == "recorded"
           and expired == ["expired"] and armed == "recorded", [out, stopped, expired, armed])
+
+    # -- review: default preferences -------------------------------------------------------------------
+    def default(name, **prefs):
+        k, clock, host = world(name)
+        (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse " + json.dumps(prefs) + " -->\n", encoding="utf-8")
+        return k, clock, host
+
+    def run(k, clock, host, until, step=H, answering=True):
+        """Ticks, patrol and delivery until `until`; returns when detector items were offered."""
+        offered = []
+        while clock[0] < until:
+            clock[0] += step
+            k.tick()
+            pk, items = patrol(k)
+            if items and answering:
+                offered.append(clock[0])
+                for i in items:
+                    answer(k, pk, i, topic="goal deadline")
+            for i in pk["items"]:
+                if i["kind"] == "notice" and answering:
+                    k.submit(pk["id"], [{"candidate_ref": i["ref"], "verdict": "send"}])
+            if not items:
+                k.submit(pk["id"], [])
+            deliver_all(k, host)
+        return offered
+
+    def told_of(k):
+        return [e["state"] for e in own(k)]
+
+    k, clock, host = default("fade")
+    due_at = clock[0] + 7 * D
+    slug = goal(k, clock, 1, due_at)
+    tick(k)
+    run(k, clock, host, due_at + 2 * D - H)
+    asked = [e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC]
+    check("K13-T18 default preferences: a passed deadline is told before the dormant question, and the goal lives",
+          told_of(k) == ["sent"] and not asked and k.store.get("goal:" + slug)["state"] == "active", [told_of(k), len(asked)])
+    run(k, clock, host, due_at + 3 * D)
+    check("K13-T18 the dormant question starts 2 days after the deadline",
+          [e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC] != [], None)
+
+    k, clock, host = default("moved", goal_dormant_days=None)
+    slug = goal(k, clock, 1, clock[0] + H)
+    tick(k)
+    clock[0] += 2 * H
+    tick(k)
+    pk, items = patrol(k)
+    goals.update(k, slug, {"deadline": clock[0] + 30 * D}, now=clock[0])
+    late = answer(k, pk, items[0])
+    clock[0] += 31 * 60
+    check("K13-T18 a moved deadline drops the old fire: at submit while its packet is out, and before the next offer",
+          late["result"] == "not_pending" and own(k) == [] and patrol(k)[1] == [], [late, pending(k)])
+    goals.update(k, slug, {"deadline": clock[0] + H}, now=clock[0])
+    clock[0] += 2 * H
+    tick(k)
+    goals.update(k, slug, {"deadline": clock[0] + 30 * D}, now=clock[0])
+    unticked = patrol(k)[1]
+    tick(k)
+    check("K13-T18 even before a tick the old fire is not offered, and the tick removes it",
+          unticked == [] and pending(k) == [], [unticked, pending(k)])
+
+    k, clock, host = default("retract", goal_dormant_days=None)
+    moved, done = goal(k, clock, 1, clock[0] + H), goal(k, clock, 2, clock[0] + H)
+    tick(k)
+    clock[0] += 2 * H
+    tick(k)
+    pk, items = patrol(k)
+    for i in items:
+        answer(k, pk, i)
+    goals.update(k, moved, {"deadline": clock[0] + 30 * D}, now=clock[0])
+    goals.update(k, done, {"status": "done", "evidence": "checked"}, now=clock[0])
+    tick(k)
+    check("K13-T18 a queued deadline notice is withdrawn when the deadline moves or the goal closes",
+          [e["state"] for e in own(k)] == ["withdrawn", "withdrawn"], [e["state"] for e in own(k)])
+
+    k, clock, host = default("fresh", goal_dormant_days=None)
+    goal(k, clock, 1, clock[0] + 5 * 60)
+    clock[0] += 20 * 60
+    check("K13-T18 on a new profile a deadline passed just before the first tick fires", tick(k)["fired"] == 1, pending(k))
+
+    k, clock, host = default("offline")
+    for n in range(10):
+        goal(k, clock, n, clock[0] + D + n * H)
+    tick(k)
+    back = clock[0] + 7 * D
+    clock[0] = back
+    run(k, clock, host, back + 5 * D, step=30 * 60)
+    check("K13-T18 ten deadlines passed during a week offline are all told, at the default pacing",
+          told_of(k) == ["sent"] * 10 and len({e["payload"]["topic_key"] for e in own(k)}) == 10
+          and {e["payload"]["topic"] for e in own(k)} == {"goal deadline"}, told_of(k))
+
+    k, clock, host = default("early", goal_dormant_days=None)
+    tick(k)
+    slug = goal(k, clock, 1, clock[0] + 5 * 60)
+    past = goal(k, clock, 2, clock[0] - H)
+    clock[0] += 20 * 60
+    check("K13-T18 a new goal whose deadline passed before its first check fires; one written already past does not",
+          tick(k)["fired"] == 1 and det(k, "goal_deadline", slug)["payload"]["fires"] != [], pending(k))
+
+    k, clock, host = default("brief", brief=True)
+    slug, held = goal(k, clock, 1, clock[0] + H), goal(k, clock, 2, clock[0] + H)
+    goals.update(k, held, {"waiting_user": True}, now=clock[0])
+    tick(k)
+    due_at = clock[0] + H
+    run(k, clock, host, due_at + D + 6 * H)
+    briefs = [e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC]
+    check("K13-T18 a due or waiting goal shown in a sent brief gets no second notice",
+          own(k) == [] and pending(k) == [] and any(e["state"] == "sent" for e in briefs), [told_of(k), len(briefs)])
+
+    k, clock, host = default("nobrief", brief=True, blocked_topics=[notifier.BRIEF_TOPIC])
+    slug = goal(k, clock, 1, clock[0] + H)
+    tick(k)
+    due_at = clock[0] + H
+    early = run(k, clock, host, due_at + D - H)
+    later = run(k, clock, host, due_at + D + 2 * H)
+    check("K13-T18 with the brief on but none sent, the detector speaks after a day",
+          early == [] and len(later) == 1 and told_of(k) == ["sent"], [early, later, told_of(k)])
+
+    # -- clocks, DST, a reopened goal, Health -----------------------------------------------------------
+    from zoneinfo import ZoneInfo
+    k, clock, host = world("dst", goal_dormant_days=None)
+    zone = ZoneInfo("Europe/Berlin")
+    host.now = lambda: datetime.fromtimestamp(clock[0], zone)
+    clock[0] = datetime(2026, 10, 24, 12, tzinfo=zone).timestamp()
+    due_at = datetime(2026, 10, 25, 2, 30, fold=1, tzinfo=zone).timestamp()  # the repeated hour
+    slug = goal(k, clock, 1, due_at)
+    tick(k)
+    clock[0] = due_at - H  # the first 02:30
+    early = tick(k)["fired"]
+    clock[0] = due_at
+    fired = tick(k)["fired"]
+    check("K13-T18 DST: a deadline in the repeated hour fires once, at its own instant, with its offset shown",
+          early == 0 and fired == 1 and patrol(k)[1][0]["diff"]["deadline"] == "2026-10-25T02:30+01:00", [early, fired])
+    clock[0] -= 2 * D
+    detectors.tick(k, clock[0])
+    back = [pending(k), det(k, "goal_deadline", slug)["state"], invariants.detectors(k.store, clock[0])["level"]]
+    clock[0] += 10 * D
+    stale_level = invariants.detectors(k.store, clock[0])["level"]
+    detectors.tick(k, clock[0])
+    check("K13-T18 clock back keeps the fire; forward past 3 days drops it once, logged; Health is low until a tick",
+          len(back[0]) == 1 and back[1:] == ["active", "ok"] and stale_level == "low" and pending(k) == []
+          and invariants.detectors(k.store, clock[0])["level"] == "ok"
+          and [d["payload"]["reason"] for d in k.store.query("decision")].count("detector_dropped") == 1,
+          [back, stale_level, pending(k)])
+    goals.update(k, slug, {"status": "done", "evidence": "checked"}, now=clock[0])
+    tick(k)
+    clock[0] += H
+    goals.update(k, slug, {"status": "active"}, now=clock[0])
+    silent = tick(k)["fired"]
+    goals.update(k, slug, {"deadline": clock[0] + H}, now=clock[0])
+    tick(k)
+    clock[0] += 7 * H
+    check("K13-T18 a reopened done goal is silent about its old deadline and speaks for a new one",
+          silent == 0 and tick(k)["fired"] == 1, [silent, pending(k)])
 
     # -- cost ----------------------------------------------------------------------------------------------
     k, clock, host = world("cost", goal_dormant_days=None)

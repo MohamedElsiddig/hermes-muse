@@ -39,7 +39,7 @@ REASONS = (
     "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
     "recheck_timeout", "recheck_fallback", "artifact_missing",
     "open_question", "edition_window", "lookback_daily_cap", "private_context_wrong_channel",
-    "detector_skip",
+    "detector_skip", "detector_dropped",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered
@@ -118,7 +118,7 @@ def fields(p, given, now, *, origin=None):
     kind = given.get("type")
     return {"components": None, "score": None, "freshness": "standard", "development_hash": None, "evidence_refs": [
                 {"source": None, "ref": ref, "fetched_at": now, "excerpt_hash": None} for ref in p.get("evidence") or ()],
-            **given, "type": kind or DEFAULT_TYPE, "typed": bool(kind), "topic_key": norm(p.get("topic")),
+            **given, "type": kind or DEFAULT_TYPE, "typed": bool(kind), "topic_key": " ".join(filter(None, (norm(p.get("topic")), p.get("topic_target")))),
             "entity_keys": entity_keys(p), "generated_at": now, "model_text": True,
             "cooldown_group": norm(p.get("topic")) or kind or DEFAULT_TYPE,
             "generation_run_id": str(origin["packet_id"]) if origin else None}
@@ -220,7 +220,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False):
     if not learns(p):
         return None
     topic = p.get("topic_key") if p.get("topic") != DONE_TOPIC else None  # one code topic for every goal
-    loose = p.get("priority") != "urgent" and not p.get("supersedes")
+    loose = p.get("priority") != "urgent" and not p.get("supersedes") and not p.get("deadline_fire")
     offer = p.get("kind") == "ask" or p.get("decision_needed")
     found, unread = [], []
     for e in rows:

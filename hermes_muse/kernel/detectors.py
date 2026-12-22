@@ -8,7 +8,9 @@ The baseline is the present: creating or re-arming never fires for what is alrea
 detector with its row and writes only when something differs or the heartbeat (next_check_at) is due, inside one
 transaction with the fire, so concurrent ticks evaluate once. A change the user (or Muse itself) just made is
 absorbed; one about a goal the user heard of lately, or within 6h of the last fire, waits and keeps the baseline.
-A pending fire is offered to patrol, answered with send or skip, and dropped after FIRE_TTL.
+With the daily brief on, a reached deadline waits a day for a sent brief that lists the goal.
+A pending fire is offered to patrol until answered with send or skip; an unanswered one is dropped after FIRE_TTL
+(DEADLINE_TTL for a deadline) with a logged decision, and a deadline that moved drops its old fire.
 """
 import hashlib
 import json
@@ -16,7 +18,7 @@ import logging
 from datetime import datetime
 
 from ..host.sessions import redact
-from . import candidates, goals, notifier, sources
+from . import brief, candidates, goals, notifier, sources
 from .common import D, H, clip, one, patch, preferences
 from .store import keys
 
@@ -41,8 +43,9 @@ WRITER_REASONS = (*USER_REASONS, *MUSE_REASONS, "sync", "goal_file_removed")
 BUILTIN_TTL = 30 * D
 COOLDOWN = 6 * H
 FIRE_TTL = D
+DEADLINE_TTL = 3 * D   # outlasts a paused or failing patrol
+NOTICE_LIFE = 3 * D
 MAX_FIRES = 2          # pending per detector
-OFFERS = 2             # a fire whose packet went unanswered is offered once more
 PER_PACKET = 2
 SEEN_MAX, SEEN_TTL = 200, 7 * D  # the age limit applies to push events only
 BACKOFF = 10 * 60
@@ -95,11 +98,11 @@ def values(e, fields):
     return out
 
 
-def baseline(detector_type, fields, target, now):
-    """The present as the starting point: a deadline already reached is seen, nothing is pending."""
+def baseline(detector_type, fields, target, now, seen_until=None):
+    """The present as the starting point: a deadline reached by `seen_until` (now) is seen, nothing is pending."""
     snapshot = values(target, fields)
     due = snapshot.get("deadline")
-    seen = [[_hash(["deadline", due]), now]] if detector_type == "goal_deadline" and due is not None and due <= now else []
+    seen = [[_hash(["deadline", due]), now]] if detector_type == "goal_deadline" and due is not None and due <= (seen_until or now) else []
     return {"snapshot": snapshot, "watermark": {"at": now, "key": _hash(snapshot)}, "seen_keys": seen, "fires": [],
             "last_checked_at": now, "last_change_at": None, "consecutive_failures": 0, "cooldown_until": None,
             "stopped_by": None}
@@ -112,7 +115,7 @@ def _arm(store, found, natural_key, payload, *, deadline, now):
     return patch(store, found["id"], "active", reason="detect:arm", payload=payload, deadline=deadline, now=now)
 
 
-def create(k, detector_type, spec, *, owner, scope, cadence, stop_condition, expires, destination, closing=False, now):
+def create(k, detector_type, spec, *, owner, scope, cadence, stop_condition, expires, destination, closing=False, seen_until=None, now):
     """A detector over one existing row. cadence is the heartbeat in seconds (1h-1d); a change is seen on any tick."""
     kind, target_id, fields = check_spec(detector_type, spec)
     if owner not in ("system", "user") or not isinstance(scope, str) or not 0 < len(scope) <= 200:
@@ -128,7 +131,7 @@ def create(k, detector_type, spec, *, owner, scope, cadence, stop_condition, exp
     natural_key = keys.detector_key(detector_type, name)
     payload = {"detector_type": detector_type, "spec": spec, "owner": owner, "scope": scope, "cadence": cadence,
                "stop_condition": stop_condition, "expires": expires, "destination": destination, "closing": bool(closing),
-               "next_check_at": now + cadence, **baseline(detector_type, fields, target, now)}
+               "next_check_at": now + cadence, **baseline(detector_type, fields, target, now, seen_until)}
     with k.store.atomic():
         found = one(k.store, "detector", natural_key)
         if found and found["state"] == "active":
@@ -142,7 +145,12 @@ def stop(store, entity_id, *, now):
 
 
 def ensure(k, now):
-    """The built-in detectors of every open goal: created at the present, renewed, re-armed when a goal reopens."""
+    """The built-in detectors of every open goal: created at the present, renewed, re-armed when a goal reopens. A goal
+    made since the first tick still hears a deadline that passed before its detector existed."""
+    since = k.store.meta("detectors_since")
+    if since is None:
+        since = now - H  # an upgrade stays silent about the past; a goal made just before this tick is still heard
+        k.store.set_meta("detectors_since", since)
     found = {e["natural_key"]: e for e in k.store.query("detector")}
     made = 0
     for goal in k.store.query("goal", state=goals.OPEN):
@@ -157,9 +165,11 @@ def ensure(k, now):
             spec = {"goal_id": goal["natural_key"]}
             if name == "goal_field":
                 spec["fields"] = list(FIELDS["goal"])
+            born = goal["payload"].get("created")
+            born = max(since, born) if d is None and type(born) in (int, float) else None
             try:
                 create(k, name, spec, owner="system", scope=goal["natural_key"], cadence=D, stop_condition="target_closed",
-                       expires=now + BUILTIN_TTL, destination="patrol", now=now)
+                       expires=now + BUILTIN_TTL, destination="patrol", seen_until=born, now=now)
                 made += 1
             except ValueError as exc:  # one malformed goal does not stop the others
                 log.warning("Muse could not watch goal %s: %s", goal["natural_key"], exc)
@@ -183,21 +193,34 @@ def told(k, slug, target, now):
                    "notice", state=notifier.LIVE | set(notifier.SPENT), since=now - candidates.ENTITY_AFTER)))
 
 
-def briefed(k):
-    """The daily brief lists due goals, so a reached deadline needs no second voice."""
+def briefing(k):
     try:
-        prefs = preferences(k.home)
+        return preferences(k.home)["brief"]
     except ValueError:  # invalid preferences hold every notice anyway
         return False
-    return prefs["brief"] and notifier.BRIEF_TOPIC not in prefs["blocked_topics"]
 
 
 def shown(value, tz):
     return datetime.fromtimestamp(value, tz).isoformat(timespec="minutes") if type(value) is float else value
 
 
-def live(fires, now):
-    return [f for f in fires if now - FIRE_TTL < f["at"]]
+def ttl(p):
+    return DEADLINE_TTL if p["detector_type"] == "goal_deadline" else FIRE_TTL
+
+
+def live(fires, now, life=FIRE_TTL):
+    return [f for f in fires if now - life < f["at"]]
+
+
+def current(k, d, now):
+    """The fires still worth telling: young enough, and about the deadline the goal has now."""
+    p = d["payload"]
+    fires = live(p["fires"], now, ttl(p))
+    if p["detector_type"] != "goal_deadline":
+        return fires
+    goal = k.store.get(f"goal:{p['spec']['goal_id']}")
+    due = goal["payload"].get("deadline") if goal else None
+    return [f for f in fires if f.get("due") in (None, due)]  # the closing note has no `due`
 
 
 def evaluate(k, d, now):
@@ -205,7 +228,7 @@ def evaluate(k, d, now):
     p = d["payload"]
     if p["expires"] <= now:
         return "expired", {"fires": [], "stopped_by": "expired"}, False
-    fires = live(p["fires"], now)
+    fires = current(k, d, now)
     out = {"fires": fires} if fires != p["fires"] else {}
     if p["detector_type"] == "push":
         return None, out, False
@@ -233,18 +256,21 @@ def evaluate(k, d, now):
             key = _hash([old, new, target["updated"]])
     if key and key in {s[0] for s in p["seen_keys"]}:
         key = None
-    fire = held = False
+    fire = held = wait = False
     if key:
         if p["detector_type"] == "goal_deadline":
             # set to a time already past: whoever wrote it knows, nothing was "reached"
-            absorbed = old["deadline"] != due and due <= target["updated"] or target["state"] == "active" and briefed(k)
+            absorbed = old["deadline"] != due and due <= target["updated"]
+            if not absorbed and briefing(k):
+                absorbed = brief.mentioned(k, target, due)
+                wait = not absorbed and now < due + D
         else:
             absorbed = writer(k.store, target).startswith((*USER_REASONS, *MUSE_REASONS))
         if absorbed:
             out["seen_keys"] = [*p["seen_keys"], [key, now]][-SEEN_MAX:]
         else:
             cooling = p["cooldown_until"] and now < p["cooldown_until"] <= now + COOLDOWN
-            held = bool(cooling or kind == "goal" and told(k, target["natural_key"], target, now))
+            held = bool(wait or cooling or kind == "goal" and told(k, target["natural_key"], target, now))
             fire = not held
     if fire:
         title = clip(redact(str(target["payload"].get("title") or "(untitled)")), 200)
@@ -253,9 +279,11 @@ def evaluate(k, d, now):
         if p["detector_type"] == "goal_deadline":
             diff = {"deadline": shown(due, k.tz())}
         out.update(fires=[*fires, {"key": key, "at": now, "title": title, "summary": f"{kind} “{title}”: {what}",
-                                   "diff": diff, "offers": 0}][-MAX_FIRES:],
+                                   "diff": diff, "offers": 0,
+                                   **({"due": due} if p["detector_type"] == "goal_deadline" else {})}][-MAX_FIRES:],
                    seen_keys=[*p["seen_keys"], [key, now]][-SEEN_MAX:], last_change_at=now, cooldown_until=now + COOLDOWN)
-    if not held and new != old:
+    # a deadline's key does not depend on the baseline; keeping it would read a held one as "set to the past" later
+    if (not held or p["detector_type"] == "goal_deadline") and new != old:
         out.update(snapshot=new, watermark={"at": now, "key": _hash(new)})
     pending = out.get("fires", fires)
     if closed and not pending and not held:
@@ -300,23 +328,37 @@ def check(k, d, now):
     fired = out.get("last_change_at") == now
     patch(k.store, d["id"], state, reason="detect:fire" if fired else f"detect:{state or 'check'}", payload=out,
           deadline=deadline, now=now)
+    for f in p["fires"]:
+        if f["at"] <= now - ttl(p):
+            candidates.record_decision(k.store, d, stage="gate", reason="detector_dropped", verdict="withdrawn", now=now,
+                                       tz=k.tz())
     return fired
+
+
+def retract(k, now):
+    """Unsent deadline notices whose goal closed or moved its deadline: they can queue for days."""
+    for e in k.store.query("notice", state=notifier.UNSENT):
+        if due := e["payload"].get("deadline_fire"):
+            goal = k.store.get(e["payload"]["topic_target"])
+            if not goal or goal["state"] not in goals.OPEN or goal["payload"].get("deadline") != due:
+                notifier.drop(k, e, "withdrawn", now)
 
 
 def tick(k, now):
     """Tick step: built-ins, then every active detector, in one transaction with its fires."""
     with k.store.atomic():
+        retract(k, now)
         made = ensure(k, now)
         fired = sum(check(k, d, now) for d in k.store.query("detector", state="active"))
     return {"created": made, "fired": fired}
 
 
 def items(k, now):
-    """Patrol items of up to PER_PACKET pending fires, oldest first."""
-    rows = sorted(((f["at"], d["id"], f) for d in k.store.query("detector", state="active")
-                   for f in live(d["payload"]["fires"], now) if f["offers"] < OFFERS), key=lambda r: r[:2])
+    """Patrol items of up to PER_PACKET pending fires, least offered then oldest first."""
+    rows = sorted(((f["offers"], f["at"], d["id"], f) for d in k.store.query("detector", state="active")
+                   for f in current(k, d, now)), key=lambda r: r[:3])
     return [{"kind": "detector", "ref": f"{i}/{f['key']}", "title": f["title"], "summary": f["summary"], "diff": f["diff"],
-             "at": f["at"]} for _, i, f in rows[:PER_PACKET]]
+             "at": f["at"]} for _, _, i, f in rows[:PER_PACKET]]
 
 
 def offered(k, packet_items, now):
@@ -326,6 +368,16 @@ def offered(k, packet_items, now):
             entity_id, _, key = item["ref"].partition("/")
             patch(k.store, entity_id, reason="detect:offered", now=now, payload=lambda d: {
                 "fires": [{**f, "offers": f["offers"] + 1} if f["key"] == key else f for f in d["payload"]["fires"]]})
+
+
+def notice_life(k, priority, now):
+    """NOTICE_LIFE, longer when the daily caps cannot deliver the detector notices already queued within it."""
+    prefs = preferences(k.home)
+    caps = [c for c in (prefs["daily_max"], prefs.get(f"{priority}_per_day")) if c]
+    if not caps:
+        return NOTICE_LIFE
+    ahead = sum(bool(e["payload"].get("topic_target")) for e in k.store.query("notice", state=notifier.UNSENT))
+    return max(NOTICE_LIFE, (ahead // min(caps) + 2) * D)
 
 
 def submit(k, i, r, origin, now):
@@ -345,7 +397,7 @@ def submit(k, i, r, origin, now):
     entity_id, _, key = i["ref"].partition("/")
     with k.store.atomic():
         d = k.store.get(entity_id)
-        fire = next((f for f in live(d["payload"]["fires"], now) if f["key"] == key), None) if d and d["state"] == "active" else None
+        fire = next((f for f in current(k, d, now) if f["key"] == key), None) if d and d["state"] == "active" else None
         if not fire:
             return {"result": "not_pending"}
         p, out = d["payload"], {"result": "skipped"}
@@ -358,7 +410,10 @@ def submit(k, i, r, origin, now):
                 goal_id=target["natural_key"] if target and target["kind"] == "goal" else None,
                 interest_id=target["id"] if target and target["kind"] == "interest" else None,
                 sources=[fire["url"]] if fire.get("url") else [], source_id=p["spec"].get("source_id"), evidence=[d["id"]],
-                contract=contract, origin=origin, notice_key=keys.detector_notice_key(d["id"], key), now=now)
+                contract=contract, origin=origin, notice_key=keys.detector_notice_key(d["id"], key),
+                expires=now + notice_life(k, r["priority"], now), now=now,
+                # one target's notice never pauses another's; a deadline the user set is not paused for being ignored
+                extra={"topic_target": target["id"] if target else d["id"], "deadline_fire": fire.get("due")})
             out = {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
         patch(k.store, d["id"], reason=f"detect:{verdict}", now=now,
               payload={"fires": [f for f in p["fires"] if f["key"] != key]})
@@ -366,8 +421,9 @@ def submit(k, i, r, origin, now):
 
 
 def push(store, source_id, event, now):
-    """Record one delivered event (a webhook route) as a pending fire: "recorded", "duplicate" (seen within 7 days)
-    or "stopped" (the caller must then handle the event itself). Nothing is polled."""
+    """Record one delivered event (a webhook route) as a pending fire: "recorded", "duplicate" (seen within 7 days),
+    "full" (MAX_FIRES pending; not marked seen, so it can come again) or "stopped" (the caller must then handle the
+    event itself). Nothing is polled."""
     source_id = sources.check_id(source_id)
     if not isinstance(event, dict):
         raise ValueError("a pushed event is an object")
@@ -387,12 +443,15 @@ def push(store, source_id, event, now):
         seen = [s for s in old.get("seen_keys", ()) if s[1] > now - SEEN_TTL]
         if key in {s[0] for s in seen}:
             return "duplicate"
+        fires = live(old.get("fires", []), now)
+        if len(fires) >= MAX_FIRES:
+            return "full"
         fire = {"key": key, "at": now, "title": title, "summary": text or title, "diff": {}, "url": url, "offers": 0}
         payload = {"detector_type": "push", "spec": {"source_id": source_id, "route": route}, "owner": "user",
                    "scope": source_id, "stop_condition": "target_closed", "destination": "patrol",
                    "expires": now + BUILTIN_TTL, "seen_keys": [*seen, [key, now]][-SEEN_MAX:], "last_change_at": now,
                    "watermark": {"at": now, "key": key}, "consecutive_failures": 0, "stopped_by": None,
-                   "fires": [*live(old.get("fires", []), now), fire][-MAX_FIRES:]}
+                   "fires": [*fires, fire]}
         if d and d["state"] == "active":
             patch(store, d["id"], reason="detect:push", payload=payload, deadline=payload["expires"], now=now)
         else:  # new, or expired after 30 quiet days: a new event arms it again

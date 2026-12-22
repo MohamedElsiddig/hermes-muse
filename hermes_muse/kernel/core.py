@@ -90,8 +90,8 @@ class Kernel:
         step("watch_jobs_paused", lambda: sum(self._pause(self.store.get(m["id"]), "watch expired")
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))
-        step("fade", lambda: goals.fade(self, now))
         step("detectors", lambda: detectors.tick(self, now))
+        step("fade", lambda: goals.fade(self, now))  # after detectors, so a reached deadline is heard first
         step("findings", lambda: review.sweep(self, now))
         step("ponder_times", lambda: ponder.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))
