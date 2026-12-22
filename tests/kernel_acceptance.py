@@ -125,7 +125,8 @@ class FakeHost:
 def make_home(base, prefs=None):
     home = base / "profile"
     (home / "muse").mkdir(parents=True)
-    defaults = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": 1, "time_sensitive_per_day": 3, "blocked_topics": []}
+    defaults = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": 1, "time_sensitive_per_day": 3, "blocked_topics": [],
+                "daily_max": None, "min_gap_minutes": 0, "bundle_max": 5}  # pacing has its own part (part_pacing)
     (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
         "<!-- hermes-muse " + json.dumps({**defaults, **(prefs or {})}) + " -->\n# Preferences\n", encoding="utf-8")
     return home
@@ -309,6 +310,7 @@ def patrol(k, items, verdict="send", priority="urgent", source="mail:work", text
     packet = seen(k.build_packet("patrol"))
     observed = k.observe(packet["id"], source, items)
     results = [{"candidate_ref": o["ref"], "verdict": verdict, "text": text, "priority": priority,
+                **({"urgent_reason": "synthetic ongoing harm"} if priority == "urgent" and verdict in ("send", "supersede") else {}),
                 **({"topic": topic} if topic else {}), **({"about": about} if about else {})} for o in observed["items"]]
     return packet, observed, k.submit(packet["id"], results)
 
@@ -4679,9 +4681,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone"}
-    check("T28b no Store migration: 19 unchanged entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 19 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision"}
+    check("T28b no Store migration: 20 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 20 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -8150,6 +8152,353 @@ def part_store_concurrency(base):
     return k
 
 
+def part_candidates(base):
+    """K13-T1: the candidate contract, its hard gates and the decision log."""
+    from hermes_muse.health import invariants as inv
+    from hermes_muse.kernel import candidates, records, why
+    from hermes_muse.kernel.store import Store
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base, {"ordinary_per_day": None, "time_sensitive_per_day": None, "blocked_topics": ["crypto"]}),
+               adapter=host, clock=lambda: clock[0])
+    low = dict.fromkeys(candidates.COMPONENTS, 0.1)
+    origin = {"packet_id": "packet:synthetic", "item_ref": "o1"}
+
+    def submit(item, **result):
+        packet = k.build_packet("patrol")
+        ref = k.observe(packet["id"], "mail:work", [item])["items"][0]["ref"]
+        return k.submit(packet["id"], [{"candidate_ref": ref, "verdict": "send", "text": "Synthetic text", **result}])[0]
+
+    def reasons(notice_id):
+        return [d["reason"] for d in candidates.decisions_of(k.store, notice_id)]
+
+    bad = [submit({"upstream_id": f"bad-{i}", "title": f"Bad {i}"}, **fields) for i, fields in enumerate((
+        {"type": "gossip"}, {"freshness": "eternal"}, {"score": {"relevance": 1}}, {"score": {**low, "urgency": "high"}},
+        {"priority": "urgent"}, {"claim": "x" * 301}, {"verdict": "skip", "type": "alert"}))]
+    check("K13-T1 malformed contract fields and an urgent without urgent_reason are per-item errors and draft nothing",
+          all("error" in r for r in bad) and "urgent_reason" in bad[4]["error"] and not k.store.query("notice"), bad)
+
+    first = submit({"upstream_id": "gate-1", "title": "Gate change", "url": "https://example.org/gate"}, topic="Flight  AB1", type="alert",
+                   claim="Gate moved; token: abc123456", freshness="volatile", score=dict.fromkeys(candidates.COMPONENTS, 0.9))
+    n = k.store.get(first["notice"])
+    p = n["payload"]
+    check("K13-T1 a sent item stores its contract: typed expiry, score, normalized topic, hashed evidence, redacted text",
+          n["state"] == "scheduled" and n["deadline"] == T0 + 6 * H and p["score"] == 0.9 and p["topic_key"] == "flight ab1"
+          and p["model_text"] is True and "abc123456" not in json.dumps(p) and p["development_hash"]
+          and set(p["evidence_refs"][0]) == {"source", "ref", "fetched_at", "excerpt_hash"}
+          and p["generation_run_id"] == p["origin"]["packet_id"], p)
+    clock[0] += 60
+    same = submit({"upstream_id": "gate-other-mail", "title": "Gate change again", "url": "https://example.org/gate"}, topic="flight ab1")
+    check("K13-T1 the same topic about the same link is the same notice, logged as a duplicate",
+          same["result"] == "existing" and same["notice"] == n["id"] and "duplicate" in reasons(n["id"]), {**same, "why": reasons(n["id"])})
+
+    loud = submit({"upstream_id": "gate-loud", "title": "Gate", "url": "https://example.org/gate"}, topic="flight ab1",
+                  priority="urgent", urgent_reason="synthetic harm")
+    past = notifier.draft(k, text="Late", title="Late", priority="urgent", contract={"urgent_reason": "synthetic harm"},
+                          origin=origin, evidence=["o1"], expires=clock[0] - 1, notice_key="src:late-urgent", now=clock[0])
+    check("K13-T1 urgent passes neither dedupe nor expiry",
+          loud["result"] == "existing" and loud["notice"] == n["id"] and past["state"] == "withdrawn" and reasons(past["id"]) == ["expired"],
+          {"loud": loud, "past": past["state"]})
+
+    weak = submit({"upstream_id": "low-1", "title": "Low"}, type="alert", score=low)
+    unscored = submit({"upstream_id": "low-2", "title": "No score"}, type="alert")
+    empty = submit({"upstream_id": "prep-1", "title": "Prepared"}, type="prepared")
+    ready = submit({"upstream_id": "prep-2", "title": "Prepared"}, type="prepared", decision_needed="Pick a date")
+    urgent = submit({"upstream_id": "coin-1", "title": "Coin"}, priority="urgent", urgent_reason="synthetic harm", topic="crypto")
+    check("K13-T1 gates: below_threshold only with a score, no_decision_value, and urgent never passes a blocked topic",
+          weak["state"] == "withdrawn" and reasons(weak["notice"]) == ["below_threshold"] and unscored["state"] == "scheduled"
+          and empty["state"] == "withdrawn" and reasons(empty["notice"]) == ["no_decision_value"] and ready["state"] == "scheduled"
+          and urgent["state"] == "withdrawn" and reasons(urgent["notice"]) == ["topic_blocked"],
+          {"weak": weak, "unscored": unscored, "empty": empty, "ready": ready, "urgent": urgent})
+    bare = notifier.draft(k, text="No evidence", title="Bare", model_text=True, notice_key="src:bare", now=clock[0])
+    late = notifier.draft(k, text="Late", title="Late", origin=origin, evidence=["o1"], expires=clock[0] - 1, notice_key="src:late", now=clock[0])
+    code = notifier.draft(k, text="Code", title="Code", priority="urgent", notice_key="src:code", now=clock[0])
+    check("K13-T1 gates: no_evidence and expired withdraw a model notice; a code notice carries no contract",
+          reasons(bare["id"]) == ["no_evidence"] and reasons(late["id"]) == ["expired"] and bare["state"] == late["state"] == "withdrawn"
+          and code["state"] == "scheduled" and "model_text" not in code["payload"], {"bare": bare["state"], "late": late["state"]})
+
+    again = submit({"upstream_id": "gate-1", "title": "Gate change", "url": "https://example.org/gate"}, verdict="supersede", text="Synthetic text")
+    moved = submit({"upstream_id": "gate-1", "title": "Gate change", "url": "https://example.org/gate"}, verdict="supersede", text="Boarding now")
+    new = k.store.get(moved.get("notice", ""))
+    check("K13-T1 supersede refuses a restatement and accepts a material change, whose contract is its own",
+          "already told" in again.get("error", "") and moved.get("result") == "superseded" and new["payload"]["score"] is None
+          and new["payload"]["type"] == "alert" and new["payload"].get("claim") is None, {"again": again, "moved": moved})
+
+    records.feedback(k, k.store.get(new["id"]), "useful", "replace your text with this", now=clock[0])
+    sent = notifier.draft(k, text="Told", title="Told", origin=origin, evidence=["o1"], topic="told", sources=["https://example.org/told"],
+                          contract={"type": "awaited"}, now=clock[0])
+    for e in notifier.claim(k, host.cron.job("deliver"), "exec-told", clock[0]):
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+    clock[0] += 3 * D
+    retold = notifier.draft(k, text="Told again", title="Told again", origin=origin, evidence=["o2"], topic="told",
+                            sources=["https://example.org/told"], now=clock[0])
+    check("K13-T1 a sent topic about the same link is still a duplicate 3 days on; a click note never changes the text",
+          k.store.get(sent["id"])["state"] == "sent" and retold["existing"] and retold["id"] == sent["id"]
+          and k.store.get(new["id"])["payload"]["text"] == "Boarding now", {"sent": sent["id"], "retold": retold["id"]})
+    pulled = notifier.draft(k, text="Pull", title="Pull", evidence=["o1"], notice_key="src:pull", now=clock[0] + 10 * H)
+    notifier.withdraw(k, pulled["id"], reason="patrol:withdraw", now=clock[0])
+    check("K13-T1 a withdrawal is one decision row", reasons(pulled["id"])[-1:] == ["withdrawn"], reasons(pulled["id"]))
+
+    clock[0] += 6 * H - 120  # the volatile first notice was replaced; age a volatile one that outlives its evidence
+    old = submit({"upstream_id": "fare-1", "title": "Fare"}, type="delight", freshness="volatile", topic="fare")
+    clock[0] += 6 * H + 60
+    claimed = notifier.claim(k, host.cron.job("deliver"), "exec-stale", clock[0])
+    check("K13-T1 volatile evidence is stale after 6h: not claimed, logged, and back in the patrol's due items",
+          old["notice"] not in [e["id"] for e in claimed] and "evidence_stale" in reasons(old["notice"])
+          and old["notice"] in [i["ref"] for i in notifier.due_items(k, clock[0])], reasons(old["notice"]))
+    stalled = inv.deliver_stalled(k.store, None, clock[0])
+    check("K13-T1 Health does not call a notice stalled while its stale evidence waits for patrol",
+          old["notice"] not in stalled["evidence"], stalled)
+
+    e, rows = k.store.get(old["notice"]), len(k.store.query("decision"))
+    for _ in range(3):
+        row = candidates.record_decision(k.store, e, stage="claim", reason="evidence_stale", verdict="held", now=clock[0], tz=UTC)
+    trace = why.trace(k.store, clock[0], entity_id=old["notice"])
+    check("K13-T1 decisions: one row per reason and day, 90-day life, no notice text, shown by the trace",
+          len(k.store.query("decision")) == rows and row["deadline"] - row["state_since"] == 90 * D
+          and "Synthetic text" not in json.dumps([d["payload"] for d in k.store.query("decision")])
+          and [d["reason"] for d in trace["decisions"]] == reasons(old["notice"]) and trace["type"] == "delight",
+          {"rows": rows, "trace": trace["decisions"]})
+
+    title = {"upstream_id": "prep-2", "title": "Prepared, now with a new date", "url": "https://example.org/prep"}
+    base_item = {"upstream_id": "sup-1", "title": "Plan", "url": "https://example.org/plan"}
+    kept = submit(base_item, type="prepared", decision_needed="Pick a date", topic="plan")["notice"]
+    refused = [submit({**base_item, "title": f"Plan changed {i}"}, verdict="supersede", text=f"Changed {i}", **extra) for i, extra in
+               enumerate(({}, {"decision_needed": "Pick", "score": low}))]
+    check("K13-T1 a supersede that fails a hard gate is refused by name and leaves the old notice as it was",
+          "no_decision_value" in refused[0].get("error", "") and "below_threshold" in refused[1].get("error", "")
+          and k.store.get(kept)["state"] == "scheduled"
+          and len(k.store.query("notice", natural_key=k.store.get(kept)["natural_key"])) == 1, refused)
+
+    interest = records.remember(k, "interest", "Synthetic interest", now=clock[0])["id"]
+
+    def article(ref):
+        return notifier.draft(k, text=ref, title=ref, topic="reading", interest_id=interest, upstream_id=ref, sources=[ref],
+                              evidence=["o1"], origin=origin, now=clock[0])
+
+    one_, two_, same_link = article("https://example.org/a"), article("https://example.org/b"), \
+        notifier.draft(k, text="Again", title="Again", topic="reading", interest_id=interest, sources=["https://example.org/a"],
+                       evidence=["o1"], origin=origin, notice_key=None, upstream_id="https://example.org/a-mail", now=clock[0])
+    check("K13-T1 two Feed articles on one interest and topic are two events; the same link is one",
+          one_["id"] != two_["id"] and not two_["existing"] and same_link["existing"] and same_link["id"] == one_["id"],
+          [one_["id"], two_["id"], same_link["id"]])
+
+    seen_drafted, real_drop = [], notifier.drop
+
+    def spy(*args, **kwargs):
+        seen_drafted.extend(e["id"] for e in Store(k.store.path, readonly=True).query("notice", state="drafted"))
+        return real_drop(*args, **kwargs)
+
+    notifier.drop = spy
+    try:
+        gated = notifier.draft(k, text="Gated", title="Gated", origin=origin, notice_key="src:gated", now=clock[0])
+    finally:
+        notifier.drop = real_drop
+    check("K13-T1 a gated notice is never visible as drafted to another connection",
+          gated["state"] == "withdrawn" and not seen_drafted, seen_drafted)
+    return k
+
+
+def part_pacing(base):
+    """K13-T2: daily cap and evening reserve, gap, bundle, active user and presence, urgent borrowing."""
+    from hermes_muse.health import invariants as inv
+    from hermes_muse.kernel.common import preferences
+    from hermes_muse.kernel import candidates, pacing
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    count = [0]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        host = FakeHost(lambda: clock[0])
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, "min_gap_minutes": 0}
+        return Kernel(make_home(base / name, {**off, **prefs}), adapter=host, clock=lambda: clock[0]), clock
+
+    def add(k, now, **extra):
+        count[0] += 1
+        contract = {**({"type": extra.pop("type")} if "type" in extra else {}), "urgent_reason": "synthetic harm", "decision_needed": "choose"}
+        return notifier.draft(k, text=f"Notice {count[0]}", title=f"N{count[0]}", notice_key=f"src:pace-{count[0]}", contract=contract,
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"}, evidence=["o1"], now=now, **extra)["id"]
+
+    def claim(k, now, **kw):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{now}", now, **kw)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def held(k, i):
+        return [d["reason"] for d in candidates.decisions_of(k.store, i)], k.store.get(i)["payload"]["next_eligible"]
+
+    k, clock = world("cap", daily_max=3)
+    ids = [add(k, clock[0] + i) for i in range(4)]  # distinct ages: the queue is longest waiting first
+    morning = claim(k, clock[0] + 4)
+    reserve = held(k, ids[2])
+    assert claim(k, clock[0] + 4) == [], "a second deliver run cannot overspend"
+    evening = claim(k, day + 18 * H)
+    check("K13-T2 cap 3: two before 18:00, the third from the reserve at 18:00, the fourth waits for tomorrow's waking hours",
+          morning == ids[:2] and reserve == (["reserve"], day + 18 * H) and evening == [ids[2]]
+          and held(k, ids[3])[0][-1] == "daily_max" and held(k, ids[3])[1] == day + D + 9 * H and claim(k, day + D + 9 * H) == [ids[3]],
+          {"morning": morning, "reserve": reserve, "evening": evening, "fourth": held(k, ids[3])})
+    k, clock = world("held", daily_max=1)
+    now = clock[0]
+    add(k, now)
+    later = add(k, now + 1)
+    claim(k, now + 1)
+    stalled = inv.deliver_stalled(k.store, None, now + 7 * H)
+    check("K13-T2 a held notice is not stuck for the patrol or Health: next_eligible moved past now",
+          held(k, later)[1] == day + D + 9 * H and later not in stalled["evidence"]
+          and later not in [i["ref"] for i in notifier.due_items(k, now + 7 * H)], stalled)
+
+    k, clock = world("gap", min_gap_minutes=180, bundle_max=3)
+    kinds = ("delight", "alert", "goal", "prepared", "awaited")
+    five = {t: add(k, clock[0], type=t) for t in kinds}
+    top = claim(k, clock[0])
+    keys_ = {k.store.get(i)["payload"]["bundle_key"] for i in top}
+    second = claim(k, clock[0] + 600)
+    check("K13-T2 bundle: the top three by type go together under one bundle key; the rest wait for the gap",
+          top == [five["awaited"], five["prepared"], five["goal"]] and len(keys_) == 1 and next(iter(keys_)).startswith("b:") and second == []
+          and held(k, five["alert"]) == (["min_gap"], clock[0] + 180 * 60)
+          and claim(k, clock[0] + 180 * 60) == [five["alert"], five["delight"]], {"top": top, "second": second, "alert": held(k, five["alert"])})
+
+    k, clock = world("urgent", daily_max=1, min_gap_minutes=180, urgent_per_day=2)
+    now = clock[0]
+    add(k, now)
+    claim(k, now)
+    urgent = [add(k, now + 60 + i, priority="urgent") for i in range(3)]
+    sent = claim(k, now + 120)
+    again = claim(k, now + 720)  # the third was only demoted to time_sensitive; the next run paces it
+    debt = k.store.meta("pacing_debt")
+    tomorrow = add(k, day + D + 10 * H)
+    check("K13-T2 urgent passes cap and gap, borrows tomorrow's cap, and stops at urgent_per_day",
+          sent == urgent[:2] and again == [] and debt == {"2026-11-06": 2} and held(k, urgent[2])[0][-1] in ("daily_max", "budget")
+          and "urgent_bypass" in held(k, urgent[0])[0] and tomorrow not in claim(k, day + D + 10 * H)
+          and held(k, tomorrow)[0] == ["daily_max"], {"sent": sent, "debt": debt, "third": held(k, urgent[2]), "tomorrow": held(k, tomorrow)})
+
+    k, clock = world("active")
+    now = clock[0]
+    waits, code = add(k, now), notifier.draft(k, text="Due now", title="Reminder", topic=notifier.COMMITMENT_TOPIC, notice_key="commitment:x:1", now=now)["id"]
+    k.store.create("signal", "chat:1", {"created": now - 60}, now=now)
+    first = claim(k, now)
+    present = claim(k, now + 1200, presence=True)
+    alarm = add(k, now + 1200, priority="urgent")
+    check("K13-T2 an active or present user defers model notices only: reminders and urgent ones still go",
+          first == [code] and present == [] and held(k, waits)[0] == ["active_user", "presence_active"]
+          and claim(k, now + 1201, presence=True) == [alarm] and claim(k, now + 2100) == [waits],
+          {"first": first, "present": present, "waits": held(k, waits)})
+
+    k, clock = world("override", daily_max=1)
+    now = clock[0]
+    a, b = add(k, now), add(k, now + 1)
+    capped = claim(k, now + 1)
+    path = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"daily_max": 1', '"daily_max": 5'), encoding="utf-8")
+    c = add(k, now + 2)
+    raised = claim(k, now + 2)
+    path.write_text(text.replace('"bundle_max": 5', '"bundle_max": 9'), encoding="utf-8")
+    try:
+        claim(k, now + 3)
+        blocked = False
+    except ValueError:
+        blocked = True
+    check("K13-T2 a changed preference applies at the next claim; an invalid one blocks delivery",
+          capped == [a] and raised == [c] and blocked, {"capped": capped, "raised": raised, "b": held(k, b)})
+    for name, late in (("piggy-gap", False), ("piggy-active", True)):
+        k, clock = world(name, min_gap_minutes=0 if late else 180)
+        now = clock[0]
+        if late:
+            k.store.create("signal", "chat:1", {"created": now - 30}, now=now)
+        else:
+            add(k, now)
+            claim(k, now)
+        waits, urgent = add(k, now + 600), add(k, now + 600, priority="urgent")
+        if late:
+            k.store.create("signal", "chat:2", {"created": now + 570}, now=now + 600)
+        got = claim(k, now + 600)
+        check(f"K13-T2 {name}: an urgent notice does not carry an ordinary one past the gap or an active user",
+              got == [urgent] and held(k, waits)[0] == ["active_user" if late else "min_gap"], {"got": got, "why": held(k, waits)})
+
+    k, clock = world("night")
+    night = day + 23 * H
+    clock[0] = night
+    alert = add(k, night, type="alert")
+    fixed = notifier.draft(k, text="Fixed", title="Fixed", notice_key="src:fixed", origin={"packet_id": "p", "item_ref": "o1"},
+                           evidence=["o1"], expires=night + 6 * H, now=night)["id"]
+    clock[0] = day + D + 9 * H
+    k.tick()
+    check("K13-T2 a typed notice's life counts from when it may first be sent; an explicit expiry still wins",
+          claim(k, clock[0]) == [alert] and k.store.get(fixed)["state"] == "expired",
+          {"alert": k.store.get(alert)["state"], "fixed": k.store.get(fixed)["state"]})
+    k, clock = world("endless")
+    start = clock[0]
+    held_on = notifier.draft(k, text="Held", title="Held", notice_key="src:held", evidence=["o1"], model_text=True,
+                             contract={"type": "alert", "freshness": "research"}, now=start)["id"]
+    while clock[0] < start + 4 * D:
+        k.tick()
+        claim(k, clock[0], presence=True)
+        clock[0] += H
+    e = k.store.get(held_on)
+    check("K13-T2 repeated holds never keep a notice alive past 3 days",
+          e["state"] == "expired" and e["state_since"] <= start + 3 * D + H, {"state": e["state"], "after": (e["state_since"] - start) / D})
+
+    k, clock = world("early", daily_max=2, end_hour=17)
+    now = clock[0]
+    both = [add(k, now), add(k, now + 1)]
+    got = claim(k, now + 1)
+    check("K13-T2 no evening reserve when the waking window is closed at 18:00", got == both, got)
+
+    k, clock = world("late-receipt", daily_max=3)
+    now = clock[0]
+    lost, slow = add(k, now), add(k, now + 1)
+    for e in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-lost", now + 1):
+        notifier.apply(k, e, {"status": "unknown", "reason": "no_receipt"}, now + 2)
+    notifier.apply(k, k.store.get(slow), {"status": "sent"}, now + D)
+    clock[0] = now + 49 * H
+    k.tick()
+    counts = [pacing.snapshot(k.store, preferences(k.home), t, UTC)["count"] for t in (now + D + H, clock[0])]
+    check("K13-T2 a late receipt or closed_unknown counts against the day it was sent, not the day it settled",
+          counts == [0, 0] and k.store.get(lost)["state"] == "closed_unknown", counts)
+
+    k, clock = world("retry", daily_max=1, urgent_per_day=2)
+    now = clock[0]
+    add(k, now)
+    claim(k, now)
+    add(k, now + 1, priority="urgent")
+    for e in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-fail", now + 1):
+        notifier.apply(k, e, {"status": "failed", "reason": "run_failed"}, now + 2)
+    retried = claim(k, now + 700)
+    check("K13-T2 a retried urgent delivery borrows from tomorrow once", len(retried) == 1
+          and k.store.meta("pacing_debt") == {"2026-11-06": 1}, {"retried": retried, "debt": k.store.meta("pacing_debt")})
+
+    try:
+        from zoneinfo import ZoneInfo
+        berlin = ZoneInfo("Europe/Berlin")
+    except Exception:
+        berlin = None
+    if berlin is not None:
+        def at(d, hour, minute=0):
+            return datetime(2026, 10, d, hour, minute, tzinfo=berlin).timestamp()
+
+        k, clock = world("berlin", daily_max=2)
+        k.adapter.now = lambda: datetime.fromtimestamp(clock[0], berlin)
+        clock[0] = at(25, 10)  # the clocks went back at 03:00 today
+        first, second, third = (add(k, clock[0] + i) for i in range(3))
+        morning = claim(k, clock[0] + 3)
+        reserve = held(k, second)[1]
+        clock[0] = at(25, 18)
+        evening = claim(k, clock[0])
+        capped = held(k, third)[1]
+        clock[0] = at(26, 0, 5)
+        count = pacing.snapshot(k.store, preferences(k.home), clock[0], berlin)["count"]
+        check("K13-T2 DST day in Europe/Berlin: reserve opens at 18:00 local and the cap resets at local midnight",
+              morning == [first] and reserve == at(25, 18) and evening == [second] and capped == at(26, 9) and count == 0,
+              {"morning": morning, "reserve": reserve, "evening": evening, "capped": capped, "count": count})
+
+    check("K13-T2 pacing leaves the fixed parts alone: code notices are exempt from the snapshot",
+          pacing.exempt({"topic": notifier.BRIEF_TOPIC}) and not pacing.exempt({"topic": "anything"}))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -8159,7 +8508,8 @@ def main():
                            ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups),
                            ("ponder", part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4), ("views", part_views), ("journal", part_journal),
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
-                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17)):
+                           ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
+                           ("candidates", part_candidates), ("pacing", part_pacing)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

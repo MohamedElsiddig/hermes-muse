@@ -358,6 +358,8 @@ def record(k, item, r, now):
             evidence=[f"research:{slug}:{int(old_due)}"],
             notice_key=keys.research_notice_key(slug, old_due),
             attachment=rel,
+            model_text=True,
+            contract={"type": "prepared", "freshness": "research"},
             now=now,
         )
         new_meta = advance(meta, now, k.tz())

@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import assignments, commitments, dates, goals, intake, journal, notifier, opportunities, records, research, review, sources, suggestions, upkeep
+from . import assignments, candidates, commitments, dates, goals, intake, journal, notifier, opportunities, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, one, patch, preferences
 from .store import keys, notice_key
 
@@ -75,6 +75,14 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                          "description": "short topic label; the exact context.blocked_topics entry when the item is about one"},
                   about={"type": "string", "description": "a context.notified ref: the notified event this item is about"},
                   why={"type": "string", "maxLength": journal.WHY_MAX, "description": "skip only: one short reason why you skipped this item"},
+                  type={**enum(*candidates.TYPES), "description": "send: what kind of notice this is; it sets how long it stays worth sending"},
+                  claim={"type": "string", "maxLength": candidates.TEXTS["claim"], "description": "send: the one fact the notice rests on"},
+                  rationale={"type": "string", "maxLength": candidates.TEXTS["rationale"], "description": "send: why the user would want it now"},
+                  novelty_basis={"type": "string", "maxLength": candidates.TEXTS["novelty_basis"], "description": "send: what is new since they last heard"},
+                  decision_needed={"type": "string", "maxLength": candidates.TEXTS["decision_needed"], "description": "send of type prepared, goal or followup: what the user has to decide"},
+                  freshness={**enum(*candidates.FRESHNESS), "description": "send: how fast the evidence ages"},
+                  urgent_reason={"type": "string", "maxLength": candidates.TEXTS["urgent_reason"], "description": "priority=urgent: the concrete harm of waiting; required"},
+                  score=obj(candidates.COMPONENTS, **{c: {"type": "number", "minimum": 0, "maximum": 1} for c in candidates.COMPONENTS}),
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
                   expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"},
@@ -465,6 +473,9 @@ def observed_result(k, item, r, now):
     instead of the user. Everything else is the Notifier's."""
     verdict, rule = r.get("verdict"), item.get("rule") or {}
     options, recommendation = notifier.check_ask(r.get("options"), r.get("recommendation"))
+    contract = candidates.contract(r)
+    if contract and verdict not in ("send", "supersede"):
+        raise ValueError(f"{', '.join(f for f in candidates.FIELDS if r.get(f) is not None)} apply only to send or supersede")
     if verdict in ASSIGNED and (options is not None or recommendation is not None):
         raise ValueError("options and recommendation apply only to a question (do=ask)")
     if verdict == "dispatch":
@@ -478,7 +489,7 @@ def observed_result(k, item, r, now):
             raise ValueError("an executor has this thread; pass it on and answer `forwarded`, or skip")
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
                            kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item),
-                           options=options, recommendation=recommendation, now=now)
+                           options=options, recommendation=recommendation, contract=contract, now=now)
 
 
 HANDLERS = {

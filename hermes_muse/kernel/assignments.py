@@ -162,12 +162,14 @@ def forward(k, item, now):
     return {"result": "forwarded", "assignment": e["id"], "forwards": moved["payload"]["forwards"]}
 
 
-def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), options=None, recommendation=None, now):
-    """A notice about this state change of the assignment; same gates, budgets and delivery as any other."""
+def tell(k, e, event, text, *, kind="tell", priority="ordinary", sources=(), options=None, recommendation=None, model_text=False, now):
+    """A notice about this state change of the assignment; same gates, budgets and delivery as any other. `model_text`:
+    the text is the model's report, not one of the templates above."""
     title = (goals.read(k.home, e["payload"]["goal_id"]) or [{}])[0].get("title") or "(untitled)"
     return notifier.draft(k, text=text, priority=priority, title=title, topic=TOPIC, goal_id=e["payload"]["goal_id"],
                           sources=sources, evidence=[e["id"]], kind=kind, assignment_id=e["id"],
-                          options=options, recommendation=recommendation, now=now,
+                          options=options, recommendation=recommendation, now=now, model_text=model_text,
+                          contract={"type": "awaited"} if model_text else None,
                           notice_key=keys.assignment_notice_key(e["natural_key"], event, e["version"]))
 
 
@@ -240,13 +242,13 @@ def report(k, assignment_id, state, *, conclusion=None, evidence=None, question=
         goals.update(k, p["goal_id"], {"progress_note": note}, by="executor", now=now)
     if by not in ("user", "native"):
         notice = {
-            "waiting": lambda: tell(k, moved, "ask", question, kind="ask", options=options, recommendation=recommendation, now=now),
-            "failed": lambda: tell(k, moved, "failed", question or conclusion, kind="ask", priority="time_sensitive",
+            "waiting": lambda: tell(k, moved, "ask", question, kind="ask", model_text=True, options=options, recommendation=recommendation, now=now),
+            "failed": lambda: tell(k, moved, "failed", question or conclusion, kind="ask", priority="time_sensitive", model_text=True,
                                    options=options, recommendation=recommendation, now=now),
-            "stalled": lambda: tell(k, moved, "stalled", conclusion or told_text(k, moved, STALLED), kind="ask",
+            "stalled": lambda: tell(k, moved, "stalled", conclusion or told_text(k, moved, STALLED), kind="ask", model_text=bool(conclusion),
                                     priority="time_sensitive", options=options, recommendation=recommendation, now=now),
             "done": lambda: (p.get("tell") == "always" or (p.get("tell") != "never" and not closed)) and tell(
-                k, moved, "done", conclusion, sources=[evidence], now=now),
+                k, moved, "done", conclusion, sources=[evidence], model_text=True, now=now),
         }.get(state, lambda: None)()
         if notice:
             out["notice"] = notice["id"]

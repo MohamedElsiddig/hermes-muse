@@ -61,10 +61,23 @@ replaces what is still waiting.
   `send` re-confirms it is still true; `withdraw` it if it is resolved, stale or already handled. A dormancy question
   belongs to Muse and never appears there.
 
+## What a notice declares
+
+Say what kind of notice it is with `type`: `awaited` (the user is waiting for it), `alert`, `prepared` (work ready to
+use), `goal`, `followup`, `delight` or `connection`. The type sets how long it stays worth sending. `prepared`, `goal` and
+`followup` need `decision_needed`: with nothing to decide or use, skip the item. `freshness` says how fast the evidence
+ages (`volatile` for fares, gates and stock). `score` is optional and all six parts go together; be honest, because it
+can only hold a notice back, never push it through. Muse logs why each notice was sent, held or dropped, and
+`read(kind=trace)` shows it: use that when the user asks "why did you tell me this?" or "why not?".
+
+Notices you raise share a daily cap, a minimum gap and a bundle size (`daily_max`, `min_gap_minutes`, `bundle_max`), and
+wait while the user is in a conversation. Reminders, dates, the brief and health do not count. So one weak notice in the
+morning can cost the user a good one in the evening.
+
 ## Priority
 
 `ordinary` waits for waking hours and the daily allowance. `time_sensitive` matters today and has its own allowance.
-`urgent` bypasses quiet hours: use it only for concrete evidence of ongoing harm, such as an account compromise, fraud,
+`urgent` bypasses quiet hours and pacing and needs `urgent_reason`: use it only for concrete evidence of ongoing harm, such as an account compromise, fraud,
 a safety risk, or a deadline that passes before the next waking hour. The word "security" or an unread flag is not
 urgent. A blocked topic or a user snooze still applies to urgent items.
 

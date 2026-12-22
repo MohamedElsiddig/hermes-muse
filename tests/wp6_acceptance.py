@@ -524,7 +524,7 @@ def part_hooks(home, ids):
     saved_prefs = prefs_path.read_bytes()
     prefs_path.write_text("<!-- hermes-muse " + json.dumps({
         "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None,
-        "urgent_per_day": 50, "blocked_topics": []}) + " -->\n# Preferences\n", encoding="utf-8")
+        "urgent_per_day": 50, "blocked_topics": [], "daily_max": None, "min_gap_minutes": 0, "bundle_max": 5}) + " -->\n# Preferences\n", encoding="utf-8")
     hk = hooks.k
     now_s = time.time()
     due_s = now_s + 3600
@@ -1100,7 +1100,8 @@ def part_command(base):
 
         (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
             "<!-- hermes-muse " + json.dumps({"start_hour": 0, "end_hour": 24, "ordinary_per_day": None,
-                                              "time_sensitive_per_day": None, "urgent_per_day": 50}) + " -->\n# Preferences\n")
+                                              "time_sensitive_per_day": None, "urgent_per_day": 50, "daily_max": None, "min_gap_minutes": 0,
+                                              "bundle_max": 5}) + " -->\n# Preferences\n")
         k = Kernel(home, adapter=HostAdapter(home))
         now = time.time()
 

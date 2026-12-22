@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..content_io import DomainError, parts
+from . import candidates
 from .common import D, H, clip, local_day, local_midnight, patch, preferences
 from .store import keys
 
@@ -33,7 +34,6 @@ VERDICTS = ("send", "skip", "withdraw", "supersede")
 UNSENT = frozenset({"drafted", "scheduled"})
 LIVE = frozenset({"drafted", "scheduled", "sending", "sent"})
 SPENT = ("sending", "sent", "unknown")
-VERIFY_EVERY = D      # evidence older than this goes back to patrol before it is sent
 STUCK_AFTER = 6 * H   # eligible this long and still unsent: forced into the next patrol packet
 RETRY_REASONS = ("run_failed",)  # a failed delivery run may be retried; host_config, transport and unknown are final
 MAX_DELIVERY_RETRIES = 2
@@ -251,7 +251,8 @@ def render(p):
 
 
 def stale(p, now):
-    return p.get("topic") not in CODE_TOPICS and (p.get("verified_at") or 0) < now - VERIFY_EVERY
+    """Evidence older than its freshness class (a day unless the model said otherwise) goes back to patrol."""
+    return p.get("topic") not in CODE_TOPICS and (p.get("verified_at") or 0) < now - candidates.stale_after(p)
 
 
 def events(store, now):
@@ -295,8 +296,10 @@ def alias(k, notice_id, key, now):
 
 def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(), source_id=None, topic="",
           goal_id=None, interest_id=None, evidence=(), expires=None, observed_at=None, notice_key=None, kind="tell",
-          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, now):
-    """Create (or return the live) notice for this notice key and schedule it."""
+          assignment_id=None, origin=None, options=None, recommendation=None, attachment=None, contract=None, model_text=False, now):
+    """Create (or return the live) notice for this notice key and schedule it. A notice a model wrote (`origin`, or
+    `model_text`) carries its candidate contract and must pass the hard gates (kernel.candidates): one that fails is
+    withdrawn at once with a logged reason."""
     if priority not in PRIORITIES:
         raise ValueError(f"priority must be one of {', '.join(PRIORITIES)}")
     if kind not in KINDS:
@@ -310,24 +313,54 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         key, strong = notice_key, True
     else:
         key, strong = keys.notice_key(upstream_id, sources, title, now if observed_at is None else observed_at)
-    event = next((e for e in events(k.store, now) if key in e["payload"].get("keys", ())), None)
-    if event:  # this item was tied to an event already notified
-        return {**event, "existing": True}
-    payload = {"text": check_text(text), "priority": priority, "title": str(title or "")[:200], "upstream_id": upstream_id,
-               "sources": [str(s)[:500] for s in sources or ()][:20], "source_id": source_id, "topic": topic or "",
-               "goal_id": goal_id, "interest_id": interest_id, "evidence": list(evidence)[:20], "strong_key": strong, "generation": 0, "verified_at": now,
-               "kind": kind, "assignment_id": assignment_id}
-    if origin:
-        payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
-    if options is not None:
-        payload["options"] = options
-    if recommendation is not None:
-        payload["recommendation"] = recommendation
-    if attachment is not None:
-        payload["attachment"] = attachment
-    e = k.store.create("notice", key, payload, deadline=expires or now + 3 * D, now=now,
-                       dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
-    return e if e["existing"] else {**schedule(k, e, now), "existing": False}
+    with k.store.atomic():  # a gated notice is never visible to another process as drafted
+        event = next((e for e in events(k.store, now) if key in e["payload"].get("keys", ())), None)
+        if event:  # this item was tied to an event already notified
+            if origin or model_text:
+                candidates.record_decision(k.store, event, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
+            return {**event, "existing": True}
+        payload = {"text": check_text(text), "priority": priority, "title": str(title or "")[:200], "upstream_id": upstream_id,
+                   "sources": [str(s)[:500] for s in sources or ()][:20], "source_id": source_id, "topic": topic or "",
+                   "goal_id": goal_id, "interest_id": interest_id, "evidence": list(evidence)[:20], "strong_key": strong, "generation": 0, "verified_at": now,
+                   "kind": kind, "assignment_id": assignment_id}
+        if origin:
+            payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
+        if options is not None:
+            payload["options"] = options
+        if recommendation is not None:
+            payload["recommendation"] = recommendation
+        if attachment is not None:
+            payload["attachment"] = attachment
+        if expires:
+            payload["fixed_expiry"] = True
+        deadline, failed = expires or now + candidates.DEFAULT_EXPIRY, None
+        if origin or model_text:
+            payload.update(candidates.fields(payload, contract, now, origin=origin))
+            deadline = expires or now + candidates.expiry(payload)
+            told = None if notice_key else candidates.same_event(payload, [
+                e for e in k.store.query("notice", state=LIVE | set(SPENT), since=now - 7 * D) if e["natural_key"] != key])
+            if told:  # the same topic about the same thing: a real development is a supersede
+                candidates.record_decision(k.store, told, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
+                return {**told, "existing": True}
+            failed = candidates.precheck(payload, deadline, now)
+        e = k.store.create("notice", key, payload, deadline=max(deadline, now + 1), now=now,
+                           dedupe=(LIVE, 7 * D) if strong else (UNSENT, None))
+        if e["existing"]:
+            if origin or model_text:
+                candidates.record_decision(k.store, e, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
+            return e
+        if failed:
+            return {**drop(k, e, failed, now, stage="gate"), "existing": False}
+    return {**schedule(k, e, now), "existing": False}  # outside: it may wake the deliver job
+
+
+def drop(k, e, why, now, stage="schedule"):
+    """Withdraw an unsent notice for a code reason and log the decision."""
+    with k.store.atomic():
+        moved = patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason=why, now=now)
+        if moved:
+            candidates.record_decision(k.store, moved, stage=stage, reason=why, verdict="withdrawn", now=now, tz=k.tz())
+    return moved or k.store.get(e["id"])
 
 
 def interest_closed(k, p):
@@ -342,20 +375,27 @@ def schedule(k, e, now, prefs=None):
     p, tz = e["payload"], k.tz()
     prefs = topic_prefs(prefs, p.get("topic"))
     if interest_closed(k, p):
-        return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason="interest_closed", now=now) or k.store.get(e["id"])
+        return drop(k, e, "interest_closed", now)
     level = learned(k.store, now, category(p))
     if level == "quiet":
-        return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason="learned_quiet", now=now) or k.store.get(e["id"])
+        return drop(k, e, "learned_quiet", now)
     requested = p.get("priority", "ordinary")
     capped = "ordinary" if level == "cap" and requested != "ordinary" else requested
     priority = effective(k.store, capped, prefs, now, tz)
-    eligible = cooled(k.store, p, e["natural_key"], priority, gate(priority, prefs, now, tz, spent_today(k.store, priority, now, tz)))
+    spent = spent_today(k.store, priority, now, tz)
+    opens = gate(priority, prefs, now, tz, spent)
+    eligible = cooled(k.store, p, e["natural_key"], priority, opens)
     if p.get("topic") and p["topic"] in prefs["blocked_topics"] or eligible is None:
-        why = "topic_blocked" if eligible is not None else "priority_off"
-        return patch(k.store, e["id"], "withdrawn", expect=UNSENT, reason=why, now=now) or k.store.get(e["id"])
+        return drop(k, e, "topic_blocked" if eligible is not None else "priority_off", now)
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
-    moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
-                  payload={"next_eligible": eligible, **over}, now=now)
+    with k.store.atomic():
+        moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
+                      payload={"next_eligible": eligible, **over}, now=now,
+                      deadline=candidates.extended(e, eligible) if eligible > now else None)
+        if moved and eligible > now:
+            limit = prefs.get(f"{priority}_per_day")
+            why = "cooldown" if eligible > opens else "budget" if limit is not None and spent >= limit else "quiet_hours"
+            candidates.record_decision(k.store, moved, stage="schedule", reason=why, verdict="held", now=now, tz=tz, until=eligible)
     if moved and priority == "urgent" and eligible <= now:
         job = k.adapter.cron.job(DELIVER)  # urgent does not wait for the next muse-deliver run
         if job:
@@ -369,13 +409,23 @@ def withdraw(k, notice_id, *, reason, now, by_code=False):
         raise KeyError(f"unknown notice {notice_id!r}")
     if e["payload"].get("topic") == FADE_TOPIC and not by_code:
         raise PermissionError("a dormancy question is withdrawn only by Muse, when its goal revives or closes")
-    return patch(k.store, notice_id, "withdrawn", expect=UNSENT, reason=reason, now=now)
+    with k.store.atomic():
+        moved = patch(k.store, notice_id, "withdrawn", expect=UNSENT, reason=reason, now=now)
+        if moved:  # the event log keeps `reason`
+            candidates.record_decision(k.store, moved, stage="withdraw", reason="withdrawn", verdict="withdrawn", now=now, tz=k.tz())
+    return moved
 
 
-def supersede(k, old_id, *, text, evidence, now, origin=None):
+def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
     """A new notice for the same source key with new evidence; the old one is superseded if still unsent."""
     if not evidence:
         raise ValueError("supersede needs new evidence (an observed item)")
+    told, seen = k.store.get(old_id), contract or {}
+    if (origin and seen.get("development_hash") and seen["development_hash"] == told["payload"].get("development_hash")
+            and seen.get("observed_ts") == told["payload"].get("observed_ts")
+            and candidates.norm(text) == candidates.norm(text_of(told["payload"]))):
+        candidates.record_decision(k.store, told, stage="gate", reason="duplicate", verdict="duplicate", now=now, tz=k.tz())
+        raise ValueError("this item says what the user was already told; skip it with `about`")
     with k.store.atomic():
         old = k.store.get(old_id)
         history = k.store.query("notice", natural_key=old["natural_key"])
@@ -390,21 +440,31 @@ def supersede(k, old_id, *, text, evidence, now, origin=None):
             raise PermissionError("a dormancy question or health follow-up cannot be superseded")
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
-        if old["state"] in UNSENT:
-            patch(k.store, old_id, "superseded", reason="superseded", now=now)
-        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "attachment"}
+        drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "attachment", "bundle_key", "fixed_expiry", "borrowed",
+                "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
+        deadline = now + 3 * D
         if origin:
+            given = contract or {}
             payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}
-        new = k.store.create("notice", old["natural_key"], payload, deadline=now + 3 * D, now=now, dedupe=False,
-                             reason="supersede")
+            if payload["priority"] == "urgent" and not given.get("urgent_reason"):
+                payload["priority"] = "time_sensitive"  # an update does not inherit the old notice's urgency
+            inherited = {"type": old["payload"]["type"]} if old["payload"].get("typed") else {}
+            payload.update(candidates.fields(payload, {**inherited, **given}, now, origin=origin))
+            deadline = now + candidates.expiry(payload)
+            failed = candidates.precheck(payload, deadline, now)
+            if failed:  # before the old notice is touched
+                raise ValueError(f"this update fails the {failed} gate, so the earlier notice stays as it is")
+        if old["state"] in UNSENT:
+            patch(k.store, old_id, "superseded", reason="superseded", now=now)
+        new = k.store.create("notice", old["natural_key"], payload, deadline=deadline, now=now, dedupe=False, reason="supersede")
     return schedule(k, new, now)
 
 
 def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None,
-           origin=None, options=None, recommendation=None, now):
+           origin=None, options=None, recommendation=None, contract=None, now):
     """One patrol verdict on an observed item (send/skip/supersede, `about` a notified event) or a due notice
     (send/skip/withdraw). Options and a recommendation belong only to a question being created."""
     if verdict not in VERDICTS:
@@ -418,6 +478,7 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
             raise ValueError("options and recommendation apply only to a question (send with do=ask)")
         sources = [item["url"]] if item.get("url") else []
         key, _ = keys.notice_key(item.get("upstream_id"), sources, item["title"], item.get("ts") or now)
+        contract = {**(contract or {}), **candidates.of_item(item, now)}
         if about and verdict == "send":
             raise ValueError("an item about a notified event is `skip`, or `supersede` for a real development")
         if verdict == "skip":
@@ -428,12 +489,12 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
             live = k.store.get(about) if about else known(k.store, key, now)
             if not live or live["state"] not in LIVE:
                 raise ValueError("nothing was notified for this item; use send, or `about` a context.notified ref")
-            e = supersede(k, live["id"], text=text, evidence=[item["ref"]], now=now, origin=origin)
+            e = supersede(k, live["id"], text=text, evidence=[item["ref"]], now=now, origin=origin, contract=contract)
             alias(k, e["id"], key, now)
             return {"result": "superseded", "notice": e["id"], "state": e["state"]}
         if topic in CODE_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
-        e = draft(k, text=text, priority=priority or "ordinary", title=item["title"], upstream_id=item.get("upstream_id"),
+        e = draft(k, text=text, priority=priority or "ordinary", contract=contract, title=item["title"], upstream_id=item.get("upstream_id"),
                   topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
                   sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
                   origin=origin, options=options, recommendation=recommendation, now=now)
@@ -474,27 +535,26 @@ def open_model_ask(store, now):
     return None
 
 
-def claim(k, job, execution_id, now):
+def claim(k, job, execution_id, now, presence=False):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
-    now, most urgent first and within a priority the longest waiting first, at most PER_MESSAGE. Budgets are checked and notices claimed in one write
+    now, in pacing.order, at most PER_MESSAGE; kernel.pacing holds or bundles the ones a model raised. Budgets are checked and notices claimed in one write
     transaction, so two runs cannot both spend a budget or claim a notice. At most one question (kind=ask) goes in a
     message, and another model question waits while an earlier one is unanswered and open."""
+    from . import pacing
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
     prefs, tz = preferences(k.home), k.tz()
-    rank = {p: i for i, p in enumerate(PRIORITIES)}
     claimed = []
     with store.atomic():
         open_ask = open_model_ask(store, now)
         ask_claimed = False
         hint = store.meta("reply_hint") is None
-        queue = sorted(store.query("notice", state="scheduled"),
-                       key=lambda e: (rank.get(e["payload"].get("priority"), 2), e["state_since"], e["id"]))
-        for e in queue:
+        snap, paced, opened = pacing.snapshot(store, prefs, now, tz), 0, False
+        for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
-                patch(store, e["id"], "withdrawn", expect=UNSENT, reason="brief_stale", now=now)
+                drop(k, e, "brief_stale", now, stage="claim")
                 continue
             if len(claimed) == PER_MESSAGE:
                 break
@@ -510,7 +570,10 @@ def claim(k, job, execution_id, now):
             if interest_closed(k, p):
                 schedule(k, e, now, prefs)
                 continue
-            if (p.get("next_eligible") or 0) > now or stale(p, now):
+            if (p.get("next_eligible") or 0) > now:
+                continue
+            if stale(p, now):
+                candidates.record_decision(store, e, stage="claim", reason="evidence_stale", verdict="held", now=now, tz=tz)
                 continue
             priority = p.get("priority", "ordinary")
             item_prefs = topic_prefs(prefs, p.get("topic"))
@@ -519,19 +582,38 @@ def claim(k, job, execution_id, now):
                     or effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
+            if not pacing.exempt(p):
+                if priority != "urgent" and paced >= prefs["bundle_max"]:
+                    continue  # the next run gates it again
+                wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, presence=presence)
+                if wait:
+                    until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])
+                    held = patch(store, e["id"], expect=("scheduled",), reason=f"hold:{wait[0]}", now=now, payload={"next_eligible": until},
+                                 deadline=candidates.extended(e, until))
+                    candidates.record_decision(store, held, stage="claim", reason=wait[0], verdict="held", now=now, tz=tz, until=until)
+                    continue
             extra = {}
             if hint and not claimed:
                 extra["reply_hint"] = True
+            if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
+                if pacing.borrow(store, snap, prefs, paced, now, tz):
+                    extra["borrowed"] = True
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
                 "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now, **extra})
             if moved:
                 claimed.append(moved)
+                if not pacing.exempt(p):
+                    if priority == "urgent":  # it skipped pacing: log that, with its urgent_reason on the notice
+                        candidates.record_decision(store, moved, stage="claim", reason="urgent_bypass", verdict="sent", now=now, tz=tz)
+                    paced += 1
+                    opened = opened or priority != "urgent"
                 if hint and len(claimed) == 1:
                     store.set_meta("reply_hint", now)
                 if p.get("kind") == "ask":
                     ask_claimed = True
-    return claimed
+        bundle = "b:" + hashlib.sha256("|".join([str(execution_id), *sorted(e["payload"]["delivery_key"] for e in claimed)]).encode()).hexdigest()
+        return [patch(store, e["id"], reason="bundle", payload={"bundle_key": bundle}, now=now) for e in claimed]
 
 
 def health_followup(k, now):

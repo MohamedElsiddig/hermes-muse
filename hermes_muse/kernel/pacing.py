@@ -1,0 +1,84 @@
+"""Pacing: how often notices a model wrote may interrupt, on top of each notice's own gate.
+
+Model-category notices share a daily cap (`daily_max`, one kept back until RESERVE_HOUR), a minimum gap between
+messages, a bundle size, and wait while the user is in a conversation. Urgent notices skip all of it within
+`urgent_per_day`; one sent past the cap borrows from tomorrow's (`meta.pacing_debt`). Code topics (reminders, dates,
+the brief, health) neither wait nor count.
+"""
+from datetime import datetime, timedelta
+
+from . import candidates, notifier
+from .common import local_day, local_midnight
+
+DEBT = "pacing_debt"  # {local day: model notices already borrowed from that day}
+RESERVE_HOUR = 18
+ACTIVE, PRESENCE_DEFER = 600, 900
+DELIVERED = (*notifier.SPENT, "closed_unknown")
+
+
+def exempt(p):
+    return notifier.category(p) not in notifier.MODEL_CATEGORIES
+
+
+def order(e):
+    """Queue order: model notices by urgency, type and priority, then code notices; the longest waiting first."""
+    p = e["payload"]
+    rank = notifier.PRIORITIES.index(p["priority"]) if p.get("priority") in notifier.PRIORITIES else 2
+    if exempt(p):
+        return 9, rank, 0, e["state_since"], e["id"]
+    kind = p.get("type") if p.get("typed") else {"assignment": "awaited", "goal": "goal"}.get(notifier.category(p), "alert")
+    group = 0 if rank == 0 else candidates.TYPE_INTERRUPTION[kind]
+    return group, rank, -(p.get("score") or 0), e["state_since"], e["id"]
+
+
+def tomorrow(now, tz):
+    return (datetime.fromtimestamp(now, tz) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def snapshot(store, prefs, now, tz):
+    """Read once per claim: model notices delivered today (with today's debt), the last one's time, the last user message."""
+    midnight = local_midnight(now, tz)
+    rows = [e for e in store.query("notice", state=DELIVERED, since=min(midnight, now - prefs["min_gap_minutes"] * 60))
+            if not exempt(e["payload"])]
+    signals = store.query("signal", since=now - ACTIVE)
+    # by the day it was sent: a late receipt or closed_unknown settles later (old rows have no dispatched_at)
+    return {"count": sum((e["payload"].get("dispatched_at") or e["state_since"]) >= midnight for e in rows) + (store.meta(DEBT, {}) or {}).get(local_day(now, tz), 0),
+            "last": max((e["payload"].get("dispatched_at") or 0 for e in rows), default=0),
+            "signal": max((e["payload"].get("created") or 0 for e in signals), default=0)}
+
+
+def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
+    """(reason, until) when this notice must wait, else None. `claimed`: model notices already in this message; they
+    count against the cap. `opened`: one of them was not urgent, so it already passed the presence, gap and active-user
+    holds for the message (an urgent one skips those and opens nothing)."""
+    if exempt(p) or p.get("priority") == "urgent":
+        return None
+    cap, used = prefs["daily_max"], snap["count"] + claimed
+    if cap:
+        if used >= cap:
+            return "daily_max", tomorrow(now, tz).timestamp()
+        evening = datetime.fromtimestamp(now, tz).replace(hour=RESERVE_HOUR, minute=0, second=0, microsecond=0)
+        # nothing is kept back for an evening outside the waking window
+        if cap >= 2 and used >= cap - 1 and now < evening.timestamp() and notifier.awake(prefs, evening):
+            return "reserve", evening.timestamp()
+    if opened:
+        return None
+    if presence:
+        return "presence_active", now + PRESENCE_DEFER
+    if prefs["min_gap_minutes"] and snap["last"] + prefs["min_gap_minutes"] * 60 > now:
+        return "min_gap", snap["last"] + prefs["min_gap_minutes"] * 60
+    if snap["signal"] > now - ACTIVE:
+        return "active_user", now + ACTIVE
+    return None
+
+
+def borrow(store, snap, prefs, claimed, now, tz):
+    """An urgent notice past today's cap is paid for from tomorrow's, at most urgent_per_day of them."""
+    if not prefs["daily_max"] or snap["count"] + claimed < prefs["daily_max"]:
+        return
+    today, day = local_day(now, tz), tomorrow(now, tz).date().isoformat()
+    debt = {d: n for d, n in (store.meta(DEBT, {}) or {}).items() if d >= today}
+    if debt.get(day, 0) >= prefs["urgent_per_day"]:
+        return
+    store.set_meta(DEBT, {**debt, day: debt.get(day, 0) + 1})
+    return True

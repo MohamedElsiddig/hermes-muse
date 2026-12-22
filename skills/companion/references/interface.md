@@ -95,6 +95,9 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `ordinary_per_day` |  | integer/null; 0–50 |
 | `time_sensitive_per_day` |  | integer/null; 0–50 |
 | `urgent_per_day` |  | integer; 0–50 — urgent notices that may skip quiet hours per day; more are sent as time_sensitive |
+| `daily_max` |  | integer/null; 0–50 — notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit |
+| `min_gap_minutes` |  | integer; 0–1440 — minutes between messages with such notices; 0 is no gap |
+| `bundle_max` |  | integer; 1–5 — such notices in one message |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
@@ -275,6 +278,14 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `topic` |  | string; ≤100 chars — short topic label; the exact context.blocked_topics entry when the item is about one |
 | `about` |  | string — a context.notified ref: the notified event this item is about |
 | `why` |  | string; ≤200 chars — skip only: one short reason why you skipped this item |
+| `type` |  | awaited / alert / prepared / goal / delight / connection / followup — send: what kind of notice this is; it sets how long it stays worth sending |
+| `claim` |  | string; ≤300 chars — send: the one fact the notice rests on |
+| `rationale` |  | string; ≤300 chars — send: why the user would want it now |
+| `novelty_basis` |  | string; ≤300 chars — send: what is new since they last heard |
+| `decision_needed` |  | string; ≤200 chars — send of type prepared, goal or followup: what the user has to decide |
+| `freshness` |  | volatile / schedule / research / standard — send: how fast the evidence ages |
+| `urgent_reason` |  | string; ≤200 chars — priority=urgent: the concrete harm of waiting; required |
+| `score` |  | object |
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |
 | `expected_end` |  | string; ≤40 chars — dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies |

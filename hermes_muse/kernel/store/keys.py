@@ -80,6 +80,11 @@ def candidate_key(packet_id, ref):
     return f"cand:{packet_id}:{ref}"
 
 
+def decision_key(stage, subject, reason, local_day):
+    """One row per stage, subject, reason and local day, however often the same decision repeats."""
+    return f"dec:{stage}:" + hashlib.sha256(f"{stage}|{subject}|{reason}|{local_day}".encode()).hexdigest()[:24]
+
+
 def commitment_key(signal_ref, what):
     """Commitment natural key: one commitment per signal and normalized statement."""
     return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]

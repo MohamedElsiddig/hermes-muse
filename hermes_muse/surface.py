@@ -90,6 +90,9 @@ MAIN = {  # action: (kind, summary, data schema)
                     obj([], start_hour=count(0, 23), end_hour=count(0, 24), ordinary_per_day=nullable(count(0, 50)),
                         time_sensitive_per_day=nullable(count(0, 50)),
                         urgent_per_day={**count(0, 50), "description": "urgent notices that may skip quiet hours per day; more are sent as time_sensitive"},
+                        daily_max=nullable({**count(0, 50), "description": "notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit"}),
+                        min_gap_minutes={**count(0, 1440), "description": "minutes between messages with such notices; 0 is no gap"},
+                        bundle_max={**count(1, 5), "description": "such notices in one message"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
@@ -137,7 +140,8 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day", "blocked_topics")
+PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+                  "daily_max", "min_gap_minutes", "bundle_max", "blocked_topics")
 
 
 JOB_ACTIONS = {

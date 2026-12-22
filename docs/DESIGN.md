@@ -72,6 +72,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | source | ok / limited / failing / unavailable | — |
 | finding | open → resolved / dismissed (older duplicates of one fingerprint become dismissed, `superseded_by` names the newest) | 14 days → dismissed |
 | candidate | logged → expired (expired rows keep verdict, do, at and origin; payload text scrubbed) | 30 days |
+| decision | logged → expired (why a notice was held, dropped, withdrawn, refused as a duplicate or sent as urgent; not expiry or supersede; no notice text) | 90 days |
 | commitment | open → done / dropped / expired | due_at + 7d when dated, else created + 14d → expired |
 | annual_date | active → removed | — |
 | opportunity | open → accepted / dismissed / expired | 30 days → expired |
@@ -416,6 +417,18 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
    for overlapping incremental reads. Health warns when the registry is empty after a submitted patrol and clears
    after the first observe. A packet lists at most 8 due sources, least recently checked first.
+   A notice a model wrote carries a candidate contract (`kernel/candidates.py`): type, freshness, evidence refs and hashes,
+   an optional six-part score, and code-derived topic and entity keys. Code gates it (`no_evidence`, `expired`,
+   `duplicate`, `below_threshold`, `no_decision_value`), a supersede passes the same gates before the old notice is
+   touched, and an urgent one must say why. A typed notice's lifetime counts from when it may first be sent, up to the
+   later of 3 days and its own lifetime; an explicit expiry is never extended. A `decision` row per stage, notice,
+   reason and local day (90 days; ids, enums and numbers, no text) records draft duplicates and gate refusals, the
+   holds and withdrawals of scheduling and claiming, patrol and code withdrawals and urgent claims. Expiry, superseding,
+   a gate-refused supersede, bundle overflow and delivery failures are not logged there. `read(kind=trace)` shows. The claim then paces model-category notices (`kernel/pacing.py`): `daily_max` a day with one
+   reserved until 18:00 when the waking window includes it (counted by send day), `min_gap_minutes` between messages, `bundle_max` per message, and a 10-minute wait while the
+   user is writing. An urgent notice skips these (and opens the message for no
+   other notice) within `urgent_per_day` and borrows from the next day's cap
+   (`meta.pacing_debt`). A hold moves `next_eligible`, so neither Health nor the patrol sees it as stuck.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,
    and prints them as one message (at most 5, separated by a rule; no signature, and a closing rule only when the
@@ -599,7 +612,7 @@ and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /comm
 profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,
 preferences are invalid or the clock read fails) and preferences holds
 only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
-`time_sensitive_per_day`, `urgent_per_day`, `blocked_topics`), plus the revision, merged values, defaults, field
+`time_sensitive_per_day`, `urgent_per_day`, `daily_max`, `min_gap_minutes`, `bundle_max`, `blocked_topics`), plus the revision, merged values, defaults, field
 schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage
 tab loads settings and offers a Daily brief switch plus a Proactive delivery card (waking hours, daily caps with
 blank nullable caps as unlimited and 0 off, urgent cap, and removable blocked-topic chips), both built from the

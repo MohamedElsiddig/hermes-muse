@@ -268,6 +268,19 @@ def main(base):
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == raw_before,
               rejected_chat)
 
+    home_p = make_home(base, "profile-pacing", {})
+    with patched(home=lambda selected_profile=None: home_p, write_home=lambda: home_p, authorize=lambda request: None):
+        rev = client.get("/settings").json()["preferences"]["revision"]
+        numbers = {"daily_max": None, "min_gap_minutes": 0, "bundle_max": 5}
+        ok = client.put("/preferences", json={"expected_revision": rev, **numbers})
+        rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
+        refused = {key: client.put("/preferences", json={"expected_revision": rev, key: value})
+                   for key, value in (("daily_max", 51), ("min_gap_minutes", 1441), ("bundle_max", 0))}
+        check("K13-T2 pacing fields save through PUT /preferences and refuse values out of range with 400 and the field",
+              ok.status_code == 200 and header_of(home_p) == numbers
+              and all(r.status_code == 400 and detail(r).get("field") == key for key, r in refused.items()),
+              {"ok": ok.status_code, "refused": {key: detail(r) for key, r in refused.items()}})
+
     # malformed JSON / non-object / invalid UTF-8
     home_j = make_home(base, "profile-json")
     with patched(write_home=lambda: home_j, authorize=lambda request: None):

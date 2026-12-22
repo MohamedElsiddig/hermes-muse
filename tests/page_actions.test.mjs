@@ -73,15 +73,19 @@ const deliverySchemas = {
   time_sensitive_per_day: {type: ['integer', 'null'], minimum: 0, maximum: 50},
   urgent_per_day: {type: 'integer', minimum: 0, maximum: 50},
   blocked_topics: {type: 'array', items: {type: 'string', maxLength: 100}, maxItems: 50},
+  daily_max: {type: ['integer', 'null'], minimum: 0, maximum: 50},
+  min_gap_minutes: {type: 'integer', minimum: 0, maximum: 1440},
+  bundle_max: {type: 'integer', minimum: 1, maximum: 5},
 };
 const settingsFull = ({values = {}, revision = 'r1', writes, fields, prefs} = {}) => {
   const merged = {brief: false, start_hour: 9, end_hour: 22, ordinary_per_day: null,
-    time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [], ...values};
+    time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [], daily_max: 3, min_gap_minutes: 180, bundle_max: 3, ...values};
   return {
     profile: 'p',
     capabilities: {writes: writes || Object.keys(deliverySchemas)},
     preferences: {revision, values: merged, defaults: {brief: false, start_hour: 9, end_hour: 22,
-      ordinary_per_day: null, time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: []},
+      ordinary_per_day: null, time_sensitive_per_day: 3, urgent_per_day: 2, blocked_topics: [],
+      daily_max: 3, min_gap_minutes: 180, bundle_max: 3},
       fields: fields || deliverySchemas, parseable: true, valid: true, ...(prefs || {})},
   };
 };
@@ -1113,6 +1117,28 @@ test('Proactive delivery Save sends only changed fields with the shared revision
   assert.equal(unsavedBadge(tree), undefined, 'drafts clear after Save');
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
   assert.equal(alerts(tree).length, 0);
+  page.unmount();
+});
+
+test('Pacing fields show their labels, save as integers, and reject a bundle of 0', async () => {
+  const prefs = settingsFull().preferences, saves = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences' && opts) { saves.push(opts.body); return {preferences: savedPrefs(prefs, opts.body, 'r2')}; }
+    return path === '/settings' ? settingsFull() : {items: [], total: 0, next_cursor: null, complete: true};
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  for (const label of ['Muse notices per day', 'Minutes between messages', 'Notices per message']) assert.ok(text(tree).includes(label), label);
+  changeInput(inputById(tree, 'muse-pref-bundle_max'), '0');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-bundle_max').props['aria-invalid'], true);
+  changeInput(inputById(tree, 'muse-pref-bundle_max'), '2');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(saves, [{expected_revision: 'r1', bundle_max: 2}]);
   page.unmount();
 });
 

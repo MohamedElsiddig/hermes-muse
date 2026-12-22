@@ -199,7 +199,7 @@ def assess(k, slug, assessment=None, progress_note=None, evidence=None, text=Non
     out = {"result": "assessed", "next_check_at": record["next_check_at"]}
     if suggested:
         e = notifier.draft(k, text=text, title=record.get("title") or "(untitled)", topic=DONE_TOPIC, goal_id=slug, kind="ask",
-                           sources=[evidence], evidence=[f"goal:{slug}"], now=now,
+                           sources=[evidence], evidence=[f"goal:{slug}"], model_text=True, contract={"type": "goal"}, now=now,
                            notice_key=f"goal:{slug}:done:{int(activity(record))}")
         out["notice"] = {"result": "existing" if e["existing"] else "drafted", "id": e["id"], "state": e["state"]}
     return out

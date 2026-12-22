@@ -438,11 +438,14 @@ const MUSE_RULES = {claim_without_write:'claimed done without a write', tool_fai
   user_correction:'user corrected the agent', unrecorded_need:'need not recorded'};
 
 const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinary_per_day:'Ordinary per day',
-  time_sensitive_per_day:'Time-sensitive per day', urgent_per_day:'Urgent per day', blocked_topics:'Blocked topics'};
+  time_sensitive_per_day:'Time-sensitive per day', urgent_per_day:'Urgent per day', blocked_topics:'Blocked topics',
+  daily_max:'Muse notices per day', min_gap_minutes:'Minutes between messages', bundle_max:'Notices per message'};
 const MUSE_FIELD_HINTS = {start_hour:'Waking window opens at this hour; outside it Muse waits.',
   end_hour:'Waking window closes at this hour; it may cross midnight.',
   ordinary_per_day:'Blank = unlimited; 0 = off.', time_sensitive_per_day:'Blank = unlimited; 0 = off.',
-  urgent_per_day:'0 = off; urgent notices may skip quiet hours.', blocked_topics:'Topics Muse must not notify about.'};
+  urgent_per_day:'0 = off; urgent notices may skip quiet hours.', blocked_topics:'Topics Muse must not notify about.',
+  daily_max:'Notices Muse raises on its own; reminders do not count. Blank or 0 = no limit.',
+  min_gap_minutes:'Wait between two such messages; 0 = no wait.', bundle_max:'The rest wait for the next message.'};
 function museFieldLabel(name) {
   return MUSE_FIELD_LABELS[name] || String(name).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 }

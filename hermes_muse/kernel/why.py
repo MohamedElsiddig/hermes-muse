@@ -2,13 +2,14 @@
 stored result and current live notice. Never writes, never reads preferences."""
 import json
 
-from . import notifier
+from . import candidates, notifier
 from .store import keys
 
 EVENTS, LIMIT = 20, 12000
 CLIPS = ((300, 20), (150, 10), (80, 5), (40, 2), (20, 1), (10, 1), (5, 1), (0, 0))
 GATE_FIELDS = ("priority", "requested_priority", "kind", "topic", "next_eligible", "verified_at",
-               "dispatched_at", "sent_at", "delivery_key", "job_id", "execution_id", "receipt", "retries")
+               "dispatched_at", "sent_at", "delivery_key", "job_id", "execution_id", "receipt", "retries", "type", "score", "components",
+               "freshness", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
 
 
 def _clip_value(value, text_limit, item_limit):
@@ -141,6 +142,7 @@ def _entity(store, e, now, live):
             "origin": origin, **{f: p.get(f) for f in GATE_FIELDS},
             "supersedes": p.get("supersedes"), "superseded_by": superseded_by,
             "keys": list(p.get("keys") or []),
+            "decisions": candidates.decisions_of(store, eid)[-EVENTS:],
             "packet": _packet_summary(packet) if packet else None,
             "item": _annotation(item) if item else None, "result": result, "live_notice": live_notice}
 

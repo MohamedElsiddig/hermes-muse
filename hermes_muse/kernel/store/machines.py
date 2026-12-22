@@ -11,6 +11,14 @@ H, D = 3600, 86400
 ANY = None
 
 
+# How long a notice's evidence stays fresh, by the class it declares. Here so that Health can read it too.
+FRESHNESS = {"volatile": 6 * H, "schedule": 24 * H, "research": 7 * D, "standard": 24 * H}
+
+
+def stale_after(p):
+    return FRESHNESS.get(p.get("freshness"), FRESHNESS["standard"])
+
+
 @dataclass(frozen=True)
 class Machine:
     initial: str
@@ -55,6 +63,8 @@ MACHINES = {
     "finding": Machine("open", {"open": (14 * D, "dismissed")}, edges({"open": "resolved dismissed"})),
     # One judged or duplicate-omitted patrol item; its payload text is scrubbed 30 days later by journal.sweep.
     "candidate": Machine("logged", {"logged": (30 * D, "expired")}, edges({"logged": "expired"})),
+    # Why a notice was held, dropped or claimed (kernel.candidates); ids, enums and numbers only.
+    "decision": Machine("logged", {"logged": (90 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
