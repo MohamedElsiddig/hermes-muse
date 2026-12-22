@@ -9591,6 +9591,148 @@ def part_provenance(base):
     return k
 
 
+def part_provenance_review(base):
+    """K13-T19 review: a forgotten claim stays forgotten, one claim per signal, hidden people in articles, the input
+    cap, retracting the guesses that contradicted a forgotten statement."""
+    from hermes_muse.kernel import claims, maintenance, records
+
+    def world(name):
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        home = make_home(base / name)
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), host, clock, home
+
+    def said(k, host, clock, text, claim=None):
+        clock[0] += H + 60
+        host.add("chat", "user", text, clock[0] - 1)
+        intake.capture(k, clock[0])
+        packet = k.build_packet("intake", clock[0])
+        ref = packet["items"][-1]["ref"]
+        answer = {"ref": ref, "disposition": "saved"}
+        if claim:
+            answer["claim"] = dict(zip(("subject", "predicate", "value", "quote"), (*claim, text)))
+        return ref, k.submit(packet["id"], [answer])[0]
+
+    def article(k, clock, topic, body, url):
+        interest = records.remember(k, "interest", topic, now=clock[0])
+        return packets.feed_result(k, {"ref": interest["id"], "kind": "interest"},
+                                   {"article": {"title": topic, "body": body, "source_refs": [url]}}, clock[0])["feed"]
+
+    def offer(k, clock):
+        clock[0] += D
+        packet = k.build_packet("nightly", clock[0])
+        return packet, next((i for i in packet["items"] if i["ref"] == "maint:claims"), None)
+
+    def answer(k, clock, packet, claims_=(), retractions=()):
+        r = {"candidate_ref": "maint:claims", "area": "claims", "decision": "record", "claims": list(claims_)}
+        if retractions:
+            r["retractions"] = list(retractions)
+        return k.submit(packet["id"], [r], clock[0])[0]
+
+    def made(predicate, value, source_type, ref, subject="user", **more):
+        return {"subject": subject, "predicate": predicate, "value": value, "source_type": source_type, "source_ref": ref, **more}
+
+    def rows(k):
+        return {e["payload"]["value"]: e for e in k.store.query("claim") if e["payload"]["value"]}
+
+    # a forgotten claim is not re-inferred from the message it came from, whatever the wording
+    k, host, clock, home = world("forgotten")
+    first, _ = said(k, host, clock, "I live in Lisbon", ("user", "home city", "Lisbon"))
+    lisbon = rows(k)["Lisbon"]
+    records.forget(k, lisbon, now=clock[0])
+    tomb = [t for t in k.store.query("tombstone") if t["natural_key"] == lisbon["natural_key"]][0]
+    packet, item = offer(k, clock)
+    out = answer(k, clock, packet, [made("home city", "Lisbon", "model_inferred", first),
+                                    made("lives in", "Lisbon, Portugal", "model_inferred", first)])
+    check("K13-T19 a forgotten claim keeps only its source ids in its tombstone, and no guess from that message returns",
+          tomb["payload"].get("source_refs") == [first] and "Lisbon" not in json.dumps(tomb["payload"])
+          and not rows(k) and len(out.get("refused") or []) == 2, [tomb["payload"], out])
+
+    # at most one claim per signal, user stated or not; the same claim again reports no change
+    k, host, clock, home = world("one-per-signal")
+    a, _ = said(k, host, clock, "I keep bees and I like jazz", ("user", "hobby", "bees"))
+    b, _ = said(k, host, clock, "I cycle to work")
+    packet, item = offer(k, clock)
+    out = answer(k, clock, packet, [made("music", "jazz", "model_inferred", a),
+                                    made("hobby", "bees", "user_stated", a, quote="I keep bees and I like jazz"),
+                                    made("transport", "bike", "model_inferred", b),
+                                    made("transport2", "cycling", "model_inferred", b),
+                                    made("music2", "jazz", "user_stated", a, quote="I keep bees and I like jazz")])
+    check("K13-T19 a signal that has an active claim gets no second one; an unchanged restatement is no change",
+          sorted(rows(k)) == ["bees", "bike"] and sorted((r["claim"], r["reason"]) for r in out["refused"]) ==
+          [(0, "not_kept"), (1, "unchanged"), (3, "not_kept"), (4, "not_kept")], [out, sorted(rows(k))])
+    packet, item = offer(k, clock)
+    k.submit(packet["id"], [{"candidate_ref": "maint:claims", "area": "claims", "decision": "record",
+                             "claims": [made("hobby", "bees", "user_stated", a, quote="I keep bees and I like jazz")]}], clock[0])
+    again = k.store.query("claim", natural_key=rows(k)["bees"]["natural_key"])[0]
+    check("K13-T19 an unchanged restatement writes nothing", again["version"] == rows(k)["bees"]["version"], None)
+
+    # hidden people: an article that names one is left out whole, a message only loses the line
+    k, host, clock, home = world("hidden")
+    (home / "muse" / "memory" / "people").mkdir(parents=True)
+    (home / "muse" / "memory" / "people" / "hidden.md").write_text("# Secretia\n\nSensitive: yes\n", encoding="utf-8")
+    article(k, clock, "Shops", "Secretia opens a shop.\nThe harbour market sells fresh fish daily.", "https://example.com/a")
+    article(k, clock, "Markets", "The old market sells fresh bread daily.", "https://example.com/b")
+    said(k, host, clock, "Secretia rows with me\nI like green tea")
+    packet, item = offer(k, clock)
+    shown = json.dumps(item)
+    check("K13-T19 an article that names a hidden person anywhere is skipped whole; a message loses only that line",
+          item and "old market" in shown and "harbour" not in shown and "Secretia" not in shown and "green tea" in shown, item)
+
+    # the sensitive-word check reads what the model would see: the clipped text
+    k, host, clock, home = world("clipped")
+    calm = "calm water. " * 300
+    said(k, host, clock, f"I enjoy rowing. {calm}my salary went up. {calm}")
+    packet, item = offer(k, clock)
+    shown = json.dumps(item)
+    check("K13-T19 a sensitive word the clip cuts away does not hide the rest; one the model would see still does",
+          item and "rowing" in shown and "salary" not in shown, item)
+    said(k, host, clock, "my salary went up and I enjoy cycling")
+    packet, item = offer(k, clock)
+    check("K13-T19 a sensitive word inside the shown text drops the message", item and "cycling" not in json.dumps(item), item)
+
+    # the input cap keeps the evidence and trims the guesses; only what was offered counts as seen
+    k, host, clock, home = world("cap")
+    for n in range(5):
+        said(k, host, clock, f"note {n}: " + ("boats and rivers and gardens " * 70))
+    for n in range(5):
+        article(k, clock, f"Topic {n}", f"article {n}: " + ("harbours and markets and bridges " * 30), f"https://example.com/{n}")
+    for n in range(5):
+        claims.assert_(k, {"subject": "user", "predicate": f"guess {n}", "value": f"value {n}"}, f"ref:{n}", clock[0], clock[0], "model_inferred")
+    packet, item = offer(k, clock)
+    kept = k.store.get(packet["id"])["payload"]["items"]
+    stored = next(i for i in kept if i["ref"] == "maint:claims")
+    types = [i["type"] for i in item["inputs"]]
+    evidence = [i for i in item["inputs"] if i["type"] != "claim"]
+    atoms = [a for a in stored["seen"] if a.startswith(("signal:", "feed:"))]
+    check("K13-T19 the input cap keeps the evidence first, trims the guesses to what is left, and sees only what was offered",
+          sum(len(str(i)) for i in item["inputs"]) <= maintenance.AREA_MAX and len(item["inputs"]) <= maintenance.INPUTS
+          and "claim" not in types[:len(evidence)] and types[:len(evidence)] == [t for t in types if t != "claim"]
+          and len(evidence) < 10 and len(atoms) == len(evidence), [types, len(atoms)])
+
+    # forgetting a user's statement retracts the guesses that contradicted it
+    k, host, clock, home = world("conflict")
+    said(k, host, clock, "I live in Lisbon", ("user", "home city", "Lisbon"))
+    feed = article(k, clock, "River towns", "Many people who row move to Porto for the river.", "https://example.com/porto")
+    packet, item = offer(k, clock)
+    answer(k, clock, packet, [made("home city", "Porto", "source_read", feed)])
+    porto = rows(k)["Porto"]
+    records.forget(k, rows(k)["Lisbon"], now=clock[0])
+    check("K13-T19 forgetting a user's claim retracts the guesses that were kept beside it",
+          porto["payload"]["conflicts_with"] and k.store.get(porto["id"])["state"] == "retracted", k.store.get(porto["id"]))
+
+    # a value shorter than three characters proves nothing about the words that held it
+    k, host, clock, home = world("short")
+    ref, out = said(k, host, clock, "I use vi for notes", ("user", "editor", "vi"))
+    check("K13-T19 a claim value under three characters is refused at intake", out.get("claim") == "refused" and out.get("claim_reason") == "value_too_short" and not rows(k), out)
+    feed = article(k, clock, "Editors", "Many people use vi for notes and vim for code.", "https://example.com/vi")
+    packet, item = offer(k, clock)
+    out = answer(k, clock, packet, [made("editor", "vi", "source_read", feed)])
+    check("K13-T19 a source read value under three characters is refused", out.get("refused") == [{"claim": 0, "reason": "value_too_short"}], out)
+    return k
+
+
 def part_claims_review(base):
     """K13-T8 privacy review: hidden people stay hidden, the word list, restating after forget, quoted text."""
     from hermes_muse.content_io import revision
@@ -11470,7 +11612,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together)):
             (base / name).mkdir()

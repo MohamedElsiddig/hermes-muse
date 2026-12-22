@@ -19,7 +19,7 @@ from .store import keys
 
 log = logging.getLogger(__name__)
 
-SUBJECT_MAX, VALUE_MAX, CHANGED = 120, 500, 5
+SUBJECT_MAX, VALUE_MAX, CHANGED, MIN_VALUE = 120, 500, 5, 3
 LIMITS = {"subject": SUBJECT_MAX, "predicate": SUBJECT_MAX, "value": VALUE_MAX}
 ARTICLES = ("the",)  # shorter ones are already under three letters
 TRUST = {"model_inferred": 1, "source_read": 2, "user_stated": 3}
@@ -78,6 +78,11 @@ def sensitive(text):
     return bool(SENSITIVE.search(people.fold(text)))
 
 
+def short(value):
+    """A value under MIN_VALUE characters is found inside almost any text, so it proves nothing about its source."""
+    return len(people.fold(value).strip()) < MIN_VALUE
+
+
 def validated(claim):
     """subject, predicate and value: required, bounded, redacted."""
     return {f: commitments.text(claim.get(f), f"claim.{f}", limit, required=True) for f, limit in LIMITS.items()}
@@ -118,7 +123,12 @@ def assert_(k, claim, source_ref, stated_at, now, source_type="user_stated"):
         gone = one(store, "tombstone", key)
         if gone and (not user or stated_at <= gone["payload"]["at"]):
             return None
+        if not user and source_ref in forgotten_sources(store):  # it was forgotten, so it is not guessed again
+            return None
         e = one(store, "claim", key)
+        if one(store, "signal", source_ref) and any(
+                x["id"] != (e or {}).get("id") and source_ref in x["payload"]["source_refs"] for x in store.query("claim", state="active")):
+            return None  # one claim per message
         refs = e["payload"]["source_refs"] if e else []
         was = e["payload"]["source_type"] if e else source_type
         upgrade = TRUST[source_type] > TRUST[was]
@@ -144,6 +154,8 @@ def assert_(k, claim, source_ref, stated_at, now, source_type="user_stated"):
             e = patch(store, e["id"], "active", reason="claim:anew", now=now,
                       payload={**claim, **typed, **said, "forgotten": False, "superseded_by": None, "supersedes": None})
         elif e and not upgrade and (e["state"] == "active" or not newest):
+            if all(e["payload"].get(f) == v for f, v in {**said, **typed}.items()):
+                return e  # said again, nothing new to record
             return patch(store, e["id"], reason="claim:restated", payload={**said, **typed}, now=now)
         if not e:
             e = store.create("claim", key, {**claim, **said, **typed, "learned_at": now}, now=now)
@@ -159,6 +171,11 @@ def assert_(k, claim, source_ref, stated_at, now, source_type="user_stated"):
         for x in lower:
             patch(store, x["id"], "superseded", reason="claim:replaced", payload={"superseded_by": e["id"]}, now=now)
     return e
+
+
+def forgotten_sources(store):
+    """The ids of the messages and articles that forgotten claims were taken from (ids only, no text)."""
+    return {ref for t in store.query("tombstone") if t["payload"].get("kind") == "claim" for ref in t["payload"].get("source_refs") or ()}
 
 
 def expire(k, now):
@@ -219,8 +236,14 @@ def changed_since(k, since):
 
 def forget(k, e, now):
     """Scrub the claim and tombstone its key: only a statement made after this brings it back."""
-    gone = k.store.create("tombstone", e["natural_key"], {"kind": "claim", "at": now}, now=now)
-    patch(k.store, gone["id"], reason="forget", payload={"at": now}, now=now)
+    refs = e["payload"]["source_refs"]
+    gone = k.store.create("tombstone", e["natural_key"], {"kind": "claim", "at": now, "source_refs": refs}, now=now)
+    patch(k.store, gone["id"], reason="forget", now=now,
+          payload={"at": now, "source_refs": sorted({*(gone["payload"].get("source_refs") or ()), *refs})})
+    if e["payload"]["source_type"] == "user_stated":  # the guesses kept beside it contradicted what is now forgotten
+        for x in k.store.query("claim", state="active"):
+            if x["payload"].get("conflicts_with") == e["id"]:
+                patch(k.store, x["id"], "retracted", expect=("active",), reason="claim:conflict_gone", now=now)
     patch(k.store, e["id"], None if e["state"] == "retracted" else "retracted", reason="forget", now=now,
           payload={"subject": "", "predicate": "", "value": "", "source_refs": [], "forgotten": True})
 

@@ -298,7 +298,7 @@ and retract such claims (never a `user_stated` one). Its inputs are the user's o
 quoted or forwarded text), Feed articles and current guesses; a message or article on a word-list topic is left out
 whole. Trust ranks `user_stated` > `source_read` > `model_inferred`: a lower claim never replaces a higher one but
 stays beside it with `conflicts_with`, the higher one stays current, and the user saying a guessed value makes it
-theirs. The same evidence again adds nothing and revives nothing. Tick step `claims` retracts expired ones. Forgetting
+theirs. The same evidence again adds nothing and revives nothing (reported as `unchanged`). A message has at most one active claim, whoever made it. A forgotten claim's tombstone keeps the ids of its sources, so no guess is made again from that message or article, and guesses kept beside a forgotten user claim are retracted. An article that names a hidden person anywhere is left out whole; the word-list check reads the clipped text the model would see; evidence fills the input cap first and only what was offered counts as seen. Values under three characters are refused. Tick step `claims` retracts expired ones. Forgetting
 a message or Feed article forgets the claims taken from it; lists and the recheck and edition deltas name the source
 type.
 

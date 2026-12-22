@@ -13,6 +13,7 @@ from ..host.sessions import redact
 from ..locks import file_lock
 from . import claims, intake, people
 from .common import D, clip, one, patch
+from .store import keys
 
 # shortcut: only the user can open these files, K13-T22 (notice card) adds the reader
 ROOT = "dreams/alignment/derived"
@@ -81,23 +82,26 @@ def articles(k, secret, now):
         yield {"id": e["id"], "type": "feed", "text": text}
 
 
-def evidence(found_rows, secret, limit):
-    """The first EVIDENCE inputs that survive: hidden names' lines cut, sensitive topics dropped whole."""
+def evidence(found_rows, secret, limit, whole=False):
+    """The first EVIDENCE inputs that survive: sensitive topics dropped whole, judged on the text the model would see;
+    a hidden name cuts its line from a message (`whole`: leaves the article out)."""
     out = []
     for row in found_rows:
-        text = redact(people.clean(secret, row["text"])).strip()
+        if whole and people.mentions(secret, row["text"]):
+            continue
+        text = clip(redact(row["text"] if whole else people.clean(secret, row["text"])).strip(), limit)
         if text and not claims.sensitive(text):
-            out.append({**row, "text": clip(text, limit)})
+            out.append({**row, "text": text})
         if len(out) == EVIDENCE:
             break
     return out
 
 
 def consolidation(k, now, found):
-    """shortcut: an input cut by the area cap counts as seen and is not offered again."""
+    """The newest evidence first, then the guesses that fit; only what was offered counts as seen."""
     secret = people.hidden(found)
     signals = evidence(said(k, secret, now), secret, INPUT_MAX)
-    feeds = evidence(articles(k, secret, now), secret, FEED_MAX)
+    feeds = evidence(articles(k, secret, now), secret, FEED_MAX, whole=True)
     if not signals and not feeds:
         return [], set()
     ok = claims.offerable(k)
@@ -106,8 +110,13 @@ def consolidation(k, now, found):
                      key=lambda e: (not e["payload"].get("conflicts_with"), -e["updated"]))[:CONSOLIDATE]
     inputs = [{"id": e["id"], "type": "claim",
                **{f: e["payload"].get(f) for f in (*claims.LIMITS, "source_type", "conflicts_with")}} for e in guesses]
-    inputs += [x for pair in zip_longest(signals, feeds) for x in pair if x]
-    return inputs, {f"{x['type']}:{digest(x['id'], x['text'])}" for x in (*signals, *feeds)}
+    offered, size = [], 0
+    for x in (*(x for pair in zip_longest(signals, feeds) for x in pair if x), *inputs):
+        size += len(str(x))  # the same count `items` caps by
+        if len(offered) == INPUTS or offered and size > AREA_MAX:
+            break
+        offered.append(x)
+    return offered, {f"{x['type']}:{digest(x['id'], x['text'])}" for x in offered if x["type"] != "claim"}
 
 
 AREAS = {"alignment": alignment, "relationships": relationships, "claims": consolidation}  # order: ties go first
@@ -274,6 +283,8 @@ def check_claim(k, inputs, raw):
             refusal, values = (checked, values) if isinstance(checked, str) else (None, checked)
     elif source["type"] == "feed" and (k.store.get(ref) or {}).get("state") != "published":
         refusal = "source_gone"
+    elif source_type == "source_read" and claims.short(values["value"]):
+        refusal = "value_too_short"
     elif source_type == "source_read" and people.fold(values["value"]) not in people.fold(source["text"]):
         refusal = "value_not_in_source"
     return values, source_type, ref, refusal
@@ -305,7 +316,10 @@ def consolidate(k, item, r, now, secret):
                 if not refusal:
                     user = source_type == "user_stated"
                     at = one(k.store, "signal", ref)["payload"].get("created") if user else None
+                    before = one(k.store, "claim", keys.claim_key(**{f: values[f] for f in claims.LIMITS}))
                     e = claims.assert_(k, values, ref, at or now, now, source_type)
+                    if e and before and e["id"] == before["id"] and e["version"] == before["version"]:
+                        refusal, e = "unchanged", None
                 if e:
                     written.append(e["id"])
                 else:
