@@ -1,12 +1,13 @@
 """Final re-check: before a model-written notice goes out, a second model run sees what changed since it was written.
 
 Pref `recheck`: `off` (default) does nothing; `shadow` asks and logs, delivery unchanged; `on` lets claim send a
-model-written, non-urgent notice only with an approval newer than its evidence. The check can only subtract or
+model-written, non-urgent notice only with a recent approval newer than its evidence. The check can only subtract or
 correct: send, revise (no new links), suppress, or defer. Nothing waits for it forever: an unanswered check defers the
 notice MAX_DEFERS times at most (not at all when the user is waiting for it) and then lets it through, logged.
 The notice and everything in the delta are untrusted data.
 """
 import re
+import unicodedata
 from datetime import datetime
 
 from ..host.sessions import redact
@@ -20,12 +21,17 @@ REASONS = ("still_true", "already_handled", "superseded", "stale_evidence", "dup
 LOOKAHEAD = 900     # offered this long before the notice may be sent
 TIMEOUT = 300       # after an offer
 UNOFFERED = 900     # after the notice became sendable and no run ever took it
+APPROVAL_TTL = LOOKAHEAD + UNOFFERED  # asked early, it must outlast a deliver run 10 minutes after the notice is due
 TIMEOUT_DEFER = 1800
 MAX_DEFERS = 2      # shortcut: then it goes out unchecked, as with recheck off; raise if the check is often slower
 LIVE_TURN_TTL, LIVE_DEFER = 600, 600
 DELTA, CLIP = 5, 500
-# the attachment directive Hermes reads from delivered text, however it is cased, spaced or quoted
-MEDIA = re.compile(r"""media[`"'*_]*\s*:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)?""", re.I)
+# what Hermes' extract_media turns into an attachment: a quoted or absolute path right after `media:`
+MEDIA = re.compile(r"""media:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|(?:~/|/|[a-z]:[/\\])\S*)""", re.I)
+# a phone or account number; shortcut: IBANs only in capitals, lower-case ones rely on their digit runs
+NUMBER = re.compile(r"\b[A-Z]{2}\d{2}(?:[\s.\u2010-\u2015-]?[A-Z0-9]){11,30}|\d(?:[\s.\u2010-\u2015\u2212-]*\d)+")
+SEPARATORS = re.compile(r"[\s.\u2010-\u2015\u2212-]")
+WHEN = re.compile(r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}[:.]\d\d\b")  # dates and times the notice had may be put side by side
 # anything a reader or Hermes could follow: schemes, emails, domains, IPs and absolute paths
 # shortcut: a missing space after a full stop reads as a domain and that revision is refused; loosen if real ones fail
 LINKS = re.compile(r"""(?:[a-z][a-z0-9+.-]*://|www\.|(?:mailto|tel|data|javascript):)[^\s<>]+
@@ -46,15 +52,15 @@ def applies(p):
     return bool(p.get("model_text")) and p.get("priority") != "urgent"
 
 
-def approved(p):
-    """A verdict that lets this notice go: newer than its evidence, and not from before a later hold moved it."""
+def approved(p, now):
+    """A verdict that lets this notice go: newer than its evidence, and recent, however long the notice has waited."""
     r = p.get("recheck") or {}
-    since = max(p.get("verified_at") or 0, (p.get("next_eligible") or 0) - LOOKAHEAD - TIMEOUT)
+    since = max(p.get("verified_at") or 0, max(now, p.get("next_eligible") or 0) - APPROVAL_TTL)
     return not r.get("shadow") and r.get("verdict") in ("send", "revise") and r.get("at", 0) >= since
 
 
-def answered(p, live):
-    return approved(p) if live else (p.get("recheck") or {}).get("at", 0) >= (p.get("verified_at") or 0)
+def answered(p, now, live):
+    return approved(p, now) if live else (p.get("recheck") or {}).get("at", 0) >= (p.get("verified_at") or 0)
 
 
 def scheduled(k, now):
@@ -62,6 +68,11 @@ def scheduled(k, now):
     return sorted((e for e in k.store.query("notice", state="scheduled")
                    if applies(e["payload"]) and (e["payload"].get("next_eligible") or 0) <= now + LOOKAHEAD
                    and not notifier.stale(e["payload"], now)), key=pacing.order)
+
+
+def parked(p, open_ask):
+    """claim() keeps this model question back while another is open, so checking it now would be wasted."""
+    return open_ask is not None and p.get("kind") == "ask" and not p.get("goal_id") and not p.get("assignment_id")
 
 
 def log(k, e, reason, verdict, now, *, stage="recheck", until=None):
@@ -77,6 +88,11 @@ def defer(k, e, until, now, *, reason, record):
         if moved:
             log(k, moved, reason, "held", now, until=until)
     return moved
+
+
+def sendable(k, p, at):
+    """When a notice deferred to `at` could really go: quiet hours may hold it longer."""
+    return notifier.gate(p.get("priority", "ordinary"), preferences(k.home), at, k.tz()) or at
 
 
 # -- packet ------------------------------------------------------------------------------------------
@@ -136,10 +152,10 @@ def items(k, n, now, offered):
     prefs, live = preferences(k.home), current == "on"
     marks = k.store.meta("live_turn", {}) or {}  # written by the live-turn hook (K13-T23)
     busy = any(now - (m.get("at") or 0) < LIVE_TURN_TTL for m in marks.values())
-    out = []
+    out, open_ask = [], notifier.open_model_ask(k.store, now)
     for e in scheduled(k, now):
         p = e["payload"]
-        if answered(p, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
+        if parked(p, open_ask) or answered(p, now, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
             continue
         if live and busy and p.get("priority") == "ordinary":
             defer(k, e, now + LIVE_DEFER, now, reason="active_user", record={})
@@ -168,8 +184,29 @@ def defer_time(k, raw, now):
     return at
 
 
+def plain(text):
+    """As a reader or a client sees it: compatibility forms folded, invisible format characters gone."""
+    text = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    return text.replace("\u3002", ".")
+
+
 def links(text):
-    return {m.group().rstrip(".,;:!?)]}'\"`*_") for m in LINKS.finditer(text)}
+    return {m.group().rstrip(".,;:!?)]}'\"`*_") for m in LINKS.finditer(plain(text))}
+
+
+def directives(text):
+    return set(MEDIA.findall(text.replace("[[audio_as_voice]]", "").replace("[[as_document]]", "")))
+
+
+def new_number(text, known):
+    """A run of 7 or more digits, or an IBAN, that `known` does not contain."""
+    def runs(s):
+        return [SEPARATORS.sub("", n) for n in NUMBER.findall(s)]
+
+    known = plain(known)
+    when, had = set(WHEN.findall(known)), runs(known)
+    text = WHEN.sub(lambda m: "x" if m[0] in when else m[0], plain(text))
+    return any(sum(c.isdigit() for c in n) >= 7 and not any(n in old for old in had) for n in runs(text))
 
 
 def revised(p, text):
@@ -178,8 +215,10 @@ def revised(p, text):
     if len(text) > len(old):
         raise ValueError("a revision may not be longer than the notice")
     known = " ".join(str(s) for s in (old, p.get("upstream_id"), *(p.get("sources") or ())))
-    if set(MEDIA.findall(text)) - set(MEDIA.findall(old)) or links(text) - links(known):
+    if directives(text) - directives(old) or links(text) - links(known):
         raise ValueError("a revision may not add a link or attachment the notice did not have")
+    if new_number(text, known):
+        raise ValueError("a revision may not add a phone or account number the notice did not have")
     return text
 
 
@@ -225,7 +264,7 @@ def apply(k, i, r, now):
         if verdict == "defer":
             waits = p.get("recheck_defers") or 0
             bound = candidates.extended(e, until) or e["deadline"]
-            if waits < MAX_DEFERS and until < bound:
+            if waits < MAX_DEFERS and sendable(k, p, until) + UNOFFERED < bound:  # as timeouts: room left to send it
                 defer(k, e, until, now, reason=why,
                       record={"recheck": {**done, "verdict": "defer"}, "recheck_defers": waits + 1})
                 return {"result": "deferred", "until": until}
@@ -243,20 +282,43 @@ def timeouts(k, now):
     is waiting for it, it was deferred MAX_DEFERS times or it would expire first. Both are logged."""
     if mode(k) != "on":
         return 0
-    done = 0
+    done, open_ask = 0, notifier.open_model_ask(k.store, now)
     for e in scheduled(k, now):
         p = e["payload"]
+        if parked(p, open_ask) != bool(p.get("recheck_parked")):
+            # an offer made before it was parked no longer counts; once free, the job's turn starts again
+            change = {"recheck_parked": False, "recheck_freed_at": now} if p.get("recheck_parked") else {
+                "recheck_parked": True, "recheck_offered_at": None}
+            p = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:parked", now=now, payload=change)
+            if p is None:
+                continue
+            e, p = p, p["payload"]
+        if p.get("recheck_parked"):
+            continue
         offered = p.get("recheck_offered_at") or 0
         # an offer made before the evidence was re-verified, or already answered, no longer counts
         offered = offered if offered >= (p.get("verified_at") or 0) and (p.get("recheck") or {}).get("at", 0) < offered else 0
-        # once let through and then held, it is not made to wait for a silent job again
-        grace = 0 if (p.get("recheck") or {}).get("reason") == "timeout_fallback" else UNOFFERED
-        if approved(p) or now < (offered + TIMEOUT if offered else (p.get("next_eligible") or 0) + grace):
+        if approved(p, now):
+            continue
+        ne, r = p.get("next_eligible") or 0, p.get("recheck") or {}
+        if r.get("verdict") in ("send", "revise") and not r.get("shadow") and "lapsed_at" not in r:
+            # the job's turn is counted from when the approval is first seen lapsed, not from when it lapsed
+            r = {**r, "lapsed_at": now}
+            patch(k.store, e["id"], expect=("scheduled",), reason="recheck:lapsed", now=now, payload={"recheck": r})
+        if offered:
+            due = offered + TIMEOUT
+        else:
+            # once let through and then held, it is not made to wait for a silent job again
+            freed = p.get("recheck_freed_at") or 0
+            held = r.get("reason") == "timeout_fallback" and ne > r.get("at", 0) >= freed
+            due = ne if held else max(ne, r.get("lapsed_at", 0), freed) + UNOFFERED
+            due = max(ne, min(due, e["deadline"] - UNOFFERED))  # while a deliver run can still send it
+        if now < due:
             continue
         waits = p.get("recheck_defers") or 0
         # shortcut: "awaited" is what the notice says it is; a model could claim it to skip the wait, never a gate
         if (p.get("type") == "awaited" or p.get("kind") == "ask" or waits >= MAX_DEFERS
-                or e["deadline"] <= now + TIMEOUT_DEFER + UNOFFERED):
+                or e["deadline"] <= sendable(k, p, now + TIMEOUT_DEFER) + UNOFFERED):
             with k.store.atomic():
                 moved = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:fallback", now=now,
                               payload={"recheck": {"verdict": "send", "reason": "timeout_fallback", "at": now}})

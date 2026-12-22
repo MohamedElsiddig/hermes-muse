@@ -31,8 +31,8 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   minutes, `muse` toolset only, silent while `recheck` is off) with the ninth submit schema `recheck`. A patrol `send`
   may carry `prepared` work, saved under `muse/artifacts/` (read/forget content kind `artifact`,
   `GET /artifacts/{id}`). No Store schema change; 17 + 3 actions unchanged.
-  A recheck revision may not be longer or add links, domains, paths or `MEDIA:` directives; suppressing something the
-  user waits for needs a delta ref; an approval lapses after a later hold; delivered prepared files are never
+  A recheck revision may not be longer or add links, domains, paths, `MEDIA:` directives or long numbers; suppressing something the
+  user waits for needs a delta ref; an approval lapses after 30 minutes; a question waiting behind another open one is not checked until it is free; delivered prepared files are never
   overwritten; recheck packets drop their transcript clips once submitted or expired; questions are exempt from the
   three-ignored type pause; a skipped second question is logged as `open_question`.
 

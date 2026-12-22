@@ -451,9 +451,9 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    notices except assignment ones.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
-   only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach;
-   suppressing something the user waits for, or `already_handled`, must cite the delta. An approval lapses when a later
-   hold moves the notice; the two defers are counted per notice across approvals. An unanswered check defers at most
+   only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;
+   suppressing something the user waits for, or `already_handled`, must cite the delta. An approval lapses 30 minutes
+   after it, whatever the notice waits on, and it is asked again; a defer that would leave no time to send goes out instead; a model question waiting behind another open one is not checked or timed out until it is free; the two defers are counted per notice across approvals. An unanswered check defers at most
    twice and then sends, logged. A submitted or expired packet keeps no transcript or signal clips.
    A patrol `send` may bring `prepared` work, written by code to `artifacts/<hex>.md` and attached; its sha256 is
    checked at claim, and a missing or changed file is left off, never announced. A delivered file is never written over.
