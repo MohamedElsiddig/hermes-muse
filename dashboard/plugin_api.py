@@ -429,11 +429,6 @@ async def _ops_write(request, action, field=None):
         fail(500, "server_error", "unexpected error handling the ops request")
 
 
-@router.post("/ops/check-in")
-async def ops_check_in(request: Request):
-    return await _ops_write(request, "check_in")
-
-
 @router.post("/ops/scan")
 async def ops_scan(request: Request):
     return await _ops_write(request, "scan")

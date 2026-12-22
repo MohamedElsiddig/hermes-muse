@@ -801,12 +801,12 @@ are kept three days in meta `bot_promises`, emptied by any forget. Nothing is se
 
 ## Ops controls, packet preview and activity
 
-`kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Check in now and Scan open items now ask the
-host to run the patrol or intake job immediately (`host/cron.py` `wake`; schedule, route and pause state are untouched,
+`kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Scan open items now asks the
+host to run the intake job immediately (`host/cron.py` `wake`; schedule, route and pause state are untouched,
 a paused job is reported, not woken; a repeat inside 5 minutes or while that job's packet is out is `busy`). Allow again
 lets a topic resting after a send or ignored notices be raised again: what was sent on it before that moment stops
 counting. A not-useful or stop rating keeps holding (the card says so and offers no button), and category pauses and
-learned offsets do not change. Each wake action runs at most 6 times a day and is refused while the cost breaker or token cap holds the job. Preview packets shows the packet each job has out and the queues behind the next one; it builds
+learned offsets do not change. The wake runs at most 6 times a day (intake is never held by the cost breaker or the token cap). Check In Now is the check-in card's one button (`POST /checkin`). Preview packets shows the packet each job has out and the queues behind the next one; it builds
 and issues nothing and carries no message or notice text. Show activity lists the last days, grouped by local day:
 runs, sources checked (kind only), deliveries, ratings, decisions (the reasons something was held or skipped) and the
 controls used, as ids, enums and times. Not built (D22): source-read toggle, slash or CLI commands, a small-model slot.
@@ -911,7 +911,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/check-in`, `POST /ops/scan`,
+`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next

@@ -190,13 +190,13 @@ def main(base):
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                    ("/ops/check-in", "POST"), ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
+                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the seven write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the thirteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -634,7 +634,7 @@ def main(base):
 
     # -- K13-T28: the deck's Hide and Undo ------------------------------------------------
     now = time.time()
-    home_c, kc = seed_home(base, "profile-cards", now)
+    home_c, kc = seed_home(base, "profile-deck", now)
     plain = make_sent(kc, now - 2 * 86400, "src:plain", text="Plain", title="Plain")
     card = make_sent(kc, now - 3600, "src:card", text="Lease news", title="Lease")
     common.patch(kc.store, card["id"], reason="test", payload={"card": {"prompt": "Draft a reply"}}, now=now)
@@ -1191,25 +1191,25 @@ def main(base):
     seen = make_sent(ko, now - 600, "src:ops1", text="Ops body", title="Ops title", topic="visa", model_text=True,
                      origin={"packet_id": "packet:x", "item_ref": "o1"}, contract={"urgent_reason": "x"}, evidence=["o1"])
     with patched(write_home=lambda: home_o, authorize=lambda request: None, _kernel_for=lambda h: ko):
-        ci = client.post("/ops/check-in")
-        ci2 = client.post("/ops/check-in")
-        sc = client.post("/ops/scan")
+        ci = client.post("/ops/scan")
+        ci2 = client.post("/ops/scan")
+        old = client.post("/ops/check-in")
         al = client.post("/ops/topics/allow", json={"topic": "no such topic"})
         bad_extra = client.post("/ops/topics/allow", json={"topic": "x", "other": 1})
         bad_type = client.post("/ops/topics/allow", json={"topic": 3})
-        bad_body = client.post("/ops/check-in", content=b"{}")
+        bad_body = client.post("/ops/scan", content=b"{}")
         big = client.post("/ops/topics/allow", content=b"a" * 33000)
         sel = client.post("/ops/scan", params={"selected_profile": "x"})
-    check("M60 ops writes: check-in and scan wake once (repeat busy), body and one-field validation, unknown topic 404, 32 KiB cap, selected_profile 400, all no-store",
-          ci.status_code == 200 and ci.json()["result"] == "woken" and ci2.json()["result"] == "busy" and sc.json()["result"] == "woken"
-          and woken == ["job-proactive-watch", "job-memory-upkeep"]
+    check("M60 ops writes: scan wakes once (repeat busy), there is no /ops/check-in (Check In Now is POST /checkin), body and one-field validation, unknown topic 404, 32 KiB cap, selected_profile 400, all no-store",
+          ci.status_code == 200 and ci.json()["result"] == "woken" and ci2.json()["result"] == "busy" and old.status_code in (404, 405)
+          and woken == ["job-memory-upkeep"]
           and al.status_code == 404 and bad_extra.status_code == 400 and bad_type.status_code == 400
           and bad_body.status_code == 400 and big.status_code == 413 and sel.status_code == 400
           and all(r.headers.get("cache-control") == "no-store" for r in (ci, al, bad_extra, bad_body, big, sel)),
-          [r.status_code for r in (ci, ci2, sc, al, bad_extra, bad_type, bad_body, big, sel)])
+          [r.status_code for r in (ci, ci2, old, al, bad_extra, bad_type, bad_body, big, sel)])
     home_onodb = make_home(base, "profile-ops-nodb", {"start_hour": 0, "end_hour": 24})
     with patched(write_home=lambda: home_onodb, authorize=lambda request: None):
-        o_nodb = client.post("/ops/check-in")
+        o_nodb = client.post("/ops/scan")
     with patched(write_home=lambda: home_o):
         old_require = api._host.require_token
         api._host.require_token = require_bad_token
@@ -1218,7 +1218,7 @@ def main(base):
         finally:
             api._host.require_token = old_require
     with patched(write_home=lambda: home_mig, authorize=lambda request: None):
-        o_mig = client.post("/ops/check-in")
+        o_mig = client.post("/ops/scan")
     with host_home_for(lambda p=None: home_onodb):
         g_nodb = [client.get(path).json() for path in ("/ops", "/preview")]
         g_act = client.get("/activity").json()

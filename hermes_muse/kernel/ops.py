@@ -12,7 +12,7 @@ from .store.keys import SOURCE_ID
 LOG, WAKE_AT, COUNTS = "ops_log", "ops_wake", "ops_counts"  # counts: {action: {local day: wakes}}, like packet_counts
 WAKES_PER_DAY = 6
 GAP, KEEP, LOG_MAX = 300, 90 * D, 200
-WAKE = {"check_in": ("patrol", "proactive-watch"), "scan": ("intake", "memory-upkeep")}  # action: (packet job, cron key)
+WAKE = {"scan": ("intake", "memory-upkeep")}  # action: (packet job, cron key); Check In Now is kernel/checkins.request
 TOPIC_MAX = 100
 ACTIVITY_MAX = 400
 
@@ -30,9 +30,9 @@ def held(store, job, now):
 
 
 def wake(k, action, now):
-    """Run the patrol (check_in) or intake (scan) job now. `busy` when it was woken in the last GAP seconds or its packet
-    is still out, `limit` after WAKES_PER_DAY, `blocked` while the breaker holds the job, `paused` when the job is
-    disabled (a pause is the user's: it stays). The slot is reserved in one transaction, the host is called outside it,
+    """Run the intake (scan) job now. `busy` when it was woken in the last GAP seconds or its packet is still out,
+    `limit` after WAKES_PER_DAY, `paused` when the job is disabled (a pause is the user's: it stays). The cost breaker
+    and the token cap never hold intake, so there is no `blocked`. The slot is reserved in one transaction, the host is called outside it,
     and a refusal gives the slot back in a second one; only a wake that happened is logged."""
     if action not in WAKE:
         raise ValueError(f"action must be one of {', '.join(WAKE)}")
@@ -47,8 +47,6 @@ def wake(k, action, now):
         used = (counts.get(action) or {}).get(day, 0)
         if not row.get("enabled"):
             return {"result": "paused", "job": cron_key}
-        if held(k.store, job, now):
-            return {"result": "blocked", "job": cron_key}
         if used >= WAKES_PER_DAY:
             return {"result": "limit", "job": cron_key}
         if now - last < GAP or any(e["payload"].get("job") == job for e in k.store.query("packet", state="issued")):

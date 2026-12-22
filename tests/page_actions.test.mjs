@@ -1956,15 +1956,15 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   const held = deferred();
   const request = async (path, scope, options) => {
     if (path === '/settings') return settingsWrites(['preferences']);
-    if (path === '/ops' && !options) return {jobs: [{key: 'proactive-watch', enabled: true, last_status: 'ok', last_end: 1700000000, paused_until: null}],
+    if (path === '/ops' && !options) return {jobs: [{key: 'memory-upkeep', enabled: true, last_status: 'ok', last_end: 1700000000, paused_until: null}],
       topics: [{topic: 'visa', reason: 'cooldown_active', until: 1700600000, rated: false},
       {topic: 'stopped one', reason: 'cooldown_active', until: 1700600000, rated: true}]};
-    if (path === '/ops/check-in') { posts.push([path, options]); return held.promise; }
+    if (path === '/ops/scan') { posts.push([path, options]); return held.promise; }
     if (path === '/ops/topics/allow') { posts.push([path, options]); return {result: 'allowed', topic: 'visa'}; }
     if (path === '/preview') return {patrol: {issued: {id: 'p1', items: 2, until: 1700000900}, paused_until: null}, intake: {issued: null, paused_until: null},
       waiting: {signals: 3, notices: 1, sources_due: 0}};
     if (path.startsWith('/activity')) return {items: [{at: 1700000100, type: 'delivery', id: 'n1', category: 'patrol', day: '2023-11-14'},
-      {at: 1700000000, type: 'ops', action: 'check_in', target: 'proactive-watch', result: 'woken', day: '2023-11-14'},
+      {at: 1700000000, type: 'ops', action: 'scan', target: 'memory-upkeep', result: 'woken', day: '2023-11-14'},
       {at: 1699900000, type: 'run', job: 'intake', state: 'ok', day: '2023-11-13'}], total: 3, next_cursor: null};
     if (path.startsWith('/notices') || path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
     return api()(path);
@@ -1975,20 +1975,21 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   tree = await page.settle();
   const card = () => manageCardByLabel(tree, 'Controls and activity');
   assert.ok(card());
-  assert.match(text(card()), /proactive-watch: on, last ok/);
+  assert.match(text(card()), /memory-upkeep: on, last ok/);
   assert.ok(buttonIn(card(), 'Allow again').props['aria-label'] === 'Allow again: visa');
   assert.equal(buttons(card()).filter(b => text(b) === 'Allow again').length, 1, 'a rated topic has no Allow again');
   assert.match(text(card()), /stopped one rests until .* because you rated it/);
-  click(card(), 'Check in now');
-  click(card(), 'Check in now');
+  assert.equal(buttons(card()).filter(b => text(b) === 'Check in now').length, 0, 'Check in now is the check-in card only');
+  click(card(), 'Scan open items now');
+  click(card(), 'Scan open items now');
   tree = await page.settle();
   assert.equal(posts.length, 1, 'a second press while pending sends nothing');
-  assert.deepEqual(posts[0], ['/ops/check-in', {method: 'POST'}], 'wake sends an empty body');
+  assert.deepEqual(posts[0], ['/ops/scan', {method: 'POST'}], 'wake sends an empty body');
   assert.equal(card().props['aria-busy'], true);
-  held.resolve({result: 'woken', job: 'proactive-watch'});
+  held.resolve({result: 'woken', job: 'memory-upkeep'});
   await flush();
   tree = await page.settle();
-  assert.ok(nodes(card()).some(n => n.props.role === 'status' && /Asked proactive-watch to run now/.test(text(n))));
+  assert.ok(nodes(card()).some(n => n.props.role === 'status' && /Asked memory-upkeep to run now/.test(text(n))));
   await click(card(), 'Allow again');
   tree = await page.settle();
   assert.deepEqual(posts[1], ['/ops/topics/allow', {method: 'POST', body: {topic: 'visa'}}]);

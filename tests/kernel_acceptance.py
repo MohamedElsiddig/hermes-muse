@@ -15357,7 +15357,7 @@ def part_companion(base):
 
 
 def part_ops(base):
-    """K13-T30: Check In Now / scan wake, packet preview without side effects, Allow Again and the activity timeline."""
+    """K13-T30: scan wake, packet preview without side effects, Allow Again and the activity timeline."""
     from hermes_muse.kernel import candidates, ops, records
     day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
     clock = [day + 10 * H]
@@ -15374,25 +15374,31 @@ def part_ops(base):
             return str(exc)
         return None
 
-    host.cron_jobs["proactive-watch"] = {"id": "job-patrol", "enabled": True}
-    host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": False}
-    first = ops.wake(k, "check_in", clock[0])
-    again = ops.wake(k, "check_in", clock[0] + 60)
+    host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": True}
+    first = ops.wake(k, "scan", clock[0])
+    again = ops.wake(k, "scan", clock[0] + 60)
     clock[0] += ops.GAP + 1
-    later = ops.wake(k, "check_in", clock[0])
-    check("K13-T30 Check In Now wakes the patrol job once; a repeat inside the gap is busy and wakes nothing",
-          first == {"result": "woken", "job": "proactive-watch"} and again["result"] == "busy" and later["result"] == "woken"
-          and host.woken == ["job-patrol", "job-patrol"], [first, again, later, host.woken])
+    later = ops.wake(k, "scan", clock[0])
+    check("K13-T30 Scan wakes the intake job once; a repeat inside the gap is busy and wakes nothing",
+          first == {"result": "woken", "job": "memory-upkeep"} and again["result"] == "busy" and later["result"] == "woken"
+          and host.woken == ["job-intake", "job-intake"], [first, again, later, host.woken])
+    check("K13-T30 Check In Now is not an ops action: it is kernel.checkins.request, with one button", "check_in" not in ops.WAKE
+          and raised(lambda: ops.wake(k, "check_in", clock[0])), list(ops.WAKE))
+    host.cron_jobs["memory-upkeep"]["enabled"] = False
     check("K13-T30 a paused job is not woken, an absent job or an unknown action is an error, and only a wake that happened is logged",
-          ops.wake(k, "scan", clock[0])["result"] == "paused" and "job-intake" not in host.woken
-          and raised(lambda: ops.wake(k, "other", clock[0])) and host.cron_jobs.pop("proactive-watch")
-          and raised(lambda: ops.wake(k, "check_in", clock[0])) and [r["result"] for r in k.store.meta(ops.LOG)] == ["woken", "woken"],
+          ops.wake(k, "scan", clock[0])["result"] == "paused" and host.woken == ["job-intake", "job-intake"]
+          and raised(lambda: ops.wake(k, "other", clock[0])) and host.cron_jobs.pop("memory-upkeep")
+          and raised(lambda: ops.wake(k, "scan", clock[0])) and [r["result"] for r in k.store.meta(ops.LOG)] == ["woken", "woken"],
           k.store.meta(ops.LOG))
-    host.cron_jobs["proactive-watch"] = {"id": "job-patrol", "enabled": True}
+    host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": True}
     clock[0] += ops.GAP + 1
     k.build_packet("patrol", clock[0])
+    host.add("chat", "user", "A synthetic note for the scan check", clock[0] - 5)
+    k.tick()
+    out = k.build_packet("intake")
     clock[0] += ops.GAP + 1
-    check("K13-T30 a wake is busy while the job's packet is still out", ops.wake(k, "check_in", clock[0])["result"] == "busy", None)
+    check("K13-T30 a wake is busy while the job's packet is still out", ops.wake(k, "scan", clock[0])["result"] == "busy", None)
+    patch(k.store, out["id"], "expired", reason="test", now=clock[0])
 
     def snapshot():
         return (len(k.store.query("packet")), [(e["id"], e["version"]) for e in k.store.query("signal")], k.store.meta("packet_counts"),
@@ -15403,7 +15409,7 @@ def part_ops(base):
     raw = json.dumps(shown)
     check("K13-T30 a packet preview builds and issues nothing, wakes nothing and carries ids, counts and kinds only",
           snapshot() == before and shown["patrol"]["issued"] and shown["patrol"]["issued"]["id"].startswith("packet:")
-          and "intake" in shown and shown["waiting"]["signals"] == 0 and "text" not in raw and "excerpt" not in raw, shown["patrol"])
+          and "intake" in shown and shown["waiting"]["signals"] == 1 and "text" not in raw and "excerpt" not in raw, shown["patrol"])
 
     def add(topic, **extra):
         seq[0] += 1
@@ -15461,11 +15467,12 @@ def part_ops(base):
           and ops.allow_again(k, "passport", clock[0])["result"] == "allowed"
           and [t["topic"] for t in ops.topics(k.store, clock[0], rule)] == ["rated topic"], [refused, hold_before])
 
-    # the host refusing a wake gives the slot back; the daily cap and the cost breaker stop a wake
+    # the host refusing a wake gives the slot back; the daily cap stops a wake
     host.cron_jobs["memory-upkeep"] = {"id": "job-intake", "enabled": True}
     saved = host.cron.wake
     host.cron.wake = lambda job_id: False
     clock[0] += D
+    was = (k.store.meta(ops.WAKE_AT) or {}).get("scan")
     failed = raised(lambda: ops.wake(k, "scan", clock[0]))
     host.cron.wake = saved
     reserved = (k.store.meta(ops.WAKE_AT) or {}).get("scan"), k.store.meta(ops.COUNTS)
@@ -15474,14 +15481,14 @@ def part_ops(base):
         clock[0] += ops.GAP + 1
         got.append(ops.wake(k, "scan", clock[0])["result"])
     check("K13-T30 a refused wake releases its slot; at most six wakes a day, then limit",
-          failed and reserved[0] in (None, 0) and got == ["woken"] * ops.WAKES_PER_DAY + ["limit"], [failed, reserved, got])
+          failed and reserved[0] == was and got == ["woken"] * ops.WAKES_PER_DAY + ["limit"], [failed, reserved, got])
     clock[0] += D
     k.store.set_meta("circuit", {"patrol": {"until": clock[0] + H, "why": "failed"}})
-    check("K13-T30 a wake is refused while the cost breaker holds the job; the token cap holds patrol but not intake",
-          ops.wake(k, "check_in", clock[0])["result"] == "blocked" and ops.held(k.store, "patrol", clock[0]) == clock[0] + H
+    check("K13-T30 the cost breaker and the token cap are shown for the jobs they hold and never stop the scan wake",
+          ops.held(k.store, "patrol", clock[0]) == clock[0] + H and ops.held(k.store, "intake", clock[0]) is None
           and (k.store.set_meta("circuit", {"agent jobs": {"until": clock[0] + H}}) or True)
-          and ops.wake(k, "check_in", clock[0])["result"] == "blocked" and ops.wake(k, "scan", clock[0])["result"] == "woken",
-          k.store.meta("circuit"))
+          and ops.held(k.store, "patrol", clock[0]) == clock[0] + H and ops.held(k.store, "intake", clock[0]) is None
+          and ops.wake(k, "scan", clock[0])["result"] == "woken", k.store.meta("circuit"))
     k.store.set_meta("circuit", {})
     # a writer-made rating shows in the timeline; the topic target is clipped
     rows = ops.activity(k.store, clock[0], 7, UTC)

@@ -1490,12 +1490,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       if (!museCanWrite(writes, 'ops')) return null;
       const o = ops && ops.identity === manageIdentity ? ops : {}, info = o.info || {}, jobs = info.jobs || [], topics = info.topics || [];
       const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Controls and activity'),
-        h('p', {key:'text', className:'muse-sub'}, 'Wake a Muse job now, let a resting topic be raised again, and see what Muse did. Nothing here sends a message or changes a schedule.')];
+        h('p', {key:'text', className:'muse-sub'}, 'Scan open items now, let a resting topic be raised again, and see what Muse did. Nothing here sends a message or changes a schedule.')];
       if (o.error) kids.push(cardAlert('error', 'Could not complete that.', o.error, () => opsLoad('/ops', 'info'), o.pending));
       if (o.message) kids.push(h('p', {key:'msg', role:'status', className:'muse-sub'}, o.message));
       const woke = v => v.result === 'woken' ? 'Asked ' + v.job + ' to run now.' : v.result === 'busy' ? 'That job ran or was asked a moment ago.' : 'That job is paused; resume it in Hermes first.';
       kids.push(h('div', {key:'wake', className:'muse-item-actions'},
-        button('Check in now', () => opsWrite('/ops/check-in', null, woke), Boolean(o.pending), 'secondary', {'aria-label':'Check in now: run the patrol job'}),
         button('Scan open items now', () => opsWrite('/ops/scan', null, woke), Boolean(o.pending), 'secondary', {'aria-label':'Scan open items now: run the intake job'})));
       if (jobs.length) kids.push(h('ul', {key:'jobs', className:'muse-list', 'aria-label':'Muse jobs'},
         ...jobs.map(j => h('li', {key:j.key || '?'}, (j.key || '?') + ': ' + (j.enabled ? 'on' : 'paused') + ', last ' + (j.last_status || 'no run') +
