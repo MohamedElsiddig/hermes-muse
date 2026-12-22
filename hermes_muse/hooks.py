@@ -290,24 +290,27 @@ class Hooks:
 
     def fenced_run(self, task_id):
         """(job, run id) when this tool call belongs to one of Muse's own cron runs: the host's cron identity, else
-        the task id (`cron:<job>:<execution>`, all an older Hermes gives). A run the host names `muse-*` stays fenced
-        when the job list cannot be read."""
-        run = self.execution() if self.execution else None
-        job_id = run.job_id if run else job_of_task(task_id)
-        if not job_id:
-            return None
-        job = self.job_named(job_id)
-        if job is None and run and str(run.job_name).startswith("muse-"):
-            job = "unknown"
+        the task id (`cron:<job>:<execution>`, all an older Hermes gives). It fails closed: a cron task, or a run the
+        host names `muse-*`, that cannot be identified is an `unknown` Muse run."""
+        run = None
+        try:
+            run = self.execution() if self.execution else None
+            job_id = run.job_id if run else job_of_task(task_id)
+            if not job_id:
+                return None
+            job = self.job_named(job_id)
+            if job is None:
+                self.k.adapter.cron.owned_jobs()  # raises when the list cannot be read, unlike "no Muse jobs"
+                job = "unknown" if run and str(run.job_name).startswith("muse-") else None
+        except Exception as exc:
+            log.warning("Muse fence could not identify a run: %s", type(exc).__name__)
+            muse = run is not None and str(getattr(run, "job_name", "")).startswith("muse-")
+            return ("unknown", str(task_id)) if muse or str(task_id).startswith("cron:") else None
         return (job, task_id if not run else f"cron:{job_id}:{run.execution_id}") if job else None
 
     def fence(self, tool_name, args, task_id):
         """The refusal of a tool call in a Muse run; a failure to check refuses, Muse's own tools aside."""
-        try:
-            found = self.fenced_run(task_id)
-        except Exception as exc:  # whose run it is could not be told: only the task id is left to deny by
-            log.warning("Muse fence could not identify a run: %s", type(exc).__name__)
-            return None
+        found = self.fenced_run(task_id)
         if not found:
             return None
         try:

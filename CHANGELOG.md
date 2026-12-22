@@ -22,7 +22,9 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 - **Job runs are read-only (K13-T25, decision D17). Upgrade note:** in Muse's own cron runs shell, code, file writes,
   memory (except intake), messages, scheduling, browser and connector tools are now refused, with no switch. Patrol and
   watch runs may still run an exact list of read commands for Google Workspace, Himalaya mail and the Apple Reminders CLI
-  (one plain command per call, listed in DESIGN.md); the chat-only `fence_allow` preference can only shorten it. **Other
+  (one plain command per call, listed in DESIGN.md); the chat-only `fence_allow` preference can only shorten it. Job runs
+  also lose `read_file` and `search_files`, only research, feed, patrol and watches reach the web, and a cron run that
+  cannot be identified gets the Muse tools only. **Other
   command-line sources (Apple Notes, iMessage, Apple PIM routes, `gog`) and connectors can no longer be checked by job
   runs.** Health `fence` shows what was refused and which command entries ran; probe `tool_fence` says whether the host
   can block. No schema change.

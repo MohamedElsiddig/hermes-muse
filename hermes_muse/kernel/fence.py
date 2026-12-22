@@ -6,17 +6,26 @@ below, each one plain command matched word for word; the `fence_allow` preferenc
 it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job, tool name,
 reason and count: never arguments. A matched command is audited as `terminal:<entry>`.
 
+Web tools run only in the jobs that read the web, and image or video analysis only of a web URL: file reads are not on
+the list, Muse content comes from muse_manage and skills from skill_view.
+
+shortcut: a run that may use the web can still leak what it has read through a query or URL; bound what it reads, or
+allow-list hosts, if Hermes ever offers that per job.
+
 shortcut: names are the whole proof (plus a trusted MCP server's readOnlyHint), so a multi-action or connector tool
 that could read is refused as a whole; add it here when Hermes says per action what only reads.
 """
 import json
 import re
+from collections import Counter
 
 from .common import D, local_day, preferences
 
 MUSE = frozenset({"muse_manage", "muse_job"})  # they authorize cron callers themselves
-READ = frozenset({"read_file", "search_files", "session_search", "web_search", "web_extract", "vision_analyze",
-                  "video_analyze"})
+READ = frozenset({"session_search"})
+WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
+WEB_JOBS = frozenset({"research", "feed", "patrol", "watch"})
+MEDIA_URL = {"vision_analyze": "image_url", "video_analyze": "video_url"}  # these also open local files
 LOOKUP = frozenset({"tool_search", "tool_describe", "skills_list", "skill_view"})
 # intake saves what the user said with the native memory tool; kernel.upkeep.guard still refuses a deletion
 JOB_WRITES = {"intake": frozenset({"memory"})}
@@ -30,7 +39,7 @@ COMMAND_JOBS = frozenset({"patrol", "watch"})  # the jobs that read sources
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
 WORD = r"""(?:[A-Za-z0-9_@%+=:,./-]+|'[^']*'|"[^"$`\\!]*")"""
 LINE = re.compile(rf" *{WORD}(?: +{WORD})* *")
-ANY, NUMBER = lambda v: True, str.isdigit
+ANY, NUMBER = lambda v: True, lambda v: v.isascii() and v.isdigit()
 
 
 def _object(value):
@@ -83,7 +92,7 @@ def _matches(words, home, spec):
     for word in rest:
         if not word.startswith("-"):
             positionals += 1
-        elif word not in flags:
+        elif word not in flags or word in seen:
             return False
         else:
             seen.add(word)
@@ -119,10 +128,11 @@ def message(tool, reason, home=None):
             "report a source you cannot read as an error and submit your results with the Muse tools.")
     if home is None or reason != "not_read_only":
         return text
-    scripts = f"{home}/skills/productivity/google-workspace/scripts"
+    scripts = "<profile home>/skills/productivity/google-workspace/scripts"  # the model gets no local path from us
     lines = [" ".join((*COMMANDS[n][0], *COMMANDS[n][3:])).format(scripts=scripts) for n in approved(home)]
     return text if not lines else (text + " Only these commands run, one per call, no variables, pipes or redirects, "
-                                   "and only their reading flags:\n" + "\n".join(lines))
+                                   "and only their reading flags (write <profile home> "
+                                   "as the absolute path of this Hermes profile):\n" + "\n".join(lines))
 
 
 def spend(store, run, kind, now):
@@ -152,7 +162,12 @@ def audit(store, job, tool, reason, now, tz):
             rows.remove(same)
         rows.append({"day": day, "job": job, "tool": tool, "reason": reason,
                      "count": (same["count"] if same else 0) + 1, "at": now})
-        store.set_meta(AUDIT, rows[-AUDIT_MAX:])
+        while len(rows) > AUDIT_MAX:
+            # many names evict only their own day and job: allowed rows first, then one-offs, newest first
+            group = Counter((r["day"], r["job"]) for r in rows).most_common(1)[0][0]
+            del rows[min((r["reason"] != "allowed", r["count"], -n) for n, r in enumerate(rows)
+                         if (r["day"], r["job"]) == group)[2] * -1]
+        store.set_meta(AUDIT, rows)
 
 
 def refuse(k, job, tool, run, now, args=None, *, store=True):
@@ -160,13 +175,21 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     tool = str(tool)
     if tool in MUSE or tool in JOB_WRITES.get(job, ()):
         return None
+    web = tool in WEB and job in WEB_JOBS
+    if web and tool in MEDIA_URL:
+        url = args.get(MEDIA_URL[tool]) if isinstance(args, dict) else None
+        web = isinstance(url, str) and url.startswith(("https://", "http://"))
     shell = k.home if tool == "terminal" and job in COMMAND_JOBS else None
     entry = command(args, shell) if shell else None
     if entry and entry not in approved(shell):
         entry = None
     label = f"terminal:{entry}" if entry else tool
-    kind = ("lookup" if tool in LOOKUP
-            else "read" if entry or tool in READ or k.adapter.tool_info.read_only(tool) else None)
+    if job == "unknown":  # a run that cannot be told apart gets Muse's tools only
+        kind = None
+    elif tool in LOOKUP:
+        kind = "lookup"
+    else:
+        kind = "read" if entry or web or tool in READ or k.adapter.tool_info.read_only(tool) else None
     if not store:
         return None if kind else message(tool, "not_read_only", shell)
     reason = spend(k.store, run, kind, now)

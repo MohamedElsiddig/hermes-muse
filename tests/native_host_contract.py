@@ -659,8 +659,8 @@ def fence_contract():
     source = Path(scheduler.__file__).read_text(encoding="utf-8")
     assert 'f"cron:{job_id}:{' in source and job_of_task("cron:abc:def") == "abc"
     registered = "".join(p.read_text(encoding="utf-8") for p in Path(plugins.__file__).parents[1].glob("tools/**/*.py"))
-    assert all(f'"{name}"' in registered for name in fence.READ | fence.LOOKUP), sorted(
-        name for name in fence.READ | fence.LOOKUP if f'"{name}"' not in registered)
+    assert all(f'"{name}"' in registered for name in fence.READ | fence.WEB | fence.LOOKUP), sorted(
+        name for name in fence.READ | fence.WEB | fence.LOOKUP if f'"{name}"' not in registered)
     block = lambda *a, **kw: [{"action": "block", "message": "synthetic refusal"}]
     with mock.patch("hermes_cli.lifecycle.invoke_hook", block):
         assert plugins.get_pre_tool_call_block_message("terminal", {}, task_id="cron:a:b") == "synthetic refusal"

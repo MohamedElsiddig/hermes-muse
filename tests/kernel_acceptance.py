@@ -14023,9 +14023,19 @@ def part_fence(base):
     owned_job = {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"},
                  "j-intake": {"script": "hermes-muse/hermes-muse-memory-upkeep.py"},
                  "j-research": {"script": "hermes-muse/hermes-muse-project-research.py"},
-                 "j-watch": {"script": "hermes-muse/hermes-muse-watch-abc.py"}}
+                 "j-watch": {"script": "hermes-muse/hermes-muse-watch-abc.py"},
+                 "j-feed": {"script": "hermes-muse/hermes-muse-feed-pulse.py"},
+                 "j-nightly": {"script": "hermes-muse/hermes-muse-nightly-review.py"},
+                 "j-recheck": {"script": "hermes-muse/hermes-muse-deliver-recheck.py"}}
     jobs = [dict(owned_job)]
     host.cron.jobs = lambda: dict(jobs[0])
+
+    def owned_jobs():
+        if jobs[0] is None:
+            raise OSError("jobs.json unreadable")
+        return dict(jobs[0])
+    host.cron.owned_jobs = owned_jobs
+    host.cron.jobs = lambda: dict(jobs[0] or {})
     host.cron_jobs = {"memory-upkeep": {"id": "j-intake"}}
     host.tool_info = SimpleNamespace(read_only=lambda name: name == "mcp__mail__search")
     k = Kernel(make_home(base, {}), adapter=host, clock=lambda: clock[0])
@@ -14043,13 +14053,25 @@ def part_fence(base):
               "manage_connections", "tool_call", "connectors__execute", "mcp__mail__send", "unheard_of_tool")
     check("K13-T25 everything that is not a proven read is denied in a Muse run, unknown names included",
           all(denied(call(t)) for t in writes), [t for t in writes if not denied(call(t, run="r2"))])
-    reads = ("read_file", "search_files", "session_search", "skills_list", "skill_view", "web_search", "web_extract",
-             "vision_analyze", "tool_search", "tool_describe", "mcp__mail__search", "muse_job", "muse_manage")
+    reads = ("session_search", "skills_list", "skill_view", "web_search", "web_extract", "tool_search", "tool_describe",
+             "mcp__mail__search", "muse_job", "muse_manage")
     check("K13-T25 proven reads and Muse's own tools run", not any(denied(call(t, run="r3")) for t in reads),
           [t for t in reads if denied(call(t, run="r4"))])
-    check("K13-T25 the research job keeps web, a watch is fenced too",
-          call("web_search", "j-research") is None and call("web_extract", "j-research") is None
-          and denied(call("terminal", "j-watch")), None)
+    check("K13-T25 file reads are refused: Muse content goes through muse_manage, skills through skill_view",
+          all(denied(call(t, run="files")) for t in ("read_file", "search_files")), None)
+    web = (("web_search", {"query": "q"}), ("web_extract", {"urls": ["https://example.invalid"]}),
+           ("vision_analyze", {"image_url": "https://example.invalid/a.png", "question": "q"}),
+           ("video_analyze", {"video_url": "http://example.invalid/a.mp4", "question": "q"}))
+    reads_web = [(j, t) for j in ("j-patrol", "j-watch", "j-research", "j-feed") for t, a in web
+                 if denied(call(t, j, "web", a))]
+    no_web = [(j, t) for j in ("j-intake", "j-nightly", "j-recheck") for t, a in web if not denied(call(t, j, "noweb", a))]
+    check("K13-T25 only research, feed, patrol and watch runs reach the web", not reads_web and not no_web,
+          [reads_web, no_web])
+    local = [{}, {"image_url": "/home/u/.ssh/id_rsa.png"}, {"image_url": "file:///etc/passwd"}, {"image_url": "data:x"}]
+    check("K13-T25 image and video analysis take a web URL only, never a local file",
+          all(denied(call("vision_analyze", run="vis", args=a)) for a in local)
+          and denied(call("video_analyze", run="vis", args={"video_url": "clip.mp4"})), None)
+    check("K13-T25 a watch is fenced too", denied(call("terminal", "j-watch")), None)
     check("K13-T25 intake may still save to native memory (its job); the upkeep guard still refuses a deletion",
           call("memory", "j-intake", args={"action": "add", "content": "x"}) is None
           and denied(call("memory", "j-intake", args={"action": "remove", "old_text": "x"}))
@@ -14061,29 +14083,46 @@ def part_fence(base):
     running[0] = SimpleNamespace(job_id="j-patrol", execution_id="e9", job_name="muse-proactive-watch")
     check("K13-T25 the host's cron identity fences a run whatever its task id says",
           denied(hk.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c")), None)
-    jobs[0] = {}
+    jobs[0] = None
     fresh = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
     check("K13-T25 an unreadable job list does not open a run the host names as Muse's",
           denied(fresh.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c")), None)
     running[0] = SimpleNamespace(job_id="j-x", execution_id="e1", job_name="backup")
     check("K13-T25 an unreadable job list leaves someone else's run alone",
           fresh.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c") is None, None)
+    running[0] = None
+    blind = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
+    ask = lambda tool, task: blind.pre_tool(tool_name=tool, args={"query": "q"}, task_id=task, tool_call_id="c")
+    closed = [t for t in ("terminal", "web_search", "session_search", "skill_view")
+              if not denied(ask(t, "cron:j-patrol:blind"))]
+    check("K13-T25 a cron run that cannot be identified because the job list is unreadable gets Muse's tools only",
+          not closed and ask("muse_job", "cron:j-patrol:blind") is None and ask("terminal", "session-1") is None
+          and ask("terminal", "") is None, closed)
+    jobs[0] = dict(owned_job)
+
+    def lost():
+        raise RuntimeError("no identity")
+    thrown = hooks.Hooks(k, clock=lambda: clock[0], execution=lost)
+    ask = lambda tool, task: thrown.pre_tool(tool_name=tool, args={}, task_id=task, tool_call_id="c")
+    check("K13-T25 identification that throws fails closed for a cron task id, and leaves other calls alone",
+          denied(ask("web_search", "cron:j-patrol:lost")) and denied(ask("terminal", "cron:j-patrol:lost"))
+          and ask("muse_manage", "cron:j-patrol:lost") is None and ask("terminal", "session-1") is None, None)
     jobs[0], running[0] = dict(owned_job), None
 
-    out = [call("read_file", run="budget") for _ in range(fence.READS)]
-    over = call("read_file", run="budget")
+    out = [call("session_search", run="budget") for _ in range(fence.READS)]
+    over = call("session_search", run="budget")
     again = hooks.Hooks(k, clock=lambda: clock[0]).pre_tool(tool_name="web_search", args={},
                                                            task_id="cron:j-patrol:budget", tool_call_id="c")
     check("K13-T25 a run has a read budget that another process sees; Muse's tools still answer",
           out == [None] * fence.READS and denied(over) and denied(again) and call("muse_job", run="budget") is None
-          and call("read_file", run="next") is None, [over, again])
+          and call("session_search", run="next") is None, [over, again])
     check("K13-T25 lookups have their own budget",
           [call("tool_search", run="meta") for _ in range(fence.LOOKUPS)] == [None] * fence.LOOKUPS
-          and denied(call("skill_view", run="meta")) and call("read_file", run="meta") is None, None)
+          and denied(call("skill_view", run="meta")) and call("session_search", run="meta") is None, None)
     for _ in range(fence.BLOCKS):
         call("terminal", run="loop")
     check("K13-T25 after too many refusals a run gets only Muse's tools",
-          denied(call("read_file", run="loop")) and call("muse_job", run="loop") is None, None)
+          denied(call("session_search", run="loop")) and call("muse_job", run="loop") is None, None)
 
     secret = "rm -rf / token: abcd1234efgh"
     call(secret, run="audit", args={"command": secret})
@@ -14098,6 +14137,16 @@ def part_fence(base):
     for n in range(fence.AUDIT_MAX + 20):
         call(f"made_up_{n}", run=f"flood{n}")
     check("K13-T25 the audit is bounded", len(k.store.meta("fence_audit")) == fence.AUDIT_MAX, None)
+    k.store.set_meta("fence_audit", [])
+    call("send_message", run="keep")
+    call("send_message", "j-intake", "keep")
+    for n in range(fence.AUDIT_MAX * 3):
+        call(f"noise_{n}", run=f"noise{n // 5}")
+        sh_noise = call("himalaya", run=f"noise{n // 5}")
+    kept = {(r["job"], r["tool"]) for r in k.store.meta("fence_audit")}
+    check("K13-T25 many distinct names evict only their own job's rows, and its oldest refusals stay",
+          {("patrol", "send_message"), ("intake", "send_message")} <= kept and len(k.store.meta("fence_audit")) <= fence.AUDIT_MAX,
+          sorted(kept)[:8])
     health = invariants.fence(k.store, clock[0])
     check("K13-T25 Health shows what was refused in the last day", health["level"] == "low" and health["value"] > 0
           and "patrol" in health["detail"], health)
@@ -14113,7 +14162,7 @@ def part_fence(base):
     real, fence.spend = fence.spend, broken
     try:
         check("K13-T25 a failing fence denies a read, never a Muse tool",
-              denied(call("read_file", run="broke")) and call("muse_job", run="broke") is None, None)
+              denied(call("session_search", run="broke")) and call("muse_job", run="broke") is None, None)
     finally:
         fence.spend = real
 
@@ -14173,6 +14222,11 @@ def part_fence(base):
     ]
     slipped = [c for c in bad if fence.command({"command": c}, k.home) is not None]
     check("K13-T25 anything but one plain approved command is refused", not slipped, slipped)
+    twice = ["himalaya envelope list --account work --account other", "himalaya message read --preview --preview 42",
+             "remindctl status --json --json", f"{api} gmail search q --max 5 --max 500",
+             "himalaya envelope list --page-size '٥'", "himalaya envelope list --page '２'"]
+    slipped = [c for c in twice if fence.command({"command": c}, k.home) is not None]
+    check("K13-T25 a repeated flag or a non-ASCII digit refuses the command", not slipped, slipped)
     plain = {"command": "himalaya account list"}
     check("K13-T25 only a plain foreground call is matched; defaults a model fills in are fine",
           fence.command({**plain, "timeout": 30, "background": False, "pty": False, "notify": [], "heartbeat": 0,
@@ -14188,8 +14242,9 @@ def part_fence(base):
           and denied(sh("himalaya account list", "j-intake")) and denied(sh("himalaya account list", "j-research"))
           and denied(call("execute_code", run="cmd", args={"command": "himalaya account list"})), None)
     out = sh("himalaya message send secret-body-x", run="cmd-no")
-    check("K13-T25 a refused command is told what does run, without its own arguments",
-          denied(out) and "himalaya account list" in out["message"] and "message read --preview" in out["message"] and f"{home}/skills/" in out["message"]
+    check("K13-T25 a refused command is told what does run, without its own arguments or the profile's path",
+          denied(out) and "himalaya account list" in out["message"] and "message read --preview" in out["message"]
+          and "<profile home>/skills/productivity/google-workspace/scripts/google_api.py" in out["message"] and home not in out["message"]
           and "secret-body-x" not in out["message"], out)
     sh('himalaya envelope list --account secretacct "after 2026-01-01"')
     rows = k.store.meta("fence_audit")

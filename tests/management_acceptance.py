@@ -370,7 +370,8 @@ def main(base):
               {"unknown": detail(unknown), "empty": detail(empty), "wrong_type": detail(wrong_type), "bad_hour": detail(bad_hour)})
         chat_only = {key: value for key, value in {
             "notes": "chat note", "deliver": "telegram", "goal_dormant_days": 4, "goal_fade_days": 4,
-            "fade_question": "Question?", "weather_context": True, "pause_jobs": True}.items()}
+            "fade_question": "Question?", "weather_context": True, "pause_jobs": True,
+            "fence_allow": []}.items()}
         rejected_chat = {}
         for key, value in chat_only.items():
             response = client.put("/preferences", json={"expected_revision": rev1, key: value})
