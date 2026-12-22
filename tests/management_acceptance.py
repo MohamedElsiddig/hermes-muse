@@ -1255,12 +1255,14 @@ def main(base):
           o_nodb.status_code == 404 and not (home_onodb / "muse" / "state-v2.db").exists() and o_unauth.status_code == 401
           and o_mig.status_code == 503 and o_mig.headers.get("cache-control") == "no-store"
           and g_nodb == [{"jobs": [], "topics": []}, {}] and g_act["items"] == [], [o_nodb.status_code, o_unauth.status_code, o_mig.status_code])
+    __import__(api._package + ".kernel.sources", fromlist=["record"]).record(ko.store, "mail:synthacct", now=now)
     with host_home_for(lambda p=None: home_o):
         r_prev, r_act, r_bad = client.get("/preview"), client.get("/activity", params={"days": 7, "limit": "5"}), client.get("/activity", params={"limit": "x"})
         r_ops = client.get("/ops")
     check("M62 preview and activity are no-store reads with ids, enums and times only; a bad limit is 400",
           r_prev.status_code == 200 and r_prev.headers.get("cache-control") == "no-store" and "patrol" in r_prev.json()
-          and r_act.status_code == 200 and r_act.json()["items"] and "Ops body" not in r_act.text and "Ops title" not in r_act.text
+          and r_act.status_code == 200 and ("source", "mail") in [(r["type"], r.get("kind")) for r in r_act.json()["items"]]
+          and "synthacct" not in r_act.text and "Ops body" not in r_act.text and "Ops title" not in r_act.text
           and r_bad.status_code == 400 and r_ops.status_code == 200 and "jobs" in r_ops.json(),
           [r_prev.status_code, r_act.status_code, r_bad.status_code])
 

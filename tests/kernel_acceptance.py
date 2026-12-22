@@ -15749,6 +15749,11 @@ def part_ops(base):
           and [r["at"] for r in rows] == sorted((r["at"] for r in rows), reverse=True)
           and not any(w in json.dumps(rows) for w in ("Notice 1", "N1", "Visa")) and {"allow_again"} <= {r.get("action") for r in rows},
           sorted(kinds))
+    from hermes_muse.kernel import sources
+    sources.record(k.store, "mail:synthacct", now=clock[0])
+    rows = ops.activity(k.store, clock[0], 7, UTC)
+    check("K13-T30 a checked source is in the timeline with its kind and state, never its account",
+          [(r["kind"], r["state"]) for r in rows if r["type"] == "source"] == [("mail", "ok")] and "synthacct" not in json.dumps(rows), rows[:3])
     from hermes_muse.kernel import fence
     fence.audit(k.store, "patrol", "terminal", "denied", clock[0], UTC)
     fence.audit(k.store, "patrol", "terminal", "denied", clock[0], UTC)

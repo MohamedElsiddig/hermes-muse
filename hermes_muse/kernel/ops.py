@@ -142,9 +142,9 @@ def activity(store, now, days, tz):
     start = now - days * D
     rows = []
 
-    def add(at, kind, **fields):
+    def add(at, row_type, **fields):
         if at is not None and start <= at <= now:
-            rows.append({"at": at, "type": kind, **fields})
+            rows.append({"at": at, "type": row_type, **fields})
 
     for e in store.query("run", since=start):
         add(e["state_since"], "run", id=e["id"], job=e["payload"].get("job"), state=e["state"])
