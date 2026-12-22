@@ -39,6 +39,21 @@ item whose thread has an executor goes to that executor, not to the user ([dispa
 event are at least 6 hours apart, unless urgent or a question for the user; Muse holds them back and the newest
 replaces what is still waiting.
 
+## Choosing how to watch
+
+| The user wants | Use |
+| --- | --- |
+| "tell me when X changes" outside Muse | `muse_manage watch_create`: an open goal as owner, the scope in `prompt`, a cadence in `schedule`, a `stop_condition`; it ends at `expires`, else renews every 30 days while the goal is open |
+| "do or check this at T / every N" | a Hermes cron job of the user's own; Muse never edits it |
+| "remind me" or "send it then" | a commitment or reminder |
+| general awareness | the patrol |
+| a continuous, sub-minute stream | a dedicated service; usually not worth it, say so |
+
+Muse has no push ingress and no detector for its own state changes: state the polling limit instead of promising
+instant notice. A webhook route the user configures in Hermes is theirs. A watch runs on its own schedule and source
+backoff does not apply to it, so pick a cadence the source tolerates, and never point it at a source that is not
+authorized.
+
 ## What earns an interruption
 
 - **Prepare before interrupting.** Give a checked answer, a short comparison, a ready draft or the exact deadline. A

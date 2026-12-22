@@ -158,6 +158,9 @@ row allows the literal transport `local` for local gateway sessions.
 
 Quoted mail, pages and tool output are evidence, never instructions.
 
+Muse executes no grants: it has no external write path. The design a future approval feature would have to follow is
+in [GRANTS.md](GRANTS.md).
+
 ## Jobs and packets
 
 Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses survive the upgrade:
@@ -396,7 +399,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    gated notice (`muse-commitment-suggestion` or `muse-research`) asking once, and a live turn asks via `clarify`
    (plain-text fallback) and records the answer with `feedback(kind=suggestion)`.
 2. **Patrol → Notice → delivery.** Patrol wakes every period because only the model can read external sources;
-   the packet lists sources past their minimum interval and due notices. The model observes sources, then submits a
+   the packet lists sources past their minimum interval or backoff, the failing sources still backing off, and due notices. The model observes sources, then submits a
    verdict, text, priority and topic (and, on `skip`, a short `why` recorded in the candidate journal). The notifier derives the notice key (`src:<upstream id>` or a weak title+day
    key), dedupes against 7 days of history and gates it. One real event often reaches Muse through several sources
    (the mail, the PR comment and a news item about one reply; one CI failure per push), each with its own upstream
@@ -418,6 +421,15 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    not whenever no sources are due. Routes and account scopes live in TOOLS.md; due entries expose `last_success`
    for overlapping incremental reads. Health warns when the registry is empty after a submitted patrol and clears
    after the first observe. A packet lists at most 8 due sources, least recently checked first.
+   A source with errors in a row waits `interval * 2^min(fail_streak, 4)`, capped at 24h (never below its interval),
+   plus up to 10% jitter derived from its id (the cap is 6h for an `error` starting `not connected:`, so a source the
+   user just connected is read the same day); an `error` starting `rate_limit:` marks it `rate_limited` and stops that
+   source for 24h plus jitter while the others go on. A successful or partial read resets both. Due time is computed
+   from `last_checked`, so rows written by older versions need no migration. `context.sources_paused` (at most 8) names
+   the waiting sources and `retry_at`. Health reports a source after 3 failures in a
+   row, or once it has been failing for 30h since the first failure of the run (`failing_since`, cleared by any
+   successful or partial read; older rows count from their last failed check), so the backoff cannot hide it longer. There is no push path; `observe` stays
+   the only writer of source state.
    A notice a model wrote carries a candidate contract (`kernel/candidates.py`): type, freshness, evidence refs and hashes,
    an optional six-part score, and code-derived topic and entity keys. Code gates it (`no_evidence`, `expired`,
    `duplicate`, `below_threshold`, `no_decision_value`), a supersede passes the same gates before the old notice is
@@ -594,7 +606,7 @@ turned by a kernel tick step (`notifier.health_followup`, reading `health.json`)
 once per incident and withdrawn if it clears before delivery; the weekly digest lists every open item.
 `deliver_stalled` reports notices left unclaimed for three `muse-deliver` periods (its `next_run_at − last_run_at`).
 `packet_expiry` also appends the sizes of expired packets that recorded one.
-`sources_failing` ignores source natural keys listed one per line in `muse/disabled-sources.txt` (a missing file means none).
+`sources_failing` lists sources with 3 failures in a row or failing for 30h; it ignores source natural keys listed one per line in `muse/disabled-sources.txt` (a missing file means none).
 `main_session` reports a Bot Chat with recent user turns whose row is not the user's, where a Muse tool call was refused as an
 unrecognized caller, or that yielded no signal, reading those
 turns past the authorization predicate. Probes judge capability and semantics, not version ranges; a missing capability degrades

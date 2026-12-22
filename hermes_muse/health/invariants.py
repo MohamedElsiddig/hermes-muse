@@ -3,7 +3,7 @@
 Each check returns one or more health items `item(id, level, value, threshold, detail, evidence)`; level is
 ok | low | medium | high. Checks only read; they never repair, so a kernel bug stays visible.
 Payload fields read here are the kernel's contract: signal.source, notice.next_eligible/priority/strong_key,
-goal.fade_at/fade_blocked (goals.fade), finding.evidence (review.record), source.health (sources.record),
+goal.fade_at/fade_blocked (goals.fade), finding.evidence (review.record), source.health/failing_since (sources.record),
 packet.job/issued_at/context.remaining/handled/size (packets.build/submit), run.job (runs.start), interest.checked_at
 (packets.feed_result), notice.verified_at/topic (notifier.draft), assignment.opened_at/expected_end (assignments.open).
 Tests seed these through the kernel writers, never with hand-written payloads.
@@ -208,12 +208,17 @@ def goals(store, now):
                     "Fade ask was not delivered, the code cancel did not run, or the question keeps being withdrawn")]
 
 
+SOURCE_DOWN = 30 * H  # past the automatic retry of a single rate limit (24h plus up to 10%)
+
+
 def sources(store, now, disabled=()):
     failing = [s for s in store.query("source", state="failing")
-               if s["payload"].get("health") and SOURCE_ID.fullmatch(s["natural_key"])
+               if (s["payload"].get("health")
+                   or now - (s["payload"].get("failing_since") or s["payload"].get("last_checked") or now) >= SOURCE_DOWN)
+               and SOURCE_ID.fullmatch(s["natural_key"])
                and s["natural_key"] not in disabled]
     return item("sources_failing", "medium" if failing else "ok", len(failing), 0,
-                   f"{len(failing)} sources failing 3+ times in a row", ids(failing),
+                   f"{len(failing)} sources failing 3+ times in a row or for 30h", ids(failing),
                    "Check the source's tool or credentials")
 
 

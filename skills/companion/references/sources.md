@@ -26,6 +26,16 @@ Every patrol classifies each in-scope source before reading it:
 - **Not connected:** the tool, CLI or MCP server is missing, not signed in, or lacks an OS or account permission. `observe` it with no items and `error` starting `not connected:`, naming the missing piece and the fix from its procedure (for example `not connected: remindctl reports denied; grant Reminders access in System Settings > Privacy & Security`). This is never silent. Stop before protected reads and never trigger an authorization prompt from a patrol.
 - **Failing:** connected, but a read failed. `observe` with `error` set to the cause, and retry once if the cause is recoverable.
 
+When the provider answers HTTP 429 or suspends access, `observe` with `error` starting `rate_limit:` and stop
+reading that source. Never switch endpoint, tool or account to get around it. Other sources go on.
+
+Errors in a row make Muse wait longer before the source is due again: twice the interval, then four times, up to
+24 hours plus up to 10% (6 hours for `not connected:`, so keep that prefix exact); a `rate_limit:` error waits 24 hours at once. `context.sources_paused` lists those waiting.
+A successful or partial read restores the normal interval. State this honestly: after a fix, the patrol may take up
+to about a day (27 hours; 7 for a newly connected source) to look again. Health raises a source after 3 failures in a
+row or after 30 hours of failing.
+Mention it to the user only when work they are waiting for is affected.
+
 Muse turns 5 identical limitation codes in a row into a known limitation, and 3 errors in a row into a Health alert, so an unchanged gap is never a new warning every patrol.
 
 ## Recording a source in TOOLS.md

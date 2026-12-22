@@ -165,6 +165,7 @@ def patrol_items(k, n, now, offered):
         "rules": assignments.rule_context(k, due),
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
+        "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "notified": notifier.recent(k.store, now),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
         "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10]}
