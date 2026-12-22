@@ -52,15 +52,20 @@ def applies(p):
     return bool(p.get("model_text")) and p.get("priority") != "urgent"
 
 
+def edited_at(p):
+    """When the edition editor last rewrote the text; an answer about the earlier text does not count."""
+    return (p.get("edition_edit") or {}).get("at", 0)
+
+
 def approved(p, now):
     """A verdict that lets this notice go: newer than its evidence, and recent, however long the notice has waited."""
     r = p.get("recheck") or {}
-    since = max(p.get("verified_at") or 0, max(now, p.get("next_eligible") or 0) - APPROVAL_TTL)
+    since = max(p.get("verified_at") or 0, edited_at(p), max(now, p.get("next_eligible") or 0) - APPROVAL_TTL)
     return not r.get("shadow") and r.get("verdict") in ("send", "revise") and r.get("at", 0) >= since
 
 
 def answered(p, now, live):
-    return approved(p, now) if live else (p.get("recheck") or {}).get("at", 0) >= (p.get("verified_at") or 0)
+    return approved(p, now) if live else (p.get("recheck") or {}).get("at", 0) >= max(p.get("verified_at") or 0, edited_at(p))
 
 
 def scheduled(k, now):
@@ -239,7 +244,7 @@ def apply(k, i, r, now):
         if not e or e["state"] != "scheduled":
             return {"result": "not_pending"}
         p = e["payload"]
-        if p.get("verified_at") != i.get("verified_at"):
+        if p.get("verified_at") != i.get("verified_at") or edited_at(p) > i["offered_at"]:
             return {"result": "outdated"}
         if (p.get("recheck") or {}).get("at", 0) >= i["offered_at"]:
             return {"result": "existing"}
@@ -342,7 +347,7 @@ def scrub(k, now):
     """Tick step: an expired packet keeps no clips either (submit clears its own)."""
     n = 0
     for e in k.store.query("packet", state="expired", since=now - D):
-        if e["payload"].get("job") == "recheck" and clipped(e["payload"]) != e["payload"]["items"]:
+        if e["payload"].get("job") in ("recheck", "edition") and clipped(e["payload"]) != e["payload"]["items"]:
             patch(k.store, e["id"], reason="recheck:scrub", payload={"items": clipped(e["payload"])}, now=now)
             n += 1
     return n

@@ -34,6 +34,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   `dreams/alignment/derived/relationships.md` and `alignment.md`. Any forget removes those files; Health `people_pages` reports unreadable pages; forgetting a person
   or group page leaves a tombstone so no job run recreates it. Notices marked private are withheld from shared routes.
 
+- **Edition editor (K13-T17).** New chat-only preference `edition_editor` (`off` by default, `shadow`, `on`; needs
+  `editions`). With `on`, a model may drop, order or shorten what a delivery window holds, never add to it; without a
+  timely, valid answer everything is sent as before. New owned job `edition-editor` (every 15 minutes, silent while off),
+  eleventh result schema `edition`, edition states `evaluating`/`evaluated`, Health `edition_editor_stalled`. No Store
+  schema change.
+
 - **Editions (K13-T5).** New chat-only preference `editions` (default false, nothing changes while off): non-urgent
   notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
   kind `edition`; no schema change.

@@ -4986,7 +4986,8 @@ def part_research_job(base):
           and research_kwargs.get("prompt") == prompt_file.read_text(encoding="utf-8")
           and research_kwargs.get("skills") == install.SKILLS and research_kwargs.get("no_agent") is False
           and research_kwargs.get("failure_deliver") is None
-          and all(kw.get("toolsets") is None for key, kw in install_calls if key not in ("project-research", "deliver-recheck"))
+          and all(kw.get("toolsets") is None for key, kw in install_calls if key not in ("project-research", "deliver-recheck", "edition-editor"))
+          and calls_by_key.get("edition-editor", {}).get("toolsets") == ["muse"]
           and calls_by_key.get("deliver-recheck", {}).get("toolsets") == ["muse"]
           and calls_by_key.get("deliver", {}).get("no_agent") is True
           and calls_by_key.get("ponder-1", {}).get("failure_deliver") == "local"
@@ -5053,11 +5054,12 @@ def part_suggestions(base):
           and project_schema["properties"]["hour"]["type"] == "integer"
           and project_schema["properties"]["hour"]["minimum"] == 0 and project_schema["properties"]["hour"]["maximum"] == 23
           and commitment_schema["properties"]["action"]["enum"] == ["add", "update", "done", "drop", "suggest"]
-          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition"]
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
-                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck"]
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck",
+                                     "edition-editor"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
-          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research", "recheck"]
+          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research", "recheck", "edition"]
           and packets.JOBS["research"]["drain"] is True and packets.JOBS["research"]["items"] == 2
           and install.NO_AGENT == {"deliver"} and "suggestion" not in install.JOBS and "suggestion" not in packets.JOBS,
           {"project": project_schema, "action": commitment_schema["properties"]["action"]["enum"]})
@@ -10635,6 +10637,188 @@ def part_editions_off(base):
     return k
 
 
+def part_editor(base):
+    """K13-T17: the edition editor may only drop, order or shorten what a window holds, and never loses the window."""
+    from hermes_muse.health import invariants as inv
+    from hermes_muse.kernel import candidates, editions, recheck
+    seq = [0]
+
+    def at(hour, minute=0):
+        return datetime(2026, 11, 5, hour, minute, tzinfo=UTC).timestamp()
+
+    def world(name, mode="on", job=True, **prefs):
+        (base / name).mkdir()
+        clock = [at(8)]
+        host = FakeHost(lambda: clock[0])
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+        if job:
+            host.cron_jobs["edition-editor"] = {"id": "job-editor", "enabled": True}
+        off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "editions": True,
+               "edition_editor": mode}
+        return Kernel(make_home(base / name, {**off, **prefs}), adapter=host, clock=lambda: clock[0]), clock, host
+
+    def add(k, now, priority="ordinary", model=True, **extra):
+        seq[0] += 1
+        extra.setdefault("notice_key", f"src:editor-{seq[0]}")
+        return notifier.draft(k, text=f"Editor notice {seq[0]} about the synthetic export", title=f"E{seq[0]}",
+                              priority=priority, evidence=["o1"], contract={"urgent_reason": "synthetic harm", **extra.pop("contract", {})},
+                              origin={"packet_id": "packet:synthetic", "item_ref": "o1"} if model else None, now=now, **extra)
+
+    def claim(k, now):
+        out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{now}-{seq[0]}", now)
+        for e in out:
+            notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now)
+        return [e["id"] for e in out]
+
+    def opening(k, clock):
+        """Hold three notices for the morning window, then stand at its opening with the tick run."""
+        made = [add(k, clock[0]) for _ in range(3)]
+        claim(k, clock[0])
+        clock[0] = k.store.get(made[0]["id"])["payload"]["next_eligible"]
+        k.tick(clock[0])
+        return made
+
+    def slot(k):
+        return k.store.query("edition")[-1]
+
+    def state(k, e):
+        return k.store.get(e["id"])["state"]
+
+    k, clock, host = world("off", mode="off")
+    made = opening(k, clock)
+    check("K13-T17 off: no editor step, no packet, the window delivers as before",
+          slot(k)["state"] == "pending" and slot(k)["payload"] == {} and k.build_packet("edition", clock[0])["id"] is None
+          and sorted(claim(k, clock[0])) == sorted(e["id"] for e in made) and host.woken == [], [slot(k), host.woken])
+
+    k, clock, host = world("on")
+    a, b, c = opening(k, clock)
+    held = claim(k, clock[0])
+    packet, again = k.build_packet("edition", clock[0]), k.build_packet("edition", clock[0])
+    item = packet["items"][0]
+    check("K13-T17 on: the window waits for the editor, which is woken and gets one packet with the candidates",
+          held == [] and slot(k)["state"] == "evaluating" and host.woken == ["job-editor"] and packet["id"] == again["id"]
+          and sorted(x["ref"] for x in item["candidates"]) == sorted([a["id"], b["id"], c["id"]])
+          and list(packet["schema"]) == ["edition"] and packet["context"]["bundle_max"] == 5,
+          [held, slot(k)["state"], host.woken, packet["id"]])
+    urgent = add(k, clock[0], priority="urgent")
+    code = add(k, clock[0], model=False)
+    awaited = add(k, clock[0], contract={"type": "awaited"})
+    free = claim(k, clock[0])
+    check("K13-T17 urgent, code and awaited notices never wait for the editor, and do not use up the window",
+          sorted(free) == sorted([urgent["id"], code["id"], awaited["id"]]) and slot(k)["state"] == "evaluating",
+          [free, slot(k)["state"]])
+
+    answer = {"slot_ref": item["ref"], "verdict": "deliver"}
+    short = "Synthetic export note"
+    bad = [{**answer, "drop": [{"ref": "notice:invented", "reason": "wrong"}]},
+           {**answer, "order": [a["id"], a["id"]]},
+           {**answer, "rewrite": [{"ref": a["id"], "text": "See https://example.org/new"}]},
+           {**answer, "drop": [{"ref": c["id"], "reason": "stale"}], "rewrite": [{"ref": a["id"], "text": "x" * 900}]},
+           {**answer, "drop": [{"ref": a["id"], "reason": "bored"}]},
+           {**answer, "drop": [{"ref": a["id"], "reason": "stale"}], "order": [a["id"]]}]
+    errors = [k.submit(packet["id"], [r], clock[0])[0].get("error") for r in bad]
+    check("K13-T17 an invented ref, a new link, a longer text or a bad reason refuses the whole answer",
+          all(errors) and [state(k, e) for e in (a, b, c)] == ["scheduled"] * 3 and slot(k)["state"] == "evaluating"
+          and k.store.get(a["id"])["payload"]["text"] == a["payload"]["text"], errors)
+    done = k.submit(packet["id"], [{**answer, "order": [c["id"], a["id"]], "drop": [{"ref": b["id"], "reason": "duplicate"}],
+                                    "rewrite": [{"ref": a["id"], "text": short}]}], clock[0])[0]
+    late = add(k, clock[0])
+    out = claim(k, clock[0])
+    edited = k.store.get(a["id"])["payload"]
+    check("K13-T17 keep, drop, rewrite and order apply; claim sends what was kept in the editor's order",
+          done["result"] == "deliver" and out == [c["id"], a["id"]] and state(k, b) == "withdrawn" and edited["text"] == short
+          and edited["edition_edit"]["at"] == clock[0] and slot(k)["state"] == "delivered"
+          and "edition_drop" in [d["reason"] for d in candidates.decisions_of(k.store, b["id"])], [done, out, slot(k)])
+    check("K13-T17 a notice that came after the edit waits for the next window",
+          state(k, late) == "scheduled" and k.store.get(late["id"])["payload"]["next_eligible"] > at(12),
+          k.store.get(late["id"])["payload"])
+    repeat = k.submit(packet["id"], [answer], clock[0])[0]
+    stored = k.store.get(packet["id"])["payload"]["items"][0]["delta"]
+    check("K13-T17 a repeated answer changes nothing and the stored packet keeps no message text",
+          repeat["result"] == "not_pending" and not {"new_signals", "claims_changed", "transcript_tail"} & set(stored),
+          [repeat, sorted(stored)])
+
+    k, clock, host = world("silent")
+    made = opening(k, clock)
+    packet = k.build_packet("edition", clock[0])
+    k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "silent"}], clock[0])
+    check("K13-T17 silent withdraws every candidate and closes the window",
+          [state(k, e) for e in made] == ["withdrawn"] * 3 and slot(k)["state"] == "silent" and claim(k, clock[0]) == [],
+          [slot(k)["state"]])
+
+    def fallback(name, wait, offer=True, job=True, prepare=None, reason="timeout"):
+        k, clock, host = world(name, job=job)
+        if prepare:
+            prepare(k, clock)
+        made = opening(k, clock)
+        packet = k.build_packet("edition", clock[0]) if offer else None
+        if wait:
+            early = (k.tick(clock[0] + wait - 60), slot(k)["state"])[1]
+            clock[0] += wait
+            k.tick(clock[0])
+        else:
+            early = "evaluating"
+        row = slot(k)
+        after = packet and k.submit(packet["id"], [{"slot_ref": row["id"], "verdict": "silent"}], clock[0])[0]["result"]
+        out = claim(k, clock[0])
+        check(f"K13-T17 keep-all when the editor {name}: the whole window still goes",
+              early == "evaluating" and row["state"] == "evaluated" and row["payload"]["fallback"] == reason
+              and sorted(out) == sorted(e["id"] for e in made) and after in (None, "not_pending")
+              and "edition_editor_fallback" in [d["reason"] for d in candidates.decisions_of(k.store, made[0]["id"])],
+              [early, row, out, after])
+        return k, clock
+
+    fallback("does not answer", editions.TIMEOUT)
+    fallback("is never run", editions.UNOFFERED, offer=False)
+    fallback("job is missing", 0, offer=False, job=False, reason="unavailable")
+    k2, clock2 = fallback("is stopped by the breaker", 0, offer=False, reason="unavailable",
+                          prepare=lambda k, clock: k.store.set_meta("circuit", {"edition": {"until": clock[0] + D, "why": "failed_runs"}}))
+    stalled = inv.edition_editor_stalled(k2.store, {"enabled": False}, clock2[0])
+    fine = inv.edition_editor_stalled(k2.store, {"enabled": True}, clock2[0])
+    check("K13-T17 health reports windows that went out unedited while the job is paused",
+          stalled["level"] == "medium" and fine["level"] == "ok", [stalled, fine])
+
+    k, clock, host = world("end")
+    a = add(k, clock[0])
+    clock[0] = at(9, 50)
+    k.tick(clock[0])
+    check("K13-T17 near the window's end there is no waiting for an editor",
+          slot(k)["state"] == "evaluated" and claim(k, clock[0]) == [a["id"]], slot(k))
+
+    k, clock, host = world("shadow", mode="shadow")
+    made = opening(k, clock)
+    out = claim(k, clock[0])
+    packet = k.build_packet("edition", clock[0])
+    got = k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "silent"}], clock[0])[0]
+    check("K13-T17 shadow delivers at once, changes nothing and records the verdict and its decisions",
+          sorted(out) == sorted(e["id"] for e in made) and got["result"] == "logged" and slot(k)["state"] == "delivered"
+          and slot(k)["payload"]["verdict"] == "silent" and slot(k)["payload"]["shadow"] is True
+          and [state(k, e) for e in made] == ["sent"] * 3
+          and "edition_drop" in [d["reason"] for d in candidates.decisions_of(k.store, made[0]["id"])], [out, got, slot(k)])
+
+    k, clock, host = world("recheck", recheck="on")
+    a = add(k, clock[0])
+    claim(k, clock[0])
+    clock[0] = k.store.get(a["id"])["payload"]["next_eligible"]
+    k.tick(clock[0])
+    checked = k.build_packet("recheck", clock[0])
+    k.submit(checked["id"], [{"notice_ref": a["id"], "verdict": "send", "reason": "still_true"}], clock[0])
+    before = recheck.approved(k.store.get(a["id"])["payload"], clock[0])
+    packet = k.build_packet("edition", clock[0])
+    clock[0] += 60
+    k.submit(packet["id"], [{"slot_ref": packet["items"][0]["ref"], "verdict": "deliver",
+                             "rewrite": [{"ref": a["id"], "text": "Synthetic export note"}]}], clock[0])
+    voided = recheck.approved(k.store.get(a["id"])["payload"], clock[0])
+    held = claim(k, clock[0])
+    clock[0] += 300
+    second = k.build_packet("recheck", clock[0])
+    k.submit(second["id"], [{"notice_ref": a["id"], "verdict": "send", "reason": "still_true"}], clock[0])
+    check("K13-T17 with recheck on, a rewrite voids the earlier approval and is checked again before it goes",
+          before and not voided and held == [] and second["items"][0]["text"] == "Synthetic export note"
+          and claim(k, clock[0]) == [a["id"]], [before, voided, held])
+    return k
+
+
 def quiet_activity(host):
     """The host's conversation_activity over a FakeHost's rows; None while host.down."""
     def activity(since):
@@ -11084,7 +11268,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("lookback", part_lookback),
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together)):
             (base / name).mkdir()

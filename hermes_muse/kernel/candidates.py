@@ -29,7 +29,7 @@ TYPE_INTERRUPTION = {"awaited": 0, "prepared": 1, "goal": 2, "followup": 2, "ale
 NEEDS_DECISION = ("prepared", "goal", "followup")
 TEXTS = {"claim": 300, "rationale": 300, "novelty_basis": 300, "decision_needed": 200, "urgent_reason": 200}
 FIELDS = ("type", "freshness", "score", *TEXTS)
-STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow")
+STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow", "editor")
 REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
@@ -39,6 +39,7 @@ REASONS = (
     "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
     "recheck_timeout", "recheck_fallback", "artifact_missing",
     "open_question", "shadow", "edition_window", "lookback_daily_cap",
+    "edition_drop", "edition_rewrite", "edition_editor_fallback",
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D  # TOPIC_IGNORED: a question left unanswered

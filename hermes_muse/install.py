@@ -50,9 +50,10 @@ JOBS = {
     "ponder-2": ("ponder", "42 15 * * *", "bot-chat"),
     "project-research": ("research", "0 * * * *", False),
     "deliver-recheck": ("recheck", "*/5 * * * *", False),
+    "edition-editor": ("edition", "*/15 * * * *", False),
 }
 NO_AGENT = {"deliver"}  # jobs whose stdout is the delivery itself: no prompt, no model
-TOOLSETS = {"research": ["muse", "web"], "recheck": ["muse"]}  # other jobs keep the user's
+TOOLSETS = {"research": ["muse", "web"], "recheck": ["muse"], "edition": ["muse"]}  # other jobs keep the user's
 RETIRED = {"monthly-system-audit": "merged into the weekly digest"}
 ROLLED_BACK = "rolled back to 0.3.x"  # pause reason of scripts/cutover.py rollback; a reinstall undoes only that pause
 SKILLS = [f"{PLUGIN}:companion"]

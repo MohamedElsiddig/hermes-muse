@@ -222,6 +222,13 @@ def part_install(home, ids):
           and checks[0].get("deliver") == "local" and not checks[0].get("no_agent") and checks[0].get("enabled_toolsets") == ["muse"]
           and checks[0].get("prompt") == (ROOT / "prompts" / "jobs" / "recheck.md").read_text(encoding="utf-8").strip(),
           {f: checks[0].get(f) for f in ("name", "schedule", "deliver", "enabled_toolsets")} if checks else None)
+    editors = [j for j in jobs.values() if j.get("script") == "hermes-muse/hermes-muse-edition-editor.py"]
+    check("install: edition-editor owned job once (every 15 minutes, local, companion skill, muse toolset only, edition prompt)",
+          len(editors) == 1 and editors[0].get("name") == "muse-edition-editor" and editors[0]["schedule"].get("expr") == "*/15 * * * *"
+          and editors[0].get("deliver") == "local" and not editors[0].get("no_agent") and editors[0].get("enabled_toolsets") == ["muse"]
+          and "hermes-muse:companion" in (editors[0].get("skills") or [])
+          and editors[0].get("prompt") == (ROOT / "prompts" / "jobs" / "edition.md").read_text(encoding="utf-8").strip(),
+          {f: editors[0].get(f) for f in ("name", "schedule", "deliver", "enabled_toolsets")} if editors else None)
     skills = ROOT / "skills" / "companion"
     briefings_text = (skills / "references" / "briefings.md").read_text(encoding="utf-8")
     check("install: research reference exists and is linked from SKILL.md and goals.md; briefings.md explains its brief file read",

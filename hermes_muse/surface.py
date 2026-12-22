@@ -102,6 +102,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         shadow={**BOOL, "description": "true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive"},
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
                         editions={**BOOL, "description": "true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come"},
+                        edition_editor={**enum("off", "shadow", "on"), "description": "with editions, a model may drop, order or shorten what a window holds, never add to it; shadow only records what it would do"},
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
                         goal_dormant_days=nullable(count(1, 365)), goal_fade_days=nullable(count(1, 365)),

@@ -433,6 +433,17 @@ def recheck_stalled(store, job, now, readable=True):
                 "Resume or reinstall the muse-deliver-recheck job, read its last runs, or set the recheck preference to off")
 
 
+def edition_editor_stalled(store, job, now, readable=True):
+    """Windows the edition editor did not answer in 3 days (they went out whole): the job is missing, paused or failing."""
+    rows = [e["payload"] for e in store.query("edition", since=now - 3 * D) if e["payload"].get("evaluating_at")] if store else []
+    late = [p for p in rows if p.get("fallback")]
+    state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
+    bad = late and (state in ("missing", "paused") or len(late) >= 3 and len(late) > 0.2 * len(rows))
+    return item("edition_editor_stalled", "medium" if bad else "ok", len(late), 0,
+                f"{len(late)} of {len(rows)} windows went out unedited in 3 days; muse-edition-editor {state}", (),
+                "Resume or reinstall the muse-edition-editor job, read its last runs, or set the edition_editor preference to off")
+
+
 def _epoch(stamp):
     from datetime import datetime
     return datetime.fromisoformat(stamp).timestamp()

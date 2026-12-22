@@ -619,7 +619,7 @@ def claim(k, job, execution_id, now, presence=False):
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
         slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
         rule = candidates.topic_rule(prefs)
-        for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
+        for e in editions.reorder(sorted(store.query("notice", state="scheduled"), key=pacing.order), slot, prefs):
             p = e["payload"]
             stale_hold = p.get("topic_rule") not in (None, rule) or p.get("edition_hold") and not prefs["editions"]
             if stale_hold and (p.get("next_eligible") or 0) > now:
@@ -665,6 +665,12 @@ def claim(k, job, execution_id, now, presence=False):
             if until := editions.hold(slot, e, now):
                 hold_until(k, e, "edition_window", until, now, edition_hold=True)
                 continue
+            editor = editions.edited(k, prefs, slot, e, now, tz)  # the only reader of `evaluated` slots
+            if editor == "skip":
+                continue
+            if editor not in (None, "outside"):
+                hold_until(k, e, "edition_window", editor, now, edition_hold=True)
+                continue
             if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
                 continue  # the recheck job answers, or recheck.timeouts decides
@@ -689,7 +695,7 @@ def claim(k, job, execution_id, now, presence=False):
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
                 if pacing.borrow(store, snap, prefs, paced, now, tz):
                     extra["borrowed"] = True
-            if slot and slot["opens"] <= now and editions.waits(p):
+            if slot and slot["opens"] <= now and editions.waits(p) and editor != "outside":
                 extra["edition"] = slot["key"]
             if p.get("edition_hold"):
                 extra["edition_hold"] = None  # a delivery retry must not look held

@@ -81,7 +81,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | packet | issued → submitted / expired | lease = the job period; intake, nightly and feed batches min(period, 2h) |
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
 | tombstone | forgotten | — |
-| edition | pending → delivered / silent / skipped_missed (only with the `editions` preference) | window end + 60 min → skipped_missed |
+| edition | pending → evaluating → evaluated → delivered / silent / skipped_missed (only with the `editions` preference; the middle two with `edition_editor: on`) | window end + 60 min → skipped_missed |
 | lookback | armed → ready → done / silent; superseded / expired (only with the `lookback` preference) | armed: last message + 50 min; ready: 60 min → expired |
 
 Rules: every timed state has a deadline, and expiry either moves to its exit in `Store.tick()` or is handled by
@@ -179,6 +179,7 @@ Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses 
 | ponder-2 | ponder | 15:42 (daily randomised) | bot-chat |
 | project-research | research | hourly | local |
 | deliver-recheck | recheck | every 5 minutes | local |
+| edition-editor | edition | every 15 minutes | local |
 
 The two ponder jobs start at 09:17 and 15:42 local time (`failure_deliver` is `local`) and are rescheduled once a day
 by the kernel tick step `ponder_times` (`kernel/ponder.py`): it draws a pair of cron expressions in the profile's
@@ -206,7 +207,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of ten result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of eleven result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -471,6 +472,13 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    transaction. Missed windows are not caught up; a notice that would expire first, or waking hours that meet no window,
    are not held. Switching the preference off releases held notices at the next deliver run. The holds apply in one order, each only moving `next_eligible` later: quiet hours and budgets, edition
    window, final check, cooldown then pacing.
+   With `edition_editor: on` (default `off`, `kernel/editions.py`) the window's opening hands at most 10 waiting notices to
+   the `edition-editor` job (slot `evaluating`). Its `edition` answer can only drop (with a reason), order or shorten
+   them; rewrites pass `recheck.revised` and void an earlier final-check approval. `claim()`, the only reader of
+   `evaluated` slots, takes what was kept, in order; later notices wait for the next window. Urgent and code notices,
+   assignment questions and awaited answers never wait. A missing, paused or tripped job, no answer within 5 minutes of
+   the offer (20 if no run takes it), at the latest 15 minutes before the window ends, or an invalid answer means keep
+   all. `shadow` records the verdict and changes no state. Health `edition_editor_stalled`.
    With `lookback: true` (default false, `kernel/lookback.py`) a private conversation that has been quiet for 30 minutes
    gives one slot; patrol sees its last turn (redacted, at most 2000 characters, never stored in the entity) with what
    is already open, and may only `skip` or `send` one followup, connection or prepared item without quoting it. One per

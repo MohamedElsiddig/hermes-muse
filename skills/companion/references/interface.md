@@ -106,6 +106,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
 | `editions` |  | boolean — true delivers the notices Muse raises on its own in morning, afternoon and evening windows instead of as they come |
+| `edition_editor` |  | off / shadow / on — with editions, a model may drop, order or shorten what a window holds, never add to it; shadow only records what it would do |
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
@@ -388,6 +389,16 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `title` |  | string; ≤120 chars — record: a short heading |
 | `summary` |  | string; ≤1000 chars — record: the whole summary; it replaces the file |
 | `source_refs` |  | array — record: ids from this item's inputs |
+
+### edition
+
+| field | | type |
+|---|---|---|
+| `slot_ref` | required | string — a ref from this packet |
+| `verdict` | required | deliver / silent |
+| `order` |  | array — candidate refs, the most important first; at most context.bundle_max |
+| `drop` |  | array; of {ref*, reason*} |
+| `rewrite` |  | array; of {ref*, text*} |
 
 ## Content kinds
 

@@ -84,7 +84,10 @@ MACHINES = {
     "memory_receipt": Machine("pending_notice", {"pending_notice": (24 * H, "noticed")},
                        edges({"pending_notice": "noticed", "noticed": "pending_notice"})),
     # One delivery window of one day (kernel.editions); deadline = window end + grace.
-    "edition": Machine("pending", {"pending": (None, "skipped_missed")}, edges({"pending": "delivered silent skipped_missed"})),
+    "edition": Machine("pending", {s: (None, "skipped_missed") for s in ("pending", "evaluating", "evaluated")},
+                       edges({"pending": "evaluating delivered silent skipped_missed",
+                              "evaluating": "evaluated delivered silent skipped_missed",
+                              "evaluated": "delivered silent skipped_missed"})),
     # One quiet episode of a private conversation (kernel.lookback): armed until the debounce passed, then ready.
     "lookback": Machine("armed", {"armed": (None, "expired"), "ready": (None, "expired")},
                         edges({"armed": "ready superseded expired", "ready": "done silent superseded expired"})),
