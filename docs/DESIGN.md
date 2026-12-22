@@ -628,12 +628,14 @@ sends nothing to a messaging platform. Requirements: the `conversation.cards` gr
 and the Bot Chat loaded in the gateway (otherwise that notice goes as text). After a gateway restart the next turn,
 including a cron agent turn, starts the task again; until then text delivery runs.
 
-The card also carries the directive `muse-notice` with one attribute, the card id. Desktop's plugin claims it and
-draws the notice with buttons the server offers: the question's options, the three ratings, Done/Drop on a commitment
+The card also carries the directive `muse-notice` with the card id and the card's redacted text (clipped to Hermes'
+2048-character attribute limit), because Desktop draws the component in place of the text. Desktop's plugin claims it,
+shows that text at once, keeps it when the read fails, and adds the buttons the server offers: the question's options, the three ratings, Done/Drop on a commitment
 reminder, Yes/No on a suggestion. `GET /notices/{id}` reads it and `POST /notices/{id}/answer` presses, through the
 existing feedback and commitment writers. A press is authorized by the conversation the card was posted into, never by
 the request; on a notice that is unconfirmed, replaced, answered or closed it writes nothing and says why. Where no
-client claims the directive the card stays plain text. There are no buttons on messaging platforms.
+client claims the directive the card stays plain text. A press still works after `native_ui` is turned off, since it
+records the user's own choice. Not done: why and artifact buttons, and buttons on Telegram or Slack.
 
 ## Health
 

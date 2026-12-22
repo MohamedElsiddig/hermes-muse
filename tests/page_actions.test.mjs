@@ -2979,15 +2979,17 @@ test('notice card shows text as text, presses once while busy, and reports a ref
   refused.unmount();
 });
 
-test('notice card that cannot load says why and offers a retry; a bad id asks for nothing', async () => {
-  const page = card(async () => { throw Object.assign(new Error('x'), {detail: 'no such notice'}); });
+test('notice card that cannot load keeps its text, says why and offers a retry; a bad id asks for nothing', async () => {
+  const page = card(async () => { throw Object.assign(new Error('x'), {detail: 'no such notice'}); },
+    {notice_id: 'notice-abc', text: '<b>Pay rent</b>'});
   const tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.tag === 'p' && text(n) === '<b>Pay rent</b>'));
   assert.equal(text(alerts(tree)[0]), 'no such notice');
   assert.ok(buttons(tree).some(b => text(b) === 'Retry'));
   page.unmount();
   const calls = [];
-  const bad = card(async path => calls.push(path), {notice_id: '../profiles'});
-  await bad.settle();
+  const bad = card(async path => calls.push(path), {notice_id: '../profiles', text: 'Still readable'});
+  assert.ok(nodes(await bad.settle()).some(n => text(n) === 'Still readable'));
   assert.equal(calls.length, 0);
   bad.unmount();
 });
@@ -2995,4 +2997,48 @@ test('notice card that cannot load says why and offers a retry; a bad id asks fo
 test('the built Desktop bundle claims the muse-notice directive and the dashboard bundle does not', () => {
   assert.ok(read('../desktop/plugin.js').includes("name:'muse-notice'"));
   assert.ok(!read('../dashboard/dist/index.js').includes('muse-notice'));
+});
+
+test('notice card shows its attribute text before the GET answers', async () => {
+  const page = card(() => new Promise(() => {}), {notice_id: 'notice-abc', text: 'At once'});
+  assert.ok(nodes(await page.settle()).some(n => text(n) === 'At once'));
+  page.unmount();
+});
+
+test('an unconfirmed card looks again a bounded number of times', async () => {
+  const real = globalThis.setTimeout, timers = [];
+  globalThis.setTimeout = (fn, ms) => ms === 3000 ? timers.push(fn) : real(fn, ms);
+  try {
+    let calls = 0;
+    const page = card(async () => { calls++; return {status: 'unknown', text: 'T', actions: []}; });
+    await page.settle();
+    for (let i = 0; i < 10 && timers.length; i++) {
+      timers.shift()();
+      await new Promise(resolve => real(resolve, 0));
+      page.rerender();
+      await page.settle();
+    }
+    assert.equal(calls, 4);
+    page.unmount();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+});
+
+test('the card styles are added to the document once, however many cards are drawn', async () => {
+  const added = [];
+  globalThis.document = {getElementById: id => added.find(e => e.id === id) || null,
+    createElement: () => ({}), head: {appendChild: e => added.push(e)}};
+  try {
+    for (let i = 0; i < 2; i++) {
+      const page = card(async () => ({status: 'sent', text: 'T', actions: []}));
+      const tree = await page.settle();
+      assert.ok(!nodes(tree).some(n => n.tag === 'style'));
+      page.unmount();
+    }
+    assert.equal(added.length, 1);
+    assert.ok(added[0].textContent.includes('.muse-notice-card'));
+  } finally {
+    delete globalThis.document;
+  }
 });

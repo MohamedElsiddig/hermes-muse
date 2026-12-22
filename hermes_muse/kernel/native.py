@@ -6,6 +6,7 @@ leaves every notice to the worker except the ones a card could not show (`text_o
 show goes back to muse-deliver. One that may have landed is never sent as text: the worker re-posts the same card into
 the same conversation, which Hermes answers `duplicate` rather than showing it twice, and it stays `unknown` otherwise.
 """
+import json
 from datetime import datetime
 
 from ..host.sessions import clean
@@ -19,6 +20,7 @@ RATE_BACKOFF = 600
 CLAIM_KEPT = 2 * H         # a released notice keeps at least this much life for muse-deliver
 ROUTE = "bot-chat"
 CARD_MAX = 2000            # gateway/plugin_cards.py TEXT_MAX
+ATTRS_MAX = 2048           # gateway/plugin_cards.py ATTRS_MAX_CHARS, over json.dumps(attrs, ensure_ascii=False)
 PROBES = 5                 # re-posts of one card without a known outcome
 # Result codes of ctx.apost_card that mean nothing was shown (hermes_cli/plugin_cards.py, gateway/plugin_cards.py).
 # Anything else that is not ok or rate_limited may have landed.
@@ -80,8 +82,20 @@ def card(k, e):
     """The card of one claimed notice: the same text muse-deliver would print, through the same redaction. A
     re-post must be identical, or Hermes refuses it as a conflict."""
     card_id = keys.card_id(e["id"])
-    return {"id": card_id, "text": clean(notifier.message([e], home=k.home)),
-            "directive": {"name": "muse-notice", "attrs": {"notice_id": card_id}}}  # Desktop draws the buttons
+    out = {"id": card_id, "text": clean(notifier.message([e], home=k.home))}
+    if e["payload"].get("ui_card") == 2:  # claimed since the directive: an older card is re-posted as it was
+        out["directive"] = {"name": "muse-notice", "attrs": _attrs(card_id, out["text"])}
+    return out
+
+
+def _attrs(card_id, text):
+    """Desktop draws the directive instead of the card's text, so the text goes with it."""
+    attrs = {"notice_id": card_id, "text": text}
+    over = len(json.dumps(attrs, ensure_ascii=False)) - ATTRS_MAX
+    if over > 0:
+        # shortcut: a long notice is clipped until the buttons' GET answers, until Hermes hands a directive the card text
+        attrs["text"] = text[:-(over + 1)] + "…"  # every character dropped frees at least one in the JSON
+    return attrs
 
 
 def uncertain(k, chat, now):

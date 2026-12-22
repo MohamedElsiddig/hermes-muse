@@ -9740,10 +9740,22 @@ def part_cards(base):
 
     ratings = [{"action": v} for v in ("useful", "not_useful", "stop")]
     ask = sent(kind="ask", options=["Merge", "Wait"], recommendation="Merge")
+    bare = native.card(k, k.store.get(ask))
+    check("CARD a card claimed before the directive existed is rebuilt without one, so a re-post stays identical",
+          set(bare) == {"id", "text"}, bare)
+    patch(k.store, ask, reason="test", payload={"ui_card": 2}, now=noon)
     card = native.card(k, k.store.get(ask))
-    check("CARD the posted card is one Hermes admits, naming the buttons' directive by card id only",
+    check("CARD the posted card is one Hermes admits, its directive carrying the card id and the card's own text",
           plugin_cards.validate(card, "hermes-muse")[1] is None
-          and card["directive"]["attrs"] == {"notice_id": keys.card_id(ask)}, card)
+          and card["directive"]["attrs"] == {"notice_id": keys.card_id(ask), "text": card["text"]}, card)
+    for label, filler in (("newlines", "a\n" * 990), ("quotes", '"' * 1990), ("control characters", "\x01" * 1990)):
+        long = {**k.store.get(ask), "payload": {**k.store.get(ask)["payload"], "text": filler}}
+        card = native.card(k, long)
+        attrs = card["directive"]["attrs"]
+        check(f"CARD long {label} are clipped in the attributes only, to what Hermes admits",
+              plugin_cards.validate(card, "hermes-muse")[1] is None and attrs["text"].endswith("…")
+              and card["text"].startswith(attrs["text"][:-1]) and len(card["text"]) > len(attrs["text"]),
+              (len(card["text"]), len(attrs["text"])))
     v = view(ask)
     check("CARD an open question offers its options and the ratings, with the card's own text",
           bodies(ask) == [{"choice": "Merge"}, {"choice": "Wait"}, *ratings] and v["text"].startswith("Card 1")
@@ -9879,8 +9891,8 @@ def part_ui(base):
     card = ui.posted[0][0]
     check("UI card: posted to the Bot Chat route with the delivered text, sent with its receipt",
           ok is True and s == "sent" and p["sent_at"] == noon and p["ui_receipt"] == card["id"] and ui.posted[0][1] == "agent:local:bot"
-          and card["text"].startswith("Card check 1") and set(card) == {"id", "text", "directive"}
-          and card["directive"] == {"name": "muse-notice", "attrs": {"notice_id": card["id"]}}
+          and card["text"].startswith("Card check 1") and set(card) == {"id", "text", "directive"} and p["ui_card"] == 2
+          and card["directive"] == {"name": "muse-notice", "attrs": {"notice_id": card["id"], "text": card["text"]}}
           and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", card["id"]) and keys.notice_of_card(card["id"]) == one, (s, card))
     two = note(k, 2)
     silent = text_run(k, host)

@@ -23,7 +23,8 @@ You can say yes, no, or change the time. Nothing is created until you agree.
 
 ## How Muse talks to you
 
-Muse sends proactive notices by itself. Each notice is plain text with no buttons.
+Muse sends proactive notices by itself. A notice is plain text, except in Hermes Desktop with `native_ui` on, where
+its card has buttons (see Cards in Bot Chat). Chat replies work either way.
 
 - Rate a notice as **useful**, **not useful** or **stop** in chat or with `/muse`.
   Too many "not useful" or "stop" ratings make Muse quieter for that kind of notice.
@@ -39,6 +40,8 @@ Muse sends proactive notices by itself. Each notice is plain text with no button
 Ask Muse to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the
 capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep
 `plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text.
+In Hermes Desktop a card has the buttons that apply to it: a question's options, Yes/No on a suggestion, Done/Drop on
+a reminder, and the ratings. Everywhere else, including messaging apps, it is text; you can always answer in chat.
 While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
 
 ## Where to look
