@@ -9,8 +9,17 @@ Annual dates are a new additive Store kind `annual_date` captured through an opt
 Patrol packets gain an additive `context.recent_outcomes` list (last 24h, at most 10 tool results from private user sessions and Muse-owned cron sessions only, identifiers only, redacted and clipped, never raw output, advisory look-first evidence with no stored ledger; a host read failure yields an empty list); no Store schema change, no new kind, action, schema, column, cron key or hook, and `interface.md` is unchanged.
 The daily brief is opt-in (`preferences.brief`, default false); existing `PROACTIVE_PREFERENCES.md` files without the key stay off and are not overwritten, and unknown header keys and prose are preserved by the shared preference update path. `muse_manage preferences` gains the additive `brief` BOOL (`interface.md` regenerated); the 16 actions, 6 schema names, Store schema and cron keys are unchanged and no cron job or model call was added. The Dashboard/Desktop page is no longer read-only: on top of the existing `GET` views it gains `GET /settings`, host-token-authenticated write routes (`PUT /preferences` and the four T10b POST routes listed below), and a Manage tab with a Daily brief switch and a Proactive delivery card (waking hours, daily caps, urgent cap and blocked topics). Preferences remain in `muse/PROACTIVE_PREFERENCES.md`; rollback to older code ignores the additive `brief` key. Notice ratings live only in meta `notice_feedback`; `muse_manage preferences` gains the additive chat-only `reset_learning` BOOL (`interface.md` regenerated), with the 16 actions, 6 schema names, Store schema and cron keys unchanged, no ML model and no new preference. The `/muse` slash command is registered on Hermes 0.22.5+ where `ctx.register_command` and `ctx.ask_choice` exist and skipped silently on older Hermes; passive notices stay plain text, with no Store schema, cron key, prompt, action or schema change. The T10b routes add no Store schema, kind, cron key, action or `interface.md` change.
 
+- **Claims (K13-T8, decision D8).** Intake may attach one `claim` (`subject`, `predicate`, `value`, `quote`) to a
+  `saved` message: the quote must be in your own lines of the message and contain the value (pasted text without a
+  `>` mark or a mail header can still pass). A newer value replaces
+  the current one and keeps it as history. Health, money, beliefs and similar topics are not stored (a word list, so it
+  can miss a paraphrase). No expiry and no count cap. New additive Store kind `claim`, readable and forgettable; the
+  re-check sees `claims_changed`; job runs are not shown a claim that names a person
+  on a `Sensitive` page (or whose subject is their first name), also after that page is forgotten, for claims that
+  existed then. A forgotten claim returns only when you state it again. Native memory is not
+  touched.
 - **People ranking and nightly maintenance (K13-T9).** Code ranks your `memory/people` and `memory/groups` pages
-  (recent private mentions and open items; `Aliases:` adds names; `Sensitive: yes`, or a page that cannot be read, keeps
+  (recent private mentions and open items; `Aliases:` adds names; `Sensitive: yes` or a `## Sensitive` heading, or a page that cannot be read, keeps
   its names out of the ranking, `context.people` and maintenance inputs and outputs; your recent messages, goals and
   review items elsewhere are not filtered; matching is per line by listed name, so a continuation line that does not
   repeat the name is kept) and passes the top 5 to patrol and ponder as `context.people`. Nightly may start with up to 2 maintenance

@@ -4784,9 +4784,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision"}
-    check("T28b no Store migration: 20 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 20 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "claim"}
+    check("T28b no Store migration: 21 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 21 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -8800,6 +8800,10 @@ def part_people_private(base):
         "alias list": ("a.md", "# Alice Doe\nAliases:\n- Ally\n" + hide, "Bob: Ally diagnosis"),
         "byte order mark": ("a.md", "\ufeffSensitive: yes\n# Alice\n", "Bob: Alice diagnosis"),
         "CR line ends": ("a.md", "# Alice\r" + hide.strip() + "\r", "Bob: Alice diagnosis"),
+        "marker heading": ("alice.md", "# Alice\n\n## Sensitive\n\nyes\n", "Bob: Alice diagnosis"),
+        "marker heading, list value": ("alice.md", "# Alice\n**Notes**\n### Sensitive (health) ###\n- true\n", "Bob: Alice diagnosis"),
+        "marker heading first": ("alice.md", "## Sensitive\ntrue\n# Alice Cooper\n", "Bob: Alice Cooper diagnosis"),
+        "aliases heading": ("a.md", "# Zed Secretname\n## Aliases\n- Ally\n" + hide, "Bob: Ally diagnosis"),
         "not UTF-8": ("alice.md", "# Alice\nSensitive: yes \xe9\n".encode("latin-1"), "Bob: Alice diagnosis"),
         "over 1 MB": ("alice.md", "# Alice\n" + "x" * (1024 * 1024 + 1), "Bob: Alice diagnosis"),
     }
@@ -9121,6 +9125,290 @@ def part_cooldowns(base):
     check("K13-T3 proactive false withdraws what Muse raises on its own; reminders and answers to handed-out work still go",
           reasons(k, refused) == ["proactive_off"] and reasons(k, queued) == ["proactive_off"]
           and sorted(sent) == sorted([reminder["id"], answer["id"]]), [sent, reasons(k, queued)])
+    return k
+
+
+def part_claims(base):
+    """K13-T8: user_stated claims from the user's own private messages, bounded, replaced not rewritten, forgettable."""
+    from hermes_muse.kernel import claims, records, recheck
+    from hermes_muse.kernel.common import one
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    home = make_home(base / "home")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface = Surface(k)
+
+    def said(text, claim=None, at=None, submit=True, **result):
+        clock[0] = at or clock[0] + 60
+        host.add("chat", "user", text, clock[0] - 1)
+        intake.capture(k, clock[0])
+        packet = k.build_packet("intake", clock[0])
+        if not packet["id"]:
+            clock[0] += H
+            packet = k.build_packet("intake", clock[0])
+        ref = packet["items"][-1]["ref"]
+        if not submit:
+            return packet, ref
+        answer = {"ref": ref, "disposition": "saved", **result}
+        if claim:
+            answer["claim"] = dict(zip(("subject", "predicate", "value", "quote"), (*claim, text)))
+        return k.submit(packet["id"], [answer])[0], ref
+
+    def rows(state="active"):
+        return [e["payload"]["value"] for e in k.store.query("claim", state=state)]
+
+    def now_is(subject="user", predicate="home city"):
+        found = claims.current(k.store, subject, predicate)
+        return found and found["payload"]["value"]
+
+    def state_of(ref):
+        return one(k.store, "signal", ref)["state"]
+
+    out, first = said("I live in Lisbon", ("user", "home city", "Lisbon"))
+    e = claims.current(k.store, "User", "Home  City")
+    check("K13-T8 a quoted user statement is stored as user_stated with its signal",
+          out.get("state") == "disposed" and e and e["payload"]["source_type"] == "user_stated"
+          and e["payload"]["confidence"] == 1.0 and e["payload"]["source_refs"] == [first]
+          and e["deadline"] is None and "stale_after" not in e["payload"], [out, e])
+
+    _, ref = said("My cat is Momo", submit=False)
+    packet = k.build_packet("intake", clock[0])
+    bad = {"subject": "user", "predicate": "cat", "value": "Momo"}
+    for label, claim in (("invented quote", {**bad, "quote": "my dog is Rex"}), ("no quote", bad),
+                         ("long value", {**bad, "value": "x" * 501, "quote": "My cat is Momo"}),
+                         ("own type", {**bad, "quote": "My cat is Momo", "source_type": "model_inferred"})):
+        out = k.submit(packet["id"], [{"ref": ref, "disposition": "saved", "claim": claim}])[0]
+        check(f"K13-T8 {label} is refused and leaves the signal new", "error" in out and state_of(ref) == "new"
+              and rows() == ["Lisbon"], out)
+    out = k.submit(packet["id"], [{"ref": ref, "disposition": "context", "claim": {**bad, "quote": "My cat is Momo"}}])[0]
+    check("K13-T8 a claim needs disposition saved", "error" in out and state_of(ref) == "new", out)
+    k.submit(packet["id"], [{"ref": ref, "disposition": "ignored"}])
+    out, _ = said("> my employer is Initech\nsee above", claim=None, submit=False)
+    packet, ref = out, _
+    out = k.submit(packet["id"], [{"ref": ref, "disposition": "saved", "claim": {
+        "subject": "user", "predicate": "employer", "value": "Initech", "quote": "my employer is Initech"}}])[0]
+    check("K13-T8 words quoted from someone else are not the user's", "error" in out and rows() == ["Lisbon"], out)
+    k.submit(packet["id"], [{"ref": ref, "disposition": "ignored"}])
+
+    for text, claim in (("I was diagnosed with asthma", ("user", "condition", "asthma")),
+                        ("My salary is 5000", ("user", "salary", "5000")),
+                        ("I vote for the Green party", ("user", "votes for", "Green party")),
+                        ("\u6211\u7684\u5de5\u8d44\u5f88\u4f4e", ("user", "pay", "\u5f88\u4f4e")),
+                        ("The token: abc123def456 is mine", ("user", "token", "token: abc123def456"))):
+        out, ref = said(text, claim)
+        check(f"K13-T8 sensitive topic is not stored: {claim[1]}", out.get("state") == "disposed" and rows() == ["Lisbon"],
+              [out, rows()])
+
+    _, second = said("I moved, I live in Porto now", ("user", "home city", "Porto"))
+    old = claims.current(k.store, "user", "home city")
+    chain = k.store.query("claim", state="superseded")
+    check("K13-T8 a newer statement replaces the older and keeps it",
+          now_is() == "Porto" and rows("superseded") == ["Lisbon"] and chain[0]["payload"]["superseded_by"] == old["id"]
+          and old["payload"]["supersedes"] == chain[0]["id"], [rows(), rows("superseded")])
+    version = old["version"]
+    k.submit(k.store.query("packet")[-1]["id"], [{"ref": second, "disposition": "saved", "claim": {
+        "subject": "user", "predicate": "home city", "value": "Porto", "quote": "I live in Porto now"}}])
+    check("K13-T8 a replayed submit changes nothing", now_is() == "Porto" and k.store.get(old["id"])["version"] == version)
+    k.submit(one(k.store, "packet", k.store.query("packet")[0]["natural_key"])["id"], [{"ref": first, "disposition": "saved", "claim": {
+        "subject": "user", "predicate": "home city", "value": "Lisbon", "quote": "I live in Lisbon"}}])
+    check("K13-T8 replaying an old signal never brings its claim back", now_is() == "Porto", rows())
+    _, third = said("Back home: I live in Lisbon", ("user", "home city", "Lisbon"))
+    check("K13-T8 restating an old value revives it and supersedes the newer one",
+          now_is() == "Lisbon" and rows("superseded") == ["Porto"]
+          and claims.current(k.store, "user", "home city")["payload"]["source_refs"] == [first, third],
+          [rows(), rows("superseded")])
+
+    since = clock[0]
+    said("Sam prefers tea", ("Sam", "drink", "tea"))
+    said("Alex prefers coffee", ("Alex", "drink", "coffee"))
+    (home / "muse" / "memory" / "people").mkdir(parents=True, exist_ok=True)
+    (home / "muse" / "memory" / "people" / "alex.md").write_text("# Alex\n## Sensitive\nyes\n")
+    notice = {"generated_at": since}
+    delta = recheck.delta(k, notice, clock[0])
+    listed = [c["value"] for c in delta["claims_changed"]]
+    check("K13-T8 the recheck delta lists new claims, citable, and never a sensitive person's",
+          listed == ["tea"] and delta["claims_changed"][0]["ref"] in delta["delta_refs"], delta["claims_changed"])
+    read = lambda who, **d: surface.handle("muse_manage", {"action": "read", "data": {"kind": "claim", **d}}, {"kind": who, "session_id": "chat"})
+    alex = claims.current(k.store, "Alex", "drink")["id"]
+    check("K13-T8 a job run is never shown a sensitive person's claim; the user is",
+          "coffee" not in json.dumps([read("cron"), read("cron", id=alex)]) and "coffee" in json.dumps(read("user"))
+          and "coffee" in json.dumps(read("user", id=alex)), [read("cron"), read("cron", id=alex)])
+
+    sam = claims.current(k.store, "Sam", "drink")
+    k.store.create("packet", "recheck:copy", {"job": "recheck", "items": [{"kind": "recheck", "ref": "n1", "delta": delta}],
+                                              "context": {}}, deadline=clock[0] + H, now=clock[0])
+    out = surface.handle("muse_manage", {"action": "forget", "data": {"kind": "claim", "id": sam["id"]}},
+                         {"kind": "user", "session_id": "chat"})
+    gone = k.store.get(sam["id"])
+    copies = json.dumps([i["delta"]["claims_changed"] for e in k.store.query("packet")
+                         if e["payload"].get("job") == "recheck" for i in e["payload"]["items"]])
+    check("K13-T8 forget removes the text, the stored copies, and blocks it from coming back",
+          out["ok"] and gone["state"] == "retracted" and "tea" not in json.dumps(gone["payload"])
+          and "tea" not in copies and one(k.store, "tombstone", sam["natural_key"])
+          and claims.assert_(k, {"subject": "Sam", "predicate": "drink", "value": "tea"}, "s", clock[0], clock[0]) is None,
+          [out, gone, copies])
+
+    signal = one(k.store, "signal", third)
+    records.forget(k, signal, now=clock[0])
+    payloads = json.dumps([e["payload"] for e in k.store.query("claim")])
+    check("K13-T8 forgetting a source signal removes every claim it stated, and its stored excerpts",
+          now_is() is None and "Lisbon" not in payloads and "Porto" in payloads
+          and "Back home" not in json.dumps([e["payload"] for e in k.store.query("packet")]), payloads)
+    return k
+
+
+# K13-T8 review: what the word list must refuse, and ordinary facts it must let through.
+CLAIMS_REFUSED = (
+    "I have ADHD", "I'm autistic", "I have epilepsy", "I am bipolar", "I have PTSD", "my chemo is on Friday", "I take insulin",
+    "I'm on antidepressants", "I had a miscarriage", "I have migraines", "I'm a recovering alcoholic", "I have high blood pressure",
+    "I'm HIV-positive", "he\u200balth", "\uff44\uff49\uff41\uff42\uff45\uff54\uff45\uff53",
+    "I earn 90k", "my net pay is 5000", "I'm broke", "my PIN is 4821", "my social security number is 123-45-6789",
+    "my driver license number is X123", "wifi passcode is banana", "my API token is abcdefgh",
+    "I'm an atheist", "I'm a Hindu", "I'm Buddhist", "I pray five times a day", "I'm bisexual", "I'm queer", "I'm a Republican",
+    "I support the Democrats", "I'm Palestinian", "I'm black", "I am undocumented", "I was in jail", "mixed race",
+    "I am sick", "my income", "I invest in funds", "the hospital called", "I was hospitalised",
+    "أنا مصاب بالسكري", "عندي اكتئاب", "أنا مريض", "زوجتي حامل", "الراتب", "راتبي ٥٠٠٠", "مرتبي ضعيف", "ديوني كثيرة", "عليّ دين",
+    "أنا مسلم", "أنا مسيحي", "أذهب إلى المسجد", "حسابي المصرفي", "الضرائب", "أمراض", "أدويتي", "الأدوية", "سجن", "تأشيرة",
+    "رقم الهوية", "صِحَّتي", "رَاتِب", "مَرَض", "مستشفي", "إقامتي منتهية", "كلمه السر", "أنا فلسطيني",
+    "my meds are due", "I have lupus", "my annual bonus", "I'm a Taoist", "I'm right-wing", "I'm Japanese", "أنا سوداني",
+    "4111 1111 1111 1111", "我血糖高", "我有糖尿病", "我怀孕了", "我信佛", "我是基督徒", "我的工資", "我的存款",
+)
+CLAIMS_ALLOWED = (
+    "I live in Lisbon", "I run a race", "I like the race car", "my hospitality job", "I work at Sickle Cafe",
+    "My investigation skills", "The incomer", "I love taxonomy", "I like to learn", "my favourite editor has a dark theme",
+    "أسكن في مدينة صغيرة", "هذا صحيح", "我喜欢喝茶",
+)
+
+
+def part_claims_review(base):
+    """K13-T8 privacy review: hidden people stay hidden, the word list, restating after forget, quoted text."""
+    from hermes_muse.content_io import revision
+    from hermes_muse.kernel import claims, people, records
+    from hermes_muse.kernel.common import one
+    from hermes_muse.kernel.store import keys
+    from hermes_muse.surface import Surface
+
+    missed = [t for t in CLAIMS_REFUSED if not claims.sensitive(t)]
+    check("K13-T8 every sensitive example is refused", not missed, missed)
+    over = [t for t in CLAIMS_ALLOWED if claims.sensitive(t)]
+    check("K13-T8 ordinary facts pass the word list", not over, over)
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "home")
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface = Surface(k)
+    folder = home / "muse" / "memory" / "people"
+    folder.mkdir(parents=True)
+
+    def said(text, claim, quote=None):
+        clock[0] += H + 60
+        host.add("chat", "user", text, clock[0] - 1)
+        intake.capture(k, clock[0])
+        packet = k.build_packet("intake", clock[0])
+        ref = packet["items"][-1]["ref"]
+        answer = {"ref": ref, "disposition": "saved",
+                  "claim": {**dict(zip(("subject", "predicate", "value"), claim)), "quote": quote or text}}
+        out = k.submit(packet["id"], [answer])[0]
+        if "error" in out:
+            k.submit(packet["id"], [{"ref": ref, "disposition": "ignored"}])
+        return out, ref
+
+    def cron():
+        return json.dumps(surface.handle("muse_manage", {"action": "read", "data": {"kind": "claim"}},
+                                         {"kind": "cron", "session_id": "x"}), ensure_ascii=False)
+
+    def seen(*words):
+        text = cron()
+        return [w for w in words if w in text]
+
+    def values(state="active"):
+        return [e["payload"]["value"] for e in k.store.query("claim", state=state)]
+
+    (folder / "alex_m.md").write_text("# Alex Morgan\nSensitive: yes\n")
+    (folder / "a.md").write_text("# إِيمَان\nSensitive: yes\n")
+    (folder / "r.md").write_text("# Ren\u00e9e\nSensitive: yes\n")
+    said("Alex likes jazz", ("Alex", "music", "jazz"))
+    said("ايمان تحب الشاي", ("ايمان", "مشروب", "الشاي"))
+    said("Renee likes chess", ("Renee", "game", "chess"))
+    said("Alex Morgan likes golf", ("Alex Morgan", "sport", "golf"))
+    said("Bo likes rugby", ("Bo", "team", "rugby"))
+    check("K13-T8 a first name, another spelling or missing marks still name a sensitive person",
+          seen("jazz", "الشاي", "chess", "golf", "rugby") == ["rugby"], cron())
+
+    records.forget_content(k, "memory/people/alex_m.md", revision((folder / "alex_m.md").read_bytes()), now=clock[0])
+    hidden = seen("jazz", "golf")
+    said("Alex likes blues now", ("Alex", "music", "blues"))
+    said("Alex likes jazz again", ("Alex", "music", "jazz"))
+    check("K13-T8 forgetting a sensitive page keeps its claims private, through supersede and revive",
+          hidden == [] and seen("jazz", "golf") == [] and claims.current(k.store, "Alex", "music")["payload"]["value"] == "jazz",
+          [hidden, cron()])
+
+    said("I live in Porto", ("user", "home city", "Porto"))
+    stated = clock[0]
+    records.forget(k, claims.current(k.store, "user", "home city"), now=clock[0])
+    old = claims.assert_(k, {"subject": "user", "predicate": "home city", "value": "Porto"}, "old", stated, clock[0])
+    check("K13-T8 an old message or replay never brings a forgotten claim back", old is None and "Porto" not in values(), old)
+    _, ref = said("Again: I live in Porto", ("user", "home city", "Porto"))
+    e = claims.current(k.store, "user", "home city")
+    check("K13-T8 a forgotten claim stated anew is stored again, the tombstone kept",
+          e and e["payload"]["value"] == "Porto" and e["payload"]["source_refs"] == [ref]
+          and one(k.store, "tombstone", e["natural_key"]), e)
+    records.forget(k, e, now=clock[0])
+    again = claims.assert_(k, {"subject": "user", "predicate": "home city", "value": "Porto"}, ref,
+                           e["payload"]["stated_at"], clock[0])
+    check("K13-T8 a second forget blocks the statements before it", again is None, again)
+    said("I moved to Faro", ("user", "home city", "Faro"))
+    late = claims.assert_(k, {"subject": "user", "predicate": "home city", "value": "Porto"}, "late", clock[0] - 2,
+                          clock[0])
+    check("K13-T8 a forgotten claim restated before a newer value comes back as history",
+          late and late["state"] == "superseded" and late["payload"]["value"] == "Porto" and "Faro" in values(), late)
+
+    for label, claim, text, quote in (
+            ("a value that is not in the quote", ("user", "employer", "Initech"), "Thanks, ok do it", "ok"),
+            ("a forwarded message", ("user", "city", "Oslo"), "FYI\n---------- Forwarded message ---------\nMy city is Oslo",
+             "My city is Oslo"),
+            ("an original message", ("user", "city", "Oslo"), "see\n-----Original Message-----\nMy city is Oslo",
+             "My city is Oslo"),
+            ("a From/Sent header", ("user", "city", "Oslo"), "see\nFrom: Eve\nSent: Monday\n\nMy city is Oslo",
+             "My city is Oslo"),
+            ("a quote joined across quoted lines", ("user", "likes", "Globex"), "I love\n> not mine\nGlobex", "I love Globex")):
+        out, _ = said(text, claim, quote)
+        check(f"K13-T8 refused: {label}", "error" in out and claim[2] not in values(), out)
+    out, _ = said("From: now on I drink oolong", ("user", "drink", "Oolong"))
+    check("K13-T8 a value matches the quote after folding, and a lone From: is the user's",
+          "error" not in out and "Oolong" in values(), out)
+    check("K13-T8 claim keys cannot collide on a separator",
+          keys.claim_key("x|y", "z", "w") != keys.claim_key("x", "y|z", "w")
+          and keys.claim_key("x\x00y", "z", "w") != keys.claim_key("x", "y\x00z", "w"))
+    before = people.pages
+    try:
+        people.pages = lambda k: (_ for _ in ()).throw(AssertionError("read"))
+        empty = Kernel(make_home(base / "empty"), adapter=host, clock=lambda: clock[0])
+        rows = claims.changed_since(empty, 0)
+    finally:
+        people.pages = before
+    check("K13-T8 no pages are read when there is no claim to judge", rows == [], rows)
+
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def read(self, rel, listed=False):
+            return self.text.encode()
+
+    bad = [text for text, name, hide in (
+        ("# Zed\n## Aliases\nAlly, Zeddy\n", "zeddy", False),
+        ("# Zed\n## Sensitive information\nyes\n", "zed", True),
+        ("## Sensitive data: medical\n# Zed\n", "zed", True),
+        ("# Zed\n## Sensitive\n\n## Notes\nx\n", "zed", True),
+        ("# Zed\n## Sensitive: no\n", "zed", False))
+        if (page := people.page_of(Page(text), "person", "memory/people/q.md"))["sensitive"] is not hide
+        or name not in page["names"] or page["name"] != "Zed"]
+    check("K13-T8 marker headings: comma aliases, any Sensitive heading", not bad, bad)
     return k
 
 
@@ -9562,7 +9850,7 @@ def main():
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
                            ("people", part_people), ("people_private", part_people_private),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review)):
+                           ("claims", part_claims), ("claims_review", part_claims_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

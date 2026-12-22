@@ -2,7 +2,7 @@
 
 Attention order only, never disclosure. Code ranks; nothing is inferred (no relationship from message counts) and
 nothing is stored. A page is named by its stem, first heading and optional `Aliases:` line or list. A `Sensitive:`
-line, or a page that cannot be read, keeps its names out of what is built here: the ranking, context.people and
+line or `## Sensitive` heading, or a page that cannot be read, keeps its names out of what is built here: the ranking, context.people and
 maintenance inputs and outputs. The user's own messages, goals and review items elsewhere are not filtered.
 shortcut: text is matched line by line against the page's names only (not a bare first name, not "her", and a
 continuation line that does not repeat the name is kept); list other names in `Aliases:`.
@@ -30,12 +30,18 @@ LINE = (r"^(?:[^\w\n]|_)*(?:(?:\d+[.)]|[xX]\])(?:[^\w\n]|_)*)*{}[^\w\n:：]*"  #
 ALIASES = re.compile(LINE.format("aliases"), re.I)
 SENSITIVE = re.compile(LINE.format("sensitive"), re.I)
 ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
+HEADED = re.compile(  # any "## Sensitive ..." heading, or an "## Aliases" one
+    r"^[ \t]*#+[ \t*_]*(?:(sensitive)\b.*|(aliases)[ \t*_]*(?:[(（][^()（）\n]*[)）])?[ \t*_#:：]*)$", re.I)
 NOTE = re.compile(r"\s*[(（][^()（）]*[)）]")  # "Sam (cousin)" is also "Sam"
+# alef wasla, alef maqsura and teh marbuta read as alef, yeh and heh; NFKD already splits off the hamza forms
+LETTERS = str.maketrans({"\u0671": "\u0627", "\u0649": "\u064a", "\u0629": "\u0647", "\u0640": None, "\u2019": "'"})
 
 
 def fold(text):
-    """One spelling for matching: NFC, casefold, a straight apostrophe, and hyphens or spaces as one space."""
-    text = unicodedata.normalize("NFC", str(text or "")).casefold().replace("\u2019", "'")
+    """One spelling for matching names and claims: NFKD, casefold, no marks or invisible characters, one form of the
+    Arabic letters, a straight apostrophe, and hyphens or spaces as one space."""
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", str(text or "")).casefold())
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf")).translate(LETTERS)
     return re.sub(r"[-\u2010-\u2015\s]+", " ", text)
 
 
@@ -77,6 +83,21 @@ def aliases(lines):
             yield from (a.strip(" \t\"'`[]*_") for a in re.split(r"[,，、;；]", value))
 
 
+def inline(lines):
+    """`## Sensitive` with its value below, or `## Aliases` with its names below, as the `Key: value` line."""
+    for i, line in enumerate(lines):
+        if not (head := HEADED.match(line)):
+            yield line
+            continue
+        below = next((following for following in lines[i + 1:] if following.strip()), "")
+        item = ITEM.match(below)
+        if head[1]:
+            told = SENSITIVE.match(line)
+            yield f"sensitive: {(told and told[1].strip()) or (item[1] if item else below).strip()}"
+        else:  # a list is read by aliases() itself
+            yield f"aliases: {'' if item or below.startswith('#') else below.strip()}"
+
+
 def page_of(files, kind, rel):
     try:
         raw = files.read(rel, listed=True)
@@ -95,10 +116,11 @@ def page_of(files, kind, rel):
     if not readable:
         log.warning("Muse cannot read a %s page; its names stay private", kind)
     lines = text.splitlines()
-    heading = next((line.lstrip("#").strip() for line in lines if line.startswith("#")), "")
-    known = (heading, stem, stem.replace("_", " "), latin, *aliases(lines))
+    read = list(inline(lines))  # marker headings are rewritten, so none of them becomes the page's name
+    heading = next((line.lstrip("#").strip() for line in read if line.startswith("#")), "")
+    known = (heading, stem, stem.replace("_", " "), latin, *aliases(read))
     marked = any((m := SENSITIVE.match(line)) and m[1].strip(" \t*_.`\"'").casefold() not in ("no", "false", "none", "否")
-                 for line in lines)
+                 for line in read)
     text = "\n".join(lines)
     if len(text) > PAGE_MAX:
         text = text[:PAGE_MAX].rsplit("\n", 1)[0]  # never half a name
