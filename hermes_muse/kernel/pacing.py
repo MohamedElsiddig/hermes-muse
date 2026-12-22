@@ -22,8 +22,10 @@ def code(p):
 
 
 def awaited(p):
-    """Work the user is waiting on: an assignment, an `awaited` notice, a question tied to a goal or assignment."""
-    return (notifier.category(p) == "assignment" or p.get("type") == "awaited"
+    """Work the user is waiting on: an assignment, an `awaited` notice, a question tied to a goal or assignment. A
+    scheduled check-in is typed `awaited` only for its place in a bundle: it is not work someone asked for (Check In
+    Now is urgent and asked)."""
+    return (notifier.category(p) == "assignment" or p.get("type") == "awaited" and notifier.category(p) != "checkin"
             or p.get("kind") == "ask" and bool(p.get("goal_id") or p.get("assignment_id")))
 
 
