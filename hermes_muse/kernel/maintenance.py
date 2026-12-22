@@ -1,19 +1,21 @@
 """Nightly maintenance: offer an area whose inputs changed, keep the model's summary in a derived file.
 
 meta.maintenance[area] = {at, seen}: when it was last answered and hashes of the inputs it had then. The writes are
-dreams/alignment/derived/<area>.md, meta.goal_flags, at most one goal question (through the notifier) and one workflow
-opportunity; goals, pages, preferences, rules, decisions and skills are never written.
+dreams/alignment/derived/<area>.md, meta.goal_flags, at most one goal question (through the notifier), one workflow
+opportunity and, for the `claims` area, claims (kernel.claims); goals, pages, preferences, rules, decisions, skills and
+native memory are never written.
 """
 import hashlib
 import json
 import re
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
 from ..content_io import Files, revision
 from ..host.sessions import redact
 from ..locks import file_lock
-from . import candidates, claims, goals, notifier, opportunities, people, recheck
+from . import candidates, claims, goals, intake, notifier, opportunities, people, recheck
 from .common import D, clip, one, patch, preferences
 from .store import keys
 
@@ -24,12 +26,14 @@ DECISIONS = ("record", "no_change")
 SLOTS = 2  # at the front of a nightly batch
 INPUTS, INPUT_MAX, AREA_MAX = 10, 2000, 8000
 TITLE_MAX, SUMMARY_MAX, REFS_MAX, REF_MAX = 120, 1000, 5, 200
-AGING = ("signal:", "date:", "text:", "page:", "private:", "rating:", "ignored:", "opp:")  # leaving on their own, or handled below
+AGING = ("signal:", "feed:", "date:", "text:", "page:", "private:", "rating:", "ignored:", "opp:")  # leaving on their own, or handled below
 FLAGS = ("possibly_complete", "possibly_abandoned", "deadline_passed", "none")
 EVIDENCE_MAX = 200
 ASK_TOPIC = "goal"
 ANSWERED_HOLD = 14 * D  # after the user answered anything about a goal, ask nothing about it for this long
 ATTEMPTS = 3  # per stretch of activity, as fade: a question that never reached the user is drafted again
+EVIDENCE, CONSOLIDATE = 5, 5  # claims area: newest messages and articles of the week; claims per answer
+EVIDENCE_AGE, FEED_MAX = 7 * D, 1000
 
 
 def digest(*parts):
@@ -144,7 +148,8 @@ def goal_rows(k, now, found, seen):
     inputs, atoms = entries((
         ("commitments", texts(secret, [str(e["payload"].get("what") or "") for e in k.store.query("commitment", state="open")], 800)),
         ("claims", texts(secret, [" ".join(e["payload"][f] for f in claims.LIMITS)
-                                  for e in k.store.query("claim", state="active") if ok(e)], 800))))
+                                  for e in k.store.query("claim", state="active")
+                                  if e["payload"]["source_type"] == "user_stated" and ok(e)], 800))))
     chosen, size, room = [], sum(len(str(i)) for i in inputs), INPUTS - len(inputs)
     for known, _, _, atom, entry in sorted(rows, key=lambda r: r[:3]):
         size += len(str(entry))
@@ -207,8 +212,67 @@ def domains(k, now, found, seen):
     return inputs, {atom, *(a for known, _, a, _ in rows[1:] if known)}
 
 
+def said(k, secret, now):
+    """The user's own lines of their newest saved messages: nothing quoted or forwarded."""
+    rows = sorted((e for e in k.store.query("signal", state="disposed", since=now - EVIDENCE_AGE)
+                   if e["payload"].get("disposition") == "saved" and not e["payload"].get("forgotten")),
+                  key=lambda e: e["payload"].get("created") or 0, reverse=True)
+    for e in rows:
+        text = "\n…\n".join(intake._own_blocks(e["payload"].get("excerpt") or ""))
+        yield {"id": e["natural_key"], "type": "signal", "text": text}
+
+
+def articles(k, secret, now):
+    from .records import feed_path  # records imports this module
+    for e in sorted(k.store.query("feed", state="published", since=now - EVIDENCE_AGE),
+                    key=lambda e: e["state_since"], reverse=True):
+        try:
+            text = Files(k.home).read(feed_path(e)).decode("utf-8", "replace")
+        except FileNotFoundError:
+            continue
+        yield {"id": e["id"], "type": "feed", "text": text}
+
+
+def evidence(found_rows, secret, limit, whole=False):
+    """The first EVIDENCE inputs that survive: sensitive topics dropped whole, judged on the text the model would see;
+    a hidden name cuts its line from a message (`whole`: leaves the article out)."""
+    out = []
+    for row in found_rows:
+        if whole and people.mentions(secret, row["text"]):
+            continue
+        text = clip(redact(row["text"] if whole else people.clean(secret, row["text"])).strip(), limit)
+        if text and not claims.sensitive(text):
+            out.append({**row, "text": text})
+        if len(out) == EVIDENCE:
+            break
+    return out
+
+
+def consolidation(k, now, found, seen):
+    """The newest evidence first, then the guesses that fit; only what was offered counts as seen."""
+    secret = people.hidden(found)
+    signals = evidence(said(k, secret, now), secret, INPUT_MAX)
+    feeds = evidence(articles(k, secret, now), secret, FEED_MAX, whole=True)
+    if not signals and not feeds:
+        return [], set()
+    ok = claims.offerable(k)
+    guesses = sorted((e for e in k.store.query("claim", state="active")
+                      if e["payload"]["source_type"] != "user_stated" and ok(e)),
+                     key=lambda e: (not e["payload"].get("conflicts_with"), -e["updated"]))[:CONSOLIDATE]
+    inputs = [{"id": e["id"], "type": "claim",
+               **{f: e["payload"].get(f) for f in (*claims.LIMITS, "source_type", "conflicts_with")}} for e in guesses]
+    offered, size = [], 0
+    for x in (*(x for pair in zip_longest(signals, feeds) for x in pair if x), *inputs):
+        size += len(str(x))  # the same count `items` caps by
+        if len(offered) == INPUTS or offered and size > AREA_MAX:
+            break
+        offered.append(x)
+    return offered, {f"{x['type']}:{digest(x['id'], x['text'])}" for x in offered if x["type"] != "claim"}
+
+
 # the order breaks ties between areas never answered
-AREAS = {"alignment": alignment, "relationships": relationships, "goals": goal_rows, "skills": skills, "domains": domains}
+AREAS = {"alignment": alignment, "relationships": relationships, "goals": goal_rows, "skills": skills, "domains": domains,
+         "claims": consolidation}
 
 
 def rel(area):
@@ -487,6 +551,10 @@ def record(k, item, r, now):
         raise ValueError("flags apply only to recording the goals area")
     if r.get("propose") and (area != "skills" or decision != "record"):
         raise ValueError("propose applies only to recording the skills area")
+    if area == "claims":
+        return consolidate(k, item, r, now, people.hidden(found))
+    if r.get("claims") or r.get("retractions"):
+        raise ValueError("claims and retractions apply only to the claims area")
     if decision == "record":
         title, summary, refs = r.get("title") or "", r.get("summary"), r.get("source_refs") or []
         if not isinstance(title, str) or len(title) > TITLE_MAX:
@@ -527,3 +595,80 @@ def record(k, item, r, now):
             k.store.set_meta("maintenance", {**state, area: {"at": now, "seen": seen}})
     return {"result": "recorded" if decision == "record" else "no_change", "area": area,
             **({"opportunity": proposal} if proposal else {})}
+
+
+CLAIM_INPUT = {"signal": ("user_stated", "model_inferred"), "feed": ("source_read", "model_inferred")}
+
+
+def check_claim(k, inputs, raw):
+    """One proposed claim against its input: (values, source_type, ref, refusal). Malformed or unknown raises."""
+    if not isinstance(raw, dict):
+        raise ValueError("each of claims must be an object")
+    source_type, ref = raw.get("source_type"), raw.get("source_ref")
+    if source_type not in claims.TRUST:
+        raise ValueError(f"source_type must be one of {', '.join(claims.TRUST)}")
+    source = inputs.get(ref) if isinstance(ref, str) else None
+    if source is None or source_type not in CLAIM_INPUT.get(source["type"], ()):
+        raise ValueError("source_ref must be an input id of this item: a signal for user_stated, a feed for "
+                         "source_read, either for model_inferred")
+    values = claims.validated(raw)
+    refusal = None
+    if source_type == "user_stated":
+        signal = one(k.store, "signal", ref)
+        if signal is None:
+            refusal = "source_gone"
+        else:
+            checked = intake._prepare_claim(signal, {**values, "quote": raw.get("quote")})
+            refusal, values = (checked, values) if isinstance(checked, str) else (None, checked)
+    elif source["type"] == "feed" and (k.store.get(ref) or {}).get("state") != "published":
+        refusal = "source_gone"
+    elif source_type == "source_read" and claims.short(values["value"]):
+        refusal = "value_too_short"
+    elif source_type == "source_read" and people.fold(values["value"]) not in people.fold(source["text"]):
+        refusal = "value_not_in_source"
+    return values, source_type, ref, refusal
+
+
+def consolidate(k, item, r, now, secret):
+    """The claims area's answer. Everything is checked before anything is written."""
+    decision, proposed, retract = r.get("decision"), r.get("claims") or [], r.get("retractions") or []
+    for name, value in (("claims", proposed), ("retractions", retract)):
+        if not isinstance(value, list) or len(value) > CONSOLIDATE:
+            raise ValueError(f"{name} must be a list of at most {CONSOLIDATE}")
+    if (decision == "record") != bool(proposed or retract):
+        raise ValueError("record needs claims or retractions; no_change takes neither")
+    if r.get("summary") or r.get("title") or r.get("source_refs"):
+        raise ValueError("the claims area takes claims and retractions, not a summary")
+    inputs = {i["id"]: i for i in item["inputs"]}
+    if any(inputs.get(x if isinstance(x, str) else None, {}).get("type") != "claim" for x in retract):
+        raise ValueError("retractions must be claim ids from this item's inputs")
+    checked = [check_claim(k, inputs, raw) for raw in proposed]
+    refused, written, retracted = [], [], []
+    with lock(k):
+        if k.store.meta("maintenance_forgot", -1) >= item["at"]:
+            raise ValueError("something was forgotten since this was offered; it comes back next night")
+        with k.store.atomic():
+            for n, (values, source_type, ref, refusal) in enumerate(checked):
+                e = None
+                if not refusal and claims._names(secret, values):
+                    refusal = "private_person"
+                if not refusal:
+                    user = source_type == "user_stated"
+                    at = one(k.store, "signal", ref)["payload"].get("created") if user else None
+                    before = one(k.store, "claim", keys.claim_key(**{f: values[f] for f in claims.LIMITS}))
+                    e = claims.assert_(k, values, ref, at or now, now, source_type)
+                    if e and before and e["id"] == before["id"] and e["version"] == before["version"]:
+                        refusal, e = "unchanged", None
+                if e:
+                    written.append(e["id"])
+                else:
+                    refused.append({"claim": n, "reason": refusal or "not_kept"})
+            for claim_id in retract:
+                e = k.store.get(claim_id)
+                if e and e["payload"]["source_type"] != "user_stated" and patch(
+                        k.store, claim_id, "retracted", expect=("active",), reason="claim:retracted", now=now):
+                    retracted.append(claim_id)
+            state = k.store.meta("maintenance", {})
+            k.store.set_meta("maintenance", {**state, item["area"]: {"at": now, "seen": item["seen"]}})
+    return {"result": "recorded" if written or retracted else "no_change", "area": item["area"],
+            "claims": written, "retracted": retracted, **({"refused": refused} if refused else {})}

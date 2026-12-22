@@ -15,6 +15,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   marked `shared_session` (Slack group DMs, Matrix DMs with more than two people), which Hermes types `dm` and Muse
   treated as your private chat. Direct messages with only you are unchanged. The recent-messages excerpt also leaves out
   replies to scheduled or background turns.
+- **Claim provenance (K13-T19, decision D8).** A new nightly maintenance area `claims` may add claims read from your
+  Feed articles (`source_read`, 90 days) or inferred (`model_inferred`, 14 days), labelled as such. They never replace
+  what you stated; a contradiction is kept beside it and flagged. It offers your own saved lines of the last week, so
+  most nights with new messages use one of the two maintenance slots. Forgetting a message or article forgets the
+  claims taken from it, and a forgotten claim is not guessed again from the same message. A message has at most one
+  claim; claim values under three characters are refused.
 - **Webhook ingest (K13-T24).** New chat-only preference `ingest` (default false): webhook deliveries go to the patrol
   as untrusted detector items instead of an agent turn each, skipped only once recorded. New hook
   `pre_gateway_dispatch`, registered only while `ingest` is on when the plugin loads (reload to switch it); routes with

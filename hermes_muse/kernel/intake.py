@@ -102,6 +102,8 @@ def _prepare_claim(signal, raw):
     # shortcut: pasted text without a ">" mark reads as the user's own; mark pasted blocks when the host reports them
     if not any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(signal["payload"].get("excerpt") or "")):
         return "quote_not_own_words"
+    if claims.short(values["value"]):
+        return "value_too_short"
     if people.fold(values["value"]) not in people.fold(quote):
         return "value_not_in_quote"
     return {**values, "quote": quote}

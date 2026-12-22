@@ -1,7 +1,9 @@
-"""Claims: what the user stated about themselves and their world, one current value per (subject, predicate).
+"""Claims: what is known about the user and their world, one current value per (subject, predicate).
 
-T8 stores only `user_stated` claims, captured by intake from the user's own private messages with a checked quote.
-A newer statement supersedes the older one, which stays as history. Health, financial and similar topics are never
+`user_stated` claims quote the user's own private messages (intake, or nightly maintenance with the same check);
+maintenance may also add `source_read` (from a Feed article) and `model_inferred` ones, which rank lower, expire,
+and never replace what the user stated: they are kept beside it with `conflicts_with`. A newer value of the same or
+higher rank supersedes the older one, which stays as history. Health, financial and similar topics are never
 stored (by a word list), and a claim naming a person on a Sensitive page is not offered to a job run.
 shortcut: (subject, predicate) is matched on normalized words only and found by a scan; index or map synonyms when
 claims pile up or two spellings of one predicate both stay current.
@@ -12,14 +14,17 @@ import re
 
 from ..content_io import Files
 from . import commitments, people
-from .common import clip, one, patch
+from .common import D, clip, one, patch
 from .store import keys
 
 log = logging.getLogger(__name__)
 
-SUBJECT_MAX, VALUE_MAX, CHANGED = 120, 500, 5
+SUBJECT_MAX, VALUE_MAX, CHANGED, MIN_VALUE = 120, 500, 5, 3
 LIMITS = {"subject": SUBJECT_MAX, "predicate": SUBJECT_MAX, "value": VALUE_MAX}
 ARTICLES = ("the",)  # shorter ones are already under three letters
+TRUST = {"model_inferred": 1, "source_read": 2, "user_stated": 3}
+CONFIDENCE = {"model_inferred": 0.4, "source_read": 0.7, "user_stated": 1.0}
+STALE_AFTER = {"model_inferred": 14 * D, "source_read": 90 * D}  # what the user stated does not go stale
 # Doubt means "do not store": health, money, beliefs, politics, sexuality, origin, legal status, identity documents and
 # secrets. Matched on people.fold(text), so the Chinese and Arabic terms are folded the same way.
 # shortcut: a word list in English, Chinese and Arabic misses paraphrases, look-alike letters and other languages, and
@@ -73,6 +78,11 @@ def sensitive(text):
     return bool(SENSITIVE.search(people.fold(text)))
 
 
+def short(value):
+    """A value under MIN_VALUE characters is found inside almost any text, so it proves nothing about its source."""
+    return len(people.fold(value).strip()) < MIN_VALUE
+
+
 def validated(claim):
     """subject, predicate and value: required, bounded, redacted."""
     return {f: commitments.text(claim.get(f), f"claim.{f}", limit, required=True) for f, limit in LIMITS.items()}
@@ -82,48 +92,99 @@ def _slot(subject, predicate):
     return tuple(" ".join(str(v).casefold().split()) for v in (subject, predicate))
 
 
-def current(store, subject, predicate):
-    """The active claim of (subject, predicate), or None."""
+def _rank(e):
+    return TRUST[e["payload"]["source_type"]], e["payload"]["stated_at"]
+
+
+def _actives(store, subject, predicate):
+    """The active claims of (subject, predicate), the one that counts first."""
     want = _slot(subject, predicate)
-    return next((e for e in store.query("claim", state="active")
-                 if _slot(e["payload"]["subject"], e["payload"]["predicate"]) == want), None)
+    return sorted((e for e in store.query("claim", state="active")
+                   if _slot(e["payload"]["subject"], e["payload"]["predicate"]) == want), key=_rank, reverse=True)
 
 
-def assert_(k, claim, source_ref, stated_at, now):
-    """Record what the signal `source_ref`, written at `stated_at`, states. None when it may not be kept: a sensitive
-    topic, or a forgotten claim. The same value again is the same claim (revived if it had been replaced); another
-    value replaces the current one unless the current one was stated later. A forgotten claim comes back only when
-    stated after it was forgotten."""
+def current(store, subject, predicate):
+    """The active claim of (subject, predicate) that counts, or None."""
+    return next(iter(_actives(store, subject, predicate)), None)
+
+
+def assert_(k, claim, source_ref, stated_at, now, source_type="user_stated"):
+    """Record what `source_ref` states or suggests. None when it may not be kept: a sensitive topic, a forgotten
+    claim, or a guess about something ranked higher already. The same value again is the same claim (revived if it had
+    been replaced); another value replaces the current one unless that one ranks higher (then both stay, the new one
+    flagged `conflicts_with`) or was stated later. A forgotten claim comes back only when the user states it after it
+    was forgotten."""
     said_how = claim.get("quote") or ""  # the user's sentence tells the topic even when the value does not
     claim = validated(claim)
     if any(sensitive(v) for v in (*claim.values(), said_how)):
         return None
-    store, key = k.store, keys.claim_key(**claim)
+    store, key, user = k.store, keys.claim_key(**claim), source_type == "user_stated"
     with store.atomic():
         gone = one(store, "tombstone", key)
-        if gone and stated_at <= gone["payload"]["at"]:
+        if gone and (not user or stated_at <= gone["payload"]["at"]):
             return None
-        e, previous = one(store, "claim", key), current(store, claim["subject"], claim["predicate"])
+        if not user and source_ref in forgotten_sources(store):  # it was forgotten, so it is not guessed again
+            return None
+        e = one(store, "claim", key)
+        if one(store, "signal", source_ref) and any(
+                x["id"] != (e or {}).get("id") and source_ref in x["payload"]["source_refs"] for x in store.query("claim", state="active")):
+            return None  # one claim per message
         refs = e["payload"]["source_refs"] if e else []
+        was = e["payload"]["source_type"] if e else source_type
+        upgrade = TRUST[source_type] > TRUST[was]
+        if not user and e:
+            if TRUST[was] > TRUST[source_type]:
+                return None
+            if source_ref in refs and not upgrade:  # the same evidence again is no news and brings nothing back
+                return None if e["state"] == "retracted" else e
+        if upgrade and user:
+            refs = []  # now the user's own: forgetting what it was guessed from must not take it along
+        typed = {"source_type": source_type, "confidence": CONFIDENCE[source_type],
+                 **({} if user else {"stale_after": now + STALE_AFTER[source_type]})}
         said = {"source_refs": refs if source_ref in refs else [*refs, source_ref],
-                "stated_at": max(stated_at, e["payload"]["stated_at"] if e else stated_at)}
-        newest = not previous or said["stated_at"] >= previous["payload"]["stated_at"]
-        if e and e["state"] == "retracted":  # forgotten, and stated anew since
+                "stated_at": max(stated_at, e["payload"]["stated_at"] if e and not upgrade else stated_at)}
+        if e and e["payload"].get("stale_after") and user:
+            typed["stale_after"] = None
+        others = [x for x in _actives(store, claim["subject"], claim["predicate"]) if not e or x["id"] != e["id"]]
+        holder = others[0] if others else None
+        above = bool(holder) and TRUST[holder["payload"]["source_type"]] > TRUST[source_type]
+        newest = (above or not holder or TRUST[holder["payload"]["source_type"]] < TRUST[source_type]
+                  or said["stated_at"] >= holder["payload"]["stated_at"])
+        if e and e["state"] == "retracted":  # forgotten or expired, and said anew since
             e = patch(store, e["id"], "active", reason="claim:anew", now=now,
-                      payload={**claim, **said, "forgotten": False, "superseded_by": None, "supersedes": None})
-        elif e and (e["state"] == "active" or not newest):
-            return patch(store, e["id"], reason="claim:restated", payload=said, now=now)
+                      payload={**claim, **typed, **said, "forgotten": False, "superseded_by": None, "supersedes": None})
+        elif e and not upgrade and (e["state"] == "active" or not newest):
+            if all(e["payload"].get(f) == v for f, v in {**said, **typed}.items()):
+                return e  # said again, nothing new to record
+            return patch(store, e["id"], reason="claim:restated", payload={**said, **typed}, now=now)
         if not e:
-            e = store.create("claim", key, {**claim, **said, "source_type": "user_stated", "confidence": 1.0,
-                                            "learned_at": now}, now=now)
+            e = store.create("claim", key, {**claim, **said, **typed, "learned_at": now}, now=now)
         if not newest:  # an older message handled late is history from the start
-            return patch(store, e["id"], "superseded", reason="claim:older", now=now,
-                         payload={"superseded_by": previous["id"]})
+            return patch(store, e["id"], None if e["state"] == "superseded" else "superseded", reason="claim:older", now=now,
+                         payload={**typed, **said, "superseded_by": holder["id"]})
+        lower = [x for x in others if TRUST[x["payload"]["source_type"]] <= TRUST[source_type]]
         e = patch(store, e["id"], "active", reason="claim:stated", now=now,
-                  payload={**said, "superseded_by": None, **({"supersedes": previous["id"]} if previous else {})})
-        if previous:
-            patch(store, previous["id"], "superseded", reason="claim:replaced", payload={"superseded_by": e["id"]}, now=now)
+                  payload={**typed, **said, "superseded_by": None,
+                           **({"conflicts_with": holder["id"]} if above else
+                              {"conflicts_with": None} if e["payload"].get("conflicts_with") else {}),
+                           **({"supersedes": lower[0]["id"]} if lower else {})})
+        for x in lower:
+            patch(store, x["id"], "superseded", reason="claim:replaced", payload={"superseded_by": e["id"]}, now=now)
     return e
+
+
+def forgotten_sources(store):
+    """The ids of the messages and articles that forgotten claims were taken from (ids only, no text)."""
+    return {ref for t in store.query("tombstone") if t["payload"].get("kind") == "claim" for ref in t["payload"].get("source_refs") or ()}
+
+
+def expire(k, now):
+    """Tick step: retract the inferred and source-read claims past their `stale_after`."""
+    gone = 0
+    for e in k.store.query("claim", state="active"):
+        if (e["payload"].get("stale_after") or now + 1) <= now:
+            gone += bool(patch(k.store, e["id"], "retracted", expect=("active",), reason="claim:stale", now=now))
+    return gone
 
 
 def _names(names, payload):
@@ -162,21 +223,37 @@ def offerable(k):
 
 
 def changed_since(k, since):
-    """Claims created, replaced or revived after `since`, newest first, for the recheck delta."""
+    """Claims created, replaced, revived or retracted after `since`, newest first, for the recheck delta."""
     ok = offerable(k)
-    rows = [e for e in k.store.query("claim", state=("active", "superseded"), since=since)
-            if e["state_since"] > since and ok(e)]
+    rows = [e for e in k.store.query("claim", since=since)
+            if e["state_since"] > since and not e["payload"].get("forgotten") and ok(e)]
     return [{"ref": e["id"], "state": e["state"], "subject": e["payload"]["subject"],
              "predicate": e["payload"]["predicate"], "value": clip(e["payload"]["value"], 200),
-             "source_type": e["payload"]["source_type"]} for e in rows[:CHANGED]]
+             "source_type": e["payload"]["source_type"],
+             **({"conflicts_with": e["payload"]["conflicts_with"]} if e["payload"].get("conflicts_with") else {})}
+            for e in rows[:CHANGED]]
 
 
 def forget(k, e, now):
     """Scrub the claim and tombstone its key: only a statement made after this brings it back."""
-    gone = k.store.create("tombstone", e["natural_key"], {"kind": "claim", "at": now}, now=now)
-    patch(k.store, gone["id"], reason="forget", payload={"at": now}, now=now)
+    refs = e["payload"]["source_refs"]
+    gone = k.store.create("tombstone", e["natural_key"], {"kind": "claim", "at": now, "source_refs": refs}, now=now)
+    patch(k.store, gone["id"], reason="forget", now=now,
+          payload={"at": now, "source_refs": sorted({*(gone["payload"].get("source_refs") or ()), *refs})})
+    if e["payload"]["source_type"] == "user_stated":  # the guesses kept beside it contradicted what is now forgotten
+        for x in k.store.query("claim", state="active"):
+            if x["payload"].get("conflicts_with") == e["id"]:
+                patch(k.store, x["id"], "retracted", expect=("active",), reason="claim:conflict_gone", now=now)
     patch(k.store, e["id"], None if e["state"] == "retracted" else "retracted", reason="forget", now=now,
           payload={"subject": "", "predicate": "", "value": "", "source_refs": [], "forgotten": True})
+
+
+def forget_source(k, source_ref, now):
+    """Forget every claim taken from this message or article; returns their ids."""
+    found = [e for e in k.store.query("claim") if source_ref in e["payload"]["source_refs"]]
+    for e in found:
+        forget(k, e, now)
+    return [e["id"] for e in found]
 
 
 def scrub_packets(k, claim_ids=(), signal_ref=None, said_at=None):

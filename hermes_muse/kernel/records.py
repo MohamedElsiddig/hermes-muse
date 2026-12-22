@@ -186,10 +186,8 @@ def forget(k, e, *, now):
                 patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
         if kind == "signal":
             lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
-            stated = [c for c in store.query("claim") if e["natural_key"] in c["payload"]["source_refs"]]
-            for derived in stated:
-                claims.forget(k, derived, now)
-            claims.scrub_packets(k, [c["id"] for c in stated], e["natural_key"], e["payload"].get("created"))
+            stated = claims.forget_source(k, e["natural_key"], now)
+            claims.scrub_packets(k, stated, e["natural_key"], e["payload"].get("created"))
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)
@@ -243,6 +241,8 @@ def delete_feed(k, e, *, now):
         except FileNotFoundError:
             pass
         patch(k.store, e["id"], "deleted", expect=("published",), reason="user_delete", now=now)
+    with k.store.atomic():
+        claims.scrub_packets(k, claims.forget_source(k, e["id"], now))
 
 
 def write_feed(k, e, article):

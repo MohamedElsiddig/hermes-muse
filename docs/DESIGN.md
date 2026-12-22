@@ -281,17 +281,27 @@ removes one with `feedback(value=stop)` (active → removed, unsent notices with
 `label`/`quote`, writes a tombstone and withdraws unsent notices, and forgetting a source signal also scrubs the
 annual dates derived from it.
 
-Claims (kind `claim`, `kernel/claims.py`, decision D8) hold what the user stated: payload `{subject, predicate, value,
-source_type: "user_stated", source_refs, confidence: 1.0, stated_at, learned_at, supersedes?, superseded_by?}`, key
-`claim:<sha256(normalized subject|predicate|value)[:24]>`. Intake is the only writer and needs a quote from one
+Claims (kind `claim`, `kernel/claims.py`, decision D8) hold what is known about the user: payload `{subject, predicate,
+value, source_type, source_refs, confidence, stale_after?, conflicts_with?, stated_at, learned_at, supersedes?, superseded_by?}`, key
+`claim:<sha256(normalized subject|predicate|value)[:24]>`. A `user_stated` claim (confidence 1.0) comes from intake or
+nightly maintenance and needs a quote from one
 unbroken run of the user's own lines in the redacted excerpt (not `>` lines, not what follows a forwarded or replied
 mail header) that contains the value; otherwise the claim alone is dropped and reported as `claim: refused`. Text pasted without such a mark is taken as the user's. One value per (subject, predicate) is active; the one stated last wins and the
 others stay as history. Topics on a word list (health, money, beliefs and similar) are not stored; a claim naming a
 person on a Sensitive page, or whose subject or value holds the first telling word of such a name, is not shown to a job run, and keeps that
 after the page is forgotten (claims made later are not covered). Forget scrubs and tombstones the claim and the copies
 in stored packets; only a statement made after the forget brings it back. Forgetting a message also removes it from
-stored patrol packets and keeps it out of new ones. There is no inference, expiry,
-consolidation or native memory write.
+stored patrol packets and keeps it out of new ones. Native memory is never written.
+
+Nightly maintenance area `claims` (K13-T19) may add `source_read` (0.7, from a Feed article of the last week whose
+text holds the value, expires after 90 days) and `model_inferred` (0.4, expires after 14) claims, at most 5 per answer,
+and retract such claims (never a `user_stated` one). Its inputs are the user's own lines of saved messages (never
+quoted or forwarded text), Feed articles and current guesses; a message or article on a word-list topic is left out
+whole. Trust ranks `user_stated` > `source_read` > `model_inferred`: a lower claim never replaces a higher one but
+stays beside it with `conflicts_with`, the higher one stays current, and the user saying a guessed value makes it
+theirs. The same evidence again adds nothing and revives nothing (reported as `unchanged`). A message has at most one active claim, whoever made it. A forgotten claim's tombstone keeps the ids of its sources, so no guess is made again from that message or article, and guesses kept beside a forgotten user claim are retracted. An article that names a hidden person anywhere is left out whole; the word-list check reads the clipped text the model would see; evidence fills the input cap first and only what was offered counts as seen. Values under three characters are refused. Tick step `claims` retracts expired ones. Forgetting
+a message or Feed article forgets the claims taken from it; lists and the recheck and edition deltas name the source
+type.
 
 Suggestions (kind `suggestion`, keys `suggest:commitment:<sha256(signal_ref)[:24]>` one per signal and
 `suggest:project:<sha256(normalized name)[:24]>` one per project name forever, payload `{kind, title, signal_ref,
@@ -632,7 +642,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `context.people` and of maintenance inputs and outputs only (matching is per line by listed name, so a continuation
    line that does not repeat the name is kept): the user's recent messages, goals and review items are
    not filtered. A folder that cannot be listed means no people context and no maintenance (Health `people_pages`), and offers nightly up to two changed areas first (`relationships`,
-   `alignment`, `goals`, `skills`, `domains`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md`. Unchanged inputs mean no
+   `alignment`, `goals`, `skills`, `domains`, `claims`). The model summarizes; code writes only `dreams/alignment/derived/<area>.md` (the `claims`
+   area writes claims instead, see above). Unchanged inputs mean no
    item and no model call; any forget deletes the derived files. Only the user can open them until K13-T22 adds a reader. The `goals` area may flag open goals (`meta.goal_flags`) and
    raise at most one gated question about a goal per night, never when another notice about it is live or recently
    answered, never from evidence that is not the goal's own words, and again (up to 3 attempts) only if the earlier

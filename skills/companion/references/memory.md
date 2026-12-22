@@ -22,6 +22,11 @@ thing so a newer statement replaces the older one. Never from pasted or quoted m
 sensitive topic (health, money, beliefs, sexuality, origin, legal status, identity documents, secrets); Muse drops
 those without saying. A forgotten claim is stored again only when the user states it anew. Claims are not native memory: forgetting one leaves native memory and the original message.
 
+Nightly may also add claims from saved messages and Feed articles. `source_type` says how much to trust one:
+`user_stated` is the user's own words; `source_read` comes from an article and `model_inferred` is a guess. Never tell
+the user the last two as something they said; say where they come from, and ask when it matters. They expire
+(90 and 14 days), never replace what the user stated, and a `conflicts_with` one is a question, not a correction.
+
 Memory receipts: when a native memory write fails or waits for approval, Muse shows it once in the next turn, with its
 cause. Tell the user only when it matters to them. A write the provider accepted without confirmation is not reported.
 - Staged: nothing is saved yet, and writing it again only stages another. The user approves with `/memory approve <id>`,
