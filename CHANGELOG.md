@@ -44,7 +44,9 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   weekdays) and tells you up to three findings, naming the sources it reports reading ("Sources reported", unverified); `midday_checkin` (13:00, only when something
   is due within 4 hours or changed) and `evening_lookahead` (20:30, tomorrow, only before an active day) are separate opt-ins,
   and `checkin_all_clear` (default false) also sends a note when nothing needs you. Check-ins go through every existing gate
-  (quiet hours, budgets, pacing, shadow, proactive, final check; ratings do not quiet them, they have their own `checkin` category).
+  (quiet hours, budgets, shadow, proactive, final check; ratings do not quiet them, they have their own `checkin` category).
+  A scheduled check-in counts toward `daily_max` but is not held by it, by `min_gap_minutes` or by the 18:00 reserve (you chose its
+  time; only the 10-minute typing delay still applies); one that expires unsent writes a decision-log row and counts in Health `checkin_missed`.
   A check-in time outside `start_hour`/`end_hour` is refused by the preference check. The dashboard's `POST /checkin`
   (Check In Now, with `GET /checkin/status` for its status and a Manage-tab button) answers once, urgent, delivered at once and outside `urgent_per_day`, even with check-ins off; it is never retried, and ends in a plain failure notice if no run
   answers in 20 minutes. Health `checkin_missed` reports a slot unanswered after 185 minutes. No schema change; a new

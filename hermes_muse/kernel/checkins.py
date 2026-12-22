@@ -351,10 +351,22 @@ def fail_now(k, now):
         return int(bool(made))
 
 
+def unsent(k, now):
+    """A check-in that expired before it was delivered leaves one decision-log row (once per notice); Health counts them."""
+    n = 0
+    for e in k.store.query("notice", state="expired", since=now - 2 * D):
+        if e["payload"].get("topic") == TOPIC and not e["payload"].get("forgotten") \
+                and not any(d["reason"] == "expired" for d in candidates.decisions_of(k.store, e["id"])):
+            with k.store.atomic():
+                candidates.record_decision(k.store, e, stage="withdraw", reason="expired", verdict="expired", now=now, tz=k.tz())
+            n += 1
+    return n
+
+
 def tick(k, now):
     """Tick step: a row for every enabled slot that started (so one that never ran shows as missed), rows of what is off
     or too old dropped, expired packets scrubbed, and the Check In Now timeout."""
-    n = fail_now(k, now)
+    n = fail_now(k, now) + unsent(k, now)
     try:
         prefs = preferences(k.home)
     except ValueError:

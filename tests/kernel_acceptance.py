@@ -14793,7 +14793,20 @@ def part_checkins(base):
     check("K13-T26 the heads-up has its own heading, topic key and a life into the next morning",
           ev["text"].startswith("Heads-up for tomorrow") and ev["topic_key"] == "checkin:2026-11-05:evening"
           and evening_deadline >= day + 20.5 * H + 13 * H, [ev, evening_deadline])
-    k, clock, host = world("allowance", evening_lookahead=True, daily_max=1)
+    from hermes_muse.kernel import pacing
+    prefs = {**common.DEFAULT_PREFERENCES, "daily_max": 1, "min_gap_minutes": 180}
+    mine, other = ({"topic": t, "priority": "ordinary", "model_text": True, "type": "awaited"} for t in ("checkin", "weather"))
+    other["type"] = "alert"
+    busy = {"count": 1, "last": day + 12 * H, "signal": 0}
+    at12 = day + 12.5 * H
+    check("K13-T26 a scheduled check-in is not held by daily_max, min_gap or the 18:00 reserve; another model notice is; typing still holds it",
+          pacing.hold(busy, mine, prefs, at12, UTC) is None and pacing.hold(busy, other, prefs, at12, UTC)[0] == "daily_max"
+          and pacing.hold({**busy, "count": 0}, mine, {**prefs, "daily_max": 3}, at12, UTC) is None
+          and pacing.hold({**busy, "count": 2}, mine, {**prefs, "daily_max": 3}, at12, UTC) is None
+          and pacing.hold({**busy, "count": 2}, other, {**prefs, "daily_max": 3}, at12, UTC)[0] == "reserve"
+          and pacing.hold({**busy, "count": 0, "signal": at12 - 60}, mine, prefs, at12, UTC)[0] == "active_user",
+          [pacing.hold(busy, mine, prefs, at12, UTC), pacing.hold(busy, other, prefs, at12, UTC)])
+    k, clock, host = world("allowance", evening_lookahead=True, daily_max=1, min_gap_minutes=0)
     at(k, clock, 8, 5)
     pk, item = packet(k)
     answer(k, pk, item)
@@ -14803,8 +14816,27 @@ def part_checkins(base):
     pk, item = packet(k)
     answer(k, pk, item)
     second = run_deliver(k, host)
-    check("K13-T26 a check-in counts against the model-notice daily cap like any other (pacing applies)",
-          "Morning check-in" in first and not second, [first, second])
+    notifier.draft(k, text="Road closed", title="w", topic="weather", notice_key="src:road", evidence=["o1"],
+                   origin={"packet_id": "packet:x", "item_ref": "o1"}, now=clock[0])
+    at(k, clock, 20, 50)
+    third = run_deliver(k, host)
+    check("K13-T26 check-ins are delivered past daily_max, and still count against it for other model notices",
+          "Morning check-in" in first and "Heads-up for tomorrow" in second and "Road closed" not in third, [first, second, third])
+
+    k, clock, host = world("lapse")
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    answer(k, pk, item)
+    made = notes(k)[0]["id"]
+    at(k, clock, 15, 30)
+    at(k, clock, 15, 40)
+    from hermes_muse.health import invariants
+    logged = [d for d in k.store.query("decision") if d["payload"]["subject"] == made]
+    health = invariants.checkin_missed(k.store, {"enabled": True}, clock[0])
+    check("K13-T26 a check-in that expires unsent writes one decision-log row (also after another tick) and Health counts it",
+          k.store.get(made)["state"] == "expired" and len(logged) == 1 and logged[0]["payload"]["reason"] == "expired"
+          and logged[0]["payload"]["category"] == "checkin" and health["value"] == 1 and f"expired:{made}" in health["evidence"],
+          [k.store.get(made)["state"], logged, health])
 
     # -- midday: quiet unless something is due soon or new ---------------------------------------------------
     k, clock, host = world("midday", midday_checkin=True)

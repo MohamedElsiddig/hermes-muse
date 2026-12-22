@@ -777,6 +777,9 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
     window is refused by the preference check, naming both fields; a slot whose window crosses midnight still retries; no row
     exists while check-ins are off or `proactive` is false, nor for a window that was over when first seen. Its topic key is per slot, so a daily check-in
     is not held by a topic's seven-day rest. A quiet morning sends nothing unless `checkin_all_clear`.
+    A scheduled check-in counts toward `daily_max` but is not held by it, by `min_gap_minutes` or by the 18:00 reserve (the
+    user chose its time); the 10-minute typing delay still applies. One that expires unsent writes a decision-log row
+    (`withdraw/expired`) and Health `checkin_missed` counts it with the slots that were never answered.
 
     Ownership with the other voices: the daily brief, detectors, maintenance and fade questions and reminders write
     notices that cite goals or commitments; for 2 days a check-in leaves those out, and on a day with a brief it omits

@@ -521,12 +521,16 @@ def recheck_stalled(store, job, now, readable=True):
 
 def checkin_missed(store, job, now, readable=True):
     """Check-in slots of the last 2 days that started over 185 minutes ago and were never answered (the rows
-    kernel.checkins.tick keeps); nothing is sent late. Rows exist only while check-ins are on."""
+    kernel.checkins.tick keeps), and check-in notices that expired unsent; nothing is sent late. Rows exist only while
+    check-ins are on."""
     rows = (store.meta("checkins", {}) or {}) if store else {}
     late = sorted(key for key, r in rows.items() if r["start"] <= now - 185 * 60 and not r.get("done_at") and r["start"] > now - 2 * D)
+    # a notice that expired unsent is one decision-log row (kernel.checkins.unsent); the slot was answered but the user never got it
+    late += sorted(f"expired:{e['payload'].get('subject')}" for e in (store.query("decision", since=now - 2 * D) if store else ())
+                   if e["payload"].get("category") == "checkin" and e["payload"].get("reason") == "expired")
     state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
     return item("checkin_missed", "ok" if not late else "medium" if state in ("missing", "paused") else "low", len(late), 0,
-                f"{len(late)} check-ins in 2 days were not answered; muse-daily-checkin {state}", late,
+                f"{len(late)} check-ins in 2 days were not answered or expired unsent; muse-daily-checkin {state}", late,
                 "Resume or reinstall the muse-daily-checkin job and read its last runs, or turn checkin_enabled off")
 
 

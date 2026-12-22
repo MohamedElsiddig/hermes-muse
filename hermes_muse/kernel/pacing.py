@@ -3,7 +3,8 @@
 Model-category notices share a daily cap (`daily_max`, one kept back until RESERVE_HOUR), a minimum gap between
 messages, a bundle size, and wait while the user is in a conversation. Urgent notices skip all of it within
 `urgent_per_day`; one sent past the cap borrows from tomorrow's (`meta.pacing_debt`). Code topics (reminders, dates,
-the brief, health) neither wait nor count.
+the brief, health) neither wait nor count. A scheduled check-in counts toward `daily_max` but is not held by it, by
+`min_gap_minutes` or by the evening reserve; only the typing delay still applies to it.
 """
 from datetime import datetime, timedelta
 
@@ -68,8 +69,9 @@ def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
     holds for the message (an urgent one skips those and opens nothing)."""
     if exempt(p) or p.get("priority") == "urgent":
         return None
+    scheduled = notifier.category(p) == "checkin"  # counted in daily_max, but the user chose its time: no cap, reserve or gap
     cap, used = prefs["daily_max"], snap["count"] + claimed
-    if cap:
+    if cap and not scheduled:
         if used >= cap:
             return "daily_max", tomorrow(now, tz).timestamp()
         evening = datetime.fromtimestamp(now, tz).replace(hour=RESERVE_HOUR, minute=0, second=0, microsecond=0)
@@ -80,7 +82,7 @@ def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
         return None
     if presence:
         return "presence_active", now + PRESENCE_DEFER
-    if prefs["min_gap_minutes"] and snap["last"] + prefs["min_gap_minutes"] * 60 > now:
+    if prefs["min_gap_minutes"] and not scheduled and snap["last"] + prefs["min_gap_minutes"] * 60 > now:
         return "min_gap", snap["last"] + prefs["min_gap_minutes"] * 60
     if snap["signal"] > now - ACTIVE:
         return "active_user", now + ACTIVE
