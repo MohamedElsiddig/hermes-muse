@@ -558,19 +558,20 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
                       topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
                       sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
                       origin=origin, options=options, recommendation=recommendation, now=now)
-        offered = {}
-        if start is not None:
-            from . import deck
-            card, why = deck.attach(k.store, deck.check(start, text, topic), key, contract["development_hash"], now)
-            offered = {"card": why or "attached"}
-            if card:
-                notice["extra"] = {"card": card}
-        if prepared is None:
-            e = draft(k, **notice)
-        else:
-            from . import artifacts
-            contract.setdefault("decision_needed", artifacts.clean(prepared)["decision_needed"])
-            e = artifacts.draft(k, key, prepared, **notice)
+        with k.store.atomic():  # the 3-card cap is read and the notice written in one transaction
+            offered = {}
+            if start is not None:
+                from . import deck
+                card, why = deck.attach(k.store, deck.check(start, text, topic), key, contract["development_hash"], now)
+                offered = {"card": why or "attached"}
+                if card:
+                    notice["extra"] = {"card": card}
+            if prepared is None:
+                e = draft(k, **notice)
+            else:
+                from . import artifacts
+                contract.setdefault("decision_needed", artifacts.clean(prepared)["decision_needed"])
+                e = artifacts.draft(k, key, prepared, **notice)
         return {"result": "existing" if e["existing"] else "drafted", "notice": e["id"], "state": e["state"],
                 **({} if e["existing"] else offered)}
     if fields:

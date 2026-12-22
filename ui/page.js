@@ -1303,7 +1303,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const note = card.state === 'ready' ? 'reply "start" in chat to have it prepared.'
               : card.state === 'hidden' ? 'hidden.' : card.state + '.';
             rowKids.push(h('p', {key:'card', className:'muse-row-meta'}, 'Card: ' + card.prompt + ' (' + note + ')'));
-            if (canWrite && card.state !== 'hidden') rowKids.push(h('div', {key:'card-hide', className:'muse-item-actions'},
+            if (canWrite && card.state === 'ready') rowKids.push(h('div', {key:'card-hide', className:'muse-item-actions'},
               button('Hide card', () => writeCard(item.id, 'hide'), pending, 'secondary', {'aria-label':'Hide card: ' + name})));
             else if (canWrite && card.undo) rowKids.push(h('div', {key:'card-undo', className:'muse-item-actions'},
               button('Undo', () => writeCard(item.id, 'undo'), pending, 'secondary', {'aria-label':'Undo hiding card: ' + name,

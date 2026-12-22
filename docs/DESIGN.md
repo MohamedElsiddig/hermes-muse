@@ -783,8 +783,12 @@ or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on t
 `payload.card` on the notice (no new entity), at most three live at once. In chat the user starts it (once, within 72
 hours of delivery; the reply is the instruction plus a prepare-only policy for the user's own turn), hides it (the topic
 rests 7, then 30 days; the same development never gets a card again) or undoes a hide within 10 minutes. The Manage tab
-lists cards and can hide or undo, not start. Muse executes nothing. The read-only guarantee for a started card is the
-instruction and the word check on it, not a tool fence.
+lists cards and can hide (only a delivered, ready card: a pending, started or expired card cannot be hidden) or undo,
+not start. Muse executes nothing. The instruction must be ASCII, one clause (no `;`, `,`, `&`, `->`, `then`, `and` or
+newline) that begins with draft, prepare, research, check, summarize, compare, outline, list or review, and may not
+contain any send, pay, book, merge, run, delete or similar verb; a card's text may not claim something was sent, paid or
+done. Start stays advisory: the prepare-only rule is an instruction to the user's own turn, not a tool fence. The
+turn's card line quotes the notice title as untrusted data.
 
 ## What the main session receives
 
