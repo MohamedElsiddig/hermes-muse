@@ -3076,6 +3076,8 @@ test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confi
   tree = await page.settle();
   await click(item(), 'Edit');
   tree = await page.settle();
+  for (const label of ['Save new wording for draft contract', 'Cancel editing draft contract'])
+    assert.ok(nodes(item()).some(n => n.props?.['aria-label'] === label), label);
   await click(item(), 'Save');
   tree = await page.settle();
   await click(item(), 'Forget');

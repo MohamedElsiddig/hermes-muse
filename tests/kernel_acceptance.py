@@ -14280,7 +14280,8 @@ def part_fence(base):
 
 def part_loops(base):
     """K13-T29: open loops from the user's own private words, their lifecycle, and who owns which case."""
-    from hermes_muse.kernel import claims, lookback, loops, records, why
+    from hermes_muse.content_io import revision
+    from hermes_muse.kernel import claims, commitments, dates, lookback, loops, people, records, why
     from hermes_muse.kernel.common import one
     from hermes_muse.surface import Surface
 
@@ -14449,6 +14450,90 @@ def part_loops(base):
           "keys" not in json.dumps([x["payload"] for x in k.store.query("open_loop")])
           and one(k.store, "tombstone", next(x for x in k.store.query("open_loop") if x["payload"].get("forgotten")
                                              and x["payload"]["signal_ref"] != ref)["natural_key"]), None)
+
+    def reminders(e):
+        return [n for n in notices() if f"open_loop:{e['id']}" in n["payload"]["evidence"]]
+
+    def cron_sees(e):
+        row = surface.muse_manage_read({"kind": "open_loop", "id": e["id"]}, {"kind": "cron"})
+        return "what" in row["payload"]
+
+    said("Ivy Stone will send the lease", waiting("lease copy", "Ivy Stone"))
+    said("Jon will send the badge", waiting("badge", "Jon"))
+    e, jon = the("lease copy"), the("badge")
+    page = people_dir / "ivy.md"
+    page.write_text("# Ivy Stone\n\nSensitive: yes\n", encoding="utf-8")
+    clock[0] = e["payload"]["check_at"] + H
+    k.tick(clock[0])
+    records.forget_content(k, "memory/people/ivy.md", revision(page.read_bytes()), now=clock[0])
+    check("K13-T29 forgetting a Sensitive page keeps the loops naming that person hidden from job runs",
+          not page.exists() and not cron_sees(e) and e["id"] not in [r["id"] for r in loops.open_list(k)]
+          and cron_sees(jon), [cron_sees(e), loops.open_list(k)])
+    try:
+        edited = loops.edit(k, e["id"], what="signed lease copy", now=clock[0])
+    except ValueError as exc:
+        edited = str(exc)
+    check("K13-T29 the user can still reword a loop kept private, and it stays hidden",
+          loops.live(k) and the("signed lease copy")["payload"]["private"] and not cron_sees(e), edited)
+
+    said("Kim will send the roster", waiting("roster", "Kim"))
+    e = the("roster")
+    clock[0] = e["payload"]["check_at"] + 1
+    listing = people.pages
+    people.pages = lambda _k: (_ for _ in ()).throw(OSError("unreadable"))
+    try:
+        k.tick(clock[0])
+        unread = (the("roster")["payload"]["reminded_at"], reminders(e))
+    finally:
+        people.pages = listing
+    k.tick(clock[0] + 60)
+    check("K13-T29 unreadable people pages neither remind nor mark; the reminder comes once they read again",
+          unread == (None, []) and len(reminders(e)) == 1 and the("roster")["payload"]["reminded_at"], unread)
+
+    out, ref = said("Lee will send the tickets", waiting("train tickets", "Lee"))
+    e = the("train tickets")
+    commitments.add(k, ref, what="book the seats", quote="x", now=clock[0])
+    said("Max will confirm the date", waiting("Max  birthday", "Max"))
+    other = the("Max  birthday")
+    dates.add(k, "elsewhere-signal", label="max birthday", month=3, day=4, kind="birthday", quote="x", now=clock[0])
+    clock[0] = the("Max  birthday")["payload"]["check_at"] + 1
+    k.tick(clock[0])
+    check("K13-T29 no reminder when a commitment shares the message or an annual date holds the wording",
+          not reminders(e) and not reminders(other) and the("train tickets")["payload"]["reminded_at"]
+          and loops.elsewhere(k.store, "anything", "elsewhere-signal"), [reminders(e), reminders(other)])
+
+    said("Ned will send the map", waiting("map", "Ned"))
+    e = the("map")
+    loops.close(k, e["id"], "dropped", clock[0])
+    out, _ = said("Ned sent it", {"action": "resolve", "ref": e["id"]})
+    records.forget(k, the("map"), now=clock[0])
+    again, _ = said("Ned really sent it", {"action": "drop", "ref": e["id"]})
+    check("K13-T29 resolve or drop of a closed or forgotten loop is refused and the message is still disposed",
+          all(o.get("state") == "disposed" and o.get("open_loop_reason") == "not_open" for o in (out, again)), [out, again])
+
+    said("Oz will send the codes of conduct", waiting("conduct doc", "Oz"))
+    e = the("conduct doc")
+    loops.snooze(k, e["id"], clock[0] + D, clock[0])
+    clock[0] += D + 1
+    k.tick(clock[0])
+    woken = the("conduct doc")
+    check("K13-T29 a woken loop reminds and gets a 14-day passive window",
+          woken["state"] == "open" and len(reminders(e)) == 1
+          and abs(woken["deadline"] - woken["payload"]["check_at"] - 14 * D) < 5, woken)
+    said("I need the posters ready, the fair is in ten days",
+         {"kind": "pre_event", "what": "fair posters", "due": _iso(clock[0] + 10 * D, k)})
+    e = the("fair posters")
+    event = e["payload"]["due_at"]
+    loops.snooze(k, e["id"], clock[0] + D, clock[0])
+    clock[0] += D + 1
+    k.tick(clock[0])
+    woken = the("fair posters")
+    early = reminders(e)
+    clock[0] = event - D + 1
+    k.tick(clock[0])
+    check("K13-T29 a snoozed pre-event loop keeps its eve reminder",
+          not early and woken["payload"]["check_at"] == event - D and woken["deadline"] == event + 14 * D
+          and len(reminders(e)) == 1, [woken, early, reminders(e)])
     return k
 
 

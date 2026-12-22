@@ -124,8 +124,14 @@ def _prepare_loop(k, signal, raw, allowed, now):
         raise ValueError(f"open_loop.action must be one of {', '.join(LOOP_ACTIONS)}")
     if action != "add":
         ref = raw.get("ref")
-        if set(raw) != {"action", "ref"} or not isinstance(ref, str) or allowed is not None and ref not in allowed:
-            raise ValueError(f"open_loop.{action} takes only action and a ref from context.open_loops")
+        refused = ValueError(f"open_loop.{action} takes only action and a ref from context.open_loops")
+        if set(raw) != {"action", "ref"} or not isinstance(ref, str):
+            raise refused
+        if allowed is not None and ref not in allowed:
+            # a loop closed or forgotten since the packet was built has left its context: refused on apply, not an error
+            e = k.store.get(ref)
+            if not (e and e["kind"] == "open_loop" and e["state"] not in loops.OPEN):
+                raise refused
         return action, {"ref": ref}
     if "ref" in raw:
         raise ValueError("open_loop.ref is not allowed for add")
@@ -145,10 +151,13 @@ def _prepare_loop(k, signal, raw, allowed, now):
 
 
 def _apply_loop(k, signal, action, values, now):
-    """The reason an add was not kept, else None."""
+    """The reason nothing was written, else None."""
     if action == "add":
         return loops.add(k, signal["natural_key"], **values, now=now)[1]
-    loops.close(k, values["ref"], "resolved" if action == "resolve" else "dropped", now)
+    try:
+        loops.close(k, values["ref"], "resolved" if action == "resolve" else "dropped", now)
+    except (KeyError, ValueError):  # forgotten, unknown or already closed the other way
+        return "not_open"
 
 
 def _prepare_annual_date(signal, raw):
@@ -355,7 +364,7 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
     one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
     disposal; and one claim (subject, predicate, value, quote), never applied again on a replay. A claim whose quote
     does not carry it is left out and named in the returned `claim_refused`. One open_loop (add, or resolve/drop an id
-    from context.open_loops) likewise; an add that is not kept is named in `loop_refused`, and a message that also has a
+    from context.open_loops) likewise; one that writes nothing is named in `loop_refused`, and a message that also has a
     commitment, annual_date or project is theirs, not a loop. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
     assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:

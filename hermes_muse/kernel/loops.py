@@ -28,19 +28,16 @@ LISTED = 20
 UNSET = commitments.UNSET
 
 
-def _words(p):
-    return " ".join(str(p.get(f) or "") for f in ("what", "quote", "counterparty"))
-
-
 def shown(k):
-    """A test for "may this loop go to a job run or into a notice"; nobody may while the people pages cannot be read."""
+    """A test for "may this loop go to a job run or into a notice": False for a hidden person, None (also no) while the
+    people pages cannot be read."""
     ok = claims.offerable(k)
-    return lambda p: ok({"payload": {"subject": _words(p)}})
+    return lambda p: ok(claims.loop_view(p))
 
 
 def _private(k, p):
     """Why these words may not be kept, or None."""
-    if claims.sensitive(_words(p)):
+    if claims.sensitive(claims.loop_view(p)["payload"]["subject"]):
         return "sensitive"
     return None if shown(k)(p) else "private"
 
@@ -50,11 +47,13 @@ def _norm(text):
 
 
 def elsewhere(store, what, signal_ref=None):
-    """True when a commitment, suggestion or open goal already holds this message or these words."""
+    """True when a commitment, suggestion, annual date or open goal already holds this message or these words.
+    shortcut: a reworded duplicate from another message is not detected; match on meaning if that doubles reminders."""
     said = _norm(what)
     return (any((signal_ref and e["payload"].get("signal_ref") == signal_ref)
                 or (e["state"] in states and _norm(e["payload"].get(field)) == said)
-                for kind, states, field in (("commitment", ("open",), "what"), ("suggestion", ("pending",), "title"))
+                for kind, states, field in (("commitment", ("open",), "what"), ("suggestion", ("pending",), "title"),
+                                            ("annual_date", ("active",), "label"))
                 for e in store.query(kind))
             or any(_norm(e["payload"].get("title")) == said for e in store.query("goal", state=("active", "waiting"))))
 
@@ -67,6 +66,11 @@ def _check_at(kind, due_at, now):
 
 def _deadline(check_at, due_at):
     return max(check_at, due_at or 0) + PASSIVE
+
+
+def _wake_check(kind, due_at, until):
+    """When a loop snoozed until `until` is raised: then, or for an event still on its eve."""
+    return max(until, due_at - EVE) if kind == "pre_event" else until
 
 
 def add(k, signal_ref, *, kind, what, quote, counterparty=None, due_at=None, now):
@@ -141,7 +145,7 @@ def snooze(k, entity_id, until, now):
             raise ValueError("snooze_until must be before the event")
         withdraw_notices(k, entity_id, "loop:snoozed", now)
         return patch(k.store, entity_id, "snoozed", reason="loop:snooze", deadline=until, now=now,
-                     payload={"check_at": until, "reminded_at": None})
+                     payload={"check_at": _wake_check(e["payload"]["kind"], due, until), "reminded_at": None})
 
 
 def reopen(k, entity_id, now):
@@ -163,16 +167,21 @@ def edit(k, entity_id, *, what=None, due_at=UNSET, now):
         p = dict(e["payload"])
         if what is not None:
             p["what"] = commitments.text(what, "what", WHAT_MAX, required=True)
-            if refused := _private(k, p):
+            if refused := _private(k, {**p, "private": None}):  # the user rewording their own; the flag stays
                 raise ValueError(f"not kept: {refused} words")
         check_at, deadline = p["check_at"], None
         if due_at is not UNSET:
             p["due_at"] = commitments._due(due_at)
             if p["kind"] == "pre_event" and (p["due_at"] is None or p["due_at"] <= now):
                 raise ValueError("a pre_event loop needs a due_at in the future")
-            if e["state"] == "open":  # a snoozed one keeps its wake time
+            if e["state"] == "open":
                 check_at = _check_at(p["kind"], p["due_at"], now)
                 deadline = _deadline(check_at, p["due_at"])
+            else:  # a snoozed one keeps its wake time, unless the event now comes first
+                wake = e["deadline"]
+                if p["kind"] == "pre_event" and wake >= p["due_at"]:
+                    wake = deadline = max(now, p["due_at"] - EVE)
+                check_at = _wake_check(p["kind"], p["due_at"], wake)
         withdraw_notices(k, entity_id, "loop:edited", now)
         return patch(k.store, entity_id, reason="loop:edit", deadline=deadline, now=now,
                      payload={"what": p["what"], "due_at": p["due_at"], "check_at": check_at, "reminded_at": None})
@@ -189,11 +198,16 @@ def _notice_text(k, p):
 
 def due(k, now):
     """Tick step: resolve passed events and raise each due open loop once. A loop another record has since taken over,
-    or that names a Sensitive person, is marked without a notice. Invalid preferences raise before anything is marked."""
+    or that names a Sensitive person, is marked without a notice; while the people pages cannot be read it is left for a
+    later tick. Invalid preferences raise before anything is marked."""
     handled, visible = 0, None
     for candidate in k.store.query("open_loop", state="open"):
         p = candidate["payload"]
         passed = p["kind"] == "pre_event" and p["due_at"] <= now
+        deadline = _deadline(p["check_at"], p.get("due_at"))
+        if not passed and candidate["deadline"] != deadline:  # just woken: the Store gave it the default window
+            candidate = patch(k.store, candidate["id"], expect=("open",), reason="loop:woken", deadline=deadline,
+                              now=now) or candidate
         if not passed and (p.get("reminded_at") is not None or p["check_at"] > now):
             continue
         if visible is None:
@@ -206,7 +220,10 @@ def due(k, now):
             if passed:
                 close(k, e["id"], "resolved", now)
                 continue
-            if visible(p) and not elsewhere(k.store, p["what"]):
+            seen = visible(p)
+            if seen is None:
+                continue
+            if seen and not elsewhere(k.store, p["what"], p["signal_ref"]):
                 notifier.draft(k, text=_notice_text(k, p), priority="ordinary", title="Open loop",
                                notice_key=keys.loop_notice_key(e["id"], p["check_at"]), topic=notifier.LOOP_TOPIC,
                                kind="tell", evidence=[f"open_loop:{e['id']}"], now=now)

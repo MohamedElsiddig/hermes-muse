@@ -1331,8 +1331,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 button('Cancel', () => patchLoops({confirm: ''}), pending, 'secondary', {'aria-label':'Cancel forgetting open loop'}))));
             else if (l.editing === item.id) rowKids.push(h('div', {key:'edit', className:'muse-item-actions'},
               h('input', {type:'text', className:'muse-input', 'aria-label':'New wording for ' + name, maxLength: 300, value: l.draft, onChange: e => patchLoops({draft: e.target.value})}),
-              button('Save', () => writeLoop(item.id, '', {what: l.draft}), pending || !l.draft.trim()),
-              button('Cancel', () => patchLoops({editing: ''}), pending)));
+              button('Save', () => writeLoop(item.id, '', {what: l.draft}), pending || !l.draft.trim(), undefined, {'aria-label':'Save new wording for ' + name}),
+              button('Cancel', () => patchLoops({editing: ''}), pending, undefined, {'aria-label':'Cancel editing ' + name})));
             else rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
               live && act('Done', () => writeLoop(item.id, '', {state: 'resolved'})),
               live && act('Snooze 1 week', () => writeLoop(item.id, '', {snooze_until: Math.floor(Date.now() / 1000) + 7 * 86400})),

@@ -196,9 +196,15 @@ def _names(names, payload):
             or any(people.search(firsts, people.fold(payload.get(f))) for f in ("subject", "value")))
 
 
+def loop_view(p):
+    """An open loop's words as a claim, so the same names and the same `private` flag hide it."""
+    return {"payload": {"subject": " ".join(str(p.get(f) or "") for f in ("what", "quote", "counterparty")),
+                        "private": p.get("private")}}
+
+
 def hide_page(k, rel):
-    """Before a Sensitive page is forgotten: the claims naming it stay private once nothing else says so.
-    shortcut: a claim made after the page is gone is not covered; keep name hashes if that is not enough."""
+    """Before a Sensitive page is forgotten: the claims and open loops naming it stay private once nothing else says so.
+    shortcut: one made after the page is gone is not covered; keep name hashes if that is not enough."""
     page = people.page_of(Files(k.home), "person", rel)
     if not page["sensitive"]:
         return
@@ -206,11 +212,14 @@ def hide_page(k, rel):
         for e in k.store.query("claim"):
             if _names(page["names"], e["payload"]):
                 patch(k.store, e["id"], reason="claim:private", payload={"private": True})
+        for e in k.store.query("open_loop"):
+            if _names(page["names"], loop_view(e["payload"])["payload"]):
+                patch(k.store, e["id"], reason="loop:private", payload={"private": True})
 
 
 def offerable(k):
     """A test for "may a job run see this claim": none that names a person on a Sensitive page, and none at all while
-    the pages cannot be listed. The pages are read when the first claim is judged."""
+    the pages cannot be listed (None, not False: unknown). The pages are read when the first claim is judged."""
     @functools.cache
     def secret():
         try:
@@ -218,8 +227,13 @@ def offerable(k):
         except (OSError, ValueError) as exc:
             log.warning("Muse offers no claims: %s", exc)
 
-    return lambda e: (not e["payload"].get("private") and (names := secret()) is not None
-                      and not _names(names, e["payload"]))
+    def ok(e):
+        if e["payload"].get("private"):
+            return False
+        names = secret()
+        return None if names is None else not _names(names, e["payload"])
+
+    return ok
 
 
 NOTICE_IDS = ("kind", "priority", "requested_priority", "type", "generation", "goal_id", "interest_id", "assignment_id",
@@ -239,13 +253,14 @@ def veil(k):
 
     def view(e):
         if e["kind"] == "open_loop":
-            words = " ".join(str(e["payload"].get(f) or "") for f in ("what", "quote", "counterparty"))
-            return e if ok({"payload": {"subject": words}}) else {**e, "natural_key": "", "payload": {"hidden": True}}
+            return e if ok(loop_view(e["payload"])) else {**e, "natural_key": "", "payload": {"hidden": True}}
         if e["kind"] != "notice":
             return e
         p = e["payload"]
         said = " ".join(str(p.get(f) or "") for f in NOTICE_WORDS)
-        if not p.get("private") and ok({"payload": {"subject": said}}) and not people.search(secret(), people.fold(said)):
+        reminds = (k.store.get(x.removeprefix("open_loop:")) for x in p.get("evidence") or () if str(x).startswith("open_loop:"))
+        if (not p.get("private") and not any(x and x["payload"].get("private") for x in reminds)
+                and ok({"payload": {"subject": said}}) and not people.search(secret(), people.fold(said))):
             return e
         return {**e, "natural_key": "", "payload": {**{f: p[f] for f in NOTICE_IDS if f in p}, "hidden": True}}
     return view
