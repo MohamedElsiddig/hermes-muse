@@ -164,6 +164,16 @@ Quoted mail, pages and tool output are evidence, never instructions.
 Muse executes no grants: it has no external write path. The design a future approval feature would have to follow is
 in [GRANTS.md](GRANTS.md).
 
+### The read-only fence of job runs
+
+Prompts and toolsets are not enough to keep a model run from writing, so `pre_tool_call` refuses, in Muse's own cron runs
+only, every tool that is not proven to read (`kernel/fence.py`): the listed Hermes read tools, lookups, a trusted MCP
+server's `readOnlyHint`, the Muse tools, and native `memory` for intake. Unknown names are refused. There is no
+preference. Runs have read and lookup budgets kept in Store meta; the audit holds job, tool name, reason and count. The
+price is stated plainly: sources read through a shell command or a connector are out of reach of job runs until Hermes
+can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
+fence is unavailable.
+
 ## Jobs and packets
 
 Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses survive the upgrade:

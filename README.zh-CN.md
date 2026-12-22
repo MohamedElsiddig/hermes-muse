@@ -101,6 +101,8 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 | Bot Chat 会话的 `cwd` | 本机上存在的目录 | 该会话的 cwd 不存在时，Hermes 拒绝向 Bot Chat 投递（`invalid_params field=cwd`），Health 报 `probe.delivery_target` missing。不要靠改 `terminal.cwd` 来修。 |
 | gateway / cron 调度器 | 保持运行 | Muse 的所有 job 和 `muse-health` 都是 Hermes cron。调度器不跑就什么都不会执行，Health 会报 `jobs_late`。 |
 
+Muse 自己的 cron run 只读：shell、代码、写文件、记忆（intake 除外）、消息、定时和 connector 工具一律拒绝，没有开关。你自己的对话和其他 cron job 不受影响。经命令行工具或 connector 读的来源，job run 查不了；把工具标为只读的 MCP 服务器可以。
+
 ## 健康检查
 
 `muse-health` 每 30 分钟检查一次，写出 `muse/health.json`：宿主 probe 加上对信号、packet、通知、投递、run、目标和来源的不变量检查，每项带级别和修复方法。high 项会出现在你下一次私聊和 Muse 页面上；告警变化或问题开放超过一天时由模型整理消息，未变化时不唤醒模型；插件设置 `health_deliver`（在 `plugins.entries.hermes-muse.settings` 下）会作为该 job 的第二条路由。Health 不经过通知管道，也不修复任何东西；medium 或 high 项开放超过一天，会以一条通知交给主对话，其接手等待模型整理后的投递结果：投递失败下次检查重试，queued、suppressed 或结果未知等到次日再提醒。周报也会列出仍未解决的项。可以问“Muse 健康吗？”，或用 `muse_manage read(kind=status)`。

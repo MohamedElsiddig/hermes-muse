@@ -169,6 +169,12 @@ def command_caller(platform="", source=None, session_id="", session_key="",
     return "user" if explicit and explicit != "local" and classify(explicit) == "user" else "other"
 
 
+def job_of_task(task_id):
+    """The cron job id in a hook's task_id (`cron:<job_id>:<execution_id>`), else None."""
+    parts = str(task_id or "").split(":", 2)
+    return parts[1] if len(parts) == 3 and parts[0] == "cron" else None
+
+
 def run_of(task_id, job_id) -> bool:
     """True when a hook's task_id belongs to a run of cron job `job_id` (Hermes: `cron:<job_id>:<execution_id>`)."""
     return bool(job_id) and str(task_id or "").startswith(f"cron:{job_id}:")

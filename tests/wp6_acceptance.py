@@ -518,8 +518,9 @@ def part_hooks(home, ids):
               for i, kw in enumerate((patrol_run, user_cron, {"session_id": "s1", "task_id": "", "platform": "cli"}), 3)]
     notes = "".join(f.read_text(encoding="utf-8") for f in (home / "muse" / "memory").glob("20*.md"))
     check("intake memory upkeep: a bare remove is refused, a merge passes and its before/after lands in the day's note; "
-          "a concurrent patrol run, a user cron and user turns are untouched",
-          (refused or {}).get("action") == "block" and allowed is None and others == [None, None, None]
+          "a concurrent patrol run may not write memory at all (read-only fence), a user cron and user turns are untouched",
+          (refused or {}).get("action") == "block" and allowed is None and (others[0] or {}).get("action") == "block"
+          and others[1:] == [None, None]
           and "Likes green tea" in notes and "Likes tea, green best" in notes, {"refused": refused, "others": others, "notes": notes[-300:]})
 
     clock = [time.time()]

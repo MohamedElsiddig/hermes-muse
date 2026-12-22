@@ -356,6 +356,17 @@ def token_cap(store, now):
                 "This Hermes or model provider reports no usage: update Hermes, or set token_daily_max to null")
 
 
+def fence(store, now):
+    """Tools refused to Muse's own cron runs in the last day (kernel.fence): a source the run could not read shows here."""
+    rows = [r for r in store.meta("fence_audit") or [] if now - r["at"] < D]
+    total = sum(r["count"] for r in rows)
+    return item("fence", "low" if rows else "ok", total, 0,
+                "; ".join(f"{r['job']}: {r['tool']} refused ({r['reason']}) x{r['count']}" for r in rows[-10:])
+                or "no tool refused", (),
+                "Muse runs are read-only. A source read through shell or a connector needs a route that only reads "
+                "(an MCP server with read-only tools), or drop it from Coverage")
+
+
 def shadow_forgotten(store, now):
     """Shadow mode left on: what Muse raises on its own has not reached the user for a week."""
     state = store.meta("shadow")
@@ -379,7 +390,7 @@ def native_delivery(store, now):
 
 STORE_CHECKS = (native_delivery, deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
                 assignments, circuit_breaker, token_cap,
-                shadow_forgotten, detectors, push_dropped)
+                shadow_forgotten, detectors, push_dropped, fence)
 
 
 # -- Host --------------------------------------------------------------------------------------------

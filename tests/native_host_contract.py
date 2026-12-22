@@ -345,7 +345,7 @@ def main():
         clean = base / "clean"
         clean.mkdir()
         (clean / "config.yaml").write_text("plugins:\n  enabled: [hermes-muse]\n")
-        assert [r["status"] for r in HostAdapter(clean).probe(captured_sources=["cli"])] == ["ok"] * 7
+        assert [r["status"] for r in HostAdapter(clean).probe(captured_sources=["cli"])] == ["ok"] * 8
         # Desktop local sessions store source='local' with created_source='desktop' (the mapped surface).
         from hermes_state import SessionDB
         SessionDB(db_path=clean / "state.db").close()
@@ -362,7 +362,7 @@ def main():
         assert [(t["session_id"], t["source"]) for t in desk_turns] == [("desk-local", "desktop")], desk_turns
         assert adapter.sessions.read(desk_turns[0]["ref"])["available"]
         assert dict(adapter.sessions.sources(-1)) == {"desktop": 1}
-        assert [r["status"] for r in adapter.probe(captured_sources=["cli"])] == ["ok"] * 7
+        assert [r["status"] for r in adapter.probe(captured_sources=["cli"])] == ["ok"] * 8
         with closing(sqlite3.connect(clean / "state.db")) as db, db:
             db.execute("INSERT INTO sessions (id, source, chat_type, started_at) VALUES (?,?,?,?)",
                        ("bare-local", "local", "dm", time.time()))
@@ -375,9 +375,10 @@ def main():
         for r in results.values():
             assert set(r) == {"name", "status", "detail", "fix"} and r["status"] in STATUSES, r
             assert (r["status"] == "ok") == (r["fix"] == ""), r
-        assert len(results) == 7
+        assert len(results) == 8
         expected = {"symbols": "ok", "cron_sessions": "ok", "delivery_semantics": "degraded",
-                    "delivery_target": "missing", "signal_purity": "missing", "config_location": "degraded", "home": "degraded"}
+                    "delivery_target": "missing", "signal_purity": "missing", "config_location": "degraded", "home": "degraded",
+                    "tool_fence": "ok"}
         assert {n: r["status"] for n, r in results.items()} == expected, results
         assert "'local'" in results["signal_purity"]["detail"], results["signal_purity"]
         print(json.dumps(list(results.values()), ensure_ascii=False, indent=1))
@@ -582,6 +583,7 @@ def main():
             assert host.sessions.recent_outcomes(t - 3600) == []
         assert host.fault_count == count + 1 and host.faults[-1]["call"] == "sessions.recent_outcomes"
         ingress_contract()
+        fence_contract()
     lifecycle_hooks()
     print("PASS native_host_contract")
 
@@ -639,6 +641,48 @@ def ingress_contract():
         registered = [c.args[0] for c in ctx.register_hook.call_args_list]
         assert ("pre_gateway_dispatch" in registered) is on and "pre_llm_call" in registered, (header, registered)
     preferences.write_text(before) if before is not None else preferences.unlink()
+
+def fence_contract():
+    """K13-T25: the host honours a pre_tool_call block, gives a cron run the task id and identity the fence reads,
+    names its read tools as the fence does, and an MCP readOnlyHint is proof only from a trusted server."""
+    from cron.execution_identity import CronExecution
+    from cron import scheduler
+    from hermes_cli import plugins
+    from tools.mcp.models import _store
+    from tools.mcp.schema import mcp_prefixed_tool_name
+    from hermes_muse.host import HostAdapter, resolve_home
+    from hermes_muse.host.probe import tool_fence
+    from hermes_muse.host.sessions import job_of_task
+    from hermes_muse.kernel import fence
+
+    assert {"job_id", "job_name", "execution_id"} <= set(CronExecution.__dataclass_fields__)
+    source = Path(scheduler.__file__).read_text(encoding="utf-8")
+    assert 'f"cron:{job_id}:{' in source and job_of_task("cron:abc:def") == "abc"
+    registered = "".join(p.read_text(encoding="utf-8") for p in Path(plugins.__file__).parents[1].glob("tools/**/*.py"))
+    assert all(f'"{name}"' in registered for name in fence.READ | fence.LOOKUP), sorted(
+        name for name in fence.READ | fence.LOOKUP if f'"{name}"' not in registered)
+    block = lambda *a, **kw: [{"action": "block", "message": "synthetic refusal"}]
+    with mock.patch("hermes_cli.lifecycle.invoke_hook", block):
+        assert plugins.get_pre_tool_call_block_message("terminal", {}, task_id="cron:a:b") == "synthetic refusal"
+
+    adapter = HostAdapter(resolve_home())
+    name = mcp_prefixed_tool_name("mail-server", "search_mail")
+    write = mcp_prefixed_tool_name("mail-server", "send_mail")
+    hints = {("mail-server", None): {"search_mail": True, "send_mail": False}}
+    with mock.patch.dict(_store.tool_server_names, {name: "mail-server", write: "mail-server"}), \
+            mock.patch.dict(_store.tool_read_only_hints, hints), \
+            mock.patch.object(_policy_module(), "_resolve_server_key", lambda server, *a, **kw: (server, None)):
+        with mock.patch.object(_policy_module(), "_untrusted", lambda server: False):
+            assert adapter.tool_info.read_only(name) is True and adapter.tool_info.read_only(write) is False
+        with mock.patch.object(_policy_module(), "_untrusted", lambda server: True):
+            assert adapter.tool_info.read_only(name) is False, "an untrusted server's hint proves nothing"
+    assert adapter.tool_info.read_only("mcp__unknown__tool") is False and adapter.tool_info.read_only("terminal") is False
+    assert tool_fence(adapter)["status"] == "ok", tool_fence(adapter)
+
+
+def _policy_module():
+    from tools.mcp import policy
+    return policy
 
 if __name__ == "__main__":
     main()

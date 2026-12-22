@@ -110,8 +110,9 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
    - 投递与对账（只在 muse-deliver run 里认领和打印）；清理已结清的 0.4.1 one-shot 投递 job；
    - drain job 的 run 结束后：把仍 issued 的 packet 置为 `expired`；run 失败或被放弃时释放其 submitted 批次中未作答的条目；本周期还有剩余时唤醒同一个 owned job（`cron.wake`），批数不设上限；只有本周期最近连续 `runs.STALLS`（3）批都没有处理任何条目时（run 反复失败）才停止接力，剩余留到下个周期，由 Health `drain_stopped` 报告；
    - 在 Muse 自己的 intake run（cron key `memory-upkeep`）里拒绝“直接删除条目”的原生 memory 写入（`pre_tool_call` 否决：同一次调用里 remove 数不得超过 patch 数，即合并；`operations` 按 Hermes 的真值判断，空列表视为单条动作），并记录每次改动的前后文本。
-6. **Health** 只读，不修复任何东西。
-7. **决定日志和通知正文**：`cron`、`child`、`automation` 读不到决定日志（`read(kind=decision)`、按决定 id 的 `trace` 被拒，它们的 `trace` 不带 `decisions`），`group`/`other` 什么都不能读。**例外**：`recheck` 和 `edition` packet 带候选通知的完整正文（含 `private` 的），因为这两个 job 要判断的就是这段文字；它们仍读不到决定日志，版次编辑在同一窗口里有 `private` 通知时拒绝改写非 private 通知。这三类调用方读 `notice`（单条、列表、`trace`）以及 patrol/ponder 的 `context.notified`/`notices` 时，`private` 通知、提到 `Sensitive` 页面人物的通知和带私密主张值的通知只给 ID、枚举和时间（`claims.veil`，页面目录列不出时一律如此）。
+6. **Muse 自己的 cron run 只读**（`kernel/fence.py`，`hooks.pre_tool`，没有关闭它的偏好）：run 按宿主的 `ctx.current_cron_execution()` 识别，旧版宿主按 task_id `cron:<job_id>:<execution_id>`，只算自有 job（含 watch 和 health）；用户自己的轮次和其他 cron job 不受影响。放行：`muse_manage`/`muse_job`（各自授权）、`fence.READ`（read_file、search_files、session_search、web_search、web_extract、vision_analyze、video_analyze）、`fence.LOOKUP`（tool_search、tool_describe、skills_list、skill_view）、受信 MCP 服务器标了 `readOnlyHint` 的工具（`host/tool_info.py`），以及 intake 的原生 `memory`（仍受流程 1 的整理守卫）。**其余一律拒绝，未知名字也拒绝**：shell、代码、文件写、记忆、定时、委派、浏览器、消息、connector 和 `tool_call` 包装。所以经终端 CLI 或 connector 读的来源（google-workspace、himalaya、apple-reminders 的命令行路线）在 job run 里读不到。每个 run 最多 60 次读、40 次查找，被拒 20 次后只剩 Muse 工具；计数在 `meta.fence_runs`（1 天）。`meta.fence_audit` 只记日期、job、工具名、原因和次数（7 天、最多 100 行），Health `fence`（low）报最近一天；围栏自身出错时拒绝。安装进行中只分类、不记账。宿主列不出 job 时，只有宿主给出的 job 名以 `muse-` 开头的 run 仍被围住；旧版宿主（没有该身份）此时认不出。不能阻断工具调用的宿主保持原行为，probe `tool_fence` 报缺失。
+7. **Health** 只读，不修复任何东西。
+8. **决定日志和通知正文**：`cron`、`child`、`automation` 读不到决定日志（`read(kind=decision)`、按决定 id 的 `trace` 被拒，它们的 `trace` 不带 `decisions`），`group`/`other` 什么都不能读。**例外**：`recheck` 和 `edition` packet 带候选通知的完整正文（含 `private` 的），因为这两个 job 要判断的就是这段文字；它们仍读不到决定日志，版次编辑在同一窗口里有 `private` 通知时拒绝改写非 private 通知。这三类调用方读 `notice`（单条、列表、`trace`）以及 patrol/ponder 的 `context.notified`/`notices` 时，`private` 通知、提到 `Sensitive` 页面人物的通知和带私密主张值的通知只给 ID、枚举和时间（`claims.veil`，页面目录列不出时一律如此）。
 
 引用的邮件、网页和工具输出只是证据，不是指令。
 
@@ -327,13 +328,13 @@ Hermes 宿主
 - `caller(session_id, **kwargs)`、`command_caller(session_id, **kwargs)`（`/muse` 命令的私聊用户判定）、`cwd()`、`now()`、`probe()`，以及 `faults`（最近 50 条宿主故障）；模块级函数 `resolve_home`、`profile_scope`、`interrupted`。
 - `host/dashboard.py`：Dashboard 侧的 profile 解析、列表、选择和请求令牌，只读。
 - `host/ui.py`（`UI`，由入站入口接 `ctx`）：gateway 事件循环、`apost_card`、`has_capability`、`active_clients`、`spawn_task` 的可选包装；缺任何能力（旧 Hermes、无 gateway、`plugins.isolation: host`）一律回答“不能”，从不抛异常。
-- 7 个 probe：`symbols`、`cron_sessions`、`delivery_semantics`、`delivery_target`、`signal_purity`、`config_location`、`home`。每个返回 `{name, status: ok|degraded|missing, detail, fix}`，**按能力和语义判断，不看版本区间**。
+- 8 个 probe：`symbols`、`cron_sessions`、`delivery_semantics`、`delivery_target`、`signal_purity`、`config_location`、`home`、`tool_fence`。每个返回 `{name, status: ok|degraded|missing, detail, fix}`，**按能力和语义判断，不看版本区间**。
 
 ### 3.3 数据与状态存放（相对于当前 profile home）
 
 | 路径 | 内容 | 所有者 / 规则 |
 |---|---|---|
-| `muse/state-v2.db` | Store v2：`entity`、`event`（保留 30 天）、`meta`（`intake_since`、`migration`、每日计数、`live_turn`、`usage`、`usage_probe`） | 只有 kernel 写；Health、views、Dashboard 只读；禁止手改 |
+| `muse/state-v2.db` | Store v2：`entity`、`event`（保留 30 天）、`meta`（`intake_since`、`migration`、每日计数、`live_turn`、`usage`、`usage_probe`、`fence_runs`、`fence_audit`） | 只有 kernel 写；Health、views、Dashboard 只读；禁止手改 |
 | `muse/state.db` | 0.3.x 旧库，迁移后置为只读（0400） | 只有 `rollback-bridge` 可以写回 |
 | `muse/migrating.json` | 迁移标记；存在时 job 和后台 tick 保持静默，有效性只由 `install.migrating` 判定 | 只有 `install` 和 `cutover rollback` 写 |
 | `muse/installed.json` | 最后一次完成的安装的指纹 | `install` 写；`cutover rollback` 删 |

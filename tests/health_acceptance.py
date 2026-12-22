@@ -157,10 +157,10 @@ def main():
             "packet_expiry": "medium", "packets_idle": "high", "notice_duplicates": "high", "notice_hanging": "medium",
             "notice_unknown": "ok", "runs_ok": "medium", "runs_unclosed": "low", "goals_missed": "high",
             "goal_fade": "medium", "sources_failing": "medium", "source_coverage": "ok", "review_findings": "low", "drain_stopped": "ok",
-            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
+            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "fence": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
             "probe.symbols": "ok", "probe.cron_sessions": "ok", "probe.delivery_semantics": "medium",
             "probe.delivery_target": "high", "probe.signal_purity": "high", "probe.config_location": "ok",
-            "probe.home": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
+            "probe.home": "ok", "probe.tool_fence": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
             "model_input": "medium", "jobs_late": "ok", "jobs_paused": "ok", "deliver_stalled": "high", "recheck_stalled": "ok", "native_delivery": "ok", "edition_editor_stalled": "ok", "plugin_load": "ok", "circuit_breaker": "ok", "token_cap": "ok", "shadow_forgotten": "ok",
             "host_faults": "ok"}
         by = {f["id"]: f for f in report["invariants"]}

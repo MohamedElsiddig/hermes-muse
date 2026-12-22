@@ -14013,6 +14013,109 @@ def part_ui(base):
           and "capabilities: [conversation.cards]" in (ROOT / "plugin.yaml").read_text())
     check("UI contract: a notice card id passes Hermes' own card validation",
           admit.validate({"id": keys.card_id("notice:0123456789abcdef"), "text": "x"}, "hermes-muse")[1] is None)
+
+
+def part_fence(base):
+    """K13-T25: Muse's own cron runs may only read; everyone else is untouched."""
+    from hermes_muse.kernel import fence
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    owned_job = {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"},
+                 "j-intake": {"script": "hermes-muse/hermes-muse-memory-upkeep.py"},
+                 "j-research": {"script": "hermes-muse/hermes-muse-project-research.py"},
+                 "j-watch": {"script": "hermes-muse/hermes-muse-watch-abc.py"}}
+    jobs = [dict(owned_job)]
+    host.cron.jobs = lambda: dict(jobs[0])
+    host.cron_jobs = {"memory-upkeep": {"id": "j-intake"}}
+    host.tool_info = SimpleNamespace(read_only=lambda name: name == "mcp__mail__search")
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: clock[0])
+    running = [None]
+    hk = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
+
+    def call(tool, job="j-patrol", run="r1", args=None):
+        return hk.pre_tool(tool_name=tool, args=args or {}, task_id=f"cron:{job}:{run}", tool_call_id="c1")
+
+    def denied(out):
+        return bool(out) and out["action"] == "block"
+
+    writes = ("terminal", "execute_code", "write_file", "patch", "memory", "skill_manage", "cronjob_manage", "delegate_task",
+              "browser_exec", "browser_cdp", "computer_use", "send_message", "process_manage", "todo_list", "clarify",
+              "manage_connections", "tool_call", "connectors__execute", "mcp__mail__send", "unheard_of_tool")
+    check("K13-T25 everything that is not a proven read is denied in a Muse run, unknown names included",
+          all(denied(call(t)) for t in writes), [t for t in writes if not denied(call(t, run="r2"))])
+    reads = ("read_file", "search_files", "session_search", "skills_list", "skill_view", "web_search", "web_extract",
+             "vision_analyze", "tool_search", "tool_describe", "mcp__mail__search", "muse_job", "muse_manage")
+    check("K13-T25 proven reads and Muse's own tools run", not any(denied(call(t, run="r3")) for t in reads),
+          [t for t in reads if denied(call(t, run="r4"))])
+    check("K13-T25 the research job keeps web, a watch is fenced too",
+          call("web_search", "j-research") is None and call("web_extract", "j-research") is None
+          and denied(call("terminal", "j-watch")), None)
+    check("K13-T25 intake may still save to native memory (its job); the upkeep guard still refuses a deletion",
+          call("memory", "j-intake", args={"action": "add", "content": "x"}) is None
+          and denied(call("memory", "j-intake", args={"action": "remove", "old_text": "x"}))
+          and denied(call("skill_manage", "j-intake")) and denied(call("terminal", "j-intake")), None)
+    others = [hk.pre_tool(tool_name="terminal", args={}, task_id=t, tool_call_id="c") for t in
+              ("", "session-1", "cron:j-users-own:r1", "cron:j-patrol")]
+    check("K13-T25 the user's turns and other cron jobs are untouched", others == [None] * 4, others)
+
+    running[0] = SimpleNamespace(job_id="j-patrol", execution_id="e9", job_name="muse-proactive-watch")
+    check("K13-T25 the host's cron identity fences a run whatever its task id says",
+          denied(hk.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c")), None)
+    jobs[0] = {}
+    fresh = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: running[0])
+    check("K13-T25 an unreadable job list does not open a run the host names as Muse's",
+          denied(fresh.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c")), None)
+    running[0] = SimpleNamespace(job_id="j-x", execution_id="e1", job_name="backup")
+    check("K13-T25 an unreadable job list leaves someone else's run alone",
+          fresh.pre_tool(tool_name="terminal", args={}, task_id="abc", tool_call_id="c") is None, None)
+    jobs[0], running[0] = dict(owned_job), None
+
+    out = [call("read_file", run="budget") for _ in range(fence.READS)]
+    over = call("read_file", run="budget")
+    again = hooks.Hooks(k, clock=lambda: clock[0]).pre_tool(tool_name="web_search", args={},
+                                                           task_id="cron:j-patrol:budget", tool_call_id="c")
+    check("K13-T25 a run has a read budget that another process sees; Muse's tools still answer",
+          out == [None] * fence.READS and denied(over) and denied(again) and call("muse_job", run="budget") is None
+          and call("read_file", run="next") is None, [over, again])
+    check("K13-T25 lookups have their own budget",
+          [call("tool_search", run="meta") for _ in range(fence.LOOKUPS)] == [None] * fence.LOOKUPS
+          and denied(call("skill_view", run="meta")) and call("read_file", run="meta") is None, None)
+    for _ in range(fence.BLOCKS):
+        call("terminal", run="loop")
+    check("K13-T25 after too many refusals a run gets only Muse's tools",
+          denied(call("read_file", run="loop")) and call("muse_job", run="loop") is None, None)
+
+    secret = "rm -rf / token: abcd1234efgh"
+    call(secret, run="audit", args={"command": secret})
+    call("terminal", run="audit", args={"command": secret})
+    call("terminal", run="audit", args={"command": secret})
+    rows = k.store.meta("fence_audit")
+    mine = [r for r in rows if r["job"] == "patrol" and r["tool"] in ("terminal", "invalid")]
+    check("K13-T25 the audit holds job, tool name, reason and count only, one row a day each",
+          "abcd1234" not in json.dumps(rows) and len({(r["day"], r["job"], r["tool"], r["reason"]) for r in rows}) == len(rows)
+          and any(r["tool"] == "invalid" for r in mine) and any(r["tool"] == "terminal" and r["count"] > 1 for r in mine)
+          and all(set(r) == {"day", "job", "tool", "reason", "count", "at"} for r in rows), rows[-4:])
+    for n in range(fence.AUDIT_MAX + 20):
+        call(f"made_up_{n}", run=f"flood{n}")
+    check("K13-T25 the audit is bounded", len(k.store.meta("fence_audit")) == fence.AUDIT_MAX, None)
+    health = invariants.fence(k.store, clock[0])
+    check("K13-T25 Health shows what was refused in the last day", health["level"] == "low" and health["value"] > 0
+          and "patrol" in health["detail"], health)
+    clock[0] += 8 * D
+    call("terminal", run="later")
+    check("K13-T25 audit rows and run counters expire",
+          len(k.store.meta("fence_audit")) == 1 and list(k.store.meta("fence_runs")) == ["cron:j-patrol:later"]
+          and invariants.fence(k.store, clock[0] + 2 * D)["level"] == "ok", k.store.meta("fence_runs"))
+
+    def broken(*a, **kw):
+        raise sqlite3.OperationalError("locked")
+
+    real, fence.spend = fence.spend, broken
+    try:
+        check("K13-T25 a failing fence denies a read, never a Muse tool",
+              denied(call("read_file", run="broke")) and call("muse_job", run="broke") is None, None)
+    finally:
+        fence.spend = real
     return k
 
 
@@ -14031,7 +14134,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

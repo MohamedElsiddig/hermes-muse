@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from . import PLUGIN
+from . import PLUGIN, tool_info
 from .cron import KNOWN_OUTCOMES
 from .sessions import USER_SOURCES, classify
 
@@ -166,11 +166,29 @@ def home(adapter, **_):
                   "user data, then remove it")
 
 
-PROBES = (symbols, cron_sessions, delivery_semantics, delivery_target, signal_purity, config_location, home)
+def tool_fence(adapter, **_):
+    """The read-only fence of Muse's cron runs needs a `pre_tool_call` hook that can block."""
+    try:
+        plugins = importlib.import_module("hermes_cli.plugins")
+        blocks = "pre_tool_call" in plugins.VALID_HOOKS and callable(plugins.get_pre_tool_call_block_message)
+    except Exception:
+        blocks = False
+    if not blocks:
+        return result("tool_fence", "missing", "this Hermes cannot block a tool call, so the read-only fence is unavailable; "
+                      "only each job's toolsets and prompt restrict it", CONTRACT_TEST)
+    try:
+        tool_info.mcp_parts()
+    except Exception as exc:
+        return result("tool_fence", "degraded", f"fence active; no MCP tool can be proven read-only ({type(exc).__name__}), "
+                      "so all are refused in Muse runs", CONTRACT_TEST)
+    return result("tool_fence", "ok", "Muse cron runs are fenced read-only")
+
+
+PROBES = (symbols, cron_sessions, delivery_semantics, delivery_target, signal_purity, config_location, home, tool_fence)
 
 
 def run(adapter, *, captured_sources=None, now=None):
-    """All 7 probes; for Health at startup and daily. `captured_sources`: sources of signals Muse stored in 24h."""
+    """All 8 probes; for Health at startup and daily. `captured_sources`: sources of signals Muse stored in 24h."""
     now = time.time() if now is None else now
     out = []
     for probe in PROBES:

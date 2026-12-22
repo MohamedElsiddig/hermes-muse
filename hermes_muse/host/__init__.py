@@ -213,6 +213,8 @@ class HostAdapter:
         self.owners, self.config, self.memory = Owners(self), Config(self), Memory(self)
         from .usage import Account
         self.account = Account(self)
+        from .tool_info import ToolInfo
+        self.tool_info = ToolInfo(self)
 
     def cwd(self) -> Path:
         """Host directory for any host API that takes a cwd: `<home>/workspace` when it exists, else `<home>`."""

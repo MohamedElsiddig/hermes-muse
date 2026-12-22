@@ -13,6 +13,7 @@ silent. Only `user` callers count; cron runs, delegated children, turns Hermes i
 output, background process and delegation results) and group chats are ignored.
 pre_gateway_dispatch takes a webhook delivery instead of a turn (preference `ingest`, default off): it is skipped only
 after it is recorded for the patrol, and everything else is left to Hermes.
+Muse's own cron runs are fenced read-only (kernel.fence): pre_tool_call refuses any tool not proven to read.
 The one exception is Muse's own intake run (cron key memory-upkeep): pre_tool_call refuses a native memory
 write that deletes an entry outright and snapshots the stores, post_tool_call records what changed (upkeep).
 """
@@ -27,9 +28,9 @@ from datetime import datetime
 from . import health
 from .host import ingress
 from .host.cron import key_of
-from .host.sessions import memory_result, redact, run_of
+from .host.sessions import job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import commitments, dates, detectors, intake, notifier, receipts, recheck, suggestions, upkeep
+from .kernel import commitments, dates, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
 from .kernel import usage as kernel_usage
 from .kernel.common import D, clip, local_day, preferences
 
@@ -287,7 +288,38 @@ class Hooks:
         job = owned(self.k.adapter, "memory-upkeep")
         return bool(job) and run_of(task_id, job["id"])
 
+    def fenced_run(self, task_id):
+        """(job, run id) when this tool call belongs to one of Muse's own cron runs: the host's cron identity, else
+        the task id (`cron:<job>:<execution>`, all an older Hermes gives). A run the host names `muse-*` stays fenced
+        when the job list cannot be read."""
+        run = self.execution() if self.execution else None
+        job_id = run.job_id if run else job_of_task(task_id)
+        if not job_id:
+            return None
+        job = self.job_named(job_id)
+        if job is None and run and str(run.job_name).startswith("muse-"):
+            job = "unknown"
+        return (job, task_id if not run else f"cron:{job_id}:{run.execution_id}") if job else None
+
+    def fence(self, tool_name, task_id):
+        """The refusal of a tool call in a Muse run; a failure to check refuses, Muse's own tools aside."""
+        try:
+            found = self.fenced_run(task_id)
+        except Exception as exc:  # whose run it is could not be told: only the task id is left to deny by
+            log.warning("Muse fence could not identify a run: %s", type(exc).__name__)
+            return None
+        if not found:
+            return None
+        try:
+            return fence.refuse(self.k, found[0], tool_name, found[1], self.clock(), store=not migrating(self.k.home))
+        except Exception as exc:
+            log.warning("Muse fence failed: %s", type(exc).__name__)
+            return None if tool_name in fence.MUSE else fence.message(str(tool_name), "fence_failed")
+
     def pre_tool(self, tool_name="", args=None, task_id="", tool_call_id="", **kwargs):
+        refused = None if self.closed else self.fence(tool_name, task_id)
+        if refused:
+            return {"action": "block", "message": refused}
         if self.closed or tool_name != "memory" or not tool_call_id or not self.intake_run(task_id):
             return None
         refused = upkeep.guard(args or {})
@@ -338,18 +370,20 @@ class Hooks:
         except Exception as exc:  # a busy Store: a missed mark costs one early check, a missed clear expires
             log.debug("Muse live-turn mark skipped: %s", exc)
 
-    def muse_run(self):
-        """(job, execution id) when the running code is one of Muse's own cron runs, by job ownership; else None."""
-        run = self.execution() if self.execution else None
-        if run is None:
-            return None
-        if run.job_id not in self.jobs:
+    def job_named(self, job_id):
+        """The Muse job a cron job id runs, by job ownership; False for someone else's, None when unreadable."""
+        if job_id not in self.jobs:
             found = self.k.adapter.cron.jobs()
             if not found:  # unreadable: ask again rather than remember it as someone else's job
                 return None
-            key = key_of((found.get(run.job_id) or {}).get("script"))
-            self.jobs[run.job_id] = key and ("watch" if key.startswith("watch-") else JOBS.get(key, (key,))[0])
-        job = self.jobs[run.job_id]
+            key = key_of((found.get(job_id) or {}).get("script"))
+            self.jobs[job_id] = bool(key) and ("watch" if key.startswith("watch-") else JOBS.get(key, (key,))[0])
+        return self.jobs[job_id]
+
+    def muse_run(self):
+        """(job, execution id) when the running code is one of Muse's own cron runs, by job ownership; else None."""
+        run = self.execution() if self.execution else None
+        job = run and self.job_named(run.job_id)
         return (job, run.execution_id) if job else None
 
     def post_api(self, usage=None, provider="", base_url="", **_):
