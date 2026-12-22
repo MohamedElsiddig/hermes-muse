@@ -3259,17 +3259,19 @@ test('Start cards: a notice row shows what Start would do, Hide and Undo POST to
 
 // -- Background job permissions card (the fence) ----------------------------------------------------
 const fenceCatalog = {
-  builtins: [{name: 'himalaya.account.list', command: 'himalaya account list'}, {name: 'reminders.status', command: 'remindctl status'}],
+  builtins: [{name: 'himalaya.account.list', command: 'himalaya account list'}, {name: 'reminders.status', command: 'remindctl status'},
+    {name: 'mobile_location', kind: 'tool', command: 'mobile_location'}],
   jobs: ['intake', 'patrol', 'nightly', 'feed', 'weekly', 'ponder', 'research', 'recheck', 'edition', 'watch'],
   command_jobs: ['patrol', 'watch'], web_jobs: ['feed', 'patrol', 'research', 'watch'],
   rules: {name: '[a-z0-9_.-]{1,64}', word: '[A-Za-z0-9_@%+:,./-]{1,200}', flag: '--?[a-z0-9][a-z0-9-]*',
     interpreter: 'python[0-9.]*|node(js)?|perl|ruby|php|lua|deno|bun|tclsh|osascript|pwsh|powershell',
     shells: ['bash', 'env', 'sh', 'sudo'], denied: ['cat', 'curl'], bad_flags: ['c', 'o', 'output'], writes: ['delete', 'send', 'rm', 'trash'], kinds: ['none', 'number', 'text'],
-    max_words: 8, max_args: 20, max_entries: 30},
+    max_words: 8, max_args: 20, max_entries: 30, tool: '[A-Za-z0-9_.:-]{1,128}', tool_writes: ['create', 'delete', 'log', 'send', 'start'],
+    families: ['memory', 'terminal', 'web']},
 };
-const fenceSchemas = {...deliverySchemas, fence_allow: {type: ['array', 'null']}, fence_jobs: {type: 'object'},
-  fence_commands: {type: 'array'}, fence_web_jobs: {type: 'array'}};
-const fenceValues = {fence_allow: null, fence_jobs: {}, fence_commands: [], fence_web_jobs: fenceCatalog.web_jobs};
+const fenceSchemas = {...deliverySchemas, fence: {type: 'boolean'}, fence_allow: {type: ['array', 'null']}, fence_jobs: {type: 'object'},
+  fence_commands: {type: 'array'}, fence_tools: {type: 'array'}, fence_web_jobs: {type: 'array'}};
+const fenceValues = {fence: true, fence_allow: null, fence_jobs: {}, fence_commands: [], fence_tools: [], fence_web_jobs: fenceCatalog.web_jobs};
 async function fenceManage(put, values = {}) {
   const base = settingsFull({values: {...fenceValues, ...values}, fields: fenceSchemas, writes: Object.keys(fenceSchemas)});
   const initial = base.preferences;
@@ -3327,7 +3329,7 @@ test('Background job permissions: switching a built-in off, moving its jobs and 
   assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Unsaved permission changes'));
   await click(tree, 'Save permissions');
   tree = await page.settle();
-  assert.deepEqual(sent, [{expected_revision: 'r1', fence_allow: ['himalaya.account.list'],
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence_allow: ['himalaya.account.list', 'mobile_location'],
     fence_jobs: {'himalaya.account.list': ['intake', 'patrol']}, fence_web_jobs: ['feed', 'research', 'watch']}]);
   assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, true, 'draft cleared after the save');
   page.unmount();
@@ -3397,7 +3399,7 @@ test('Background job permissions: a valid entry is added, edited and removed in 
   assert.deepEqual(sent, [{expected_revision: 'r1', fence_commands: [{name: 'mail.count', program: ['/usr/local/bin/mailtool', 'inbox', 'count'],
     min_args: 0, max_args: 2, flags: {'--limit': 'number', '--account': 'text'}, required_flags: ['--account'], jobs: ['patrol'], enabled: true}]}]);
   tree = await page.settle();
-  assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands run unattended.*nobody watching.*Chat can only narrow/.test(text(n))), 'save says the commands run unattended');
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands and tools run unattended.*nobody watching.*Chat can only narrow/.test(text(n))), 'save says the commands run unattended');
   page.unmount();
 });
 
@@ -3413,5 +3415,40 @@ test('Background job permissions: a server refusal is shown as an alert and the 
   tree = await page.settle();
   assert.ok(alerts(tree).some(n => /Could not save settings/.test(text(n))), 'server error announced');
   assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, false, 'the draft is kept');
+  page.unmount();
+});
+
+test('Background job permissions: the switch turns the fence off with a warning, phone tools are listed, and a read tool is checked, added and saved', async () => {
+  const sent = [];
+  const {page, tree: first} = await fenceManage(async (opts, initial) => {
+    sent.push(opts.body);
+    return {preferences: savedPrefs(initial, opts.body, 'r2')};
+  });
+  assert.equal(checkbox(first, 'Allow mobile_location').props.checked, true);
+  assert.ok(rowWith(first, 'Background job permissions', 'mobile_location'), 'phone tool listed');
+  assert.equal(nodes(first).filter(n => n.props.id === 'muse-pref-fence').length, 0, 'the switch is not a delivery field');
+  checkbox(first, 'Keep background jobs read-only').props.onChange({});
+  let tree = await page.settle();
+  assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-off' && /every tool/.test(text(n))), 'off warning announced');
+  await click(tree, 'Add read tool');
+  tree = await page.settle();
+  for (const [name, why] of [['mcp_notes_delete', /write word "delete"/], ['terminal', /terminal tool/], ['a b', /1-128/], ['mobile_location', /already/]]) {
+    tree = await fill(page, 'muse-fence-tool', name);
+    await click(tree, 'Add tool');
+    tree = await page.settle();
+    const input = inputById(tree, 'muse-fence-tool');
+    assert.equal(input.props['aria-invalid'], true, name);
+    assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-tool-error' && why.test(text(n))), name);
+  }
+  tree = await fill(page, 'muse-fence-tool', 'mcp_notes_search');
+  checkbox(tree, 'Jobs for mcp_notes_search: watch').props.onChange({});
+  tree = await page.settle();
+  await click(tree, 'Add tool');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Background job permissions', 'mcp_notes_search'));
+  await click(tree, 'Save permissions');
+  tree = await page.settle();
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence: false, fence_tools: [{name: 'mcp_notes_search', jobs: ['patrol']}]}]);
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands and tools run unattended/.test(text(n))), 'save warning');
   page.unmount();
 });
