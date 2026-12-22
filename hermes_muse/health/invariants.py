@@ -372,28 +372,51 @@ def fence(store, now):
                 "(DESIGN, the fence), an MCP server with read-only tools, or drop it from Coverage")
 
 
-def fence_commands(home):
-    """The commands the user added to the fence, by name and job, never their arguments (low while any exists, so an
-    added command is always visible); invalid fence preferences turn every command off until repaired (medium)."""
+def _fence_prefs(home):
+    """The preferences header ({} when the file is missing); raises when it is unreadable."""
     try:
         first = Files(home).read("PROACTIVE_PREFERENCES.md").decode("utf-8").partition("\n")[0].strip()
-        prefs = json.loads(first[len("<!-- hermes-muse "):-len(" -->")])
-        prefs = prefs if isinstance(prefs, dict) else {}
     except FileNotFoundError:
-        prefs = {}
+        return {}
+    prefs = json.loads(first[len("<!-- hermes-muse "):-len(" -->")])
+    return prefs if isinstance(prefs, dict) else {}
+
+
+def fence_commands(home):
+    """The commands and tools the user added to the fence, by name and job, never their arguments (low while any exists,
+    so an added entry is always visible); invalid fence preferences turn every command and tool off until repaired (medium)."""
+    try:
+        prefs = _fence_prefs(home)
     except Exception:  # unreadable or unparseable: the delivery check and the preferences snapshot say so
         return item("fence_commands", "medium", 1, 0, "preferences unreadable: job runs may run no shell command until they are repaired",
                     (), "Repair the first line of muse/PROACTIVE_PREFERENCES.md")
     wrong = fence_rules.problem(prefs)
     if wrong:
         return item("fence_commands", "medium", 1, 0, f"{wrong[0]} {wrong[1]}", (),
-                    "Until PROACTIVE_PREFERENCES.md is repaired, Muse job runs may run no shell command at all (built-in "
-                    "or yours; web jobs keep their defaults) and notices wait; repair the fence entry (or remove it) in the Dashboard or in chat")
-    added = [e for e in prefs.get("fence_commands", []) if e.get("enabled", True)]
+                    "Until PROACTIVE_PREFERENCES.md is repaired, Muse job runs may run no shell command, phone read or added "
+                    "tool at all (built-in or yours; web jobs keep their defaults) and notices wait; repair the fence entry "
+                    "(or remove it) in the Dashboard or in chat")
+    added = [e for e in prefs.get("fence_commands", []) if e.get("enabled", True)] + \
+        [{**e, "name": "tool " + e["name"]} for e in prefs.get("fence_tools", [])]
     return item("fence_commands", "low" if added else "ok", len(added), 0,
                 "; ".join(f"{e['name']} ({', '.join(e.get('jobs', fence_rules.COMMAND_JOBS)) or 'no job'})" for e in added)
-                or "no command added by the user",
-                (), "These commands run unattended on mail and web content: remove any you do not recognize")
+                or "no command or tool added by the user",
+                (), "These commands and tools run unattended on mail and web content: remove any you do not recognize")
+
+
+def fence_off(home):
+    """The fence switched off: Muse's own job runs may use every tool their toolsets give them (medium while off).
+    shortcut: reads the header only, so an invalid other field (which keeps the fence on) still shows it off; that file
+    already raises its own alert."""
+    try:
+        prefs = _fence_prefs(home)
+    except Exception:  # unreadable: the fence fails closed (on) and fence_commands reports the file
+        prefs = {}
+    off = prefs.get("fence") is False and not fence_rules.problem(prefs)
+    return item("fence_off", "medium" if off else "ok", int(off), 0,
+                "the read-only fence is off: Muse's background job runs are not limited to reading" if off else "fence on",
+                (), "Turn it back on: Dashboard Manage tab, Background job permissions, \"Keep background jobs read-only\" "
+                "(or ask in chat to turn the fence on)")
 
 
 def shadow_forgotten(store, now):
