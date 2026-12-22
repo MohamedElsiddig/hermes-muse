@@ -18,11 +18,18 @@ MAX_ENTRIES, MAX_WORDS, MAX_ARGS = 30, 8, 20
 NAME = re.compile(r"[a-z0-9_.-]{1,64}")
 WORD = re.compile(r"[A-Za-z0-9_@%+:,./-]{1,200}")  # ASCII; no quote, space, `=`, `~`, `{` or any shell character
 FLAG = re.compile(r"--?[a-z0-9][a-z0-9-]*")
-SHELLS = frozenset("""sh bash zsh dash ksh csh tcsh fish ash busybox env sudo doas su xargs eval exec command builtin source
-nohup time timeout nice ionice watch ssh find awk gawk mawk sed tar make""".split())
-INTERPRETER = re.compile(r"python[0-9.]*|node(js)?|perl|ruby|php|lua|deno|bun|tclsh|osascript|pwsh|powershell")
+SHELLS = frozenset("""sh bash zsh dash ksh csh tcsh fish ash rbash bash5 busybox env sudo doas su xargs eval exec command builtin
+source nohup time timeout nice ionice watch ssh find awk gawk mawk sed tar make""".split())
+INTERPRETER = re.compile(r"python[0-9.]*|pypy[0-9.]*|node(js)?|perl|ruby|php|lua|deno|bun|tclsh|osascript|pwsh|powershell|"
+                         r"rscript|java|uv|uvx|npx|julia|groovy|emacs|vim", re.I)
+# general readers and transfer tools: they read or send anything, so "read-only" would mean nothing
+DENIED = frozenset("""cat less more head tail dd find xargs curl wget nc ncat socat ssh scp rsync cp mv tee sqlite3 psql
+mysql""".split())
+# flags that make a program run code or write a file, whatever the program
+BAD_FLAGS = frozenset("c e eval exec command expression script out output o".split())
 WRITES = frozenset("""send delete rm mv write upload post reply forward move flag mark create edit set update install push
-commit pay buy book""".split())
+commit pay buy book trash archive cancel save download export copy expunge purge remove unlink rmdir truncate drop clear
+empty exec run accept approve unsubscribe""".split())
 KEYS = {"name", "program", "min_args", "max_args", "flags", "required_flags", "jobs", "enabled"}
 
 
@@ -53,11 +60,13 @@ def entry(e):
     if any(w.startswith("-") or ".." in w.split("/") for w in words):
         return "program", "words cannot start with - or contain a .. path part"
     first = words[0]
-    if "/" in first and not first.startswith("/"):
-        return "program", "the first word must be a bare program name or an absolute path"
-    program = first.rsplit("/", 1)[-1]
+    if not first.startswith("/"):
+        return "program", "the first word must be the absolute path of the program (a bare name could resolve to anything on PATH)"
+    program = first.rsplit("/", 1)[-1].lower()
     if program in SHELLS:
         return "program", f"{program} runs other commands; name the program itself"
+    if program in DENIED:
+        return "program", f"{program} reads or sends anything; name a program that reads one kind of thing"
     if INTERPRETER.fullmatch(program) and not (len(words) > 1 and words[1].startswith("/")):
         return "program", f"{program} needs the absolute path of a script as its second word, never inline code"
     flags, required = e.get("flags", {}), e.get("required_flags", [])
@@ -67,6 +76,9 @@ def entry(e):
     if not (isinstance(required, list) and all(isinstance(f, str) and f in flags for f in required)
             and len(set(required)) == len(required)):
         return "required_flags", "must list flags declared in flags, once each"
+    flag = next((f for f in flags if f.lstrip("-").lower() in BAD_FLAGS), None)
+    if flag:
+        return "flags", f"{flag} runs code or writes a file; only reading flags can be allowed"
     for field, names in (("program", words), ("flags", flags)):
         verb = next(filter(None, map(_writes, names)), None)
         if verb:
@@ -87,8 +99,12 @@ def problem(prefs, builtins=()):
     allow, jobs = prefs.get("fence_allow"), prefs.get("fence_jobs", {})
     if allow is not None and not (isinstance(allow, list) and all(isinstance(n, str) for n in allow)):
         return "fence_allow", "must be null or a list of built-in command names"
+    if builtins and allow and (unknown := next((n for n in allow if n not in builtins), None)):
+        return "fence_allow", f"{unknown!r} is not a built-in command; names: {', '.join(builtins)}"
     if not (isinstance(jobs, dict) and all(isinstance(n, str) and _jobs(j) for n, j in jobs.items())):
         return "fence_jobs", f"must map built-in command names to lists of job names from: {', '.join(JOBS)}"
+    if builtins and (unknown := next((n for n in jobs if n not in builtins), None)):
+        return "fence_jobs", f"{unknown!r} is not a built-in command; names: {', '.join(builtins)}"
     if not _jobs(prefs.get("fence_web_jobs", [])):
         return "fence_web_jobs", f"must be a list of job names from: {', '.join(JOBS)}"
     entries = prefs.get("fence_commands", [])
@@ -102,4 +118,28 @@ def problem(prefs, builtins=()):
         if e["name"] in names:
             return f"fence_commands[{n}].name", f"{e['name']} is already a command name"
         names.add(e["name"])
+    return None
+
+
+def widens(current, changes, builtins):
+    """The first fence field `changes` would widen against the effective `current` preferences, or None. Chat may only
+    narrow what unattended runs can do; adding or widening needs the Dashboard (its request carries the host token)."""
+    def jobs(prefs, name):
+        return set(prefs.get("fence_jobs", {}).get(name, COMMAND_JOBS))
+    if "fence_allow" in changes:
+        had = set(builtins) if current.get("fence_allow") is None else set(current["fence_allow"])
+        if not (set(builtins) if changes["fence_allow"] is None else set(changes["fence_allow"])) <= had:
+            return "fence_allow"
+    if "fence_jobs" in changes and any(not jobs(changes, n) <= jobs(current, n) for n in builtins):
+        return "fence_jobs"
+    if "fence_web_jobs" in changes and not set(changes["fence_web_jobs"]) <= set(current.get("fence_web_jobs", WEB_JOBS)):
+        return "fence_web_jobs"
+    if "fence_commands" in changes:
+        had = {e["name"]: e for e in current.get("fence_commands", [])}
+        for e in changes["fence_commands"]:
+            old = had.get(e.get("name"))
+            if not old or {k: v for k, v in e.items() if k not in ("jobs", "enabled")} != {k: v for k, v in old.items() if k not in ("jobs", "enabled")} \
+                    or not set(e.get("jobs", COMMAND_JOBS)) <= set(old.get("jobs", COMMAND_JOBS)) \
+                    or (e.get("enabled", True) and not old.get("enabled", True)):
+                return "fence_commands"
     return None

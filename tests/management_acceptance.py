@@ -400,7 +400,7 @@ def main(base):
     with patched(home=lambda selected_profile=None: home_f, write_home=lambda: home_f, authorize=lambda request: None):
         settings = client.get("/settings").json()
         rev = settings["preferences"]["revision"]
-        entry = {"name": "mail.count", "program": ["himalaya", "envelope", "list"], "max_args": 2,
+        entry = {"name": "mail.count", "program": ["/usr/bin/himalaya", "envelope", "list"], "max_args": 2,
                  "flags": {"--page": "number"}, "jobs": ["patrol"]}
         changes = {"fence_commands": [entry], "fence_allow": ["reminders.status"], "fence_jobs": {"reminders.status": ["watch"]},
                    "fence_web_jobs": ["research"]}
@@ -408,7 +408,7 @@ def main(base):
         rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
         before = (home_f / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes()
         refused = {name: client.put("/preferences", json={"expected_revision": rev, "fence_commands": [{**entry, **change}]})
-                   for name, change in (("shell", {"program": ["bash", "x"]}), ("verb", {"program": ["himalaya", "message", "send"]}),
+                   for name, change in (("shell", {"program": ["/bin/bash", "x"]}), ("verb", {"program": ["/usr/bin/himalaya", "message", "send"]}),
                                         ("name", {"name": "Bad Name"}), ("builtin", {"name": "google.gmail.get"}),
                                         ("jobs", {"jobs": ["nope"]}))}
         refused["web"] = client.put("/preferences", json={"expected_revision": rev, "fence_web_jobs": ["nope"]})

@@ -374,7 +374,7 @@ def fence(store, now):
 
 def fence_commands(home):
     """The commands the user added to the fence, by name and job, never their arguments (low while any exists, so an
-    added command is always visible); invalid fence preferences leave the built-ins at their defaults (medium)."""
+    added command is always visible); invalid fence preferences turn every command off until repaired (medium)."""
     try:
         first = Files(home).read("PROACTIVE_PREFERENCES.md").decode("utf-8").partition("\n")[0].strip()
         prefs = json.loads(first[len("<!-- hermes-muse "):-len(" -->")])
@@ -382,13 +382,13 @@ def fence_commands(home):
     except FileNotFoundError:
         prefs = {}
     except Exception:  # unreadable or unparseable: the delivery check and the preferences snapshot say so
-        return item("fence_commands", "medium", 1, 0, "preferences unreadable: the fence runs only its built-in commands",
+        return item("fence_commands", "medium", 1, 0, "preferences unreadable: job runs may run no shell command until they are repaired",
                     (), "Repair the first line of muse/PROACTIVE_PREFERENCES.md")
     wrong = fence_rules.problem(prefs)
     if wrong:
         return item("fence_commands", "medium", 1, 0, f"{wrong[0]} {wrong[1]}", (),
-                    "Until PROACTIVE_PREFERENCES.md is repaired, Muse job runs use only the built-in read commands at their "
-                    "default jobs and notices wait; repair the fence entry (or remove it) in the Dashboard or in chat")
+                    "Until PROACTIVE_PREFERENCES.md is repaired, Muse job runs may run no shell command at all (built-in "
+                    "or yours; web jobs keep their defaults) and notices wait; repair the fence entry (or remove it) in the Dashboard or in chat")
     added = [e for e in prefs.get("fence_commands", []) if e.get("enabled", True)]
     return item("fence_commands", "low" if added else "ok", len(added), 0,
                 "; ".join(f"{e['name']} ({', '.join(e.get('jobs', fence_rules.COMMAND_JOBS)) or 'no job'})" for e in added)

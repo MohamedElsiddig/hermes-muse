@@ -258,6 +258,29 @@ def dynamic(base):
           and after_notes.partition("\n")[2] == "Replaced body only.\n",
           {"saved": saved_brief, "header": header_after, "invalid": invalid_brief, "notes": notes_only})
 
+    fence_entry = {"name": "mail.count", "program": ["/usr/local/bin/mailtool", "inbox", "count"], "max_args": 1, "jobs": ["patrol", "watch"]}
+    base_header = json.loads(prefs_path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps({**base_header, "fence_commands": [fence_entry], "fence_allow": ["reminders.status"],
+                          "fence_jobs": {"reminders.status": ["patrol"]}, "fence_web_jobs": ["research", "feed"]}) + " -->\n# Preferences\n", encoding="utf-8")
+    widening = {"fence_commands": [fence_entry, {**fence_entry, "name": "mail.other"}], "fence_allow": None, "fence_jobs": {"reminders.status": ["patrol", "watch"]},
+                "fence_web_jobs": ["research", "feed", "patrol"]}
+    unchanged = prefs_path.read_text(encoding="utf-8").splitlines()[0]
+    refused = {name: call("muse_manage", "preferences", {name: value}) for name, value in widening.items()}
+    refused["fence_commands_wider_jobs"] = call("muse_manage", "preferences", {"fence_commands": [{**fence_entry, "jobs": ["patrol", "nightly"]}]})
+    refused["fence_commands_edited"] = call("muse_manage", "preferences", {"fence_commands": [{**fence_entry, "max_args": 5}]})
+    kept = prefs_path.read_text(encoding="utf-8").splitlines()[0] == unchanged
+    narrowed = call("muse_manage", "preferences", {"fence_commands": [{**fence_entry, "jobs": ["patrol"]}], "fence_allow": [], "fence_web_jobs": ["research"]})
+    narrowed_header = json.loads(prefs_path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    removed = call("muse_manage", "preferences", {"fence_commands": []})
+    check("K13-T25d chat can only narrow the fence: adding, widening or re-enabling a command, a job or web access is refused "
+          "(Dashboard only), and turning off, removing or fewer jobs is saved",
+          all(not r["ok"] and r["code"] == "permission_denied" and "Dashboard" in r["error"] for r in refused.values())
+          and set(refused) == {"fence_commands", "fence_allow", "fence_jobs", "fence_web_jobs", "fence_commands_wider_jobs", "fence_commands_edited"}
+          and kept and narrowed["ok"] and narrowed_header["fence_commands"] == [{**fence_entry, "jobs": ["patrol"]}] and narrowed_header["fence_allow"] == []
+          and narrowed_header["fence_web_jobs"] == ["research"] and removed["ok"],
+          {k: r.get("code") for k, r in refused.items()} | {"kept": kept, "narrowed": narrowed, "removed": removed})
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps(base_header) + " -->\n# Preferences\n", encoding="utf-8")
+
     valid_raw = prefs_path.read_text(encoding="utf-8")
     broken_raw = "<!-- hermes-muse not-json -->\n# Preferences\n"
     prefs_path.write_text(broken_raw, encoding="utf-8")

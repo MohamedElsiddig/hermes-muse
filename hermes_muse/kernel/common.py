@@ -59,7 +59,8 @@ def check_preferences(prefs):
                      for n in ("checkin_time", "midday_time", "evening_time"))
              and (prefs.get("token_daily_max") is None
                   or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
-    wrong = fence_rules.problem(prefs)
+    from .fence import COMMANDS  # imported here: fence reads these preferences
+    wrong = fence_rules.problem(prefs, tuple(COMMANDS))
     if wrong:
         raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
     if not valid:

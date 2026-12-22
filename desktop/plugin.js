@@ -563,16 +563,19 @@ function museFenceProblem(e, r) {
   if (!(words.length >= 1 && words.length <= r.max_words && words.every(w => fit(r.word, w))))
     return {field: 'program', message: 'Command words must be 1-' + r.max_words + ' words of ASCII letters, digits and _ @ % + : , . / - only: no quote, space, = or shell character.'};
   if (words.some(w => w.startsWith('-') || w.split('/').includes('..'))) return {field: 'program', message: 'Command words cannot start with - or contain a .. path part.'};
-  if (words[0].includes('/') && !words[0].startsWith('/')) return {field: 'program', message: 'The first word must be a bare program name or an absolute path.'};
-  const program = words[0].split('/').pop();
+  if (!words[0].startsWith('/')) return {field: 'program', message: 'The first word must be the absolute path of the program.'};
+  const program = words[0].split('/').pop().toLowerCase();
   if (r.shells.includes(program)) return {field: 'program', message: program + ' runs other commands; name the program itself.'};
-  if (fit(r.interpreter, program) && !(words.length > 1 && words[1].startsWith('/')))
+  if (r.denied.includes(program)) return {field: 'program', message: program + ' reads or sends anything; name a program that reads one kind of thing.'};
+  if (new RegExp('^(?:' + r.interpreter + ')$', 'i').test(program) && !(words.length > 1 && words[1].startsWith('/')))
     return {field: 'program', message: program + ' needs the absolute path of a script as its second word, never inline code.'};
   const flags = Object.keys(e.flags);
   if (flags.length > r.max_args || !flags.every(f => fit(r.flag, f) && r.kinds.includes(e.flags[f])))
     return {field: 'flags', message: 'Flags must be like --max, each followed by one of ' + r.kinds.join(', ') + ' (at most ' + r.max_args + ').'};
   if (!e.required_flags.every(f => flags.includes(f)) || new Set(e.required_flags).size !== e.required_flags.length)
     return {field: 'required', message: 'Required flags must be flags listed above, once each.'};
+  const badFlag = flags.find(f => r.bad_flags.includes(f.replace(/^-+/, '').toLowerCase()));
+  if (badFlag) return {field: 'flags', message: badFlag + ' runs code or writes a file; only reading flags can be allowed.'};
   for (const [field, list] of [['program', words], ['flags', flags]]) {
     const verb = list.flatMap(w => w.toLowerCase().split(/[-_.:,/@%+]+/)).find(t => r.writes.includes(t));
     if (verb) return {field, message: 'Contains the write verb "' + verb + '"; only read commands can be allowed.'};
@@ -776,7 +779,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (!next || typeof next !== 'object') throw new Error('The server did not return the saved preferences.');
         const hasNextBrief = Object.prototype.hasOwnProperty.call(value, 'next_brief');
         const deliverySave = Object.keys(desired).some(key => key !== 'brief');
-        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null,
+        setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null, fenceSaved: Object.keys(desired).some(key => MUSE_FENCE_FIELDS.includes(key)),
           drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
       } catch (e) {
         if (settingsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
@@ -1790,6 +1793,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               fenceCard = h('section', {className:'muse-fence', 'aria-label':'Background job permissions', 'aria-describedby':'muse-fence-warning'},
                 h('h3', {className:'muse-card-head'}, 'Background job permissions'),
                 h('p', {id:'muse-fence-warning', className:'muse-sub'}, 'These commands run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Allow only commands that read and never change anything. Muse refuses shells, inline code and commands that send, delete or write.'),
+                settingsCurrent.fenceSaved && h('p', {role:'status', className:'muse-sub'}, 'Saved. These commands run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Remove any you do not recognize. Chat can only narrow them; adding or widening is done here.'),
                 h('h4', null, 'Built-in read commands'),
                 h('ul', {className:'muse-list', 'aria-label':'Built-in read commands'}, ...fenceCatalog.builtins.map(b => {
                   const jobs = fd.jobs[b.name] || [];

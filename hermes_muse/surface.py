@@ -454,6 +454,9 @@ class Surface:
         wrong = fence_rules.problem(d, fence.COMMANDS)
         if wrong:
             raise bad(f"data.{wrong[0]}", wrong[1])
+        if widened := fence_rules.widens(fence.settings(self.k.home), d, tuple(fence.COMMANDS)):
+            raise PermissionError(f"data.{widened}: chat can only narrow background job permissions (turn off, remove or give fewer jobs); "
+                                  "adding or widening them is done in the Dashboard's Manage tab")
         notes = d.pop("notes", None)
         if d or notes is not None:
             with self.lock():

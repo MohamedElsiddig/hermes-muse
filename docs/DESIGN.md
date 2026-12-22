@@ -206,21 +206,28 @@ pipe, redirect, `;`, `&&`, subshell, assignment or glob; program and subcommand 
 audited as `terminal:<entry name>`, never with its arguments. The commands run the user's own installed CLIs, so Muse takes
 their read subcommands at their word (the Google scripts may refresh their own OAuth token).
 
-**Commands you add.** The Dashboard's Manage tab has a "Background job permissions" card (and chat's `preferences` the
-same fields) to switch built-ins on or off, change their jobs, choose the jobs that may use the web (`fence_web_jobs`) and
+**Commands you add.** The Dashboard's Manage tab has a "Background job permissions" card (chat's `preferences` takes the same fields, but may
+only narrow: turn a built-in off, remove or disable an entry, give a command or the web fewer jobs; adding, widening or
+re-enabling is refused with `permission_denied` and done in the Dashboard, whose request carries the host token, and its
+save confirmation repeats that these commands run unattended) to switch built-ins on or off, change their jobs, choose the jobs that may use the web (`fence_web_jobs`) and
 add your own entries (`fence_commands`, at most 30): `{name, program, min_args, max_args, flags, required_flags, jobs, enabled}`.
-`program` is the exact start of the command word by word (first word a bare program name or an absolute path, ASCII letters,
+`program` is the exact start of the command word by word (first word the absolute path of the program, ASCII letters,
 digits and `_@%+:,./-` only, no word starting with `-` or holding `..`); positionals are 0 to 20; `flags` maps each flag
 (`--max`) to `none` (a switch), `number` or `text`; `jobs` are logical job names (`patrol`, `watch`, `research`, ...,
 default patrol, watch and check-in). An entry is matched exactly like a built-in: one foreground command, no pipe, redirect, chaining,
 subshell, variable or glob, no repeated flag, ASCII digits. Refused when saved, naming the field: a first word that is a
-shell or runs other commands (`sh`, `bash`, `env`, `sudo`, `xargs`, `eval`, ...), an interpreter without the absolute path
-of a script as its second word (never inline code such as `python -c`), and any program word or flag containing a write
+shell or runs other commands (`sh`, `bash`, `rbash`, `env`, `sudo`, `xargs`, `eval`, ... compared in lower case), a general
+reader or transfer tool (`cat`, `less`, `head`, `tail`, `dd`, `find`, `curl`, `wget`, `nc`, `ssh`, `scp`, `rsync`, `cp`, `mv`, `tee`,
+`sqlite3`, `psql`, `mysql`, ...), an interpreter (`python`, `pypy`, `node`, `Rscript`, `java`, `uv`, `uvx`, `npx`, `julia`, `emacs`, `vim`, ...)
+without the absolute path of a script as its second word (never inline code such as `python -c`), a flag named `c`, `e`,
+`eval`, `exec`, `command`, `expression`, `script`, `out`, `output` or `o` (with one or two dashes), and any program word or flag containing a write
 verb (send, delete, rm, mv, write, upload, post, reply, forward, move, flag, mark, create, edit, set, update, install,
-push, commit, pay, buy, book). That list is by name, so a program that writes under a harmless name passes: these
+push, commit, pay, buy, book, trash, archive, cancel, save, download, export, copy, expunge, purge, remove, unlink, rmdir,
+truncate, drop, clear, empty, exec, run, accept, approve, unsubscribe). `fence_allow` names and `fence_jobs` keys must be
+built-in commands. That list is by name, so a program that writes under a harmless name passes: these
 commands run unattended on the content of mail and the web, and the choice is yours. Health `fence_commands` (low) lists
 every added entry by name and job, never its arguments, and the audit names the entry that ran. If the preferences are
-invalid or unreadable the fence runs only the built-ins at their default jobs (Health `fence_commands`, medium; notices
+invalid or unreadable the fence fails closed: no shell command at all, built-in or yours, while web jobs keep their defaults (Health `fence_commands`, medium; notices
 also wait until the file is repaired).
 
 ## Jobs and packets

@@ -3264,7 +3264,7 @@ const fenceCatalog = {
   command_jobs: ['patrol', 'watch'], web_jobs: ['feed', 'patrol', 'research', 'watch'],
   rules: {name: '[a-z0-9_.-]{1,64}', word: '[A-Za-z0-9_@%+:,./-]{1,200}', flag: '--?[a-z0-9][a-z0-9-]*',
     interpreter: 'python[0-9.]*|node(js)?|perl|ruby|php|lua|deno|bun|tclsh|osascript|pwsh|powershell',
-    shells: ['bash', 'env', 'sh', 'sudo'], writes: ['delete', 'send', 'rm'], kinds: ['none', 'number', 'text'],
+    shells: ['bash', 'env', 'sh', 'sudo'], denied: ['cat', 'curl'], bad_flags: ['c', 'o', 'output'], writes: ['delete', 'send', 'rm', 'trash'], kinds: ['none', 'number', 'text'],
     max_words: 8, max_args: 20, max_entries: 30},
 };
 const fenceSchemas = {...deliverySchemas, fence_allow: {type: ['array', 'null']}, fence_jobs: {type: 'object'},
@@ -3340,9 +3340,14 @@ test('Background job permissions: an entry is checked on the page, errors are an
   let tree = await page.settle();
   const tries = [
     [{'muse-fence-name': 'Bad Name', 'muse-fence-program': 'x'}, 'muse-fence-name'],
-    [{'muse-fence-name': 'ok.name', 'muse-fence-program': 'bash -c'}, 'muse-fence-program'],
-    [{'muse-fence-program': 'mailtool inbox delete'}, 'muse-fence-program'],
-    [{'muse-fence-program': 'python /opt/x.py', 'muse-fence-flags': '--send none'}, 'muse-fence-flags'],
+    [{'muse-fence-name': 'ok.name', 'muse-fence-program': '/bin/bash -c'}, 'muse-fence-program'],
+    [{'muse-fence-program': 'mailtool inbox'}, 'muse-fence-program'],
+    [{'muse-fence-program': '/usr/bin/CURL x'}, 'muse-fence-program'],
+    [{'muse-fence-program': '/usr/local/bin/mailtool inbox trash'}, 'muse-fence-program'],
+    [{'muse-fence-program': '/usr/local/bin/mailtool inbox delete'}, 'muse-fence-program'],
+    [{'muse-fence-program': '/usr/bin/python3 /opt/x.py', 'muse-fence-flags': '--send none'}, 'muse-fence-flags'],
+    [{'muse-fence-flags': '--Output text'}, 'muse-fence-flags'],
+    [{'muse-fence-flags': '-c text'}, 'muse-fence-flags'],
     [{'muse-fence-flags': '--max float'}, 'muse-fence-flags'],
     [{'muse-fence-flags': '--max number', 'muse-fence-required': '--other'}, 'muse-fence-required'],
     [{'muse-fence-required': '', 'muse-fence-max': '21'}, 'muse-fence-max'],
@@ -3370,7 +3375,7 @@ test('Background job permissions: a valid entry is added, edited and removed in 
   });
   await click(first, 'Add command');
   let tree = await page.settle();
-  for (const [id, value] of [['muse-fence-name', 'mail.count'], ['muse-fence-program', 'mailtool inbox count'],
+  for (const [id, value] of [['muse-fence-name', 'mail.count'], ['muse-fence-program', '/usr/local/bin/mailtool inbox count'],
     ['muse-fence-max', '1'], ['muse-fence-flags', '--limit number\n--account text'], ['muse-fence-required', '--account']])
     tree = await fill(page, id, value);
   checkbox(tree, 'Jobs for mail.count: watch').props.onChange({});
@@ -3379,23 +3384,25 @@ test('Background job permissions: a valid entry is added, edited and removed in 
   tree = await page.settle();
   assert.equal(alerts(tree).length, 0);
   const row = rowWith(tree, 'Background job permissions', 'mail.count');
-  assert.ok(row && /mailtool inbox count/.test(text(row)) && /patrol/.test(text(row)) && !/watch/.test(text(row)));
+  assert.ok(row && /\/usr\/local\/bin\/mailtool inbox count/.test(text(row)) && /patrol/.test(text(row)) && !/watch/.test(text(row)));
   await click(tree, 'Edit mail.count');
   tree = await page.settle();
-  assert.equal(inputById(tree, 'muse-fence-program').props.value, 'mailtool inbox count');
+  assert.equal(inputById(tree, 'muse-fence-program').props.value, '/usr/local/bin/mailtool inbox count');
   assert.equal(nodes(tree).find(n => n.props.id === 'muse-fence-flags').props.value, '--limit number\n--account text');
   tree = await fill(page, 'muse-fence-max', '2');
   await click(tree, 'Update entry');
   tree = await page.settle();
   await click(tree, 'Save permissions');
   await page.settle();
-  assert.deepEqual(sent, [{expected_revision: 'r1', fence_commands: [{name: 'mail.count', program: ['mailtool', 'inbox', 'count'],
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence_commands: [{name: 'mail.count', program: ['/usr/local/bin/mailtool', 'inbox', 'count'],
     min_args: 0, max_args: 2, flags: {'--limit': 'number', '--account': 'text'}, required_flags: ['--account'], jobs: ['patrol'], enabled: true}]}]);
+  tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands run unattended.*nobody watching.*Chat can only narrow/.test(text(n))), 'save says the commands run unattended');
   page.unmount();
 });
 
 test('Background job permissions: a server refusal is shown as an alert and the draft stays', async () => {
-  const entry = {name: 'mail.count', program: ['mailtool', 'inbox', 'count'], min_args: 0, max_args: 1, flags: {}, required_flags: [], jobs: ['patrol'], enabled: true};
+  const entry = {name: 'mail.count', program: ['/usr/local/bin/mailtool', 'inbox', 'count'], min_args: 0, max_args: 1, flags: {}, required_flags: [], jobs: ['patrol'], enabled: true};
   const {page, tree: first} = await fenceManage(async () => {
     throw Object.assign(new Error('fence_commands[0].program has the write verb'), {status: 400, body: {detail: {code: 'invalid_argument', message: 'fence_commands[0].program has the write verb', field: 'fence_commands[0].program'}}});
   }, {fence_commands: [entry]});

@@ -25,7 +25,9 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   (one plain command per call, listed in DESIGN.md). Preferences `fence_allow` and `fence_jobs` switch built-ins on or off
   and change their jobs, `fence_commands` adds your own exact read commands (checked when saved: no shell, inline code or
   write verb) and `fence_web_jobs` chooses the jobs that reach the web; all four are edited in the Dashboard's Manage tab
-  ("Background job permissions") or in chat, and Health `fence_commands` always lists what you added. Job runs
+  ("Background job permissions"; chat may only narrow them, adding or widening is Dashboard-only, an entry's first word must be
+  an absolute path, and readers, transfer tools, code flags and many more write verbs are refused; invalid or unreadable
+  preferences fail closed: no shell command at all until repaired), and Health `fence_commands` always lists what you added. Job runs
   also lose `read_file` and `search_files`, by default only research, feed, patrol, watches and check-ins reach the web, and a cron run that
   cannot be identified gets the Muse tools only. **Other
   command-line sources (Apple Notes, iMessage, Apple PIM routes, `gog`) and connectors can no longer be checked by job

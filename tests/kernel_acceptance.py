@@ -14307,29 +14307,32 @@ def part_fence(base):
     narrow(["terminal", "himalaya message send", "*"])
     check("K13-T25 fence_allow cannot widen the list",
           denied(sh("himalaya message send x", run="n")) and denied(sh("ls", run="n")), None)
-    mine_entry = {"name": "mail.count", "program": ["mailtool", "inbox", "count"], "min_args": 0, "max_args": 1,
+    mine_entry = {"name": "mail.count", "program": ["/usr/local/bin/mailtool", "inbox", "count"], "min_args": 0, "max_args": 1,
                   "flags": {"--limit": "number", "--account": "text"}, "required_flags": ["--account"], "jobs": ["patrol"]}
 
     def write(**prefs):
         pref.write_text("<!-- hermes-muse " + json.dumps(prefs) + " -->\n", encoding="utf-8")
     narrow("all")
-    check("K13-T25b unreadable preferences leave the built-ins at their defaults, no user entry and no narrowing",
-          sh("remindctl status", run="n") is None and denied(sh("ls", run="n")), None)
+    check("K13-T25b unreadable preferences fail closed: no shell command at all, web jobs keep their defaults",
+          denied(sh("remindctl status", run="n")) and denied(sh("ls", run="n"))
+          and fence.refuse(k, "feed", "web_search", "n", clock[0], {"query": "x"}) is None
+          and invariants.fence_commands(k.home)["level"] == "medium"
+          and "no shell command" in invariants.fence_commands(k.home)["detail"] + invariants.fence_commands(k.home)["fix"], None)
     write(fence_commands=[{**mine_entry, "program": ["bash", "-c"]}], fence_allow=[])
-    check("K13-T25b an invalid user entry makes the fence use the built-ins only, and Health says so",
-          sh("remindctl status", run="n") is None and denied(sh("mailtool inbox count --account a", run="n"))
+    check("K13-T25b an invalid user entry turns every command off, and Health says so",
+          denied(sh("remindctl status", run="n")) and denied(sh("/usr/local/bin/mailtool inbox count --account a", run="n"))
           and invariants.fence_commands(k.home)["level"] == "medium"
           and "fence_commands[0].program" in invariants.fence_commands(k.home)["detail"], invariants.fence_commands(k.home))
     write(fence_commands=[mine_entry])
-    ok = "mailtool inbox count --account work --limit 5 3"
+    ok = "/usr/local/bin/mailtool inbox count --account work --limit 5 3"
     check("K13-T25b an enabled user entry runs in its jobs only, every other job is refused",
           sh(ok, run="u1") is None and denied(sh(ok, "j-watch", "u1")) and denied(sh(ok, "j-intake", "u1"))
           and denied(sh(ok, "j-research", "u1")), None)
-    slipped = [c for c in ("mailtool inbox count", "mailtool inbox count --account a --account b", "mailtool inbox count --account a x y",
-                           "mailtool inbox count --account a --limit '٥'", "mailtool inbox count --account a --offset 1",
-                           "mailtool inbox count --account a | sh", "mailtool inbox count --account a; id",
-                           "mailtool inbox count --account $(id)", "mailtool inbox count --account a > /tmp/x",
-                           "mailtool inbox send --account a", "mailtool inbox --account a", "mailtool inbox count --account")
+    slipped = [c for c in ("/usr/local/bin/mailtool inbox count", "/usr/local/bin/mailtool inbox count --account a --account b", "/usr/local/bin/mailtool inbox count --account a x y",
+                           "/usr/local/bin/mailtool inbox count --account a --limit '٥'", "/usr/local/bin/mailtool inbox count --account a --offset 1",
+                           "/usr/local/bin/mailtool inbox count --account a | sh", "/usr/local/bin/mailtool inbox count --account a; id",
+                           "/usr/local/bin/mailtool inbox count --account $(id)", "/usr/local/bin/mailtool inbox count --account a > /tmp/x",
+                           "/usr/local/bin/mailtool inbox send --account a", "/usr/local/bin/mailtool inbox --account a", "/usr/local/bin/mailtool inbox count --account")
                if not denied(sh(c, run="u2"))]
     check("K13-T25b a user entry is matched with the built-in rules: one command, declared flags once, ASCII numbers, required flags",
           not slipped, slipped)
@@ -14338,10 +14341,10 @@ def part_fence(base):
           and "work" not in json.dumps(rows), rows)
     listed = sh("ls", run="u3")["message"]
     check("K13-T25b the refusal lists the user entry for its job only",
-          "mailtool inbox count --account" in listed and "mailtool" not in sh("ls", "j-watch", "u3")["message"], listed)
+          "/usr/local/bin/mailtool inbox count --account" in listed and "/usr/local/bin/mailtool" not in sh("ls", "j-watch", "u3")["message"], listed)
     health = invariants.fence_commands(k.home)
     check("K13-T25b Health lists a user entry by name and job, never its arguments",
-          health["level"] == "low" and "mail.count (patrol)" in health["detail"] and "mailtool" not in health["detail"], health)
+          health["level"] == "low" and "mail.count (patrol)" in health["detail"] and "/usr/local/bin/mailtool" not in health["detail"], health)
     write(fence_commands=[{**mine_entry, "enabled": False}])
     check("K13-T25b a disabled entry does not run and is not listed", denied(sh(ok, run="u4"))
           and invariants.fence_commands(k.home)["level"] == "ok", None)
@@ -14366,12 +14369,19 @@ def part_fence(base):
           all(call("web_search", j, "w2", {"query": "q"}) is None for j in ("j-research", "j-feed", "j-patrol", "j-watch"))
           and denied(call("web_search", "j-intake", "w2", {"query": "q"})), None)
     bad_entries = {
-        "shell": {"program": ["bash", "x"]}, "env": {"program": ["/usr/bin/env", "x"]}, "sudo": {"program": ["sudo", "x"]},
-        "inline code": {"program": ["python", "-c", "x"]}, "interpreter without a script": {"program": ["node", "x"]},
-        "write verb": {"program": ["mailtool", "inbox", "delete"]}, "write verb in a path": {"program": ["/usr/bin/rm"]},
+        "shell": {"program": ["/bin/bash", "x"]}, "env": {"program": ["/usr/bin/env", "x"]}, "sudo": {"program": ["/usr/bin/sudo", "x"]},
+        "inline code": {"program": ["/usr/bin/python3", "-c", "x"]}, "interpreter without a script": {"program": ["/usr/bin/node", "x"]},
+        "bare program name": {"program": ["mailtool", "inbox"]}, "shell in capitals": {"program": ["/bin/BASH", "x"]},
+        "interpreter in capitals": {"program": ["/usr/bin/Rscript", "x"]}, "pypy": {"program": ["/usr/bin/pypy3", "-m", "x"]},
+        "java": {"program": ["/usr/bin/java", "x"]}, "uvx": {"program": ["/usr/local/bin/uvx", "x"]}, "rbash": {"program": ["/bin/rbash"]},
+        "reader": {"program": ["/bin/cat"]}, "transfer tool": {"program": ["/usr/bin/curl", "x"]}, "database shell": {"program": ["/usr/bin/sqlite3"]},
+        "new write verb": {"program": ["/usr/local/bin/mailtool", "inbox", "trash"]}, "purge": {"program": ["/usr/local/bin/mailtool", "purge"]},
+        "code flag": {"flags": {"-c": "text"}}, "eval flag": {"flags": {"--eval": "text"}}, "output flag": {"flags": {"--output": "text"}},
+        "short output flag": {"flags": {"-o": "text"}}, "script flag": {"flags": {"--Script": "text"}},
+        "write verb": {"program": ["/usr/local/bin/mailtool", "inbox", "delete"]}, "write verb in a path": {"program": ["/usr/bin/rm"]},
         "write flag": {"flags": {"--send": "none"}}, "relative path": {"program": ["bin/x"]}, "traversal": {"program": ["/a/../b"]},
-        "metacharacter": {"program": ["x;id"]}, "quote": {"program": ["x'y"]}, "assignment": {"program": ["A=1"]},
-        "non-ASCII": {"program": ["h\u00e9"]}, "bad name": {"name": "Bad Name"}, "bad flag": {"flags": {"max": "none"}},
+        "metacharacter": {"program": ["/x;id"]}, "quote": {"program": ["/x'y"]}, "assignment": {"program": ["A=1"]},
+        "non-ASCII": {"program": ["/h\u00e9"]}, "bad name": {"name": "Bad Name"}, "bad flag": {"flags": {"max": "none"}},
         "bad flag kind": {"flags": {"--max": "float"}}, "undeclared required flag": {"required_flags": ["--nope"]},
         "args over 20": {"max_args": 21}, "min over max": {"min_args": 2, "max_args": 1}, "bool as number": {"max_args": True},
         "unknown job": {"jobs": ["nope"]}, "unknown key": {"shell": True}, "not an object": "x",
@@ -14386,7 +14396,15 @@ def part_fence(base):
             got[name] = str(exc)
     check("K13-T25b the preference check refuses every unsafe or malformed entry and names the field",
           all(v and "fence_commands[0]" in v for v in got.values()), {n: v for n, v in got.items() if not v or "fence_commands[0]" not in v})
-    dupes = [mine_entry, {**mine_entry, "program": ["other"]}]
+    unknown = {}
+    for field, value in (("fence_allow", ["nope"]), ("fence_jobs", {"nope": ["patrol"]})):
+        try:
+            common.check_preferences({**common.DEFAULT_PREFERENCES, field: value})
+            unknown[field] = None
+        except ValueError as exc:
+            unknown[field] = str(exc)
+    check("K13-T25c fence_allow names and fence_jobs keys must be built-in commands", all(v and f in v for f, v in unknown.items()), unknown)
+    dupes = [mine_entry, {**mine_entry, "program": ["/usr/bin/other"]}]
     try:
         common.check_preferences({**common.DEFAULT_PREFERENCES, "fence_commands": dupes})
         dup = None

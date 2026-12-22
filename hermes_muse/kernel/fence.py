@@ -4,7 +4,7 @@ Refused everywhere else, unknown names included: shell, code, files, memory, cro
 connectors. There is no preference to switch it off. The one exception: a run may run a plain command matched word
 for word: the built-in COMMANDS below (patrol, watch and check-in by default; `fence_allow` switches entries off, `fence_jobs`
 changes their jobs) and the entries the user adds in `fence_commands` (`hermes_muse/fence_rules.py` validates them). Invalid
-preferences leave the built-ins at their defaults and no user entry. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in
+or unreadable preferences fail closed: no command at all, web jobs at their defaults. Each run has a budget of reads (READS; the check-in's is READ_CAP) and lookups, kept in
 the Store so it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job,
 tool name, reason and count: never arguments. A matched command is audited as `terminal:<entry name>`.
 
@@ -115,11 +115,12 @@ def user_spec(e):
 
 
 def settings(home):
-    """The preferences the fence reads; invalid or unreadable ones give the defaults: built-ins only (Health reports it)."""
+    """The preferences the fence reads. Invalid or unreadable ones fail closed: no shell command at all (built-ins and
+    user entries off), web jobs at their defaults (Health reports it)."""
     try:
         return preferences(home)
     except (ValueError, OSError):
-        return DEFAULT_PREFERENCES
+        return {**DEFAULT_PREFERENCES, "fence_allow": [], "fence_commands": []}
 
 
 def rules(home, job):
@@ -148,6 +149,7 @@ def catalog():
     page checks an entry with the server's own patterns."""
     rules_ = {"name": fence_rules.NAME.pattern, "word": fence_rules.WORD.pattern, "flag": fence_rules.FLAG.pattern,
               "interpreter": fence_rules.INTERPRETER.pattern, "shells": sorted(fence_rules.SHELLS),
+              "denied": sorted(fence_rules.DENIED), "bad_flags": sorted(fence_rules.BAD_FLAGS),
               "writes": sorted(fence_rules.WRITES), "kinds": list(fence_rules.KINDS), "max_words": fence_rules.MAX_WORDS,
               "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES}
     return {"builtins": [{"name": n, "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
