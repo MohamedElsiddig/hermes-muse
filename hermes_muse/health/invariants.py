@@ -242,6 +242,17 @@ def findings(store, now):
                 "Review findings must cite evidence")
 
 
+def detectors(store, now):
+    """A detector that keeps failing, or that no tick has checked for an hour past its time. Low: it backs off and
+    recovers by itself, and no chat message is made of it."""
+    live = store.query("detector", state="active")
+    failing = [d for d in live if d["payload"].get("consecutive_failures", 0) >= 3]
+    stalled = [d for d in live if (d["deadline"] or now) < now - H]
+    return item("detectors", "low" if failing or stalled else "ok", len(failing) + len(stalled), 0,
+                f"{len(failing)} detectors failing 3 times or more, {len(stalled)} not checked in time",
+                ids(failing + stalled), "Read the detector's last_error; the kernel tick step `detectors` reports failures")
+
+
 def drains(store, now):
     """A drain job whose latest batch left work, with no batch issued or run running for DRAIN_GRACE: its relay
     stopped (batches in a row that handled nothing, or a lost wake) and the rest waits for the next period."""
@@ -347,7 +358,7 @@ def shadow_forgotten(store, now):
 
 STORE_CHECKS = (deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
                 assignments, circuit_breaker, token_cap,
-                shadow_forgotten)
+                shadow_forgotten, detectors)
 
 
 # -- Host --------------------------------------------------------------------------------------------

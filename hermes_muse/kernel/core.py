@@ -3,7 +3,7 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import artifacts, assignments, brief, commitments, dates, editions, funnel, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions, usage
+from . import artifacts, assignments, brief, commitments, dates, detectors, editions, funnel, goals, intake, journal, lookback, notifier, packets, ponder, recheck, review, runs, suggestions, usage
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -90,7 +90,8 @@ class Kernel:
         step("watch_jobs_paused", lambda: sum(self._pause(self.store.get(m["id"]), "watch expired")
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))
-        step("fade", lambda: goals.fade(self, now))
+        step("detectors", lambda: detectors.tick(self, now))
+        step("fade", lambda: goals.fade(self, now))  # after detectors, so a reached deadline is heard first
         step("findings", lambda: review.sweep(self, now))
         step("ponder_times", lambda: ponder.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))

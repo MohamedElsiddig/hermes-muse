@@ -52,6 +52,11 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   eleventh result schema `edition`, edition states `evaluating`/`evaluated`, Health `edition_editor_stalled`. No Store
   schema change.
 
+- **Detectors (K13-T18).** Open goals are now watched by code: a reached deadline, or a change made outside chat, can
+  reach you once through the patrol and the usual gates. What is already overdue or changed at upgrade raises nothing.
+  A passed deadline is told before the dormant-goal question, which now starts 2 days after it.
+  New additive Store kind `detector`, Health item `detectors`; no schema change, no new action, job or schema.
+
 - **Editions (K13-T5).** New chat-only preference `editions` (default false, nothing changes while off): non-urgent
   notices Muse raises on its own wait for a morning, afternoon or evening window, one message each. New additive Store
   kind `edition`; no schema change.

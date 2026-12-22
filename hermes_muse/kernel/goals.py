@@ -38,6 +38,7 @@ WRITERS = {"user": (USER_FIELDS, ("active", "done", "cancelled")), "fade": (CRON
 ACTIVITY = ("user", "kernel", "executor")  # kernel: a user message about this goal (intake's goal_hint)
 OPEN_LISTED = 50
 FADE_ASKS_PER_DAY = 3  # so an upgrade that finds many dormant goals asks gradually; the cancel clock starts on delivery
+DEADLINE_GRACE = 2 * D  # a passed user deadline still holds the goal, so the deadline speaks before the dormant question
 DONE_TOPIC = notifier.DONE_TOPIC
 ASK = "The goal “{title}” has had no progress for {days} days. Do you still want it?"
 CLOSES = " If I don't hear from you, I'll close it after {date}."
@@ -99,6 +100,12 @@ def notices(store, slug):
     """Every notice about this goal, whatever raised it or its key."""
     return [e for e in store.query("notice") if e["payload"].get("goal_id") == slug
             or f"goal:{slug}" in (e["payload"].get("evidence") or ())]
+
+
+def deadline_asks(store, slug, deadline):
+    """The states of the maintenance questions about this passed deadline (kernel.maintenance)."""
+    base = keys.goal_maintenance_notice_key(slug, "deadline", deadline)
+    return {e["state"] for e in notices(store, slug) if e["natural_key"] == base or e["natural_key"].startswith(base + ":")}
 
 
 def live(e, now):
@@ -327,11 +334,11 @@ def owner_handle(owner):
 
 
 def exempt(k, record, now, held):
-    """A future deadline, an active watch, a live assignment, a running native owner or `no_fade` hold a goal; each of
+    """A deadline not yet 2 days past (so it is told before the dormant question), an active watch, a live assignment, a running native owner or `no_fade` hold a goal; each of
     those has its own clock (a waiting assignment stalls in 3 days and stops holding it)."""
     if record.get("research"):
         return True
-    if record.get("no_fade") or (record.get("deadline") or 0) > now or record["id"] in held:
+    if record.get("no_fade") or (record.get("deadline") or 0) > now - DEADLINE_GRACE or record["id"] in held:
         return True
     handle = owner_handle(record.get("owner"))
     # An owner whose status could not be read is treated as running: a host fault must not fade a goal.
@@ -348,6 +355,12 @@ def fade(k, now):
     goals = [(g, read(k.home, g["natural_key"])) for g in k.store.query("goal", state=OPEN)]
     held = {w["payload"].get("goal_id") for w in k.store.query("watch", state="active")}
     held |= {a["payload"].get("goal_id") for a in k.store.query("assignment", state=("running", "waiting"))}
+    # a deadline found late (the machine was off) is still told first: held while its notice waits, and 2 days after the fire
+    held |= {d["payload"]["spec"]["goal_id"] for d in k.store.query("detector", state="active")
+             if d["payload"]["detector_type"] == "goal_deadline"
+             and (d["payload"]["last_change_at"] or 0) > now - DEADLINE_GRACE}
+    held |= {e["payload"].get("goal_id") for e in k.store.query("notice", state=notifier.UNSENT)
+             if e["payload"].get("deadline_fire")}
     child_activity = {}
     for g, found in goals:
         parent = g["payload"].get("parent_id")

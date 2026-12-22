@@ -397,6 +397,12 @@ def ask(k, slug, flag, evidence, goal, now):
     event = "maint-complete" if complete else "deadline"
     base = keys.goal_maintenance_notice_key(slug, event, stretch)
     past = goals.notices(k.store, slug)
+    if not complete:  # the deadline detector (K13-T18) speaks first: never a second voice for one deadline
+        if any(e["payload"].get("deadline_fire") == goal["deadline"] and e["state"] in notifier.COUNTED for e in past):
+            return True
+        if any(f.get("due") == goal["deadline"] and d["payload"]["spec"].get("goal_id") == slug
+               for d in k.store.query("detector", state="active") for f in d["payload"]["fires"]):
+            return False  # its fire waits for the patrol; look again another night
     # a question counts as asked only once it has reached, or is on its way to, the user
     if any(e["state"] in notifier.COUNTED for e in past
            if e["natural_key"] == base or e["natural_key"].startswith(base + ":") or complete and e["natural_key"] == f"goal:{slug}:done:{int(stretch)}"):
