@@ -8,15 +8,16 @@ user text and untrusted data.
 """
 import logging
 
+from ..content_io import DomainError, Files, revision
 from ..host.sessions import redact
-from . import candidates, commitments, goals, notifier, suggestions
+from . import artifacts, candidates, commitments, goals, notifier, suggestions
 from .common import D, H, clip, local_day, one, patch, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
 
 DEBOUNCE = 30 * 60
-ARMED_GRACE = 10 * 60   # one muse-deliver period, so a tick sees the slot before it expires
+ARMED_GRACE = 20 * 60   # two muse-deliver periods, so a late tick still sees the slot before it expires
 READY_TTL = H
 BUSY = 10 * 60          # the user wrote elsewhere this recently
 DEFER = 30 * 60
@@ -68,8 +69,12 @@ def scrub(store, now, state, keep=lambda item: False):
 def tick(k, now):
     """Tick step: one slot per quiet episode, armed until DEBOUNCE passed, then ready for patrol."""
     scrub(k.store, now, "expired")
-    if not enabled(k):
+    try:
+        on = preferences(k.home)["lookback"]
+    except ValueError:  # unreadable preferences end nothing
         return 0
+    if not on:
+        return stop(k, now)
     rows = k.adapter.sessions.conversation_activity(now - D)
     if rows is None:  # unreadable is not quiet: nothing advances
         return 0
@@ -95,6 +100,16 @@ def tick(k, now):
         if e["payload"]["last_at"] + DEBOUNCE <= now:
             done += bool(patch(k.store, e["id"], "ready", expect=("armed",), reason="quiet", deadline=now + READY_TTL, now=now))
     return done
+
+
+def stop(k, now):
+    """The pref is off: end the open episodes and withdraw what they have not sent."""
+    with k.store.atomic():
+        ended = [patch(k.store, e["id"], "superseded", expect=("armed", "ready"), reason="pref_off", now=now)
+                 for e in k.store.query("lookback", state=("armed", "ready"))]
+        unsent = [notifier.withdraw(k, e["id"], reason="pref_off", now=now, by_code=True)
+                  for e in k.store.query("notice", state=notifier.UNSENT) if e["payload"].get("lookback_session")]
+    return len(ended) + len(unsent)
 
 
 def open_loops(k):
@@ -141,12 +156,24 @@ def quotes(text, excerpt):
     return any(said[i:i + QUOTE] in new for i in range(len(said) - QUOTE + 1))
 
 
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for v in value.values() if isinstance(value, dict) else value:
+            yield from strings(v)
+
+
 def submit(k, i, r, origin, now):
     """One verdict on a look-back item; code decides whether the episode may still say anything."""
     verdict = r.get("verdict")
     if verdict not in ("send", "skip"):
         raise ValueError("a lookback item takes verdict send or skip")
     contract = candidates.contract(r)
+    slot = k.store.get(i["ref"])
+    said = turn(k, slot["payload"]) if slot and slot["state"] == "ready" else ""
+    if any(quotes(s, said) for s in strings(r)):
+        raise ValueError("do not quote the conversation; say what you found in your own words")
     if verdict == "send":
         priority = r.get("priority") or "ordinary"
         if priority not in PRIORITIES:
@@ -159,10 +186,6 @@ def submit(k, i, r, origin, now):
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         if r.get("options") is not None or r.get("recommendation") is not None or r.get("about"):
             raise ValueError("about, options and recommendation do not apply to a lookback item")
-        slot = k.store.get(i["ref"])
-        said = turn(k, slot["payload"]) if slot and slot["state"] == "ready" else ""
-        if quotes(f"{text}\n{(r.get('prepared') or {}).get('body') or ''}", said):
-            raise ValueError("do not quote the conversation; say what you found in your own words")
     rows = k.adapter.sessions.conversation_activity(now - D) if verdict == "send" else []
     if rows is None or verdict == "send" and slot and slot["state"] == "ready" and not said:
         raise ValueError("the conversation could not be checked; leave this item unanswered")
@@ -199,7 +222,6 @@ def submit(k, i, r, origin, now):
         if r.get("prepared") is None:
             made = notifier.draft(k, **notice)
         else:
-            from . import artifacts
             contract.setdefault("decision_needed", artifacts.clean(r["prepared"])["decision_needed"])
             made = artifacts.draft(k, e["natural_key"], r["prepared"], **notice)
         patch(k.store, e["id"], "done", expect=("ready",), reason="send", now=now)
@@ -222,3 +244,25 @@ def forget(k, signal_key, session_id, now):
         patch(k.store, e["id"], reason="forget", now=now, payload={
             "text": "", "title": "", "topic": "", "topic_key": "", "claim": "", "rationale": "", "novelty_basis": "",
             "decision_needed": "", "forgotten": True})
+
+
+def forget_files(k, signal_key, now):
+    """Delete the prepared files of a forgotten signal's look-back notices, delivered ones too. Raises while one cannot
+    be removed, so a forget never reports success with the file still there; forgetting again retries."""
+    files, stuck = Files(k.home), False
+    with artifacts.lock(k):
+        for e in k.store.query("notice"):
+            meta = e["payload"].get("artifact")
+            if e["payload"].get("lookback_signal") != signal_key or not meta:
+                continue
+            try:
+                raw = artifacts.read(k.home, meta["path"])
+                if raw is not None:
+                    files.unlink(meta["path"], revision(raw))
+            except (OSError, DomainError):
+                log.warning("prepared file of %s could not be removed", e["id"], exc_info=True)
+                stuck = True
+                continue
+            patch(k.store, e["id"], reason="forget", now=now, payload={"artifact": None, "attachment": None})
+    if stuck:
+        raise DomainError("host_unavailable", "forgotten, but a prepared file could not be removed; fix the file and forget again")

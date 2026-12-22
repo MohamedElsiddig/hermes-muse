@@ -77,7 +77,7 @@ const deliverySchemas = {
   min_gap_minutes: {type: 'integer', minimum: 0, maximum: 1440},
   bundle_max: {type: 'integer', minimum: 1, maximum: 5},
   topic_pause_after: {type: 'integer', minimum: 0, maximum: 10},
-  topic_pause_days: {type: 'integer', minimum: 1, maximum: 90},
+  topic_pause_days: {type: 'integer', minimum: 8, maximum: 90},
 };
 const settingsFull = ({values = {}, revision = 'r1', writes, fields, prefs} = {}) => {
   const merged = {brief: false, start_hour: 9, end_hour: 22, ordinary_per_day: null,
@@ -1156,7 +1156,7 @@ test('Topic pause fields show their labels, save as integers, and reject 0 days'
   await click(tree, 'Manage');
   tree = await page.settle();
   for (const label of ['Pause a topic after ignored notices', '0 = never pause for this.', 'Days a paused topic rests']) assert.ok(text(tree).includes(label), label);
-  changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '0');
+  changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '7');
   tree = await page.settle();
   assert.equal(inputById(tree, 'muse-pref-topic_pause_days').props['aria-invalid'], true);
   changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '30');

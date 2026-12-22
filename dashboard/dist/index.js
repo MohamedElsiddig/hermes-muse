@@ -448,7 +448,7 @@ const MUSE_FIELD_HINTS = {start_hour:'Waking window opens at this hour; outside 
   daily_max:'Notices Muse raises on its own; reminders do not count. Blank or 0 = no limit.',
   min_gap_minutes:'Wait between two such messages; 0 = no wait.', bundle_max:'The rest wait for the next message.',
   topic_pause_after:'0 = never pause for this.',
-  topic_pause_days:'For topics you ignore; “not useful” and “stop” still pause for 30 days.'};
+  topic_pause_days:'At least 8, as any delivered topic already rests 7. For topics you ignore; “not useful” and “stop” still pause for 30 days.'};
 function museFieldLabel(name) {
   return MUSE_FIELD_LABELS[name] || String(name).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 }

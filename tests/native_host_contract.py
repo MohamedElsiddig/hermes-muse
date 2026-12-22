@@ -474,6 +474,41 @@ def main():
         with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
             assert host.sessions.conversation_activity(0) is None, "a read error is not a quiet profile"
         assert (home / "state.db").read_bytes() == state_before, "conversation_activity must stay read-only"
+        # K13 review: replies to injected or hidden-kind rows are not the user's conversation; shared and thread chats are out.
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            for sid, source, chat_type, chat_id, origin in (
+                    ("r-dm", "telegram", "dm", "111", '{"chat_id": "111"}'), ("r-group", "telegram", "group", "-100222", None),
+                    ("r-thread", "discord", "thread", "333", None), ("r-shared", "slack", "dm", "G444", '{"shared_session": true}'),
+                    ("r-mixed-a", "telegram", "dm", "555", None), ("r-mixed-b", "telegram", "group", "555", None),
+                    ("r-inj", "cli", "dm", None, None)):
+                db.execute("INSERT INTO sessions (id, source, chat_type, chat_id, origin_json, started_at) VALUES (?,?,?,?,?,?)",
+                           (sid, source, chat_type, chat_id, origin, t))
+            for i, (sid, role, content, ts, kind) in enumerate((
+                    ("r-inj", "user", "a real synthetic question", t + 20, None), ("r-inj", "assistant", "a real answer", t + 21, None),
+                    ("r-inj", "user", '[Cronjob "muse-deliver" output]', t + 22, "internal_notification"),
+                    ("r-inj", "assistant", "REPLY TO CRON", t + 23, None),
+                    ("r-inj", "user", "process finished", t + 24, "process_complete"), ("r-inj", "assistant", "REPLY TO PROCESS", t + 25, None),
+                    ("r-thread", "user", "thread words", t + 26, None), ("r-shared", "user", "shared words", t + 27, None),
+                    ("r-dm", "user", "direct words", t + 28, None))):
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) "
+                           "VALUES (?,?,?,?,?,?)", (sid, role, content, ts, f"review-{i}", kind))
+        recent = {a["session_id"]: a for a in host.sessions.conversation_activity(t + 19)}
+        assert set(recent) == {"r-inj", "r-dm"} and recent["r-inj"]["last_at"] == t + 21, recent
+        first = host.sessions.read(f"r-inj:{recent['r-inj']['last_user_message_id']}", turn=True)
+        assert first["text"] == "user: a real synthetic question\n\nassistant: a real answer", first
+        route = host.cron.private_route
+        job = {"id": "j", "name": "muse-deliver"}
+        with mock.patch.dict(os.environ, {"TELEGRAM_HOME_CHANNEL": "111", "DISCORD_HOME_CHANNEL": "333"}):
+            for deliver, private in (
+                    ("local", True), ("bot-chat", True), (["bot-chat", "local"], True), ("telegram:111", True), ("telegram", True),
+                    ("bot-chat:otherprofile", False), ("telegram:-100222", False), ("telegram:555", False), ("telegram:999", False),
+                    ("slack:G444", False), ("discord:333", False), ("discord", False), ("discord:#general", False),
+                    ("room:team", False), ("all", False), ("origin", False), ("inbox", False), ("", False), (None, False),
+                    ("bot-chat,telegram:-100222", False), ("unknownplatform", False)):
+                assert route({**job, "deliver": deliver}) is private, (deliver, route({**job, "deliver": deliver}))
+            with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
+                assert route({**job, "deliver": "telegram:111"}) is None, "an unreadable host is not private and not a verdict"
+        assert (("cron.scheduler_delivery", "_resolve_delivery_targets"),) in probe.host_imports(), "symbols probe must see it"
         with closing(sqlite3.connect(home / "state.db")) as db:
             sql, args = activity_query(db, 0)
             columns = [column[0] for column in db.execute(sql, args).description]

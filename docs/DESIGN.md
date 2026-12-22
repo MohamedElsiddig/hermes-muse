@@ -82,7 +82,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 | run | running → ok / degraded / failed / abandoned | 2h; decided by the host's execution state |
 | tombstone | forgotten | — |
 | edition | pending → delivered / silent / skipped_missed (only with the `editions` preference) | window end + 60 min → skipped_missed |
-| lookback | armed → ready → done / silent; superseded / expired (only with the `lookback` preference) | armed: last message + 40 min; ready: 60 min → expired |
+| lookback | armed → ready → done / silent; superseded / expired (only with the `lookback` preference) | armed: last message + 50 min; ready: 60 min → expired |
 
 Rules: every timed state has a deadline, and expiry either moves to its exit in `Store.tick()` or is handled by
 its module with a Health check. A natural_key is derived by code (`kernel/store/keys.py`, goal slugs and watch
@@ -447,7 +447,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    Cooldowns and learned offsets are derived on every read from the notices (an ignored notice writes nothing):
    a topic rests 7 days after delivery and 30 after `not_useful`/`stop`; `topic_pause_after` (default 2, 0 off)
    ignored notices on it (sent 48h ago or more, unrated, unanswered, within 14 days per notice after the first) pause it
-   `topic_pause_days` (default 14) from the latest, and a changed setting re-judges held notices at the next claim; one
+   `topic_pause_days` (8 to 90, since a delivered topic already rests 7; default 14) from the latest, and a changed setting re-judges held notices at the next claim; one
    unanswered question still stops another question for 14 days; three ignored of one category and type pause it 7 days (questions are exempt from this one); `claim` adds one notice per goal or
    interest in 2 days and holds (moves `next_eligible`, logs) rather than drops. Urgent notices and updates obey only
    the rated-topic pause; code notices and assignment questions and results obey none. Ignores and ratings move the
@@ -457,13 +457,16 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    wait for one of three local windows (07:00-10:00, 12:30-16:00, 18:00-21:30; open from the start plus up to 45 minutes
    of jitter, inside waking hours, claimable 60 minutes past the end), one message per window, marked in the claim's
    transaction. Missed windows are not caught up; a notice that would expire first, or waking hours that meet no window,
-   are not held. The holds apply in one order, each only moving `next_eligible` later: quiet hours and budgets, edition
+   are not held. Switching the preference off releases held notices at the next deliver run. The holds apply in one order, each only moving `next_eligible` later: quiet hours and budgets, edition
    window, final check, cooldown then pacing.
    With `lookback: true` (default false, `kernel/lookback.py`) a private conversation that has been quiet for 30 minutes
    gives one slot; patrol sees its last turn (redacted, at most 2000 characters, never stored in the entity) with what
    is already open, and may only `skip` or `send` one followup, connection or prepared item without quoting it. One per
-   conversation a day. A new message supersedes the slot and withdraws the unsent notice; forgetting the signal scrubs
-   both. These notices are `private`: on a room, `all` or unknown delivery route they are withdrawn.
+   conversation a day. A new message supersedes the slot and withdraws the unsent notice, and switching the preference
+   off does the same for all of them. Forgetting the signal scrubs both and deletes the prepared file, sent or not.
+   Threads and shared sessions are never looked back at. These notices are `private`: they go only to `local`, this
+   profile's Bot Chat, or a platform chat that Hermes resolves and whose stored sessions are all direct and unshared;
+   on any other route they are withdrawn, and held while the host cannot be read.
    With `recheck: on` (default `off`, `shadow` only logs) a model-written, non-urgent notice also waits for the
    `deliver-recheck` job, which sees it with a bounded, redacted delta of what happened since it was written and may
    only send, correct, suppress or defer it. A correction may not be longer or add anything to open or attach, nor a new phone or account number;

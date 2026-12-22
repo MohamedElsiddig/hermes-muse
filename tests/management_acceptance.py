@@ -300,7 +300,7 @@ def main(base):
         ok = client.put("/preferences", json={"expected_revision": rev, **numbers})
         rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
         refused = {key: client.put("/preferences", json={"expected_revision": rev, key: value})
-                   for key, value in (("topic_pause_after", 11), ("topic_pause_days", 0))}
+                   for key, value in (("topic_pause_after", 11), ("topic_pause_days", 7))}
         check("K13-T3 topic pause fields save through PUT /preferences and refuse values out of range with 400 and the field",
               ok.status_code == 200 and header_of(home_t) == numbers
               and all(r.status_code == 400 and detail(r).get("field") == key for key, r in refused.items()),

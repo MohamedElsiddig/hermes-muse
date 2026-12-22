@@ -477,7 +477,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_parked", "recheck_freed_at", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_parked", "recheck_freed_at", "edition", "edition_hold", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -595,6 +595,9 @@ def claim(k, job, execution_id, now, presence=False):
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
     prefs, tz = preferences(k.home), k.tz()
+    # asked once and outside the write transaction: the host resolves the route and reads its sessions
+    private = (any(e["payload"].get("private") for e in store.query("notice", state="scheduled"))
+               and k.adapter.cron.private_route(job))
     claimed = []
     with store.atomic():
         open_ask = open_model_ask(store, now)
@@ -606,19 +609,21 @@ def claim(k, job, execution_id, now, presence=False):
         rule = candidates.topic_rule(prefs)
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
             p = e["payload"]
-            if p.get("topic_rule") not in (None, rule) and (p.get("next_eligible") or 0) > now:
-                # the pause settings changed: judge the held notice again instead of waiting out the old ones
+            stale_hold = p.get("topic_rule") not in (None, rule) or p.get("edition_hold") and not prefs["editions"]
+            if stale_hold and (p.get("next_eligible") or 0) > now:
+                # the settings behind the hold changed: judge the notice again instead of waiting out the old ones
                 e = patch(store, e["id"], expect=("scheduled",), reason="hold:released", now=now,
-                          payload={"next_eligible": now, "topic_rule": None})
+                          payload={"next_eligible": now, "topic_rule": None, "edition_hold": None})
                 p = e["payload"]
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
                 drop(k, e, "brief_stale", now, stage="claim")
                 continue
             if len(claimed) == PER_MESSAGE:
                 break
-            if p.get("private") and not private_route(job.get("deliver")):
-                drop(k, e, "private_context_wrong_channel", now, stage="claim")
-                continue
+            if p.get("private") and private is not True:
+                if private is False:
+                    drop(k, e, "private_context_wrong_channel", now, stage="claim")
+                continue  # the host could not tell: held, never sent on a guess
             level = learned(store, now, category(p))
             if stopped(prefs, p) or level == "quiet" or (level == "cap" and p.get("priority", "ordinary") != "ordinary"):
                 schedule(k, e, now, prefs)
@@ -646,7 +651,7 @@ def claim(k, job, execution_id, now, presence=False):
                 schedule(k, e, now, prefs)
                 continue
             if until := editions.hold(slot, e, now):
-                hold_until(k, e, "edition_window", until, now)
+                hold_until(k, e, "edition_window", until, now, edition_hold=True)
                 continue
             if prefs["recheck"] == "on" and recheck.applies(p) and not recheck.approved(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="recheck_pending", verdict="held", now=now, tz=tz)
@@ -674,6 +679,8 @@ def claim(k, job, execution_id, now, presence=False):
                     extra["borrowed"] = True
             if slot and slot["opens"] <= now and editions.waits(p):
                 extra["edition"] = slot["key"]
+            if p.get("edition_hold"):
+                extra["edition_hold"] = None  # a delivery retry must not look held
             moved = patch(store, e["id"], "sending", reason="claim", now=now, payload={
                 "delivery_key": delivery_key(e["natural_key"], p.get("generation", 0)), "target": job.get("deliver"),
                 "job_id": job["id"], "execution_id": execution_id, "dispatched_at": now, **extra})
@@ -749,15 +756,6 @@ def media_route(deliver):
         return False
     return all(t not in ("local", "origin", "all", "inbox") and not t.startswith("bot-chat") and not t.startswith("room:")
                for t in targets)
-
-
-def private_route(deliver):
-    """True only when every target of a job's deliver route is the user's own: not a room, `all`, or anything that
-    cannot be told. shortcut: a platform target may be a group chat; ask the host for its chat type when it can say."""
-    if isinstance(deliver, (list, tuple)):
-        deliver = ",".join(str(t) for t in deliver)
-    targets = [t.strip().lower() for t in str(deliver or "").split(",")]
-    return all(t and t not in ("all", "origin", "inbox") and not t.startswith("room:") for t in targets)
 
 
 def message(notices, *, home=None, media_ok=False):

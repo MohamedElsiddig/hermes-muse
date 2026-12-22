@@ -196,6 +196,33 @@ class Cron(Part):
         (self.home / "scripts" / job["script"]).unlink(missing_ok=True)
         return bool(removed)
 
+    @tolerant(lambda: None)
+    def private_route(self, job):
+        """True only when every target of `job`'s deliver route is the user's own private surface: `local`, this
+        profile's Bot Chat, or a platform chat Hermes resolves whose stored sessions are all direct and unshared.
+        Anything else is False; None (not private either) when the host could not be asked."""
+        deliver = job.get("deliver")
+        if isinstance(deliver, (list, tuple)):
+            deliver = ",".join(str(t) for t in deliver)
+        with self.scope():
+            from cron.scheduler_delivery import _resolve_delivery_targets
+            from hermes_cli.profiles import get_active_profile_name, normalize_profile_name
+            for target in (t.strip() for t in str(deliver or "").split(",")):
+                token = target.lower()
+                if token in ("local", "bot-chat"):
+                    continue
+                if token.startswith("bot-chat:"):
+                    own = get_active_profile_name()  # "custom" names no profile
+                    if own == "custom" or normalize_profile_name(target[len("bot-chat:"):]) != own:
+                        return False
+                    continue
+                if not token or token.split(":")[0] in ("all", "origin", "inbox", "room"):
+                    return False
+                found = _resolve_delivery_targets({**job, "deliver": target})
+                if not found or not all(self.adapter.sessions.private_chat(t["platform"], t["chat_id"]) for t in found):
+                    return False
+        return True
+
     @tolerant(False)
     def set_route(self, job_id, target):
         """Replace an owned job's delivery route (comma-separated targets; Hermes delivers to each)."""

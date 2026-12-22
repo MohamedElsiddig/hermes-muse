@@ -28,10 +28,11 @@ HIDDEN_KINDS = ("hidden", "process_complete", "async_delegation_complete")
 BACKGROUND = ('[Cronjob "', "[ASYNC DELEGATION ", "[IMPORTANT:", "[Hermes Muse ", "[Cron delivery: ")
 # A refused `other` caller; Health's main_session finds it among the main session's tool results.
 UNRECOGNIZED = "Muse could not confirm this turn as the user's own private conversation"
-LIVE_TURN = (f"COALESCE(m.display_kind,'') NOT IN ({','.join('?' * len(HIDDEN_KINDS))}) "
-             "AND (m.active = 1 OR m.compacted = 1) AND m.content IS NOT NULL AND m.content != ''")
+LIVE_ROW = "(m.active = 1 OR m.compacted = 1) AND m.content IS NOT NULL AND m.content != ''"
+LIVE_TURN = f"COALESCE(m.display_kind,'') NOT IN ({','.join('?' * len(HIDDEN_KINDS))}) AND {LIVE_ROW}"
 COLUMNS = {
-    "sessions": {"id", "source", "chat_type", "title", "cwd", "started_at", "last_activity_at", "archived"},
+    "sessions": {"id", "source", "chat_type", "chat_id", "origin_json", "title", "cwd", "started_at", "last_activity_at",
+                 "archived"},
     "session_admissions": {"target_session_id", "principal_id", "request_id"},
     "messages": {"id", "session_id", "role", "content", "timestamp", "tool_name",
                  "display_kind", "active", "compacted", "message_uid"},
@@ -407,15 +408,29 @@ def outcomes_query(db, since, limit):
             (since, *args, *HIDDEN_KINDS, limit))
 
 
+def shared(origin_json):
+    """Whether a session's stored origin marks it shared by several people; unreadable counts as shared."""
+    try:
+        return bool(origin_json) and bool(json.loads(origin_json).get("shared_session"))
+    except (ValueError, TypeError, AttributeError):
+        return True
+
+
 def activity_query(db, since, limit=5000):
     """(sql, args) of `conversation_activity`, newest first; the native contract asserts its columns and plan.
     shortcut: a busier window than `limit` messages loses its oldest; page it if a profile gets there."""
     _, private, args = private_user(db)
+    unshared = ("CASE WHEN COALESCE(s.origin_json,'') = '' THEN 1 WHEN json_valid(s.origin_json) "
+                "THEN COALESCE(json_extract(s.origin_json,'$.shared_session'),0) = 0 ELSE 0 END"
+                if "origin_json" in {r[1] for r in db.execute("PRAGMA table_info(sessions)")} else "1")
+    # A thread is never proof of a private chat: a platform's direct chats are `dm`, with or without a thread id.
+    # Hidden-kind rows come back too, so that the replies to them can be told apart.
     return ("SELECT m.id, m.session_id, m.role, m.content, m.timestamp, m.display_kind FROM messages m "
             "JOIN sessions s ON s.id = m.session_id "
-            f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_TURN} "
+            f"WHERE m.timestamp > ? AND m.role IN ('user','assistant') AND {private} AND {LIVE_ROW} "
+            f"AND LOWER(COALESCE(s.chat_type,'')) != 'thread' AND {unshared} "
             "ORDER BY m.timestamp DESC, m.id DESC LIMIT ?",
-            (since, *args, *HIDDEN_KINDS, limit))
+            (since, *args, limit))
 
 
 class Sessions(Part):
@@ -490,9 +505,10 @@ class Sessions(Part):
         out, injected = {}, set()
         for row in reversed(rows):
             session, text = row["session_id"], as_text(row["content"]).strip()
+            hidden = row["display_kind"] in HIDDEN_KINDS
             if row["role"] == "user":
-                (injected.add if machinery(row["display_kind"], text) else injected.discard)(session)
-            if session in injected or not text or text == "[SILENT]":
+                (injected.add if hidden or machinery(row["display_kind"], text) else injected.discard)(session)
+            if hidden or session in injected or not text or text == "[SILENT]":
                 continue
             a = out.setdefault(session, {"session_id": session, "last_user_message_id": None, "last_user_at": None})
             a.update(last_at=row["timestamp"], last_message_id=row["id"], last_role=row["role"])
@@ -555,11 +571,15 @@ class Sessions(Part):
                 messages = db.execute(
                     f"SELECT m.role, m.content, m.display_kind FROM messages m WHERE m.session_id = ? "
                     f"AND (m.timestamp, m.id) >= (?, ?) AND m.role IN ('user','assistant') "
-                    f"AND {LIVE_TURN} ORDER BY m.timestamp, m.id",
-                    (session_id, row["timestamp"], row["id"], *HIDDEN_KINDS))
+                    f"AND {LIVE_ROW} ORDER BY m.timestamp, m.id",
+                    (session_id, row["timestamp"], row["id"]))
+                injected = False  # replies to an injected turn belong to it, not to the user's
                 for message in messages:
                     body = as_text(message["content"])
-                    if body.strip() == "[SILENT]" or (message["role"] == "user" and machinery(message["display_kind"], body)):
+                    hidden = message["display_kind"] in HIDDEN_KINDS
+                    if message["role"] == "user":
+                        injected = hidden or machinery(message["display_kind"], body)
+                    if hidden or injected or body.strip() == "[SILENT]":
                         continue
                     if parts and message["role"] == "user":
                         break
@@ -570,6 +590,17 @@ class Sessions(Part):
         part = text[offset:offset + length]
         return {"ref": ref, "available": True, "offset": offset, "total": len(text),
                 "text": part, "more": offset + len(part) < len(text)}
+
+    def private_chat(self, platform, chat_id):
+        """Whether `platform`'s chat `chat_id` has stored sessions and every one is a direct, unshared chat. Raises
+        when unreadable."""
+        if not self.path.exists():
+            return False
+        with reader(self.path) as db:
+            rows = db.execute("SELECT chat_type, origin_json FROM sessions WHERE source = ? AND chat_id = ?",
+                              (str(platform).lower(), str(chat_id))).fetchall()
+        return bool(rows) and all(str(r["chat_type"] or "").lower() in ("dm", "private") and not shared(r["origin_json"])
+                                  for r in rows)
 
     @tolerant(str)
     def source_of(self, session_id):

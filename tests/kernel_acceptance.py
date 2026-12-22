@@ -52,11 +52,13 @@ class FakeHost:
         self.deliver = SimpleNamespace(receipt=self.receipt, legacy_jobs=lambda: dict(self.legacy),
                                        legacy_receipt=lambda key: self.legacy_receipts.get(key, {"status": "unknown", "reason": "no_delivery_job"}))
         self.woken, self.stores = [], {}
+        self.private = {"bot-chat": True, "local": True}  # HostAdapter.cron.private_route answers by route
         self.cron_jobs, self.schedule_calls, self.fail_schedule = {}, [], set()
         self.cron = SimpleNamespace(pause=lambda job_id, reason: self.paused.append(job_id) or True,
                                     outcome=lambda job_id, execution_id=None: self.outcomes.get(execution_id),
                                     wake=lambda job_id: self.woken.append(job_id) or True, remove=self.remove,
-                                    job=self.cron_job, set_schedule=self.set_schedule)
+                                    job=self.cron_job, set_schedule=self.set_schedule,
+                                    private_route=lambda job: self.private.get(str(job.get("deliver")), False))
         self.memory = SimpleNamespace(stores=lambda: self.stores)
         self.owners = SimpleNamespace(status=lambda handle: {"state": self.owner.get(handle, "unknown")})
         self.config = SimpleNamespace(get=lambda: {})
@@ -9625,6 +9627,23 @@ def part_editions(base):
     return k
 
 
+def part_editions_off(base):
+    """K13-T5 review: switching editions off releases held notices at the next claim."""
+    (base / "off").mkdir()
+    clock = [datetime(2026, 11, 5, 11, tzinfo=UTC).timestamp()]
+    k = Kernel(make_home(base / "off", {"editions": True}), adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+    e = notifier.draft(k, text="The synthetic export finished.", priority="ordinary", title="Export", topic="export",
+                       notice_key="weak:export", evidence=["synthetic:1"], model_text=True, now=clock[0])
+    held = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x1", clock[0])
+    until = k.store.get(e["id"])["payload"]["next_eligible"]
+    path = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+    path.write_text(path.read_text().replace('"editions": true', '"editions": false'))
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x2", clock[0] + 600)
+    check("K13-T5 switching editions off releases a held notice at the next deliver run",
+          held == [] and until > clock[0] + 600 and [n["id"] for n in out] == [e["id"]], [held, until - clock[0], len(out)])
+    return k
+
+
 def part_lookback(base):
     """K13-T7: one slot per quiet episode, what patrol sees, what it may say, and forgetting."""
     from hermes_muse.kernel import candidates, lookback
@@ -9723,9 +9742,10 @@ def part_lookback(base):
           and len(made) == 1 and made[0]["state"] == "scheduled" and made[0]["payload"]["private"]
           and notifier.category(made[0]["payload"]) == "lookback"
           and not any("excerpt" in i for i in stored if i["kind"] == "lookback"), [bad, quoted, result])
-    check("K13-T7 the notice never goes to a room or an unknown route, only to the user's own",
-          all(notifier.private_route(r) for r in ("bot-chat", "local", "telegram:123", ["bot-chat", "local"]))
-          and not any(notifier.private_route(r) for r in ("room:team", "all", "origin", "", None, "bot-chat,room:x")))
+    host.private["unreadable"] = None
+    unknown = notifier.claim(k, {"id": "job-deliver", "deliver": "unreadable"}, "exec-unknown", clock[0])
+    check("K13-T7 while the host cannot tell whether a route is private the notice is held, not sent and not dropped",
+          unknown == [] and k.store.get(made[0]["id"])["state"] == "scheduled", [unknown, k.store.get(made[0]["id"])["state"]])
     out = notifier.claim(k, {"id": "job-deliver", "deliver": "room:team"}, "exec-room", clock[0])
     check("K13-T7 on a shared route it is withdrawn with a logged reason",
           out == [] and k.store.get(made[0]["id"])["state"] == "withdrawn"
@@ -9817,6 +9837,75 @@ def part_lookback(base):
           and note["state"] == "withdrawn" and note["payload"]["text"] == "" and "ready" not in slots(k) and "armed" not in slots(k)
           and packet(k)[1] == [], [len(waiting), note["state"], slots(k)])
 
+    def switch(k, name, value):
+        path = k.home / "muse" / "PROACTIVE_PREFERENCES.md"
+        path.write_text(path.read_text().replace(f'"{name}": {json.dumps(not value)}', f'"{name}": {json.dumps(value)}'))
+
+    k, clock, host = world("switched-off")
+    ready(k, clock, host)
+    got, items = packet(k)
+    send(k, got, items[0])
+    chat(host, clock, session="s5")
+    k.tick()
+    clock[0] += 31 * 60
+    k.tick()
+    chat(host, clock, session="s6")
+    k.tick()
+    before = slots(k)
+    switch(k, "lookback", False)
+    k.tick()
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-off", clock[0])
+    check("K13-T7 switching lookback off withdraws what was not sent and ends armed and ready slots",
+          before == ["armed", "done", "ready"] and slots(k) == ["done", "superseded", "superseded"] and out == []
+          and [e["state"] for e in notices(k)] == ["withdrawn"], [before, slots(k), [e["state"] for e in notices(k)]])
+
+    k, clock, host = world("late")
+    chat(host, clock)
+    k.tick()
+    clock[0] += 45 * 60
+    k.tick()
+    check("K13-T7 a tick 15 minutes after the debounce still readies the slot", slots(k) == ["ready"], slots(k))
+
+    k, clock, host = world("quoted")
+    said = "My synthetic private remark: the placeholder diagnosis is something I have not told anyone at the office yet, keep it."
+    ready(k, clock, host, text=said)
+    got, items = packet(k)
+    option = {"label": "a", "verification": said[:120]}
+    prepared = {"kind": "options", "title": "t", "body": "Nothing copied.", "decision_needed": "rerun?",
+                "options": [option, {"label": "b", "verification": "x"}]}
+    refused = [send(k, got, items[0], **extra).get("error", "") for extra in (
+        {"topic": said[:100]}, {"decision_needed": said[:120]}, {"claim": said[:120]}, {"prepared": prepared},
+        {"prepared": {**prepared, "options": None, "title": said[:100]}})]
+    refused.append(k.submit(got["id"], [{"candidate_ref": items[0]["ref"], "verdict": "skip", "why": said[:120]}])[0].get("error", ""))
+    check("K13-T7 no string the model supplies may quote the conversation", all("quote" in e for e in refused) and not notices(k), refused)
+
+    k, clock, host = world("delivered")
+    ref = ready(k, clock, host)
+    got, items = packet(k)
+    send(k, got, items[0], prepared={"kind": "draft", "title": "Runner notes", "body": "synthetic runner notes", "decision_needed": "rerun?"})
+    out = notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-d", clock[0])
+    notifier.apply(k, out[0], {"status": "sent", "outcome": "delivered"}, clock[0])
+    signal = k.store.query("signal", natural_key=lookback.signal_of("s1", int(ref.split(":")[1])))[0]
+    kept = k.home / "muse" / notices(k)[0]["payload"]["attachment"]
+    original = kept.read_bytes()
+    target = kept.with_name("elsewhere")
+    target.write_bytes(original)
+    kept.unlink()
+    kept.symlink_to(target)
+    try:
+        refused = records.forget(k, signal, now=clock[0])
+    except Exception as exc:
+        refused = type(exc).__name__
+    check("K13-T7 forget does not report success while the prepared file cannot be removed",
+          refused == "DomainError" and notices(k)[0]["payload"]["text"] == "" and notices(k)[0]["payload"]["artifact"], refused)
+    kept.unlink()
+    kept.write_bytes(original)
+    done = records.forget(k, k.store.get(signal["id"]), now=clock[0])
+    note = notices(k)[0]["payload"]
+    check("K13-T7 forget deletes the prepared file of a delivered look-back and clears artifact and attachment",
+          done["result"] == "forgotten" and not kept.exists() and note["artifact"] is None and note["attachment"] is None,
+          [done, kept.exists(), note.get("artifact"), note.get("attachment")])
+
     k, clock, host = world("edition", editions=True, lookback=True)
     ready(k, clock, host)
     got, items = packet(k)
@@ -9840,7 +9929,7 @@ def main():
                            ("suggestions", part_suggestions), ("commitment", part_commitment), ("annual_date", part_annual_dates), ("k5", part_k5),
                            ("brief", part_brief), ("preferences", part_preferences), ("quieting", part_quieting), ("opportunities", part_opportunities), ("t17", part_t17),
                            ("candidates", part_candidates), ("pacing", part_pacing),
-                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("lookback", part_lookback)):
+                           ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("lookback", part_lookback)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

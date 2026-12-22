@@ -190,6 +190,8 @@ def forget(k, e, *, now):
             for derived in store.query("suggestion"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_suggestion(k, derived, now)
+    if kind == "signal":  # outside the transaction: the file lock is always taken first
+        lookback.forget_files(k, e["natural_key"], now)
     return {"result": "forgotten", "id": e["id"]}
 
 

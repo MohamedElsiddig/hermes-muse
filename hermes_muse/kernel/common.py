@@ -35,7 +35,7 @@ def check_preferences(prefs):
     valid = (all(type(prefs[k]) is int and low <= prefs[k] <= high
                  for k, low, high in (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50),
                                       ("min_gap_minutes", 0, 1440), ("bundle_max", 1, 5),
-                                      ("topic_pause_after", 0, 10), ("topic_pause_days", 1, 90)))
+                                      ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90)))
              and (prefs["daily_max"] is None or type(prefs["daily_max"]) is int and 0 <= prefs["daily_max"] <= 50)
              and all(prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day"))
              and isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
