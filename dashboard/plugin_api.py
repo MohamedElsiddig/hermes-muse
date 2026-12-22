@@ -590,12 +590,12 @@ def findings(cursor: str | None = None, limit: int = Query(25, ge=1, le=100), se
 
 @router.get("/why")
 def why_query(packet_id: str, ref: str, selected_profile: str | None = None):
-    return read(_views.Views(home(selected_profile)).why, packet_id=packet_id, ref=ref)
+    return JSONResponse(read(_views.Views(home(selected_profile)).why, packet_id=packet_id, ref=ref), headers=NO_STORE)
 
 
 @router.get("/why/{object_id}")
 def why(object_id: str, selected_profile: str | None = None):
-    return read(_views.Views(home(selected_profile)).why, object_id)
+    return JSONResponse(read(_views.Views(home(selected_profile)).why, object_id), headers=NO_STORE)
 
 
 @router.get("/decisions")

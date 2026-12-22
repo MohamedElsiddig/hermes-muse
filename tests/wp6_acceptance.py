@@ -920,8 +920,11 @@ def part_views(home):
     entity = next((rows[0] for kind in ("goal", "notice", "signal", "interest", "finding", "feed", "idea",
                                         "assignment", "watch", "source")
                    if (rows := store.query(kind, limit=1))), None)
-    why_entity = api.why(object_id=entity["id"], selected_profile=None) if entity else {}
-    why_packet = api.why_query(packet_id=packet["id"], ref=item["ref"], selected_profile=None) if packet and item else {}
+    def why_reply(response):
+        return json.loads(response.body) if response.headers.get("cache-control") == "no-store" else {}
+
+    why_entity = why_reply(api.why(object_id=entity["id"], selected_profile=None)) if entity else {}
+    why_packet = why_reply(api.why_query(packet_id=packet["id"], ref=item["ref"], selected_profile=None)) if packet and item else {}
 
     def status_of(fn):
         try:
@@ -940,7 +943,7 @@ def part_views(home):
           and why_entity.get("shell", {}).get("id") == entity["id"]
           and why_packet.get("packet", {}).get("id") == packet["id"]
           and len(missing) == 3 and all(s == 404 for s in missing)
-          and "why" in features and {"/why", "/why/{object_id}"} <= paths and route_methods_ok(),
+          and "why" in features and {"/why", "/why/{object_id}", "/decisions"} <= paths and route_methods_ok(),
           {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
            "missing": missing})
     check("dashboard: route allowlist is GET/HEAD plus the 6 write routes (PUT /preferences, 5 POSTs); /settings and /preferences exist and /preferences has no GET",

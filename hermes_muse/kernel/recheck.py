@@ -401,6 +401,29 @@ def forget_copies(k, refs, now):
                     patch(k.store, e["id"], reason="recheck:forget", payload={"items": items}, now=now)
 
 
+BLANK = ("text", "message", "title", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
+
+
+def forget_notices(k, notices, now):
+    """Blank what these notices say, sent ones included, and every stored copy; ids, states and decisions stay.
+    Caller holds the Store transaction."""
+    if notices:
+        forget_copies(k, {e["id"] for e in notices}, now)
+    for e in notices:
+        p = e["payload"]
+        if p.get("forgotten"):
+            continue
+        if e["state"] in notifier.UNSENT:
+            notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
+        blank = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None,
+                 "forgotten": True}
+        if p.get("topic") not in notifier.TOPIC_CATEGORIES:  # a code topic is Muse's own enum, and names its category
+            blank.update(topic="", topic_key="")
+        if p.get("answer"):
+            blank["answer"] = {"at": p["answer"].get("at")}  # still answered, without the words
+        patch(k.store, e["id"], reason="forget", payload=blank, now=now)
+
+
 def scrub(k, now):
     """Tick step: an expired packet keeps no clips either (submit clears its own)."""
     n = 0

@@ -1633,8 +1633,16 @@ def native(base):
           {"caller": caller, "inherited_env_cli": inherited, "faults": list(adapter.faults)[:3], "reply": reply})
 
 
+def why_surface():
+    read = s.MAIN["read"][2]["properties"]["kind"]["enum"]
+    check("K13-T20 surface static: decision is a read kind, not forgettable or rateable; 17 actions unchanged",
+          "decision" in s.ENTITY_KINDS and "decision" in read and "decision" not in s.FORGETTABLE
+          and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 17, read)
+
+
 def main():
     static()
+    why_surface()
     writes_only_in_kernel()
     with tempfile.TemporaryDirectory() as tmp:
         dynamic(Path(tmp) / "a")

@@ -507,8 +507,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `GET /funnel` shows what happened from runs to reactions, as counts and enums read from the Store (never notice
    text), with per-day counts kept in `meta.funnel` for a year.
    "Why / why not" reads the decision log as ids, enums and numbers (`kernel/why.decisions`, 90 days):
-   `read(kind=decision)` in the user's own conversation and `GET /decisions`. A trace of a notice whose source was
-   forgotten keeps ids and reasons and drops all text. Three runs of a packet job failing in a row within a
+   `read(kind=decision)` in the user's own conversation and `GET /decisions`. Forgetting a commitment, annual date,
+   suggestion, interest, Feed article or signal also blanks the notices drafted from it, delivered ones too, and the
+   daily briefs that listed it; ids, states and decisions stay. Job runs and delegated tasks see only ids, enums and
+   times of private notices and of those naming a Sensitive page or carrying a private claim. Three runs of a packet job failing in a row within a
    day, or 48 recheck packets in one day, stop new packets for that job until the next local day (Health
    `circuit_breaker`); after a pause only new failures count. Intake, reminders and delivery are never stopped.
    Release bar before any change that raises how much Muse sends: no hard-gate regression in

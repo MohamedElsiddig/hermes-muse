@@ -307,6 +307,10 @@ def row(e):
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 
 
+REMAINS = ("Messages already delivered to a chat, the original conversation, and anything written from it elsewhere "
+           "(such as a goal, a note or a reminder you accepted) are not removed.")
+
+
 class Surface:
     def __init__(self, kernel):
         self.k = kernel
@@ -466,7 +470,7 @@ class Surface:
                 raise ValueError("forgetting a file needs expected_revision from read")
             records.forget_content(self.k, content_path(kind, d["id"]), d["expected_revision"], now=self.now())
             return {"result": "deleted", "kind": kind, "id": d["id"]}
-        return records.forget(self.k, self.entity(kind, d["id"]), now=self.now())
+        return {**records.forget(self.k, self.entity(kind, d["id"]), now=self.now()), "remains": REMAINS}
 
     def muse_manage_watch_create(self, d, call):
         slug = d["goal_id"]
@@ -518,6 +522,7 @@ class Surface:
         user = call.get("kind") == "user"
         if not user and (kind == "decision" or str(d.get("id") or "").startswith("decision:")):
             raise PermissionError("the decision log is read only in the user's own conversation")
+        view = (lambda e: e) if user else claims.veil(self.k)
         if kind == "trace":
             packet_id, ref = d.get("packet_id"), d.get("ref")
             if packet_id or ref:
@@ -525,10 +530,10 @@ class Surface:
                     raise bad("data.id", "cannot be combined with packet_id/ref for kind=trace")
                 if not (packet_id and ref):
                     raise bad("data.ref" if packet_id else "data.packet_id", "is required with the other selector for kind=trace")
-                return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref)
+                return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref, view=view)
             if not d.get("id"):
                 raise bad("data.id", "is required for kind=trace (or pass packet_id and ref)")
-            out = why.trace(self.k.store, self.now(), entity_id=d["id"])
+            out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view)
             return out if user else {f: v for f, v in out.items() if f != "decisions"}
         if kind in CONTENT:
             return self.read_content(kind, d)
@@ -539,7 +544,7 @@ class Surface:
             e = self.entity(kind, d["id"])
             if not shown(e):
                 raise KeyError(f"unknown {kind} {d['id']!r}; list them with read(kind={kind})")
-            out = {**e, "events": store.events(e["id"])[-10:]}
+            out = {**view(e), "events": store.events(e["id"])[-10:]}
             found = kind == "goal" and goals.read(self.k.home, e["natural_key"])
             if found:
                 out.update(record=found[0], **page("body", found[1], offset))
@@ -558,7 +563,7 @@ class Surface:
             rows = [row(e) for e in store.query("opportunity")
                     if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
         else:
-            rows = [row(e) for e in reversed(store.query(kind))
+            rows = [row(e) for e in map(view, reversed(store.query(kind)))
                     if shown(e) and (not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold())]
         items, chars = [], 0
         for r in rows[offset:offset + limit]:

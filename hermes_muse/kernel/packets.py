@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .. import rules
-from . import artifacts, assignments, candidates, commitments, dates, editions, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, claims, commitments, dates, editions, goals, intake, journal, lookback, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -191,7 +191,7 @@ def patrol_items(k, n, now, offered):
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
-        "notified": notifier.recent(k.store, now),
+        "notified": notifier.recent(k.store, now, claims.veil(k)),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
         "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now)}
 
@@ -245,7 +245,7 @@ def ponder_items(k, n, now, offered):
     signals = rows
     return items, {
         "goals": open_goals,
-        "notices": notifier.recent(k.store, now)[:10],
+        "notices": notifier.recent(k.store, now, claims.veil(k))[:10],
         "signals": [{"at": e["payload"].get("created"), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
                      "excerpt": clip(intake.item(e)["excerpt"], 300)} for e in signals],

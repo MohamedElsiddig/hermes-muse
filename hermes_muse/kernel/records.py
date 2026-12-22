@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, claims, commitments, dates, lookback, maintenance, notifier, suggestions
+from . import artifacts, brief, claims, commitments, dates, lookback, maintenance, notifier, recheck, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -101,6 +101,14 @@ def reset_learning(k):
     return {"result": "reset"}
 
 
+def _forget_drawn(k, ref, now, said=""):
+    """Blank every notice drafted from the entity `ref`, and each daily brief that listed it as `said`."""
+    def drawn(p):
+        return (ref in (p.get("evidence") or ()) or p.get("interest_id") == ref
+                or bool(said) and p.get("topic") == notifier.BRIEF_TOPIC and said in notifier.text_of(p))
+    recheck.forget_notices(k, [n for n in k.store.query("notice") if drawn(n["payload"])], now)
+
+
 def _forget_commitment(k, e, now):
     """Scrub one commitment (open -> dropped, terminal states patched in place), leave its tombstone and withdraw
     any unsent reminder naming it. Caller holds the Store transaction."""
@@ -111,6 +119,7 @@ def _forget_commitment(k, e, now):
         patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
     commitments.withdraw_notices(k, e["id"], "forget", now)
+    _forget_drawn(k, f"commitment:{e['id']}", now, brief._label(e["payload"].get("what")))
 
 
 def _forget_annual_date(k, e, now):
@@ -123,6 +132,7 @@ def _forget_annual_date(k, e, now):
         patch(store, e["id"], "removed", expect=("active",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
     dates.withdraw_notices(k, e["id"], "forget", now)
+    _forget_drawn(k, f"annual_date:{e['id']}", now, brief._label(e["payload"].get("label")))
 
 
 def _forget_suggestion(k, e, now):
@@ -135,6 +145,7 @@ def _forget_suggestion(k, e, now):
         patch(store, e["id"], "dismissed", expect=("pending",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
     suggestions.withdraw_notices(k, e["id"], "forget", now)
+    _forget_drawn(k, f"suggestion:{e['id']}", now)
 
 
 def _forget_opportunity(k, e, now):
@@ -154,6 +165,8 @@ def forget(k, e, *, now):
     and suggestions derived from it; a Feed item is deleted."""
     maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
     if e["kind"] == "feed":
+        with k.store.atomic():
+            _forget_drawn(k, e["id"], now)
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
     kind, store = e["kind"], k.store
@@ -181,6 +194,8 @@ def forget(k, e, *, now):
             patch(store, e["id"], to, expect=("new", "parked") if kind == "signal" else ("active", "expired"),
                   reason="forget", payload={**scrub, "forgotten": True}, now=now) or \
                 patch(store, e["id"], reason="forget", payload={**scrub, "forgotten": True}, now=now)
+        if kind == "interest":
+            _forget_drawn(k, e["id"], now)
         if kind == "signal":
             lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
             stated = [c for c in store.query("claim") if e["natural_key"] in c["payload"]["source_refs"]]

@@ -297,11 +297,12 @@ def known(store, key, now):
     return next((e for e in events(store, now) if e["natural_key"] == key or key in e["payload"].get("keys", ())), None)
 
 
-def recent(store, now):
-    """Patrol's `context.notified`: refs to the notified events, so an item about one of them can name it."""
+def recent(store, now, view=lambda e: e):
+    """Patrol's `context.notified`: refs to the notified events, so an item about one of them can name it.
+    `view` (claims.veil) strips what a job run may not read."""
     return [{"ref": e["id"], "state": e["state"], "title": e["payload"].get("title"), "topic": e["payload"].get("topic"),
              "text": clip(text_of(e["payload"]), 200)}
-            for e in events(store, now) if e["payload"].get("topic") not in CODE_TOPICS][:NOTIFIED]
+            for e in map(view, [e for e in events(store, now) if e["payload"].get("topic") not in CODE_TOPICS][:NOTIFIED])]
 
 
 def alias(k, notice_id, key, now):
@@ -817,6 +818,7 @@ def apply(k, e, receipt, now):
             p = current["payload"] if current else {}
             retries = (p.get("retries") or 0) + 1
             if (current and current["state"] == e["state"] and current["state"] in ("sending", "unknown")
+                    and not p.get("forgotten")  # nothing left to resend
                     and p.get("delivery_key") and p.get("execution_id")
                     and retries <= MAX_DELIVERY_RETRIES
                     and (current["deadline"] is None or current["deadline"] > now)):

@@ -161,6 +161,32 @@ def offerable(k):
                       and not _names(names, e["payload"]))
 
 
+NOTICE_IDS = ("kind", "priority", "requested_priority", "type", "generation", "goal_id", "interest_id", "assignment_id",
+              "next_eligible", "verified_at", "generated_at", "dispatched_at", "sent_at", "delivery_key")
+NOTICE_WORDS = ("title", "text", "message", "topic", "claim", "rationale", "novelty_basis", "decision_needed",
+                "urgent_reason", "recommendation", "options", "sources", "upstream_id")
+
+
+def veil(k):
+    """A view of an entity for a job run: a notice that is private, names a Sensitive page or carries a claim a job may
+    not see keeps only ids, enums and times. Anything else is returned as it is."""
+    ok = offerable(k)
+
+    @functools.cache
+    def secret():
+        return {people.fold(e["payload"]["value"]) for e in k.store.query("claim") if e["payload"].get("value") and not ok(e)}
+
+    def view(e):
+        if e["kind"] != "notice":
+            return e
+        p = e["payload"]
+        said = " ".join(str(p.get(f) or "") for f in NOTICE_WORDS)
+        if not p.get("private") and ok({"payload": {"subject": said}}) and not people.search(secret(), people.fold(said)):
+            return e
+        return {**e, "natural_key": "", "payload": {**{f: p[f] for f in NOTICE_IDS if f in p}, "hidden": True}}
+    return view
+
+
 def changed_since(k, since):
     """Claims created, replaced or revived after `since`, newest first, for the recheck delta."""
     ok = offerable(k)

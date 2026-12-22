@@ -3218,6 +3218,7 @@ def part_why_not(base):
     """K13-T20: why / why not is read from the decision log: ids, enums and numbers, for the user only."""
     from hermes_muse import surface, views
     from hermes_muse.kernel import commitments, records, why
+    from hermes_muse.kernel.common import patch
 
     clock = [T0]
     host = FakeHost(lambda: clock[0])
@@ -3273,12 +3274,104 @@ def part_why_not(base):
     clock[0] = T0 + 4
     k.tick(clock[0])
     sent = next(e for e in k.store.query("notice") if f"commitment:{c['id']}" in e["payload"]["evidence"])
+    for state in ("sending", "sent"):
+        patch(k.store, sent["id"], state, reason="test:deliver", now=clock[0])
+    sent = k.store.get(sent["id"])
     before = why.trace(k.store, clock[0], entity_id=sent["id"])
     records.forget(k, k.store.get(c["id"]), now=clock[0])
     after = why.trace(k.store, clock[0], entity_id=sent["id"])
     check("K13-T20 a trace never repeats the notice text of a forgotten item, and keeps its ids and reasons",
           "Secretword" in json.dumps(before) and "Secretword" not in json.dumps(after) and after["forgotten"] is True
-          and after["shell"]["id"] == sent["id"] and "decisions" in after, after)
+          and after["shell"]["id"] == sent["id"] and "decisions" in after and after["shell"]["natural_key"] == ""
+          and after["keys"] == [], after)
+
+    # forgetting reaches the sent notices themselves, and every reader agrees
+    stored = k.store.get(sent["id"])["payload"]
+    listed = call({"kind": "notice", "query": "Secretword errand"})["result"]["items"]
+    check("K13-T20 forgetting blanks the sent notice's title and text, keeping ids and state",
+          stored["text"] == stored["title"] == "" and stored["forgotten"] and k.store.get(sent["id"])["state"] == sent["state"]
+          and listed == [] and "Secretword errand" not in json.dumps([views.Views(home).notices(now=clock[0]),
+                                                                     call({"kind": "notice", "id": sent["id"]})]), stored)
+
+    def drawn(evidence, key, **extra):
+        return notifier.draft(k, text=f"Drawnword {key}", title=f"Drawnword {key}", evidence=[evidence], notice_key=key,
+                              now=clock[0], **extra)
+
+    def blank(e):
+        return "Drawnword" not in json.dumps(k.store.get(e["id"]))
+
+    def forgot(kind, entity):
+        return call_as("forget", {"kind": kind, "id": entity["id"]})
+
+    def call_as(action, data):
+        return ui.handle("muse_manage", {"action": action, "data": data}, {"kind": "user"})
+
+    feed = k.store.create("feed", "feed-why", {"title": "Drawnword", "sources": [], "created": T0}, now=T0)
+    from_feed = drawn(feed["id"], "src:why-feed")
+    reply = forgot("feed", feed)
+    interest = records.remember(k, "interest", title="Why interest", now=clock[0])
+    interest = k.store.get(interest["id"])
+    from_interest = drawn("o1", "src:why-interest", interest_id=interest["id"])
+    forgot("interest", interest)
+    check("K13-T20 forgetting a Feed article or an interest blanks what was drafted from it",
+          blank(from_feed) and blank(from_interest) and reply["result"]["remains"], [reply, k.store.get(from_feed["id"])])
+
+    ref = "chat:why-signal"
+    c2 = commitments.add(k, ref, what="Drawnword promise", now=clock[0])
+    from_signal = drawn(f"commitment:{c2['id']}", "src:why-signal")
+    brief = drawn("o1", "brief:why", topic=notifier.BRIEF_TOPIC)
+    k.store.create("signal", ref, {"excerpt": "Drawnword", "session_id": "chat", "created": T0}, now=clock[0],
+                   deadline=clock[0] + D)
+    brief_text = "Commitments due: Drawnword promise"
+    patch(k.store, brief["id"], reason="test:text", payload={"text": brief_text}, now=clock[0])
+    signal = k.store.query("signal", natural_key=ref)[0]
+    forgot("signal", signal)
+    check("K13-T20 forgetting a signal blanks notices of what came from it, and a brief that listed it",
+          blank(from_signal) and blank(brief), [k.store.get(from_signal["id"]), k.store.get(brief["id"])])
+
+    late = drawn("o1", "src:why-late", expires=clock[0] + 10 * D)
+    patch(k.store, late["id"], "sending", reason="test:sending", now=clock[0],
+          payload={"delivery_key": "d", "execution_id": "x", "job_id": "j", "forgotten": True})
+    moved = notifier.apply(k, k.store.get(late["id"]), {"status": "failed", "reason": "run_failed"}, clock[0])
+    check("K13-T20 a forgotten notice is never retried as an empty message", moved["state"] == "failed", moved)
+
+    # job runs get ids and enums for private and sensitive notices
+    from hermes_muse.kernel import claims, packets
+    (home / "muse" / "memory" / "people").mkdir(parents=True, exist_ok=True)
+    page = home / "muse" / "memory" / "people" / "zelda.md"
+    page.write_text("# Zelda Quux\nSensitive: yes\n", encoding="utf-8")
+    claims.assert_(k, {"subject": "Zelda Quux", "predicate": "city", "value": "Hiddenville"}, "chat:z", clock[0], clock[0])
+    lookback_note = drawn("o1", "src:why-private", extra={"private": True, "lookback_session": "s9"})
+    named = notifier.draft(k, text="Lunch with Zelda Quux", title="Lunch", evidence=["o1"], notice_key="src:why-named",
+                           now=clock[0])
+    def sight(kind, caller):
+        got = [call({"kind": "notice"}, caller)["result"], call({"kind": "notice", "id": kind["id"]}, caller),
+               call({"kind": "trace", "id": kind["id"]}, caller)]
+        return json.dumps(got), got
+
+    for caller in ("cron", "child", "automation"):
+        text, got = sight(named, caller)
+        hidden = sight(lookback_note, caller)[1]
+        check(f"K13-T20 {caller} sees no text of a private or Sensitive-naming notice",
+              "Zelda" not in text and "Lunch" not in text and got[1]["ok"] and got[2]["ok"]
+              and "Drawnword why-private" not in json.dumps(hidden) and hidden[1]["result"]["payload"]["kind"] == "tell",
+              [got[1:], hidden[1:]])
+    notified = json.dumps(packets.patrol_items(k, 5, clock[0], frozenset())[1]["notified"])
+    mine = sight(named, "user")[0]
+    check("K13-T20 patrol's notified follows the same rule, and the user still sees everything",
+          "Zelda" not in notified and "Drawnword why-private" not in notified and named["id"] in notified
+          and "Lunch with Zelda Quux" in mine, [notified, mine])
+    claims.hide_page(k, "memory/people/zelda.md")
+    page.unlink()
+    carried = notifier.draft(k, text="Trains to Hiddenville are late", title="Trains", evidence=["o1"],
+                             notice_key="src:why-claim", now=clock[0])
+    text = sight(carried, "cron")[0]
+    check("K13-T20 a notice carrying a private claim is hidden from job runs after its page is gone",
+          "Hiddenville" not in text and "Trains" not in text, text[:600])
+    group = call({"kind": "trace", "id": got[2]["result"]["shell"]["id"]}, "group")
+    decision = call({"kind": "decision"})["result"]["items"][0]["id"]
+    by_group = call({"kind": "trace", "id": decision}, "group")
+    check("K13-T20 a group caller cannot trace a decision", not by_group["ok"] and not group["ok"], by_group)
     return k
 
 
