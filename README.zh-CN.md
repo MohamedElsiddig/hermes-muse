@@ -91,7 +91,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 | `plugins.entries.hermes-muse.settings` | Muse 插件设置都放这里 | 优先于 `.config` 和旧位置 `plugins.hermes-muse`。旧位置还有设置时，Health 报 `probe.config_location` degraded，直到迁走为止。 |
 | ↳ `deliver` | 不设（回退到本 profile 的 Bot Chat） | 偏好里没设 `deliver` 时使用：`muse-deliver`（通知）、patrol/weekly/watch job 和 `muse-health` 的路由。job 在创建时取路由，之后刷新保留 job 现有的路由。 |
 | ↳ `health_deliver` | 可选的第二路由 | 安装时追加到 `muse-health` job 的路由上，告警变化或问题开放超过一天时模型整理的消息也发到这里。不设时，告警只出现在主会话和 Muse 页面上。之后删掉这个设置不会移除路由，需要自己改 job 的投递目标。 |
-| ↳ `source_intervals` | 不设（内置：mail 30 分钟、calendar 2 小时、reminders 1 小时、web/rss 6 小时） | `{来源 id 或类型: 分钟}`，决定 patrol 多久重查一次某个来源。间隔越短，模型开销越大。 |
+| ↳ `source_intervals` | 不设（内置：mail 30 分钟、calendar 2 小时、reminders 1 小时、web/rss 6 小时） | `{来源 id 或类型: 分钟}`，决定 patrol 多久重查一次某个来源。间隔越短，模型开销越大。连续失败的来源会退避（最多 24 小时加 10%，未连接时最多 6 小时）；被限流的来源停查 24 小时。持续失败满 30 小时会报到 Health。 |
 | `platform_toolsets`（仅在你维护显式列表时） | 包含 `muse` | `muse_manage`/`muse_job` 注册在 toolset `muse` 下。列表里缺了它，这两个工具就不可见：job 无法 submit，会话里也无法管理目标。 |
 | `timezone`（或 `HERMES_TIMEZONE`） | 你的 IANA 时区 | 静默时段、每日预算、每日建目标上限和默认调度都按 Hermes 的 profile 时间计算。不设时使用服务器本地时间。 |
 | `memory.write_approval` | `false`（默认） | 设为 `true` 后，因为 cron 会话里没人能批准，所有记忆写入（包括新增）都会被暂存待批，intake 就永远存不下任何事实。intake 的写入由 Muse 自己把关（见下一行）。 |

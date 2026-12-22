@@ -154,7 +154,7 @@ JOB_ACTIONS = {
                         ["title"], upstream_id=text(500, "message-id, event id+revision, reminder id or URL"),
                         title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000))},
                     limitation_code=text(64, "a stable code when the source could only be read partly"),
-                    error=text(300, "the source could not be read"))),
+                    error=text(300, "the source could not be read; start with rate_limit: when the provider throttles you"))),
     "submit": ("write", "Results for packet items, one per item; the packet's schema lists the shapes. Idempotent per item.",
                obj(["packet_id", "results"], packet_id=ID,
                    results={"type": "array", "maxItems": 100,

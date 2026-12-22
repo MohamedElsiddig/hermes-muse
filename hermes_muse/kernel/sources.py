@@ -4,8 +4,12 @@ Session sources classify as user / machine / unclassified. Only `user` is signal
 unclassified source is ignored here and reported by the host probe `signal_purity`.
 External sources (`<kind>:<account>`, e.g. `mail:work`) have a minimum check interval and a SourceState
 that observe() moves: the same limitation code 5 times in a row becomes `limited` (no longer a gap),
-an error is `failing` and flagged for Health after 3 in a row, a clean check is `ok`.
+an error is `failing` and flagged for Health after 3 in a row (Health also reports one failing for 30h), a clean
+check is `ok`. Errors in a row double the wait (at most 24h, 6h for `not connected:`); an error starting
+`rate_limit:` stops that source for 24h. Any successful read resets this.
 """
+import hashlib
+
 from ..host.sessions import classify  # noqa: F401 - one classification for intake, goals and the probe
 from .common import H, patch
 from .store.keys import SOURCE_ID
@@ -14,6 +18,9 @@ from .store.keys import SOURCE_ID
 INTERVALS = {"calendar": 2 * H, "mail": 30 * 60, "reminders": H, "web": 6 * H, "rss": 6 * H}
 DEFAULT_INTERVAL = H
 LIMITED_AFTER, FAILING_ALERT = 5, 3
+BACKOFF_CAP = RATE_LIMIT_STOP = 24 * H
+RATE_LIMIT, NOT_CONNECTED = "rate_limit:", "not connected:"
+NOT_CONNECTED_CAP = 6 * H  # the user may connect it any time: look again the same day
 
 
 def check_id(source_id):
@@ -32,8 +39,34 @@ def interval(source_id, overrides=None):
     return INTERVALS.get(kind, DEFAULT_INTERVAL)
 
 
+def next_check(source_id, payload, overrides=None):
+    """When a source may be checked again; 0 for one never checked. Rows from older versions lack `rate_limited`."""
+    every, last = interval(source_id, overrides), payload.get("last_checked") or 0
+    fails = payload.get("fail_streak") or 0
+    if not last or not fails:
+        return last + every if last else 0
+    off = str(payload.get("error") or "").strip().lower().startswith(NOT_CONNECTED)
+    backoff = min(every * 2 ** min(fails, 4), NOT_CONNECTED_CAP if off else BACKOFF_CAP)
+    # never sooner than the configured interval, even when that is longer than the cap
+    delay = max(every, RATE_LIMIT_STOP if payload.get("rate_limited") else backoff)
+    spread = int(hashlib.sha256(source_id.encode()).hexdigest()[:8], 16) / 0xffffffff
+    return last + delay * (1 + 0.1 * spread)
+
+
+def paused(store, now, overrides=None):
+    """Failing sources still backing off: their evidence is unavailable, not empty. Soonest retry first."""
+    out = []
+    for e in store.query("source", state="failing"):
+        retry = SOURCE_ID.fullmatch(e["natural_key"]) and next_check(e["natural_key"], e["payload"], overrides)
+        if retry and retry > now:
+            out.append({"source_id": e["natural_key"], "state": e["state"], "retry_at": retry,
+                        "rate_limited": bool(e["payload"].get("rate_limited")),
+                        "last_success": e["payload"].get("last_success")})
+    return sorted(out, key=lambda s: (s["retry_at"], s["source_id"]))
+
+
 def due(store, now, overrides=None):
-    """Known (observed or configured) sources whose minimum interval has passed, least recently checked first."""
+    """Known (observed or configured) sources whose interval or backoff has passed, least recently checked first."""
     states = {e["natural_key"]: e for e in store.query("source") if SOURCE_ID.fullmatch(e["natural_key"])}
     configured = {str(k) for k in (overrides or {}) if SOURCE_ID.fullmatch(str(k))}
     out = []
@@ -41,9 +74,10 @@ def due(store, now, overrides=None):
         e = states.get(source_id)
         last = (e["payload"].get("last_checked") if e else None) or 0
         every = interval(source_id, overrides)
-        if last + every <= now:
+        if next_check(source_id, e["payload"] if e else {}, overrides) <= now:
             out.append({"source_id": source_id, "state": e["state"] if e else "new",
                         "last_checked": last or None, "every_minutes": int(every // 60),
+                        "rate_limited": bool(e and e["payload"].get("rate_limited")),
                         "last_success": e["payload"].get("last_success") if e else None})
     return sorted(out, key=lambda s: (s["last_checked"] or 0, s["source_id"]))
 
@@ -56,13 +90,20 @@ def record(store, source_id, *, limitation_code=None, error=None, now):
         previous = e["payload"]
         if error:
             fails = previous.get("fail_streak", 0) + 1
-            state, data = "failing", {"fail_streak": fails, "health": fails >= FAILING_ALERT, "error": str(error)[:300]}
+            # start of this failure run; an older failing row only has its last failed check
+            since = previous.get("failing_since") or (previous.get("last_checked") if previous.get("fail_streak") else None)
+            state, data = "failing", {"fail_streak": fails, "health": fails >= FAILING_ALERT, "error": str(error)[:300],
+                                      "failing_since": since or now,
+                                      "rate_limited": str(error).strip().lower().startswith(RATE_LIMIT)}
         elif limitation_code:
             code = str(limitation_code)[:64]
             streak = previous.get("limit_streak", 0) + 1 if previous.get("limitation_code") == code else 1
             state = "limited" if streak >= LIMITED_AFTER else "ok"
-            data = {"limitation_code": code, "limit_streak": streak, "gap": streak < LIMITED_AFTER, "fail_streak": 0, "health": False}
+            data = {"limitation_code": code, "limit_streak": streak, "gap": streak < LIMITED_AFTER, "fail_streak": 0, "health": False,
+                    "failing_since": None,
+                    "rate_limited": False}
         else:
             state, data = "ok", {"limitation_code": None, "limit_streak": 0, "gap": False, "fail_streak": 0,
-                                 "health": False, "error": None, "last_success": now}
+                                 "health": False, "error": None, "last_success": now, "rate_limited": False,
+                                 "failing_since": None}
         return patch(store, e["id"], state, reason=f"observe:{state}", payload={**data, "last_checked": now}, now=now)
