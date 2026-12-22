@@ -3,10 +3,14 @@ cards in the profile's Bot Chat instead of muse-deliver sending them as text.
 
 `meta.ui_worker` is the worker's heartbeat, written only while it can deliver. While it is fresh, notifier.claim
 leaves every notice to the worker except the ones a card could not show (`text_only`). A card Hermes surely did not
-show goes back to muse-deliver; one that may have landed is `unknown` and never sent again.
+show goes back to muse-deliver. One that may have landed is never sent as text: the worker re-posts the same card into
+the same conversation, which Hermes answers `duplicate` rather than showing it twice, and it stays `unknown` otherwise.
 """
+from datetime import datetime
+
+from ..host.sessions import clean
 from . import candidates, notifier
-from .common import H, patch
+from .common import H, patch, preferences
 from .store import keys
 
 WORKER = "ui_worker"
@@ -14,6 +18,8 @@ STALE = 120                # seconds a heartbeat counts; the worker beats every 
 RATE_BACKOFF = 600
 CLAIM_KEPT = 2 * H         # a released notice keeps at least this much life for muse-deliver
 ROUTE = "bot-chat"
+CARD_MAX = 2000            # gateway/plugin_cards.py TEXT_MAX
+PROBES = 5                 # re-posts of one card without a known outcome
 # Result codes of ctx.apost_card that mean nothing was shown (hermes_cli/plugin_cards.py, gateway/plugin_cards.py).
 # Anything else that is not ok or rate_limited may have landed.
 NOT_SHOWN = ("invalid_card", "consent_required", "invalid_target", "no_conversation", "gateway_unavailable",
@@ -71,5 +77,46 @@ def result(k, notice_id, answer, now):
 
 
 def card(k, e):
-    """The card of one claimed notice: the same text muse-deliver would print."""
-    return {"id": keys.card_id(e["id"]), "text": notifier.message([e], home=k.home)}
+    """The card of one claimed notice: the same text muse-deliver would print, through the same redaction."""
+    return {"id": keys.card_id(e["id"]), "text": clean(notifier.message([e], home=k.home))}
+
+
+def uncertain(k, chat, now):
+    """[(notice, may go out now)] of the cards a re-post can still settle. Hermes dedupes a card id within one
+    conversation only, so a card posted elsewhere, or before a newer conversation took the route, is left alone."""
+    if chat.get("superseded"):
+        return []
+    prefs, tz = preferences(k.home), k.tz()
+
+    found = []
+    for e in k.store.query("notice", state=("sending", "unknown")):
+        p = e["payload"]
+        if not (p.get("ui_claim") and p.get("ui_chat") == chat["id"] and p.get("ui_probes", 0) < PROBES and notifier.text_of(p)):
+            continue
+        item = notifier.topic_prefs(prefs, p.get("topic"))
+        at = notifier.gate(p.get("priority", "ordinary"), item, now, tz)  # None: that priority is off
+        if at is not None and p.get("topic") not in item["blocked_topics"] and not notifier.stopped(prefs, p):
+            found.append((e, at <= now))  # not yet: quiet hours
+    return found
+
+
+def probe(k, notice_id):
+    """Count one re-post before it is made, so a crash counts too; None when the notice no longer waits."""
+    return patch(k.store, notice_id, expect=("sending", "unknown"), reason="native:probe",
+                 payload=lambda e: {"ui_probes": e["payload"].get("ui_probes", 0) + 1})
+
+
+def probed(k, notice_id, answer, now):
+    """A re-post settles a notice only by landing. A refusal proves nothing about the first post, so it never
+    releases the notice to text."""
+    if answer.get("ok"):
+        with k.store.atomic():
+            e = k.store.get(notice_id)
+            if e and e["state"] in ("sending", "unknown"):
+                posted = e["payload"]["ui_claim"] if answer.get("status") == "duplicate" else now
+                patch(k.store, notice_id, "sent", reason="native:recovered", now=now,
+                      payload={"sent_at": posted, "ui_receipt": answer.get("card_id"),
+                               "receipt": {"reason": answer.get("status")}})
+    elif answer.get("error") == "card_conflict":  # it exists with other content: no retry can match it
+        patch(k.store, notice_id, expect=("sending", "unknown"), reason="native:card_conflict",
+              payload={"ui_probes": PROBES})

@@ -3,7 +3,6 @@ plainly and never raises, and on an older Hermes, outside a gateway process or u
 there is no gateway loop or card method, so the answer is always "cannot"."""
 import asyncio
 import contextvars
-import importlib
 import logging
 
 from . import profile_scope
@@ -20,7 +19,8 @@ class UI:
     def loop(self):
         """The running gateway's event loop, else None."""
         try:
-            return importlib.import_module("hermes_cli.plugin_messages")._gateway_loop()[1]
+            from hermes_cli.plugin_messages import _gateway_loop
+            return _gateway_loop()[1]
         except Exception:  # an older or absent gateway
             return None
 

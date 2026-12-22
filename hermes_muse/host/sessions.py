@@ -666,13 +666,24 @@ class Sessions(Part):
 
     @tolerant(list)
     def bot_chats(self):
-        """The profile's Bot Chat rows (delivery targets) with their host cwd and gateway route key ('' when unknown)."""
+        """The profile's Bot Chat rows (delivery targets), newest first and one per gateway route key: id, host cwd,
+        session_key ('' when unknown) and `superseded`, 1 when a newer conversation took that route."""
         if not self.path.exists():
             return []
         with reader(self.path) as db:
-            route = "session_key" if any(c[1] == "session_key" for c in db.execute("PRAGMA table_info(sessions)")) else "''"
-            return [dict(r) for r in db.execute(
-                f"SELECT id, cwd, {route} AS session_key FROM sessions WHERE title = ? AND COALESCE(archived, 0) = 0", (BOT_CHAT,))]
+            columns = {c[1] for c in db.execute("PRAGMA table_info(sessions)")}
+            route, newer = "''", "0"
+            if "session_key" in columns:
+                route = "session_key"
+                newer = ("EXISTS(SELECT 1 FROM sessions n WHERE n.session_key = s.session_key AND s.session_key != '' "
+                         "AND n.started_at > s.started_at)")
+            rows, seen = [], set()
+            for r in db.execute(f"SELECT id, cwd, {route} AS session_key, {newer} AS superseded FROM sessions s "
+                                "WHERE title = ? AND COALESCE(archived, 0) = 0 ORDER BY started_at DESC", (BOT_CHAT,)):
+                if r["session_key"] not in seen:
+                    rows.append(dict(r))
+                    seen |= {r["session_key"]} - {"", None}
+            return rows
 
     @tolerant(list)
     def main_sessions(self, since, tools=("muse_manage", "muse_job")):

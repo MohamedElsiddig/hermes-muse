@@ -365,6 +365,9 @@ def main():
         assert any(len(g) == 2 and g[0][1] == "POLICY_PREFIX" for g in probe.host_imports())
         assert (("agent.subagents.background", "get_durable_delegation"),
                 ("tools.async_delegation", "get_durable_delegation")) in probe.host_imports()
+        assert (("hermes_cli.plugin_messages", "_gateway_loop"),) in probe.host_imports()  # the UI worker's loop
+        from hermes_cli.plugin_messages import _gateway_loop
+        assert _gateway_loop() == (None, None)  # no gateway in this process
         with mock.patch.object(probe, "host_imports", return_value=[(("no_new", "X"), ("no_old", "X"))]):
             gone = probe.symbols(host)
         assert gone["status"] == "missing" and "no_new" in gone["detail"] and " or no_old" in gone["detail"], gone

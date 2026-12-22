@@ -99,6 +99,7 @@ def card_id(notice_id):
 
 
 def notice_of_card(card):
+    """The reverse of card_id, for the card's action routes (K13-T22)."""
     return card.replace("-", ":", 1)
 
 

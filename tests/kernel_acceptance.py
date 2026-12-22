@@ -2402,8 +2402,25 @@ def part_native(base):
     db.commit()
     db.close()
     check("NATIVE Bot Chat carries its gateway route key",
-          [(c["id"], c["session_key"]) for c in k.adapter.sessions.bot_chats()] == [("bot", "agent:local:bot")],
+          [(c["id"], c["session_key"], c["superseded"]) for c in k.adapter.sessions.bot_chats()] == [("bot", "agent:local:bot", 0)],
           list(k.adapter.faults)[-2:])
+    db = sqlite3.connect(home / "state.db")  # an older row of the same route, then a newer conversation on it
+    for (index,) in db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='sessions' "
+                               "AND sql LIKE '%UNIQUE%title%'").fetchall():
+        db.execute(f"DROP INDEX {index}")  # Hermes keeps titles unique today; the dedupe does not lean on it
+    db.execute("INSERT INTO sessions (id, source, chat_type, title, session_key, started_at) VALUES (?,?,?,?,?,?)",
+               ("bot-old", "cli", "dm", "Bot Chat", "agent:local:bot", now - 900))
+    db.commit()
+    deduped = [(c["id"], c["superseded"]) for c in k.adapter.sessions.bot_chats()]
+    db.execute("INSERT INTO sessions (id, source, chat_type, title, session_key, started_at) VALUES (?,?,?,?,?,?)",
+               ("after-new", "cli", "dm", None, "agent:local:bot", now - 30))
+    db.commit()
+    moved = [(c["id"], c["superseded"]) for c in k.adapter.sessions.bot_chats()]
+    db.execute("DELETE FROM sessions WHERE id IN ('bot-old', 'after-new')")
+    db.commit()
+    db.close()
+    check("NATIVE Bot Chat rows are one per route key, and a newer conversation on the route is told",
+          deduped == [("bot", 0)] and moved == [("bot", 1)], (deduped, moved))
     from gateway.plugin_cards import DISPLAY_KIND, model_line
     db = sqlite3.connect(home / "state.db")  # a posted card is stored as a user row nobody typed
     db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) VALUES (?,?,?,?,?,?)",
@@ -8552,7 +8569,8 @@ def part_pacing(base):
                              contract={"type": "alert", "freshness": "research"}, now=start)["id"]
     while clock[0] < start + 4 * D:
         k.tick()
-        claim(k, clock[0], presence=True)
+        k.store.create("signal", f"chat:{int(clock[0])}", {"created": clock[0] - 30}, now=clock[0])
+        claim(k, clock[0])
         clock[0] += H
     e = k.store.get(held_on)
     check("K13-T2 repeated holds never keep a notice alive past 3 days",
@@ -9785,7 +9803,8 @@ def part_ui(base):
         ui.answers = [{"ok": False, "error": code}]
         ok = step(bridge)
         s, p = state(k, n)
-        first = s == "scheduled" and p["text_only"] and p["ui_claim"] is None and ok is False and host.woken == ["job-deliver"]
+        first = (s == "scheduled" and p["text_only"] and p["ui_claim"] is None and host.woken == ["job-deliver"]
+                 and ok is (code == "invalid_card"))  # one bad card does not stand the worker down
         step(bridge)  # a healthy poll must not take it again
         sent_as_text = text_run(k, host)
         host.receipts["exec-1"] = {"status": "sent", "outcome": "delivered"}
@@ -9918,6 +9937,184 @@ def part_ui(base):
     check("UI pref off: no task and no heartbeat", len(spawned) == before and k.store.meta(native.WORKER) is None)
     check("UI invalid preferences: ensure never raises into a turn",
           (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {bad -->\n") > 0 and bridge.ensure() is None)
+
+    # -- review fixes: backoff, one notice at a time, recovery of uncertain cards --
+    from hermes_muse import ui as bridge_module
+    from hermes_muse.host.sessions import clean
+
+    uncertain = {"ok": False, "error": "post_failed", "certain": False}
+    k, host, ui, bridge, clock = world("probe")
+    one = note(k, "pr1")
+    ui.answers = [uncertain, uncertain]
+    step(bridge)
+    two = note(k, "pr2")
+    clock[0] += 60
+    second = step(bridge)
+    blocked = second is False and state(k, two)[0] == "scheduled" and bridge.delay == 120 and ui.posted[1] == ui.posted[0]
+    ui.answers = [{"ok": True, "card_id": keys.card_id(one), "status": "duplicate"}]
+    clock[0] += 120
+    third = step(bridge)
+    check("UI after an uncertain card nothing new is claimed until the same card, re-posted, succeeds",
+          blocked and third is True and state(k, one)[0] == "sent" and state(k, one)[1]["sent_at"] == noon
+          and state(k, two)[0] == "sent" and bridge.delay == bridge_module.POLL and len(ui.posted) == 4,
+          (blocked, third, state(k, one)[0], state(k, two)[0], bridge.delay, len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("cap")
+    one = note(k, "cap1")
+    ui.answers = [uncertain] * (1 + native.PROBES)
+    for _ in range(1 + native.PROBES):
+        step(bridge)
+        clock[0] += 600
+    two = note(k, "cap2")
+    idle_delay = bridge.delay
+    step(bridge)
+    check("UI probes are capped: an unresolved card stays unknown and new notices are claimed again",
+          idle_delay == bridge_module.MAX_BACKOFF and state(k, one)[0] == "unknown" and state(k, two)[0] == "sent"
+          and len(ui.posted) == 2 + native.PROBES, (idle_delay, state(k, one)[0], state(k, two)[0], len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("idle")
+    note(k, "idle")
+    ui.answers = [{"ok": False, "error": "no_conversation"}]
+    step(bridge)
+    native.rest(k.store, bridge.owner)
+    step(bridge)
+    check("UI an idle poll does not reset the backoff, and a failing worker writes no heartbeat",
+          bridge.delay == 60 and k.store.meta(native.WORKER) is None, (bridge.delay, k.store.meta(native.WORKER)))
+
+    k, host, ui, bridge, clock = world("one_card")
+    long = notifier.draft(k, text="x" * 1990, priority="urgent", upstream_id="gmail:message:long", title="L", now=noon)["id"]
+    two = note(k, "after-long")
+    host.woken.clear()
+    ok = step(bridge)
+    s, p = state(k, long)
+    check("UI a card over 2000 characters goes to text unposted and is not a worker failure",
+          ok is True and bridge.delay == bridge_module.POLL and s == "scheduled" and p["text_only"]
+          and state(k, two)[0] == "sent" and len(ui.posted) == 1 and host.woken == ["job-deliver"]
+          and k.store.meta(native.WORKER) is not None, (ok, s, state(k, two)[0], len(ui.posted)))
+    three = note(k, "refused-one")
+    ui.answers = [{"ok": False, "error": "invalid_card"}]
+    check("UI invalid_card for one notice does not stand the worker down",
+          step(bridge) is True and bridge.delay == bridge_module.POLL and state(k, three)[1]["text_only"])
+
+    k, host, ui, bridge, clock = world("secret")
+    notifier.draft(k, text="Deploy failed; token: sk-abcdefghijklmnopqrstuvwxyz0123456789 password=hunter2abc",
+                   priority="urgent", upstream_id="gmail:message:sec", title="S", now=noon)
+    step(bridge)
+    sent = k.store.query("notice", state="sent")
+    text = ui.posted[0][0]["text"]
+    check("UI card text leaves through the same redaction as text delivery",
+          "sk-abc" not in text and "hunter2abc" not in text and text == clean(notifier.message(sent, home=k.home)), text)
+
+    k, host, ui, bridge, clock = world("hang", min_gap_minutes=0)
+    ids = [note(k, f"h{i}", "urgent") for i in range(3)]
+
+    async def hung():
+        gate = asyncio.Event()
+
+        async def card(card, session_key):
+            ui.posted.append((card, session_key))
+            await gate.wait()
+            return {"ok": True, "card_id": card["id"], "status": "queued"}
+
+        ui.card = card
+        task = asyncio.ensure_future(bridge.step())
+        await asyncio.sleep(0.05)
+        during = sorted(state(k, i)[0] for i in ids)
+        await asyncio.wait({task}, timeout=2)
+        done = task.done()
+        gate.set()
+        await asyncio.sleep(0.05)
+        return during, done
+
+    limit, bridge_module.CARD_TIMEOUT = getattr(bridge_module, "CARD_TIMEOUT", None), 0.2
+    try:
+        during, done = asyncio.run(hung())
+    finally:
+        bridge_module.CARD_TIMEOUT = limit
+    check("UI one claim at a time: a hung post strands one notice, and times out as uncertain",
+          during == ["scheduled", "scheduled", "sending"] and done and len(ui.posted) == 1
+          and sorted(state(k, i)[0] for i in ids) == ["scheduled", "scheduled", "unknown"], (during, done))
+
+    k, host, ui, bridge, clock = world("bundle", min_gap_minutes=180, bundle_max=3, daily_max=10)
+    ids = [note(k, f"b{i}") for i in range(4)]
+    step(bridge)
+    check("UI cards claimed one by one still pace as one message (bundle_max, not min_gap between them)",
+          sorted(state(k, i)[0] for i in ids) == ["scheduled", "sent", "sent", "sent"] and len(ui.posted) == 3,
+          [state(k, i)[0] for i in ids])
+
+    k, host, ui, bridge, clock = world("released_paced", min_gap_minutes=180)
+    first, second = note(k, "rp1"), note(k, "rp2")
+    ui.answers = [{"ok": True, "status": "queued", "card_id": "a"}, {"ok": False, "error": "consent_required"}]
+    step(bridge)
+    clock[0] += 30
+    out = text_run(k, host)
+    check("UI a notice released to text does not wait for min_gap again", "Card check" in out,
+          (out, state(k, first)[0], state(k, second)))
+
+    for status in ("duplicate", "queued"):
+        k, host, ui, bridge, clock = world(f"restart_{status}")
+        n = note(k, status)
+        notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})  # posted or not: unknown
+        clock[0] += 3 * H
+        k.tick()
+        was = state(k, n)[0]
+        ui.answers = [{"ok": True, "card_id": keys.card_id(n), "status": status}]
+        step(bridge)
+        check(f"UI a restarted worker re-posts an uncertain card with the same id ({status} -> sent)",
+              was == "unknown" and state(k, n)[0] == "sent" and ui.posted[0][0]["id"] == keys.card_id(n)
+              and ui.posted[0][0]["text"] == "Card check " + status + ui.posted[0][0]["text"][len("Card check " + status):],
+              (was, state(k, n)[0]))
+
+    for name, chats in (("moved_chat", [{"id": "bot9", "session_key": "agent:local:bot"}]),
+                        ("superseded_chat", [{"id": "bot", "session_key": "agent:local:bot", "superseded": 1}])):
+        k, host, ui, bridge, clock = world(name)
+        n = note(k, name)
+        notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})
+        host.chats[:] = chats
+        step(bridge)
+        check(f"UI no re-post into another conversation ({name}): Hermes would show the card twice",
+              not ui.posted and state(k, n)[0] == "sending", state(k, n)[0])
+
+    k, host, ui, bridge, clock = world("blocked_probe")
+    notifier.draft(k, text="Card check bl", priority="ordinary", upstream_id="gmail:message:bl", title="B", topic="noise", now=noon)
+    notifier.claim(k, host.cron.job("deliver"), None, noon, native="bot", message={})
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+        (k.home / "muse" / "PROACTIVE_PREFERENCES.md").read_text().replace('"native_ui": true', '"native_ui": true, "blocked_topics": ["noise"]')
+        .replace('"blocked_topics": [], ', "", 1))
+    two = note(k, "after-blocked")
+    step(bridge)
+    check("UI a blocked topic is not re-posted and does not keep the worker from new notices",
+          len(ui.posted) == 1 and state(k, two)[0] == "sent", (len(ui.posted), state(k, two)[0]))
+
+    k, host, ui, bridge, clock = world("probe_refused")
+    n = note(k, "prf")
+    ui.answers = [uncertain, {"ok": False, "error": "no_conversation"}, {"ok": False, "error": "card_conflict"}]
+    step(bridge)
+    step(bridge)
+    kept = state(k, n)[0]
+    step(bridge)
+    step(bridge)
+    check("UI a refused re-post proves nothing: the card is never released, and a conflict ends probing",
+          kept == "unknown" and state(k, n)[0] == "unknown" and len(ui.posted) == 3 and text_run(k, host) == "",
+          (kept, state(k, n)[0], len(ui.posted)))
+
+    k, host, ui, bridge, clock = world("held_presence")
+    ui.here = True
+    n = note(k, "hp")
+    for i in range(5):
+        step(bridge)
+        if i < 4:
+            assert state(k, n)[0] == "scheduled", i
+            clock[0] += 900
+    check("UI presence stops holding a notice after four holds", state(k, n)[0] == "sent"
+          and state(k, n)[1]["presence_holds"] == 4, state(k, n))
+
+    k, host, ui, bridge, clock = world("warn_once")
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {bad -->\n")
+    with mock.patch.object(bridge_module.log, "warning") as warned:
+        bridge.ensure()
+        bridge.ensure()
+    check("UI invalid preferences are logged once", warned.call_count == 1, warned.call_count)
 
     # host wrapper: plain answers on a Hermes without any of it, and presence by idle time only
     bare = UI(SimpleNamespace(), base)

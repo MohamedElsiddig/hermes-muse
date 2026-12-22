@@ -477,7 +477,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "ui_claim", "ui_receipt", "text_only", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "ui_claim", "ui_chat", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "edition", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -584,26 +584,32 @@ def hold_until(k, e, reason, until, now, **record):
     candidates.record_decision(k.store, held, stage="claim", reason=reason, verdict="held", now=now, tz=k.tz(), until=until)
 
 
-def claim(k, job, execution_id, now, presence=False, native=False):
+def claim(k, job, execution_id, now, presence=False, native=None, message=None):
     """Claim for one muse-deliver run (`job`, its host `execution_id`) the scheduled notices whose gate is open
     now, in pacing.order, at most PER_MESSAGE; kernel.pacing holds or bundles the ones a model raised. Budgets are checked and notices claimed in one write
     transaction, so two runs cannot both spend a budget, claim a notice or use an edition slot (kernel.editions, which
     also defines the order of the holds). At most one question (kind=ask) goes in a
     message, and another model question waits while an earlier one is unanswered and open.
-    `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt."""
+    `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt, as the id of
+    the conversation they go to. `message` (a dict, empty at first) claims one notice per call for the same message."""
     from . import artifacts, editions, native as ui, pacing, recheck
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
     prefs, tz = preferences(k.home), k.tz()
     claimed = []
+    m = {} if message is None else message
     with store.atomic():
+        if not m:
+            m.update(snap=pacing.snapshot(store, prefs, now, tz), paced=0, opened=False, ask=False, count=0,
+                     slot=editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None)
+        limit = PER_MESSAGE - m["count"] if message is None else min(1, PER_MESSAGE - m["count"])
         open_ask = open_model_ask(store, now)
-        ask_claimed = False
+        ask_claimed = m["ask"]
         hint = store.meta("reply_hint") is None
-        snap, paced, opened = pacing.snapshot(store, prefs, now, tz), 0, False
+        snap, paced, opened = m["snap"], m["paced"], m["opened"]
         told, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
-        slot, slot_used = editions.next_slot(k, prefs, now, tz) if prefs["editions"] else None, False
+        slot, slot_used = m["slot"], False
         rule = candidates.topic_rule(prefs)
         held = not native and ui.holds(store, prefs, job, now)
         for e in sorted(store.query("notice", state="scheduled"), key=pacing.order):
@@ -618,7 +624,7 @@ def claim(k, job, execution_id, now, presence=False, native=False):
             if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
                 drop(k, e, "brief_stale", now, stage="claim")
                 continue
-            if len(claimed) == PER_MESSAGE:
+            if len(claimed) >= limit:
                 break
             if p.get("private") and not private_route(job.get("deliver")):
                 drop(k, e, "private_context_wrong_channel", now, stage="claim")
@@ -658,11 +664,15 @@ def claim(k, job, execution_id, now, presence=False, native=False):
             if not pacing.exempt(p):
                 if priority != "urgent" and paced >= prefs["bundle_max"]:
                     continue  # the next run gates it again
-                wait = (candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
-                        or pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, presence=presence))
+                wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True)
+                if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
+                    wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened,
+                                       presence=presence and p.get("presence_holds", 0) < pacing.PRESENCE_HOLDS)
                 if wait:
                     until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])
-                    hold_until(k, e, wait[0], until, now, **({"topic_rule": rule} if wait[0] == "cooldown_active" else {}))
+                    record = ({"topic_rule": rule} if wait[0] == "cooldown_active" else
+                              {"presence_holds": p.get("presence_holds", 0) + 1} if wait[0] == "presence_active" else {})
+                    hold_until(k, e, wait[0], until, now, **record)
                     continue
             extra = {}
             made = p.get("artifact")
@@ -672,7 +682,7 @@ def claim(k, job, execution_id, now, presence=False, native=False):
                          "text": text_of(p)[:TEXT_MAX - len(artifacts.UNVERIFIED)] + artifacts.UNVERIFIED}
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
             if native:
-                extra.update(ui_claim=now, expires_at=e["deadline"])
+                extra.update(ui_claim=now, ui_chat=native, expires_at=e["deadline"])
             if hint and not claimed:
                 extra["reply_hint"] = True
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
@@ -699,6 +709,7 @@ def claim(k, job, execution_id, now, presence=False, native=False):
                 slot_used = slot_used or "edition" in extra
         if slot_used:
             editions.use(k, slot, now)
+        m.update(paced=paced, opened=opened, ask=ask_claimed, count=m["count"] + len(claimed))
         bundle = "b:" + hashlib.sha256("|".join([str(execution_id), *sorted(e["payload"]["delivery_key"] for e in claimed)]).encode()).hexdigest()
         return [patch(store, e["id"], reason="bundle", payload={"bundle_key": bundle}, now=now) for e in claimed]
 

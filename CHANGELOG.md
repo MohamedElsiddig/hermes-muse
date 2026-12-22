@@ -17,9 +17,10 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
   days; it takes `topic_pause_after` (default 2) ignored ones, and the pause lasts `topic_pause_days` (default 14). Both
   are on the Manage tab and in chat. An unanswered question still stops another one for 14 days.
 
-- **Native cards (K13-T21).** New chat-only preference `native_ui` (default false, nothing changes while off): the
+- **Native cards (K13-T21).** New chat-only preference `native_ui` (default false; while off, delivery is as before, but see the consent prompt below, and
+  each turn reads the preference and Muse's Store for cards to mention to the model): the
   running gateway posts notices as cards in Bot Chat and holds non-urgent ones while you are at a client; text delivery
-  takes over whenever it cannot. The manifest now declares the `conversation.cards` capability, so Hermes asks for
+  takes over whenever it cannot, and a card with an uncertain outcome is re-posted rather than resent as text. The manifest now declares the `conversation.cards` capability, so Hermes asks for
   consent on update; declining leaves Muse working with text delivery. No Store schema change.
 
 - **Conversation-quiet look-back (K13-T7).** New chat-only preference `lookback` (default false): 30 minutes after a

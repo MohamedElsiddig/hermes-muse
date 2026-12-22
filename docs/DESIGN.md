@@ -610,10 +610,20 @@ voice and carry no Muse signature, so the delivered text also reads as the assis
 With the preference on, a single supervised task in the gateway process posts due notices as cards in Bot Chat
 (`ctx.apost_card`, no model turn) instead of `muse-deliver` printing them. The card is the plain delivery text: no
 buttons yet. It uses the same claim and gates, and additionally holds the non-urgent notices Muse raised on its own for
-15 minutes while a client had input in the last 5 (timing only). One sender at a time: the worker writes a heartbeat
-only while it can deliver (grant, one Bot Chat, `bot-chat` route, job enabled), and only a fresh heartbeat makes
-`muse-deliver` leave notices alone. A card Hermes surely did not show returns to text delivery; one that may have landed
-is `unknown` and never resent (Health `native_delivery`). Messaging routes keep text delivery, because a Hermes card
+15 minutes while a client had input in the last 5 (timing only, and at most four times per notice, about an hour). One
+sender at a time: the worker writes a heartbeat only while it can deliver (grant, one Bot Chat, `bot-chat` route, job
+enabled) and is not backing off, and only a fresh heartbeat makes `muse-deliver` leave notices alone. It claims one
+notice at a time, so a hung post or a crash strands one; a post that takes over 35 s counts as uncertain. Cards claimed
+in one poll still pace as one message. The card text passes the same redaction as text delivery; over 2000 characters
+the notice goes as text instead. A card Hermes surely did not show returns to text delivery without being paced again.
+
+A card that may have landed is `unknown` and is never sent as text (Health `native_delivery`). The worker re-posts it,
+same id and same text, when it starts and before it claims anything after a failure: Hermes dedupes a card id within a
+conversation, so this settles most of them as `sent` without showing a card twice. It only re-posts into the
+conversation the card was claimed for (not after a newer one took the route), at most five times, waiting out quiet
+hours; a refused re-post releases nothing. The backoff doubles from a minute to ten and only a card that succeeds
+resets it, not an idle poll. A refusal about one card (`invalid_card`) does not stand the worker down.
+Messaging routes keep text delivery, because a Hermes card
 sends nothing to a messaging platform. Requirements: the `conversation.cards` grant, `plugins.isolation: in_process`,
 and the Bot Chat loaded in the gateway (otherwise that notice goes as text). After a gateway restart the next turn,
 including a cron agent turn, starts the task again; until then text delivery runs.
