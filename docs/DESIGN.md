@@ -202,7 +202,7 @@ which checks that the plugin is enabled and no migration marker exists, runs `Ke
 output and prints one JSON line; `{"wakeAgent": false}` keeps the model asleep. The `deliver` job never calls a
 model: it prints the message itself (plain text, empty when nothing is due) and Hermes delivers that stdout.
 
-A packet job (intake, patrol, nightly, feed, research) gets one bounded Packet at a time: items with refs that are valid only
+A packet job (intake, patrol, nightly, feed, ponder, research, recheck, edition) gets one bounded Packet at a time: items with refs that are valid only
 inside that packet, redacted excerpts, budgets and a lease. Intake, nightly, feed and research drain their whole queue within one
 period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed when its run closes ok or degraded;
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
@@ -468,6 +468,9 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    user is writing. An urgent notice skips these (and opens the message for no
    other notice) within `urgent_per_day` and borrows from the next day's cap
    (`meta.pacing_debt`). A hold moves `next_eligible`, so neither Health nor the patrol sees it as stuck.
+   Work the user is waiting on (an assignment notice, an `awaited` notice, a question tied to a goal or assignment,
+   `pacing.awaited`) is not held by the daily cap, the 18:00 reserve, the gap or the typing wait and does not spend the
+   day's count, but it still fills `bundle_max` and the one question per message.
    Cooldowns and learned offsets are derived on every read from the notices (an ignored notice writes nothing):
    a topic rests 7 days after delivery and 30 after `not_useful`/`stop`; `topic_pause_after` (default 2, 0 off)
    ignored notices on it (sent 48h ago or more, unrated, unanswered, within 14 days per notice after the first) pause it
@@ -549,7 +552,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `read(kind=decision)` in the user's own conversation and `GET /decisions`. Forgetting a commitment, annual date,
    suggestion, interest, Feed article or signal also blanks the notices drafted from it, delivered ones too, and the
    daily briefs that listed it; ids, states and decisions stay. Job runs and delegated tasks see only ids, enums and
-   times of private notices and of those naming a Sensitive page or carrying a private claim. Three runs of a packet job failing in a row within a
+   times of private notices and of those naming a Sensitive page or carrying a private claim. The two exceptions are the `recheck` and
+   `edition` packets: they carry the full text of their candidate notices, private ones included, because those jobs
+   judge that text. They never see the decision log, and the edition editor refuses to rewrite a non-private notice in a
+   window that holds a private one. Three runs of a packet job failing in a row within a
    day, or 48 recheck packets in one day, stop new packets for that job until the next local day (Health
    `circuit_breaker`); after a pause only new failures count. Intake, reminders and delivery are never stopped.
    Release bar before any change that raises how much Muse sends: no hard-gate regression in
