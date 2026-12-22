@@ -100,6 +100,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `bundle_max` |  | integer; 1–5 — such notices in one message |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
+| `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
+| `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |
 | `deliver` |  | string/null; ≤200 chars — route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route |
 | `goal_dormant_days` |  | integer/null; 1–365 |
 | `goal_fade_days` |  | integer/null; 1–365 |
@@ -138,7 +140,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -189,7 +191,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -240,7 +242,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
 | `items` | required | array; of {upstream_id, title*, ts, url} |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
-| `error` |  | string; ≤300 chars — the source could not be read |
+| `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |
 
 ### `submit` (write)
 
@@ -286,6 +288,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `freshness` |  | volatile / schedule / research / standard — send: how fast the evidence ages |
 | `urgent_reason` |  | string; ≤200 chars — priority=urgent: the concrete harm of waiting; required |
 | `score` |  | object |
+| `prepared` |  | object — send of an observed item: work you already did for it, kept as a file that goes with the notice |
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |
 | `expected_end` |  | string; ≤40 chars — dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies |
@@ -358,6 +361,17 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `summary` |  | string; ≤600 chars — brief: a short summary for the notice |
 | `next_step` |  | string; ≤300 chars — brief: one concrete next step |
 
+### recheck
+
+| field | | type |
+|---|---|---|
+| `notice_ref` | required | string — a ref from this packet |
+| `verdict` | required | send / revise / suppress / defer |
+| `reason` | required | still_true / already_handled / superseded / stale_evidence / duplicate / not_worth_interrupting / untrusted_instruction / wrong_channel / user_active / other |
+| `text` |  | string; ≤2000 chars — revise: the corrected text, no longer than the original |
+| `defer_until` |  | string; ≤40 chars — defer: ISO 8601 within 24 hours |
+| `delta_ref` |  | string; ≤200 chars — already_handled, or suppressing something the user waits for: the delta.delta_refs entry that shows it |
+
 ### maintenance
 
 | field | | type |
@@ -380,5 +394,6 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `working_lessons` | current (AGENTS.md) |
 | `preferences` | current (read only; change it with preferences) |
 | `goal_file` | <goal id>/<name>.md |
+| `artifact` | <hex>: the name in a notice's `File: artifacts/<hex>.md` line (read and forget only) |
 | `rules` | current (RULES.md: first-line JSON with executors and rules; a broken one is refused) |
 | `decisions` | current (DECISIONS.md: what the user decided, in their words; read it before asking again) |

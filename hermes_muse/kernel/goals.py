@@ -38,7 +38,7 @@ WRITERS = {"user": (USER_FIELDS, ("active", "done", "cancelled")), "fade": (CRON
 ACTIVITY = ("user", "kernel", "executor")  # kernel: a user message about this goal (intake's goal_hint)
 OPEN_LISTED = 50
 FADE_ASKS_PER_DAY = 3  # so an upgrade that finds many dormant goals asks gradually; the cancel clock starts on delivery
-DONE_TOPIC = "goal-done"
+DONE_TOPIC = notifier.DONE_TOPIC
 ASK = "The goal “{title}” has had no progress for {days} days. Do you still want it?"
 CLOSES = " If I don't hear from you, I'll close it after {date}."
 

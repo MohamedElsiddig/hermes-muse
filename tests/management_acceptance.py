@@ -142,6 +142,18 @@ def main(base):
     check("M0 clients cannot GET /preferences, PUT /settings or use GET on any write route (405)",
           all(code == 405 for code in method_codes.values()), method_codes)
 
+    home_art = make_home(base, "profile-artifacts")
+    (home_art / "muse" / "artifacts").mkdir()
+    (home_art / "muse" / "artifacts" / "0123456789abcdef.md").write_text("Draft, password: hunter2xyz\n" + "x" * 20000, encoding="utf-8")
+    with patched(home=lambda selected_profile=None: home_art):
+        found = client.get("/artifacts/0123456789abcdef")
+        codes = [client.get(f"/artifacts/{name}").status_code for name in ("ffffffffffffffff", "AGENTS", "..%2FAGENTS")]
+        big = client.get("/artifacts/0123456789abcdef", params={"length": 20000}).status_code
+    shown = found.json() if found.status_code == 200 else {}
+    check("K13-T6 GET /artifacts/{id}: redacted, at most 12000 chars, only a 16-hex name, and no Store is created",
+          "hunter2xyz" not in shown.get("body", "hunter2xyz") and len(shown.get("body", "")) == 12000 and codes == [404, 404, 404]
+          and big == 422 and not (home_art / "muse" / "state-v2.db").exists(), {"status": found.status_code, "codes": codes, "big": big})
+
     # -- GET /settings -------------------------------------------------------------------------
     home_a = make_home(base, "profile-a")
     with patched(home=lambda selected_profile=None: home_a):

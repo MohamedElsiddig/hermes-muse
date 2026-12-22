@@ -329,8 +329,9 @@ class Deliver(Part):
     def legacy_jobs(self):
         """{delivery key: job} of the 0.4.1 one-shot delivery jobs that finished or were disabled."""
         head = f"{PREFIX}deliver-"
+        owned = f"{head}recheck.py"  # Muse's own `deliver-recheck` job, not a one-shot
         return {job["script"][len(head):-3]: job for job in self.adapter.cron.jobs().values()
-                if job["script"].startswith(head) and (job.get("state") in FINISHED or not job.get("enabled"))}
+                if job["script"].startswith(head) and job["script"] != owned and (job.get("state") in FINISHED or not job.get("enabled"))}
 
     def classify(self, job, run):
         """(status, detail) of a finished run from the ledger outcome and, when queued, the native receipt."""

@@ -1,6 +1,9 @@
 """Candidate contract: what a model-written notice declares about itself, the hard gates code applies to it, and the
 decision log that says why a notice was dropped, held or let through.
 
+Cooldowns and learned offsets are derived on every read from the notices themselves; ignoring a notice writes nothing.
+The user's own waiting answers (assignment questions and results) and code notices are outside all of it.
+
 The model supplies free text, enum values and six optional 0-1 score components; every key, hash, time and threshold
 here is code's. A component never opens a gate: it can only fail the threshold of its type. Decisions hold ids, enums
 and numbers only, never notice text, and repeat at most once per notice, reason and local day.
@@ -26,13 +29,25 @@ TYPE_INTERRUPTION = {"awaited": 0, "prepared": 1, "goal": 2, "followup": 2, "ale
 NEEDS_DECISION = ("prepared", "goal", "followup")
 TEXTS = {"claim": 300, "rationale": 300, "novelty_basis": 300, "decision_needed": 200, "urgent_reason": 200}
 FIELDS = ("type", "freshness", "score", *TEXTS)
-STAGES = ("gate", "schedule", "claim", "withdraw")
+STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow")
 REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
     "evidence_stale", "quiet_hours", "budget", "cooldown", "withdrawn",
     "private_context_wrong_channel", "daily_max", "reserve", "min_gap", "active_user", "presence_active", "urgent_bypass",
+    "cooldown_active", "already_offered_ignored", "proactive_off",
+    "recheck_pending", "recheck_approved", "recheck_revised", "recheck_suppressed", "recheck_deferred", "recheck_uncited",
+    "recheck_timeout", "recheck_fallback", "artifact_missing",
+    "open_question",
 )
+IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
+TOPIC_AFTER, TOPIC_IGNORED, TOPIC_RATED = 7 * D, 14 * D, 30 * D
+ENTITY_AFTER = 2 * D
+IGNORES, IGNORES_AFTER = 3, 7 * D  # this many ignored of one type and category pause it
+OFFSET_MAX = 0.10
+OFFSETS = {"ignored": 0.02, "not_useful": 0.05, "stop": 0.05, "useful": -0.02, "answered": -0.02}
+RESET_AT = "learning_reset_at"
+ENTITIES = ("goal_id", "interest_id", "assignment_id")
 
 
 def _hash(value):
@@ -139,13 +154,115 @@ def same_event(p, live):
     return None
 
 
-def precheck(p, deadline, now):
-    """The hard gate a model-written notice fails on its own contract, or None."""
+def unprompted(p):
+    """Muse raised it on its own: not a code notice, and not about work the user is waiting for."""
+    from .notifier import MODEL_CATEGORIES, category
+    return category(p) in MODEL_CATEGORIES and category(p) != "assignment"
+
+
+def learns(p):
+    """Whether cooldowns apply: an unprompted notice a model wrote. Older notices carry no `model_text`, so what was
+    sent before an upgrade throttles nothing."""
+    return unprompted(p) and bool(p.get("model_text"))
+
+
+def history(store, now):
+    """The notices cooldowns are read from: those that may have reached the user, or were rated."""
+    from .notifier import SPENT
+    return [e for e in store.query("notice") if learns(e["payload"])
+            and (e["state"] in (*SPENT, "closed_unknown") or e["payload"].get("feedback"))]
+
+
+def sent_at(e):
+    p = e["payload"]
+    return p.get("sent_at") or p.get("dispatched_at") or e["state_since"]
+
+
+def ignored(e, now, reset=0):
+    p = e["payload"]
+    return (e["state"] == "sent" and not p.get("feedback") and not p.get("answer")
+            and max(now - IGNORE_WINDOW, reset) < sent_at(e) <= now - IGNORE_AFTER)
+
+
+def type_cooldowns(rows, now, reset=0):
+    """{(category, type): end} of the pauses that repeated ignoring caused and that still run."""
+    from .notifier import category
+    groups = {}
+    for e in rows:
+        if ignored(e, now, reset):
+            groups.setdefault((category(e["payload"]), e["payload"].get("type") or DEFAULT_TYPE), []).append(sent_at(e))
+    ends = {key: max(times) + IGNORE_AFTER + IGNORES_AFTER for key, times in groups.items() if len(times) >= IGNORES}
+    return {key: end for key, end in ends.items() if end > now}
+
+
+def cooling(rows, p, now, *, reset=0, own=None, soft=False):
+    """(reason, until) when notice `p` is in a cooldown against `rows` (see history), else None; the latest end wins.
+    A rated topic also stops updates and urgent notices; `soft` adds the per-entity pause, which only holds."""
+    from .notifier import DONE_TOPIC, category
+    if not learns(p):
+        return None
+    topic = p.get("topic_key") if p.get("topic") != DONE_TOPIC else None  # one code topic for every goal
+    loose = p.get("priority") != "urgent" and not p.get("supersedes")
+    offer = p.get("kind") == "ask" or p.get("decision_needed")
+    found = []
+    for e in rows:
+        if e["id"] == own:
+            continue
+        q = e["payload"]
+        same = topic and q.get("topic_key") == topic
+        rated = q.get("feedback") or {}
+        if same and rated.get("value") in ("not_useful", "stop") and rated["at"] >= max(reset, now - TOPIC_RATED):
+            found.append((rated["at"] + TOPIC_RATED, "cooldown_active"))
+        if not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
+            continue
+        if same and ignored(e, now, reset):
+            found.append((sent_at(e) + TOPIC_IGNORED, "already_offered_ignored" if offer and q.get("kind") == "ask" else "cooldown_active"))
+        elif same:
+            found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
+        if soft and any(p.get(name) and p.get(name) == q.get(name) for name in ENTITIES):
+            found.append((sent_at(e) + ENTITY_AFTER, "cooldown_active"))
+    if loose and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
+        end = type_cooldowns(rows, now, reset).get((category(p), p.get("type") or DEFAULT_TYPE))
+        if end:
+            found.append((end, "cooldown_active"))
+    live = [f for f in found if f[0] > now]
+    if not live:
+        return None
+    until, reason = max(live, key=lambda f: (f[1] == "already_offered_ignored", f[0]))
+    return reason, until
+
+
+def learned_offset(store, now, name, rows=None):
+    """How much higher (or lower) category `name` must score, within ±OFFSET_MAX; old signals halve every 30 days."""
+    from .notifier import LEARN_WINDOW, MODEL_CATEGORIES, category
+    if name not in MODEL_CATEGORIES or name == "assignment":
+        return 0.0
+    rows = history(store, now) if rows is None else rows
+    reset = store.meta(RESET_AT) or 0
+    data = store.meta("notice_feedback", {}) or {}
+    entries = data.get(name) if isinstance(data, dict) else None
+    signals = [(x.get("value"), x.get("at")) for x in entries or () if isinstance(x, dict)]
+    for e in rows:
+        if category(e["payload"]) != name:
+            continue
+        if ignored(e, now, reset):
+            signals.append(("ignored", sent_at(e)))
+        elif e["payload"].get("answer"):
+            signals.append(("answered", e["payload"]["answer"].get("at")))
+    total = sum(OFFSETS.get(value, 0) * 0.5 ** ((now - at) / LEARN_WINDOW) for value, at in signals
+                if isinstance(at, (int, float)) and at >= max(reset, now - LEARN_WINDOW)) + 0.0
+    return round(min(OFFSET_MAX, max(-OFFSET_MAX, total)), 4)
+
+
+def precheck(p, deadline, now, *, cooldown=None, offset=0.0):
+    """The hard gate a model-written notice fails on its own contract, a cooldown or a learned threshold, or None."""
     if deadline <= now:
         return "expired"
     if not p["evidence_refs"]:
         return "no_evidence"
-    if p.get("score") is not None and p["score"] < TYPE_THRESHOLD[p["type"]]:
+    if cooldown:
+        return cooldown[0]
+    if p.get("score") is not None and p["score"] < TYPE_THRESHOLD[p["type"]] + offset:
         return "below_threshold"
     # A question (kind=ask) is itself the decision; anything else of these types must name one or bring something ready.
     if p["type"] in NEEDS_DECISION and p.get("kind") != "ask" and not (p.get("decision_needed") or p.get("attachment")):

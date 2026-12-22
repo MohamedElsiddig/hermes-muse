@@ -440,9 +440,24 @@ def main():
         assert [o["tool"] for o in host.sessions.recent_outcomes(t - 3600, limit=2)] == ["[REDACTED]", "terminal"]
         assert host.sessions.recent_outcomes(t - 3600, limit=0) == []
         assert (home / "state.db").read_bytes() == state_before, "recent_outcomes must stay read-only"
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            for i, (sid, role, content, ts) in enumerate((("chat", "user", "I booked it, password: hunter2xyz", t + 1),
+                                                          ("chat", "assistant", "n" * 900, t + 2),
+                                                          ("room", "user", "group talk", t + 3))):
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                           (sid, role, content, ts, f"tail-{i}"))
+        state_before = (home / "state.db").read_bytes()
+        tail = host.sessions.transcript_tail(None, t)
+        assert [x["role"] for x in tail] == ["user", "assistant"] and "hunter2xyz" not in json.dumps(tail) \
+            and len(tail[1]["text"]) == 500, tail
+        assert host.sessions.transcript_tail("chat", t, limit=1)[0]["role"] == "assistant" \
+            and host.sessions.transcript_tail("room", t) == []
+        with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
+            assert host.sessions.transcript_tail(None, 0) is None, "a read error is not an empty tail"
+        assert (home / "state.db").read_bytes() == state_before, "transcript_tail must stay read-only"
         empty = base / "empty-home"
         empty.mkdir()
-        assert HostAdapter(empty).sessions.recent_outcomes(0) == []
+        assert HostAdapter(empty).sessions.recent_outcomes(0) == [] and HostAdapter(empty).sessions.transcript_tail(None, 0) == []
         with closing(sqlite3.connect(home / "state.db")) as db:
             sql, args = outcomes_query(db, 0, 40)
             columns = [column[0] for column in db.execute(sql, args).description]

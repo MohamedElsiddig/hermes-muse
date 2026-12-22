@@ -39,6 +39,21 @@ item whose thread has an executor goes to that executor, not to the user ([dispa
 event are at least 6 hours apart, unless urgent or a question for the user; Muse holds them back and the newest
 replaces what is still waiting.
 
+## Choosing how to watch
+
+| The user wants | Use |
+| --- | --- |
+| "tell me when X changes" outside Muse | `muse_manage watch_create`: an open goal as owner, the scope in `prompt`, a cadence in `schedule`, a `stop_condition`; it ends at `expires`, else renews every 30 days while the goal is open |
+| "do or check this at T / every N" | a Hermes cron job of the user's own; Muse never edits it |
+| "remind me" or "send it then" | a commitment or reminder |
+| general awareness | the patrol |
+| a continuous, sub-minute stream | a dedicated service; usually not worth it, say so |
+
+Muse has no push ingress and no detector for its own state changes: state the polling limit instead of promising
+instant notice. A webhook route the user configures in Hermes is theirs. A watch runs on its own schedule and source
+backoff does not apply to it, so pick a cadence the source tolerates, and never point it at a source that is not
+authorized.
+
 ## What earns an interruption
 
 - **Prepare before interrupting.** Give a checked answer, a short comparison, a ready draft or the exact deadline. A
@@ -73,6 +88,16 @@ can only hold a notice back, never push it through. Muse logs why each notice wa
 Notices you raise share a daily cap, a minimum gap and a bundle size (`daily_max`, `min_gap_minutes`, `bundle_max`), and
 wait while the user is in a conversation. Reminders, dates, the brief and health do not count. So one weak notice in the
 morning can cost the user a good one in the evening.
+
+A topic, type or goal the user just heard about, ignored or rated down rests for a while, and Muse enforces that: skip
+rather than rephrase. Questions are not paused for ignored news. Real developments of a told event still go through `supersede`.
+
+## Prepare to yes
+
+When you can do the reversible part of the work now, do it and send it as `prepared` with the `send`: the draft, two or
+three options you actually checked, or the finding itself, not a description of what you could do. Spend effort in
+proportion to how easily it can be thrown away. Mark what you could not verify as unverified, state the one decision the
+user has to make, and say what has not been done (`commit_boundary`): nothing is sent, booked or bought.
 
 ## Priority
 
@@ -133,8 +158,9 @@ Maintenance summaries are Muse's own notes: they never ask for approval and neve
 
 - "Already handled" updates the related goal.
 - "Not this time" is `feedback(value=not_useful)`.
-- "Stop this" is `feedback(value=stop)`. For a whole topic, add it to the topics to avoid in the preferences
-  `notes`, which the patrol reads.
+- "Stop this" is `feedback(value=stop)`. For a whole topic, confirm once, then add it to `blocked_topics` with
+  `preferences`; ask if it is unclear what they meant. "Stop bringing me things" is `proactive: false` (reminders,
+  dates, health and results of work they asked for still arrive).
 - "Later" sets a real date on the goal.
 
 Ask what the user meant instead of treating every reaction as a permanent opt-out.

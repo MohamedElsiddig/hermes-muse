@@ -137,7 +137,7 @@ def static():
     rs = packets.SCHEMAS["research"]
     rp = rs["properties"]
     check("T28b static: research is the 8th submit schema and its own drained packet job and owned cron (17 actions/3 job actions unchanged)",
-          list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "maintenance"]
+          list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"]
           and rs["required"] == ["goal_id", "decision"] and rs["additionalProperties"] is False
           and rp["decision"]["enum"] == ["brief", "nothing"]
           and rp["title"]["maxLength"] == 200 and rp["body"]["maxLength"] == 40000
@@ -148,7 +148,7 @@ def static():
           and packets.JOBS["research"] == {"type": "research", "period": 3600, "lease": 3600, "items": 2, "drain": True}
           and packets.BUILDERS["research"] is not None and "research" in packets.HANDLERS
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
-                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research"]
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
           and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"research": rs, "job": packets.JOBS["research"], "install": install.JOBS["project-research"]})
@@ -811,9 +811,12 @@ def dynamic(base):
     learned = status6["result"].get("learned", {}) if status6["ok"] else {}
     check("T7 read(kind=status) includes learned summary with 30-day counts, ceiling and quiet per category",
           fb_goal["ok"] and status6["ok"] and list(learned) == ["assignment", "goal", "feed", "patrol"]
-          and learned["patrol"] == {"useful": 0, "not_useful": 1, "stop": 2, "ceiling": "ordinary", "quiet": True}
-          and learned["goal"] == {"useful": 0, "not_useful": 0, "stop": 1, "ceiling": "ordinary", "quiet": False}
-          and learned["feed"] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False}
+          and learned["patrol"] == {"useful": 0, "not_useful": 1, "stop": 2, "ceiling": "ordinary", "quiet": True,
+                                    "offset": 0.1, "ignored": 0, "cooldown_until": None}
+          and learned["goal"] == {"useful": 0, "not_useful": 0, "stop": 1, "ceiling": "ordinary", "quiet": False,
+                                  "offset": 0.05, "ignored": 0, "cooldown_until": None}
+          and learned["feed"] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False,
+                                  "offset": 0, "ignored": 0, "cooldown_until": None}
           and "health" not in learned and "open" in status6["result"] and "health" in status6["result"],
           {"learned": learned, "status_keys": sorted(status6.get("result", {}))})
     prefs_path6 = k6_home / "muse" / "PROACTIVE_PREFERENCES.md"
@@ -831,7 +834,8 @@ def dynamic(base):
           and raw_after_reset == raw_before_reset and "reset_learning" not in header_after_reset
           and meta_after_reset == {} and reset2["ok"] and reset2["result"] == reset1["result"]
           and prefs_path6.read_bytes() == raw_before_reset
-          and all(learned_after[name] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False}
+          and all(learned_after[name] == {"useful": 0, "not_useful": 0, "stop": 0, "ceiling": None, "quiet": False,
+                                          "offset": 0, "ignored": 0, "cooldown_until": None}
                   for name in ("assignment", "goal", "feed", "patrol"))
           and notifier.learned(k6.store, k6_clock[0], "patrol") is None,
           {"reset": reset1, "same_file": raw_after_reset == raw_before_reset, "meta": meta_after_reset,
@@ -879,7 +883,7 @@ def dynamic(base):
           and "Recorded not useful" in out3
           and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
           and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
-          and len(s.MAIN) == 17 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "maintenance"],
+          and len(s.MAIN) == 17 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"],
           {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
 
     k6_clock[0] = T0 + 33
@@ -915,12 +919,12 @@ def dynamic(base):
 
     schema8 = packets.SCHEMAS["opportunity"]
     check("K8 surface schema: opportunity is the 7th submit schema in nightly, enums/limits/required set, 17 actions, 3 job actions and no new cron key or job",
-          list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "maintenance"]
+          list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"]
           and packets.TYPE_SCHEMAS["nightly"] == ("goals", "review", "opportunity", "maintenance")
           and list(install.JOBS) == ["memory-upkeep", "proactive-watch", "nightly-review", "feed-pulse",
-                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research"]
+                                     "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck"]
           and install.NO_AGENT == {"deliver"}
-          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research"]
+          and list(packets.JOBS) == ["intake", "patrol", "nightly", "feed", "ponder", "research", "recheck"]
           and "opportunity" not in install.JOBS and "opportunity" not in packets.JOBS
           and schema8["required"] == ["candidate_ref", "decision"] and schema8["additionalProperties"] is False
           and schema8["properties"]["decision"]["enum"] == ["record", "dismiss"]
@@ -1057,7 +1061,7 @@ def dynamic(base):
           and "suggestion" in s.MAIN["read"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["forget"][2]["properties"]["kind"]["enum"]
           and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
-          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "maintenance"]
+          and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance"]
           and set(k9_project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
           and k9_project_schema["required"] == ["name", "summary"]
           and k9_project_schema["additionalProperties"] is False

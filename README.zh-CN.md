@@ -68,6 +68,7 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 | research（`project-research`） | 每小时，分批处理完为止 | 读取到期的项目研究轨道并写带引用的研究简报 | local |
 | weekly（`weekly-governance-review`） | 周日 21:15 | 根据 Health 摘要、7 天计数和最多五条开放工作流机会写一条周报 | 你的路由 |
 | deliver（`deliver`） | 每 10 分钟 | 不调用模型。把到期的通知合成一条消息发出（urgent 会立即唤醒它） | 你的路由 |
+| recheck（`deliver-recheck`） | 每 5 分钟；`recheck` 偏好未设为 on 或 shadow 时不唤醒模型 | 对 Muse 自己写的通知在发出前再看一次 | local |
 
 每个 job 的 launcher 先运行内核、组装有界 packet；intake、nightly 和 feed 的 packet 为空时不唤醒模型；nightly 和 feed 分批处理队列，Muse 会接着唤醒它们直到处理完；patrol 每轮都唤醒，因为只有模型能读你的来源。代码负责捕获消息、派生所有 ID 和键、对 7 天历史去重、执行静默时段和预算、投递、读投递回执、推进下次检查、询问并关闭休眠目标。模型只返回引用、枚举值和文本。行为写在 `prompts/jobs/<job>.md`，字段见生成的[接口](skills/companion/references/interface.md)。详见[设计文档](docs/DESIGN.md)和[功能覆盖](docs/FEATURE-COVERAGE.zh-CN.md)。
 
@@ -79,7 +80,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ## 偏好
 
-在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
+在对话里说，编辑 `muse/PROACTIVE_PREFERENCES.md`，或用 Manage 标签页修改界面可编辑的字段。字段：`start_hour`/`end_hour`（之外为静默时段，默认 9–22）、`ordinary_per_day`（默认不限）、`time_sensitive_per_day`（默认 3）、`urgent_per_day`（可越过静默时段的 urgent 通知数，默认 2，超出按 time_sensitive 处理）、`proactive`（默认 true；false 停止 Muse 主动发起的通知）、`recheck`（默认 `off`，可选 `shadow`、`on`：模型写的通知发出前再看一次）、`brief`（默认关闭；开启后每天在觉醒时段内按 Muse 自己的状态生成一条确定性的每日简报，不受 ordinary 每日预算限制，但仍遵守静默时段和 `blocked_topics`）、`blocked_topics`、`deliver`（发送通知的 `muse-deliver` job 的路由，默认本 profile 的 Bot Chat；修改从它的下一轮起生效，`null` 保留 job 现有路由）、`goal_dormant_days` 与 `goal_fade_days`（默认各 3，`null` 关闭）、`fade_question`、`weather_context`（默认关闭，会用到你给过的地点）。偏好无效时停止投递并报错，不猜默认值。
 
 ## Hermes 配置
 
@@ -91,7 +92,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 | `plugins.entries.hermes-muse.settings` | Muse 插件设置都放这里 | 优先于 `.config` 和旧位置 `plugins.hermes-muse`。旧位置还有设置时，Health 报 `probe.config_location` degraded，直到迁走为止。 |
 | ↳ `deliver` | 不设（回退到本 profile 的 Bot Chat） | 偏好里没设 `deliver` 时使用：`muse-deliver`（通知）、patrol/weekly/watch job 和 `muse-health` 的路由。job 在创建时取路由，之后刷新保留 job 现有的路由。 |
 | ↳ `health_deliver` | 可选的第二路由 | 安装时追加到 `muse-health` job 的路由上，告警变化或问题开放超过一天时模型整理的消息也发到这里。不设时，告警只出现在主会话和 Muse 页面上。之后删掉这个设置不会移除路由，需要自己改 job 的投递目标。 |
-| ↳ `source_intervals` | 不设（内置：mail 30 分钟、calendar 2 小时、reminders 1 小时、web/rss 6 小时） | `{来源 id 或类型: 分钟}`，决定 patrol 多久重查一次某个来源。间隔越短，模型开销越大。 |
+| ↳ `source_intervals` | 不设（内置：mail 30 分钟、calendar 2 小时、reminders 1 小时、web/rss 6 小时） | `{来源 id 或类型: 分钟}`，决定 patrol 多久重查一次某个来源。间隔越短，模型开销越大。连续失败的来源会退避（最多 24 小时加 10%，未连接时最多 6 小时）；被限流的来源停查 24 小时。持续失败满 30 小时会报到 Health。 |
 | `platform_toolsets`（仅在你维护显式列表时） | 包含 `muse` | `muse_manage`/`muse_job` 注册在 toolset `muse` 下。列表里缺了它，这两个工具就不可见：job 无法 submit，会话里也无法管理目标。 |
 | `timezone`（或 `HERMES_TIMEZONE`） | 你的 IANA 时区 | 静默时段、每日预算、每日建目标上限和默认调度都按 Hermes 的 profile 时间计算。不设时使用服务器本地时间。 |
 | `memory.write_approval` | `false`（默认） | 设为 `true` 后，因为 cron 会话里没人能批准，所有记忆写入（包括新增）都会被暂存待批，intake 就永远存不下任何事实。intake 的写入由 Muse 自己把关（见下一行）。 |

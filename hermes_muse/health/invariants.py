@@ -3,7 +3,7 @@
 Each check returns one or more health items `item(id, level, value, threshold, detail, evidence)`; level is
 ok | low | medium | high. Checks only read; they never repair, so a kernel bug stays visible.
 Payload fields read here are the kernel's contract: signal.source, notice.next_eligible/priority/strong_key,
-goal.fade_at/fade_blocked (goals.fade), finding.evidence (review.record), source.health (sources.record),
+goal.fade_at/fade_blocked (goals.fade), finding.evidence (review.record), source.health/failing_since (sources.record),
 packet.job/issued_at/context.remaining/handled/size (packets.build/submit), run.job (runs.start), interest.checked_at
 (packets.feed_result), notice.verified_at/topic (notifier.draft), assignment.opened_at/expected_end (assignments.open).
 Tests seed these through the kernel writers, never with hand-written payloads.
@@ -209,12 +209,17 @@ def goals(store, now):
                     "Fade ask was not delivered, the code cancel did not run, or the question keeps being withdrawn")]
 
 
+SOURCE_DOWN = 30 * H  # past the automatic retry of a single rate limit (24h plus up to 10%)
+
+
 def sources(store, now, disabled=()):
     failing = [s for s in store.query("source", state="failing")
-               if s["payload"].get("health") and SOURCE_ID.fullmatch(s["natural_key"])
+               if (s["payload"].get("health")
+                   or now - (s["payload"].get("failing_since") or s["payload"].get("last_checked") or now) >= SOURCE_DOWN)
+               and SOURCE_ID.fullmatch(s["natural_key"])
                and s["natural_key"] not in disabled]
     return item("sources_failing", "medium" if failing else "ok", len(failing), 0,
-                   f"{len(failing)} sources failing 3+ times in a row", ids(failing),
+                   f"{len(failing)} sources failing 3+ times in a row or for 30h", ids(failing),
                    "Check the source's tool or credentials")
 
 
@@ -353,7 +358,7 @@ def memory(stores):
 
 def jobs(owned, now):
     """Scheduled Muse jobs fire on time; a pause carries a reason."""
-    scheduled = {j: job for j, job in owned.items() if "-deliver-" not in str(job.get("script"))}
+    scheduled = {j: job for j, job in owned.items() if "-deliver-" not in str(job.get("script")) or str(job.get("script")).endswith("deliver-recheck.py")}
     late = [j for j, job in scheduled.items() if job.get("enabled") and job.get("state") == "scheduled"
             and job.get("next_run_at") and _epoch(job["next_run_at"]) < now - H]
     silent = [j for j, job in scheduled.items() if (job.get("paused_at") or job.get("state") == "paused")
@@ -384,6 +389,20 @@ def deliver_stalled(store, job, now, readable=True):
                 f"{len(due)} notices due and not sent" + (f" for over {grace / 60:.0f} min" if grace else "")
                 + f"; muse-deliver {state}", ids(due),
                 "Resume the muse-deliver job, or reinstall Muse if it is missing; check its last execution error")
+
+
+def recheck_stalled(store, job, now, readable=True):
+    """Final checks that did not answer in 24h (kernel.recheck defers, then sends unchecked): the job is missing,
+    paused or failing. Nothing to report while `recheck` is off or in shadow, where no notice waits for it."""
+    rows = [d["payload"] for d in store.query("decision", since=now - D)] if store else []
+    rows = [p for p in rows if p.get("stage") == "recheck"]
+    late = [p for p in rows if p.get("reason") in ("recheck_timeout", "recheck_fallback")]
+    state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
+    bad = late and (state in ("missing", "paused") or len(late) >= 3 and len(late) > 0.2 * len(rows))
+    return item("recheck_stalled", "medium" if bad else "ok", len(late), 0,
+                f"{len(late)} of {len(rows)} final checks timed out in 24h; muse-deliver-recheck {state}",
+                [p.get("subject") for p in late],
+                "Resume or reinstall the muse-deliver-recheck job, read its last runs, or set the recheck preference to off")
 
 
 def _epoch(stamp):

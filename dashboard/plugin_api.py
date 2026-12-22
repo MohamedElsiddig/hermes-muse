@@ -555,6 +555,12 @@ def article(object_id: str, offset: int = Query(0, ge=0), length: int = Query(12
     return read(_views.Views(home(selected_profile)).article, "feed", object_id, offset, length, revision)
 
 
+@router.get("/artifacts/{object_id}")
+def artifact(object_id: str, offset: int = Query(0, ge=0), length: int = Query(12000, ge=1, le=12000),
+             revision: str | None = None, selected_profile: str | None = None):
+    return read(_views.Views(home(selected_profile)).article, "artifact", object_id, offset, length, revision)
+
+
 @router.get("/ideas")
 def ideas(cursor: str | None = None, limit: int = Query(25, ge=1, le=100), selected_profile: str | None = None):
     return read(_views.Views(home(selected_profile)).ideas, cursor=cursor, limit=limit)

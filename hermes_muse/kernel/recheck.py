@@ -1,0 +1,285 @@
+"""Final re-check: before a model-written notice goes out, a second model run sees what changed since it was written.
+
+Pref `recheck`: `off` (default) does nothing; `shadow` asks and logs, delivery unchanged; `on` lets claim send a
+model-written, non-urgent notice only with an approval newer than its evidence. The check can only subtract or
+correct: send, revise (no new links), suppress, or defer. Nothing waits for it forever: an unanswered check defers the
+notice MAX_DEFERS times at most (not at all when the user is waiting for it) and then lets it through, logged.
+The notice and everything in the delta are untrusted data.
+"""
+import re
+from datetime import datetime
+
+from ..host.sessions import redact
+from . import artifacts, candidates, intake, notifier, pacing
+from .common import D, H, clip, header, patch, preferences
+
+MODES = ("off", "shadow", "on")
+VERDICTS = ("send", "revise", "suppress", "defer")
+REASONS = ("still_true", "already_handled", "superseded", "stale_evidence", "duplicate", "not_worth_interrupting",
+           "untrusted_instruction", "wrong_channel", "user_active", "other")
+LOOKAHEAD = 900     # offered this long before the notice may be sent
+TIMEOUT = 300       # after an offer
+UNOFFERED = 900     # after the notice became sendable and no run ever took it
+TIMEOUT_DEFER = 1800
+MAX_DEFERS = 2      # shortcut: then it goes out unchecked, as with recheck off; raise if the check is often slower
+LIVE_TURN_TTL, LIVE_DEFER = 600, 600
+DELTA, CLIP = 5, 500
+# the attachment directive Hermes reads from delivered text, however it is cased, spaced or quoted
+MEDIA = re.compile(r"""media[`"'*_]*\s*:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)?""", re.I)
+# anything a reader or Hermes could follow: schemes, emails, domains, IPs and absolute paths
+# shortcut: a missing space after a full stop reads as a domain and that revision is refused; loosen if real ones fail
+LINKS = re.compile(r"""(?:[a-z][a-z0-9+.-]*://|www\.|(?:mailto|tel|data|javascript):)[^\s<>]+
+    |(?:[\w.+-]+@)?(?:[\w-]+\.)+[^\W\d_]{2,}(?:[/?\#:][^\s<>]*)?
+    |\b\d{1,3}(?:\.\d{1,3}){3}(?:[:/][^\s<>]*)?
+    |(?<![\w/.])~?/(?:[\w.-]+/)+[\w.-]*|(?<![\w/.])~?/[\w.-]+\.\w+
+    |\b[a-z]:\\[^\s<>]+""", re.I | re.X)
+
+
+def mode(k):
+    try:
+        return preferences(k.home)["recheck"]
+    except ValueError:  # invalid preferences hold every notice anyway
+        return "off"
+
+
+def applies(p):
+    return bool(p.get("model_text")) and p.get("priority") != "urgent"
+
+
+def approved(p):
+    """A verdict that lets this notice go: newer than its evidence, and not from before a later hold moved it."""
+    r = p.get("recheck") or {}
+    since = max(p.get("verified_at") or 0, (p.get("next_eligible") or 0) - LOOKAHEAD - TIMEOUT)
+    return not r.get("shadow") and r.get("verdict") in ("send", "revise") and r.get("at", 0) >= since
+
+
+def answered(p, live):
+    return approved(p) if live else (p.get("recheck") or {}).get("at", 0) >= (p.get("verified_at") or 0)
+
+
+def scheduled(k, now):
+    """Scheduled notices the check applies to that are close to being sent and whose evidence is still fresh."""
+    return sorted((e for e in k.store.query("notice", state="scheduled")
+                   if applies(e["payload"]) and (e["payload"].get("next_eligible") or 0) <= now + LOOKAHEAD
+                   and not notifier.stale(e["payload"], now)), key=pacing.order)
+
+
+def log(k, e, reason, verdict, now, *, stage="recheck", until=None):
+    candidates.record_decision(k.store, e, stage=stage, reason=reason, verdict=verdict, now=now, tz=k.tz(), until=until)
+
+
+def defer(k, e, until, now, *, reason, record):
+    """Hold `e` until `until`; its typed lifetime moves with it, within candidates.extended's bound."""
+    with k.store.atomic():
+        moved = patch(k.store, e["id"], expect=("scheduled",), reason=f"recheck:{reason}", now=now,
+                      payload={"next_eligible": until, "recheck_offered_at": None, **record},
+                      deadline=candidates.extended(e, until))
+        if moved:
+            log(k, moved, reason, "held", now, until=until)
+    return moved
+
+
+# -- packet ------------------------------------------------------------------------------------------
+def standing_rules(k):
+    try:
+        text = (k.home / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+    return clip(redact(text.partition("\n")[2] if header(text) is not None else text).strip(), 800)
+
+
+def delta(k, p, now):
+    """What happened since the notice was written, bounded and redacted; `delta_refs` is what a verdict may cite."""
+    since = p.get("generated_at") or p.get("verified_at") or now
+
+    def newest(rows, at):
+        return sorted((e for e in rows if (at(e) or 0) > since), key=at, reverse=True)
+
+    signals = newest(k.store.query("signal", since=since), lambda e: e["payload"].get("created"))[:DELTA]
+    sent = newest(k.store.query("notice", state=notifier.SPENT), lambda e: e["payload"].get("dispatched_at"))
+    out = {"new_signals": [{"ref": e["natural_key"], "at": e["payload"].get("created"),
+                            "text": clip(intake.item(e)["excerpt"], CLIP)} for e in signals],
+           "sent_notices": [{"ref": e["id"], "title": e["payload"].get("title"), "at": e["payload"].get("dispatched_at")}
+                            for e in sent[:DELTA]],
+           "deliveries_since": len(sent)}
+    for name, kind in (("goal_changes", "goal"), ("commitment_changes", "commitment")):
+        rows = newest(k.store.query(kind), lambda e: e["updated"])[:DELTA]
+        out[name] = [{"ref": e["id"], "state": e["state"],
+                      "title": clip(e["payload"].get("title") or e["payload"].get("what") or "", 200)} for e in rows]
+    try:
+        out["settings_changed"] = (k.home / "muse" / "PROACTIVE_PREFERENCES.md").stat().st_mtime > since
+    except OSError:
+        out["settings_changed"] = False
+    tail = k.adapter.sessions.transcript_tail(None, since, DELTA)
+    if tail is not None:  # None: the host could not be read, which is not "nothing was said"
+        out["transcript_tail"] = tail
+    out["delta_refs"] = [x["ref"] for name in ("new_signals", "sent_notices", "goal_changes", "commitment_changes",
+                                               "transcript_tail") for x in out.get(name, ())]
+    return out
+
+
+def item(k, e, prefs, now):
+    p, made = e["payload"], e["payload"].get("artifact")
+    file = {"artifact": {"path": made["path"], "sha256": made["sha256"], "intact": artifacts.intact(k.home, made)}} if made else {}
+    return {**file, "kind": "recheck", "ref": e["id"], "title": p.get("title"), "text": notifier.text_of(p),
+            "priority": p.get("priority"), "topic": p.get("topic"), "type": p.get("type"),
+            "evidence_refs": p.get("evidence_refs"), "generated_at": p.get("generated_at"), "verified_at": p.get("verified_at"),
+            "expires_at": e["deadline"], "offered_at": now, "delta": (seen := delta(k, p, now)), "delta_hash": candidates._hash(seen),
+            "prefs": {"blocked_topics": prefs["blocked_topics"]},
+            "pacing": {name: prefs[name] for name in ("daily_max", "min_gap_minutes", "start_hour", "end_hour")}}
+
+
+def items(k, n, now, offered):
+    current = mode(k)
+    if current == "off":
+        return [], {}
+    prefs, live = preferences(k.home), current == "on"
+    marks = k.store.meta("live_turn", {}) or {}  # written by the live-turn hook (K13-T23)
+    busy = any(now - (m.get("at") or 0) < LIVE_TURN_TTL for m in marks.values())
+    out = []
+    for e in scheduled(k, now):
+        p = e["payload"]
+        if answered(p, live) or now - (p.get("recheck_offered_at") or 0) < TIMEOUT:
+            continue
+        if live and busy and p.get("priority") == "ordinary":
+            defer(k, e, now + LIVE_DEFER, now, reason="active_user", record={})
+            continue
+        out.append(item(k, e, prefs, now))
+        if len(out) == n:
+            break
+    return out, {"standing_rules": standing_rules(k)} if out else {}
+
+
+def stamp(k, offered, packet_id, now):
+    for i in offered:
+        patch(k.store, i["ref"], expect=("scheduled",), reason="recheck:offered", now=now,
+              payload={"recheck_offered_at": now, "recheck_packet": packet_id})
+
+
+# -- verdict -----------------------------------------------------------------------------------------
+def defer_time(k, raw, now):
+    try:
+        at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("defer_until must be an ISO 8601 time") from None
+    at = (at if at.tzinfo else at.replace(tzinfo=k.tz())).timestamp()
+    if not now <= at <= now + 24 * H:
+        raise ValueError("defer_until must be within the next 24 hours")
+    return at
+
+
+def links(text):
+    return {m.group().rstrip(".,;:!?)]}'\"`*_") for m in LINKS.finditer(text)}
+
+
+def revised(p, text):
+    """The new text, when it is no longer than the old and adds nothing to open or attach."""
+    text, old = redact(notifier.check_text(text)), notifier.text_of(p)
+    if len(text) > len(old):
+        raise ValueError("a revision may not be longer than the notice")
+    known = " ".join(str(s) for s in (old, p.get("upstream_id"), *(p.get("sources") or ())))
+    if set(MEDIA.findall(text)) - set(MEDIA.findall(old)) or links(text) - links(known):
+        raise ValueError("a revision may not add a link or attachment the notice did not have")
+    return text
+
+
+def apply(k, i, r, now):
+    """One verdict on a packet item; idempotent: the first settled verdict since the offer wins."""
+    verdict, reason = r.get("verdict"), r.get("reason")
+    if verdict not in VERDICTS or reason not in REASONS:
+        raise ValueError(f"verdict must be one of {', '.join(VERDICTS)} and reason one of {', '.join(REASONS)}")
+    until = defer_time(k, r.get("defer_until"), now) if verdict == "defer" else None
+    if verdict == "revise" and not str(r.get("text") or "").strip():
+        raise ValueError("revise needs text")
+    current = mode(k)
+    if current == "off":
+        return {"result": "off"}
+    with k.store.atomic():
+        e = k.store.get(i["ref"])
+        if not e or e["state"] != "scheduled":
+            return {"result": "not_pending"}
+        p = e["payload"]
+        if p.get("verified_at") != i.get("verified_at"):
+            return {"result": "outdated"}
+        if (p.get("recheck") or {}).get("at", 0) >= i["offered_at"]:
+            return {"result": "existing"}
+        text = revised(p, r["text"]) if verdict == "revise" else None
+        done = {"verdict": verdict, "reason": reason, "packet_id": i.get("packet_id"), "at": now,
+                "delta_hash": i.get("delta_hash")}
+        if current == "shadow":
+            patch(k.store, e["id"], reason="recheck:shadow", payload={"recheck": {**done, "shadow": True}}, now=now)
+            log(k, e, {"send": "recheck_approved", "revise": "recheck_revised", "suppress": "recheck_suppressed",
+                       "defer": "recheck_deferred"}[verdict], "held" if verdict == "defer" else
+                "withdrawn" if verdict == "suppress" else "sent", now, stage="shadow")
+            return {"result": "logged"}
+        why = "recheck_deferred"
+        # "already handled", or dropping something the user waits for, needs something that really happened
+        awaited = p.get("assignment_id") or p.get("type") == "awaited" or p.get("kind") == "ask"
+        if verdict == "suppress" and (reason == "already_handled" or awaited) and r.get("delta_ref") not in i["delta"]["delta_refs"]:
+            verdict, until, why = "defer", now + TIMEOUT_DEFER, "recheck_uncited"
+        if verdict == "suppress":
+            moved = patch(k.store, e["id"], "withdrawn", expect=("scheduled",), reason=f"recheck:{reason}",
+                          payload={"recheck": done}, now=now)
+            log(k, moved, "recheck_suppressed", "withdrawn", now)
+            return {"result": "suppressed"}
+        if verdict == "defer":
+            waits = p.get("recheck_defers") or 0
+            bound = candidates.extended(e, until) or e["deadline"]
+            if waits < MAX_DEFERS and until < bound:
+                defer(k, e, until, now, reason=why,
+                      record={"recheck": {**done, "verdict": "defer"}, "recheck_defers": waits + 1})
+                return {"result": "deferred", "until": until}
+            verdict, why = "send", "recheck_fallback"  # deferring again would lose it
+        else:
+            why = "recheck_revised" if verdict == "revise" else "recheck_approved"
+        moved = patch(k.store, e["id"], expect=("scheduled",), reason=why, now=now,
+                      payload={"recheck": {**done, "verdict": verdict}, **({"text": text} if text else {})})
+        log(k, moved, why, "sent", now)
+    return {"result": "revised" if text else "approved"}
+
+
+def timeouts(k, now):
+    """Tick step (`on` only): a check that did not answer in time defers the notice, or lets it through when the user
+    is waiting for it, it was deferred MAX_DEFERS times or it would expire first. Both are logged."""
+    if mode(k) != "on":
+        return 0
+    done = 0
+    for e in scheduled(k, now):
+        p = e["payload"]
+        offered = p.get("recheck_offered_at") or 0
+        # an offer made before the evidence was re-verified, or already answered, no longer counts
+        offered = offered if offered >= (p.get("verified_at") or 0) and (p.get("recheck") or {}).get("at", 0) < offered else 0
+        # once let through and then held, it is not made to wait for a silent job again
+        grace = 0 if (p.get("recheck") or {}).get("reason") == "timeout_fallback" else UNOFFERED
+        if approved(p) or now < (offered + TIMEOUT if offered else (p.get("next_eligible") or 0) + grace):
+            continue
+        waits = p.get("recheck_defers") or 0
+        # shortcut: "awaited" is what the notice says it is; a model could claim it to skip the wait, never a gate
+        if (p.get("type") == "awaited" or p.get("kind") == "ask" or waits >= MAX_DEFERS
+                or e["deadline"] <= now + TIMEOUT_DEFER + UNOFFERED):
+            with k.store.atomic():
+                moved = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:fallback", now=now,
+                              payload={"recheck": {"verdict": "send", "reason": "timeout_fallback", "at": now}})
+                if moved:
+                    log(k, moved, "recheck_fallback", "sent", now)
+        else:
+            defer(k, e, now + TIMEOUT_DEFER, now, reason="recheck_timeout",
+                  record={"recheck": {"verdict": "defer", "reason": "timeout", "at": now}, "recheck_defers": waits + 1})
+        done += 1
+    return done
+
+
+def clipped(payload):
+    """A recheck packet's items without the transcript and signal clips; delta_refs and delta_hash stay."""
+    return [{**i, "delta": {n: v for n, v in i["delta"].items() if n not in ("new_signals", "transcript_tail")}}
+            if "delta" in i else i for i in payload["items"]]
+
+
+def scrub(k, now):
+    """Tick step: an expired packet keeps no clips either (submit clears its own)."""
+    n = 0
+    for e in k.store.query("packet", state="expired", since=now - D):
+        if e["payload"].get("job") == "recheck" and clipped(e["payload"]) != e["payload"]["items"]:
+            patch(k.store, e["id"], reason="recheck:scrub", payload={"items": clipped(e["payload"])}, now=now)
+            n += 1
+    return n
