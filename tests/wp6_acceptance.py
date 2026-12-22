@@ -727,7 +727,7 @@ def part_hooks(home, ids):
               and all(label in comm_f and label in proc_f and label in sys_f for label in labels16)
               and all(term in comm_f and term in proc_f for term in
                       ("commitment_update", "annual_date", "writes nothing", "plain-text", "clarify"))
-              and all(term in sys_f for term in ("commitment_update", "clarify", "plain-text", "same action"))
+              and all(term in sys_f for term in ("commitment_update", "clarify", "plain-text", "the same way"))
               and "passive notices stay plain text with no buttons" in comm_f
               and "passive notices stay plain text with no buttons" in proc_f
               and "never use `/muse`" in comm_f and "never needs `/muse`" in proc_f
