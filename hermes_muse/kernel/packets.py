@@ -586,7 +586,7 @@ def feed_result(k, item, r, now):
         raise ValueError("notice.source_ref must be one of article.source_refs")
     if notice and (notice.get("priority") or "ordinary") not in FEED_PRIORITIES:
         raise ValueError(f"notice.priority must be one of {', '.join(FEED_PRIORITIES)}")
-    if notice and notice.get("topic") in notifier.CODE_TOPICS:
+    if notice and notice.get("topic") in notifier.RESERVED_TOPICS:
         raise ValueError(f"topic {notice['topic']!r} is reserved for Muse's own questions and follow-ups")
     patch(k.store, item["ref"], reason="feed:checked", payload={"checked_at": now}, now=now)
     key = hashlib.sha256(json.dumps(refs, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:24]

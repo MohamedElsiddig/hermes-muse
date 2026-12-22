@@ -185,7 +185,7 @@ def submit(k, i, r, origin, now):
             raise ValueError(f"a lookback send needs type, one of {', '.join(TYPES)}")
         text = notifier.check_text(r.get("text"))
         topic = str(r.get("topic") or "").strip()[:100]
-        if topic in notifier.CODE_TOPICS:
+        if topic in notifier.RESERVED_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         if r.get("options") is not None or r.get("recommendation") is not None or r.get("about"):
             raise ValueError("about, options and recommendation do not apply to a lookback item")

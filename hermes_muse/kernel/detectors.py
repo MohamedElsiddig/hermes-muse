@@ -424,7 +424,7 @@ def submit(k, i, r, origin, now):
         topic = str(r.get("topic") or "").strip()[:100]
         if not (r.get("priority") and topic and contract.get("type")):
             raise ValueError("a detector send needs text, priority, topic and type")
-        if topic in notifier.CODE_TOPICS:
+        if topic in notifier.RESERVED_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         if any(r.get(f) is not None for f in ("about", "options", "recommendation", "prepared")):
             raise ValueError("about, options, recommendation and prepared do not apply to a detector item")

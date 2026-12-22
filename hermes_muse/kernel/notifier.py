@@ -61,6 +61,7 @@ TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "br
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest", CHECKIN_TOPIC: "checkin"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
+RESERVED_TOPICS = (*CODE_TOPICS, CHECKIN_TOPIC)  # what a model-written notice may never use or supersede
 PACED = (*MODEL_CATEGORIES, "checkin")  # what pacing, cooldowns and shadow apply to: a check-in is model text, though ratings never move it
 LOOKBACK_OFFSET = 0.15  # a finished conversation is interrupted only for something well above the usual bar
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
@@ -497,7 +498,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         history = k.store.query("notice", natural_key=old["natural_key"])
         if replaced(k.store, old):
             raise ValueError("this notice has already been superseded; use the latest notice for a new development")
-        if old["payload"].get("topic") in CODE_TOPICS:
+        if old["payload"].get("topic") in RESERVED_TOPICS:
             raise PermissionError("a dormancy question or health follow-up cannot be superseded")
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
@@ -553,7 +554,7 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
             e = supersede(k, live["id"], text=text, evidence=[item["ref"]], now=now, origin=origin, contract=contract)
             alias(k, e["id"], key, now)
             return {"result": "superseded", "notice": e["id"], "state": e["state"]}
-        if topic in CODE_TOPICS:
+        if topic in RESERVED_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         notice = dict(text=text, priority=priority or "ordinary", contract=contract, title=item["title"], upstream_id=item.get("upstream_id"),
                       topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,

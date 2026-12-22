@@ -498,6 +498,13 @@ def part_notifier(base):
     crypto = patrol(k, [{"upstream_id": "mail:<coin@example.org>", "title": "Token sale"}], priority="urgent", topic="crypto")
     k.tick()
     fade = patrol(k, [{"upstream_id": "mail:<f@example.org>", "title": "x"}], priority="urgent", topic="goal-fade")
+    reserved = patrol(k, [{"upstream_id": "mail:<c@example.org>", "title": "y"}], priority="ordinary", topic=notifier.CHECKIN_TOPIC)
+    import inspect
+    from hermes_muse.kernel import detectors, lookback, packets as packets_module
+    check("K13-T26 the checkin topic is reserved with the code topics: patrol refuses it, and one constant guards patrol, look-back, detectors and Feed",
+          "reserved" in reserved[2][0].get("error", "") and set(notifier.RESERVED_TOPICS) == {*notifier.CODE_TOPICS, notifier.CHECKIN_TOPIC}
+          and all("RESERVED_TOPICS" in inspect.getsource(m) for m in (lookback, detectors, packets_module))
+          and not any(n["payload"].get("topic") == notifier.CHECKIN_TOPIC for n in k.store.query("notice")), reserved)
     quiet = {e["natural_key"]: e for e in k.store.query("notice")}
     second, third = quiet["src:urgent2@example.org"], quiet["src:urgent3@example.org"]
     check("N3b urgent_per_day caps quiet-hour urgent sends (the rest wait as time_sensitive); a patrol topic in "
