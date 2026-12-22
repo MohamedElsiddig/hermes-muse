@@ -1144,13 +1144,19 @@ def main(base):
             r_unauth = client.post("/checkin")
         finally:
             api._host.require_token = old_require
+    with patched(home=lambda selected_profile=None: home_l):
+        g_ok = client.get("/checkin/status")
+    with patched(home=lambda selected_profile=None: home_l_nodb):
+        g_nodb = client.get("/checkin/status")
     check("M44b POST /checkin asks the kernel for one Check In Now: empty body only, no-store, 404 without a database, 401 without a token, "
-          "409 with the reason when the job is not installed, GET is 405",
+          "409 with the reason when the job is not installed; GET reads the status without making a database",
           r_ok.status_code == 200 and r_ok.json() == {"ok": True, "result": "requested"} and len(asked) == 1
           and r_ok.headers.get("cache-control") == "no-store"
           and r_body.status_code == 400 and r_selected.status_code == 400 and r_nodb.status_code == 404
           and not (home_l_nodb / "muse" / "state-v2.db").exists() and r_unauth.status_code == 401
-          and r_nojob.status_code == 409 and "not installed" in json.dumps(r_nojob.json()) and client.get("/checkin").status_code == 405,
+          and r_nojob.status_code == 409 and "not installed" in json.dumps(r_nojob.json()) and g_ok.status_code == 200 and g_ok.json()["state"] in ("idle", "requested", "offered", "done", "failed")
+          and g_ok.headers.get("cache-control") == "no-store" and g_nodb.json() == {"state": "idle"}
+          and not (home_l_nodb / "muse" / "state-v2.db").exists(),
           {"ok": r_ok.status_code, "nojob": r_nojob.status_code, "nojob_body": r_nojob.json(), "nodb": r_nodb.status_code})
 
     # -- T10b: profile isolation A/B -------------------------------------------------------

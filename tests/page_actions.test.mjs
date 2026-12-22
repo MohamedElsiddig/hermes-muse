@@ -1880,6 +1880,77 @@ test('Reset learning asks inline confirm with focus/cancel, POSTs an empty body,
   page.unmount();
 });
 
+test('Check in now: shows the status read on entry, POSTs an empty body once while pending, reports requested, held and failed states, and is gated by the write capability', async () => {
+  const held = deferred();
+  let posts = 0, lastOptions, status = {state: 'idle'}, fail = false;
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['checkin']);
+    if (path === '/checkin' && options && options.method === 'POST') {
+      posts++; lastOptions = options;
+      if (fail) throw Object.assign(new Error('the check-in job is paused; resume muse-daily-checkin first'), {status: 409});
+      return held.promise;
+    }
+    if (path === '/checkin/status') return status;
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = () => manageCardByLabel(tree, 'Check in now');
+  assert.ok(card(), 'the card shows with the checkin write capability');
+  assert.equal(nodes(card()).some(n => n.props.role === 'status'), false, 'idle shows no status line');
+  click(card(), 'Check in now');
+  click(card(), 'Check in now');
+  tree = await page.settle();
+  assert.equal(posts, 1, 'a second click while pending sends nothing');
+  assert.deepEqual(lastOptions, {method: 'POST'}, 'an empty body, not {}');
+  assert.equal(card().props['aria-busy'], true);
+  assert.equal(buttonIn(card(), 'Check in now').props.disabled, true);
+  held.resolve({ok: true, result: 'requested', status: {state: 'requested'}});
+  await flush();
+  tree = await page.settle();
+  assert.equal(card().props['aria-busy'], undefined);
+  assert.match(text(nodes(card()).find(n => n.props.role === 'status')), /on its way/);
+  page.unmount();
+
+  for (const [shown, expected] of [
+    [{state: 'done', notice: {id: 'n', state: 'scheduled', reason: 'schedule', until: 4102444800}}, /held \(schedule\) until/],
+    [{state: 'done', notice: {id: 'n', state: 'withdrawn', reason: 'topic_blocked'}}, /not delivered: topic_blocked/],
+    [{state: 'done', notice: {id: 'n', state: 'sent', reason: 'receipt:sent:'}}, /delivered/],
+    [{state: 'failed', notice: {id: 'n', state: 'sent'}}, /did not finish/],
+  ]) {
+    status = shown;
+    const again = mount(request, null);
+    let t = await again.settle();
+    await click(t, 'Manage');
+    t = await again.settle();
+    assert.match(text(nodes(manageCardByLabel(t, 'Check in now')).find(n => n.props.role === 'status')), expected);
+    again.unmount();
+  }
+
+  fail = true;
+  status = {state: 'idle'};
+  const bad = mount(request, null);
+  tree = await bad.settle();
+  await click(tree, 'Manage');
+  tree = await bad.settle();
+  click(card(), 'Check in now');
+  await flush();
+  tree = await bad.settle();
+  assert.match(text(alerts(card()).at(-1)), /paused/);
+  bad.unmount();
+
+  const none = mount(async (path, scope, options) => path === '/settings' ? settingsWrites(['brief']) : request(path, scope, options), null);
+  tree = await none.settle();
+  await click(tree, 'Manage');
+  tree = await none.settle();
+  assert.equal(manageCardByLabel(tree, 'Check in now'), undefined, 'no capability, no card');
+  none.unmount();
+});
+
 test('Notices and commitments Load more append by cursor; finished commitments load more with state=all', async () => {
   const notice = (id, title) => ({id, state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol',
     rateable: true, rating: null, sent_at: 1700000000, title, text: 'Body'});

@@ -249,7 +249,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
 that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of eleven result
+item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of twelve result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -745,9 +745,12 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
     soon-due commitments, unanswered questions, prepared work, due goals, at most three of each, titles redacted) and
     the user's standing rules; the model reads the user's live sources with its own read-only tools (at most 10 reads)
     and answers `send` with up to three findings (overdue first, then prepared work, goals, then connection or delight)
-    and the sources it really read, or `nothing`. Code writes the text (and says when no live source was read) and drafts
-    one model-category `awaited` notice, so every gate applies: quiet hours, budgets, pacing and its daily cap, shadow,
-    `proactive`, the final check, learned quieting, the ignored-type pause. Its topic key is per slot, so a daily check-in
+    and the sources it reports having read, or `nothing`; Muse cannot confirm a read, so the text says "Sources reported" (or that none was reported). An overdue or prepared finding must carry the `ref` of its context entry, and the model's text loses any `MEDIA:` directive and any link or absolute path the packet did not hold. Code writes the text and drafts
+    one model-text `awaited` notice with its own code category `checkin` (ratings never cap or quiet it, and it does not borrow the patrol's), so the other gates apply: quiet hours, budgets, pacing and its daily cap, shadow,
+    `proactive`, the final check, the ignored-type pause. What a job run may not see (private notices, anything naming a Sensitive
+    page, everything while the pages cannot be read) is left out of the packet, as for the patrol. A time outside the waking
+    window is refused by the preference check, naming both fields; a slot whose window crosses midnight still retries; no row
+    exists while check-ins are off or `proactive` is false, nor for a window that was over when first seen. Its topic key is per slot, so a daily check-in
     is not held by a topic's seven-day rest. A quiet morning sends nothing unless `checkin_all_clear`.
 
     Ownership with the other voices: the daily brief, detectors, maintenance and fade questions and reminders write
@@ -756,8 +759,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
     own what was raised in one) and takes no external action. Prepared Start/Hide cards wait for the task-deck work.
 
     **Check In Now** (dashboard `POST /checkin`, kernel `checkins.request`) works with check-ins off: one packet for the next run
-    of the job, which is woken at once. It always answers, urgent and outside the unprompted gates: findings, "Nothing needs
-    you right now.", or, when no run answered within 20 minutes (a paused job is refused at once), a plain failure notice.
+    of the job, which is woken at once. It always answers, urgent, delivered at once even at night, and neither counted in nor cut by `urgent_per_day`: findings, "Nothing needs
+    you right now.", or, when no run answered within 20 minutes of the offer (of the request while no run has it; a paused job is refused at once), a plain failure notice, also while the preferences are invalid. The response carries a status (state, the notice's state and the reason of its last move, and until when it waits); `GET /checkin/status` reads it, and the Manage tab's Check in now button shows it.
     It is one-shot and never retried. Under the token budget the job stays silent, so the answer is that failure notice.
     Forgetting a cited commitment blanks the notice, and a packet keeps only refs after it is answered or expires.
 

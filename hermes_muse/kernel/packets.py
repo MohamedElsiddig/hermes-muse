@@ -188,7 +188,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                              "items": obj(["text", "category"], text={"type": "string", "maxLength": 300}, category=enum(*checkins.CATEGORIES),
                                           ref={"type": "string", "maxLength": 200, "description": "a context ref this finding is about"})},
                    sources={"type": "array", "maxItems": checkins.MAX_SOURCES, "items": {"type": "string", "maxLength": 100},
-                            "description": "the live sources you actually read, by name; empty when none"}),
+                            "description": "the live sources you read, by name as you report them; empty when none"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",

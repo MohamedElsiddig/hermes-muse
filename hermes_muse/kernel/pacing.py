@@ -18,7 +18,7 @@ DELIVERED = (*notifier.SPENT, "closed_unknown")
 
 
 def code(p):
-    return notifier.category(p) not in notifier.MODEL_CATEGORIES
+    return notifier.category(p) not in notifier.PACED
 
 
 def awaited(p):

@@ -21,23 +21,27 @@ cite a goal or commitment; a check-in leaves out anything such a notice already 
 today's brief exists it leaves out everything the brief is made of. It never reads conversations (the look-back owns
 those); open loops (T29) will own what was raised in a chat. No external action is ever taken.
 """
+import json
+import logging
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import candidates, notifier, recheck
+from . import candidates, claims, notifier, recheck
 from .common import D, H, local_day, patch, preferences
 from .store import keys
 
+log = logging.getLogger(__name__)
 JOB = "daily-checkin"
 META, NOW = "checkins", "checkin_now"        # {"<day>:<slot>": row}, and the one Check In Now request
-TOPIC = "checkin"
+TOPIC = notifier.CHECKIN_TOPIC
 SLOTS = {  # name -> (preference that turns it on besides checkin_enabled, time preference, heading, notice life)
     "morning": (None, "checkin_time", "Morning check-in", 6 * H),
     "midday": ("midday_checkin", "midday_time", "Midday check-in", 6 * H),
     "evening": ("evening_lookahead", "evening_time", "Heads-up for tomorrow", 14 * H),
 }
 CATEGORIES = ("overdue", "prepared", "goal", "connection")
+NEEDS_REF = ("overdue", "prepared")  # what forget must be able to reach
 WINDOW, RETRY_GAP, MISSED_AFTER, KEEP = 3 * H, 30 * 60, 185 * 60, 3 * D
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
 MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, 4 * H
@@ -54,19 +58,26 @@ def start_of(prefs, name, day, tz):
     return local_boundary(datetime.combine(day, time(hour, minute)), tz).timestamp()
 
 
+def enabled(prefs):
+    """Names of the slots that are on: nothing without the master switch or while `proactive` is off."""
+    if not prefs["checkin_enabled"] or not prefs["proactive"]:
+        return ()
+    return tuple(name for name, (flag, *_rest) in SLOTS.items() if not flag or prefs[flag])
+
+
 def started(k, prefs, now):
-    """[(name, row key, start)] of the slots of today that are on, on an active day, and have started."""
-    if not prefs["checkin_enabled"]:
-        return []
+    """[(name, row key, start)] of the enabled slots, on an active day, that have started and whose window is not over
+    (yesterday's too, so a window that crosses midnight can still retry)."""
     tz = k.tz()
     today = datetime.fromtimestamp(now, tz).date()
     out = []
-    for name, (flag, *_rest) in SLOTS.items():
-        target = today + timedelta(days=1) if name == "evening" else today  # the night before an active day
-        if (flag and not prefs[flag]) or (prefs["checkin_days"] == "weekdays" and target.weekday() > 4):
-            continue
-        if (start := start_of(prefs, name, today, tz)) <= now:
-            out.append((name, f"{today.isoformat()}:{name}", start))
+    for day in (today - timedelta(days=1), today):
+        for name in enabled(prefs):
+            target = day + timedelta(days=1) if name == "evening" else day  # the night before an active day
+            if prefs["checkin_days"] == "weekdays" and target.weekday() > 4:
+                continue
+            if (start := start_of(prefs, name, day, tz)) <= now < start + WINDOW:
+                out.append((name, f"{day.isoformat()}:{name}", start))
     return out
 
 
@@ -88,27 +99,49 @@ def line(value, limit=200):
     return " ".join(redact(str(value or "")).split())[:limit]
 
 
+def model_line(value, known, limit):
+    """What a model wrote, as one redacted line: no attachment directive, and no link or absolute path the packet did
+    not hold (it would be a way to move what a run read into a click or a file)."""
+    text = recheck.MEDIA.sub("", recheck.plain(str(value or "")))
+    for found in sorted(recheck.links(text) - recheck.links(known), key=len, reverse=True):
+        text = text.replace(found, "")
+    return line(text, limit)
+
+
 def gather(k, now):
     """The Store's part of a check-in, each list at most MAX_ROWS rows of refs and short redacted titles: overdue
-    commitments, unanswered questions, prepared work, goals whose check is due. Empty lists are omitted."""
+    commitments and those due within 4 hours, unanswered questions, prepared work, goals whose check is due. Empty lists
+    are omitted. What a job run may not see (private notices, anything naming a Sensitive page, everything while the pages
+    cannot be read) is left out, as it is for the patrol."""
     seen, brief = told(k, now)
+    view, offerable = claims.veil(k), claims.offerable(k)
+
+    def clear(*texts):
+        return offerable({"payload": {"subject": " ".join(texts)}})
+
+    def shown(e):
+        return not view(e)["payload"].get("hidden")
+
     out = {}
     if not brief:
+        commits = [e for e in k.store.query("commitment", state="open") if e["payload"].get("due_at")
+                   and f"commitment:{e['id']}" not in seen and clear(e["payload"].get("what") or "")]
         out["overdue"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
-                          for e in k.store.query("commitment", state="open")
-                          if (e["payload"].get("due_at") or now + 1) <= now and f"commitment:{e['id']}" not in seen]
+                          for e in commits if e["payload"]["due_at"] <= now]
         out["soon"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
-                       for e in k.store.query("commitment", state="open")
-                       if now < (e["payload"].get("due_at") or 0) <= now + SOON and f"commitment:{e['id']}" not in seen]
+                       for e in commits if now < e["payload"]["due_at"] <= now + SOON]
         out["asks"] = [{"ref": e["id"], "title": line(e["payload"].get("title") or notifier.text_of(e["payload"]), 120),
                         "at": e["payload"].get("dispatched_at") or e["state_since"]}
                        for e in k.store.query("notice", state="sent", since=now - ASK_AGE)
-                       if e["payload"].get("kind") == "ask" and not e["payload"].get("answer") and not e["payload"].get("forgotten")]
+                       if e["payload"].get("kind") == "ask" and not e["payload"].get("answer") and not e["payload"].get("forgotten")
+                       and shown(e)]
         out["goals"] = [{"ref": e["natural_key"], "title": line(e["payload"].get("title"), 120), "at": e["deadline"]}
-                        for e in k.store.due(now, kind="goal") if e["natural_key"] not in seen]
+                        for e in k.store.due(now, kind="goal")
+                        if e["natural_key"] not in seen and clear(e["payload"].get("title") or "")]
     out["prepared"] = [{"ref": e["id"], "title": line(e["payload"].get("title"), 120), "at": e["state_since"]}
                        for e in k.store.query("notice", state="sent", since=now - PREPARED_AGE)
-                       if e["payload"].get("artifact") and not e["payload"].get("feedback") and not e["payload"].get("forgotten")]
+                       if e["payload"].get("artifact") and not e["payload"].get("feedback") and not e["payload"].get("forgotten")
+                       and shown(e)]
     return {name: rows[:MAX_ROWS] for name, rows in out.items() if rows}
 
 
@@ -122,7 +155,7 @@ def due_slot(k, prefs, now):
     state = rows(k)
     for name, key, start in started(k, prefs, now):
         row = state.get(key) or {"tries": 0}
-        if row.get("done_at") or row["tries"] >= 2 or now >= start + WINDOW:
+        if row.get("done_at") or row["tries"] >= 2:
             continue
         if row["tries"] == 1 and now < row["offered_at"] + RETRY_GAP:
             continue
@@ -130,16 +163,25 @@ def due_slot(k, prefs, now):
     return None
 
 
+def base(want):
+    """When the clock of a Check In Now request starts: its offer once a run has it, else the request."""
+    return want.get("offered_at") or want["at"]
+
+
+def waiting(want, now):
+    return want.get("state") in ("requested", "offered") and now - base(want) < NOW_TIMEOUT
+
+
 def items(k, n, now, offered):
     """(packet items, context) of the one check-in to offer: a requested Check In Now, else the slot that is due."""
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
-    if want and want["state"] == "requested" and now - want["at"] < NOW_TIMEOUT:
-        slot, key, start, heading, last = "now", f"now:{int(want['at'])}", want["at"], "Check-in", 0
+    if want and want["state"] == "requested" and waiting(want, now):
+        slot, key, heading, last = "now", f"now:{int(want['at'])}", "Check-in", 0
     else:
-        if not prefs["proactive"] or not (found := due_slot(k, prefs, now)):
+        if not (found := due_slot(k, prefs, now)):
             return [], {}
-        slot, key, start, _ = found
+        slot, key, _, _ = found
         heading = SLOTS[slot][2]
         last = max((r.get("done_at") or 0 for r in rows(k).values()), default=0)
     found = gather(k, now)
@@ -167,11 +209,10 @@ def offered(k, packet_items, now):
             k.store.set_meta(META, {**state, i["key"]: {**row, "tries": row["tries"] + 1, "offered_at": now}})
 
 
-def close(k, key, now, *, quiet=False):
+def close(k, key, now, *, quiet=False, notice=None):
     with k.store.atomic():
         if key.startswith("now:"):
-            want = k.store.meta(NOW) or {}
-            k.store.set_meta(NOW, {**want, "state": "done", "done_at": now})
+            k.store.set_meta(NOW, {**(k.store.meta(NOW) or {}), "state": "done", "done_at": now, **({"notice": notice} if notice else {})})
             return
         state = dict(rows(k))
         if key in state:
@@ -190,7 +231,8 @@ def refs_of(context):
 
 
 def write(k, key, slot, now, text, *, asked, expires, priority="ordinary", outcome="", cited=(), origin=None):
-    """One check-in notice through the ordinary gates; `asked` (Check In Now) is urgent and not unprompted."""
+    """One check-in notice through the ordinary gates. `asked` (Check In Now) is urgent, never withdrawn as unprompted and
+    not counted in or cut by urgent_per_day: the user asked for it, so it is delivered now, whatever the hour."""
     contract = {"type": "awaited", "freshness": "volatile", "topic_key": f"{TOPIC}:{key}",
                 **({"urgent_reason": "the user asked for a check-in right now"} if priority == "urgent" else {})}
     made = notifier.draft(k, text=text, priority=priority, title=SLOTS[slot][2] if slot in SLOTS else "Check-in", topic=TOPIC,
@@ -202,9 +244,13 @@ def write(k, key, slot, now, text, *, asked, expires, priority="ordinary", outco
 
 def text_of(slot, findings, sources):
     head = SLOTS[slot][2] if slot in SLOTS else "Check-in"
-    body = [f"- {f['text'].strip()}" for f in findings]
-    read = f"Read: {', '.join(sources)}." if sources else "No live source was read."
-    return "\n".join([head, *body, read])[:notifier.TEXT_MAX]
+    body = [f"- {f['text']}" for f in findings]
+    return "\n".join([head, *body, reported(sources)])[:notifier.TEXT_MAX]
+
+
+def reported(sources):
+    """Honest about what is known: the model says which sources it read; Muse has not confirmed it."""
+    return f"Sources reported: {', '.join(sources)}." if sources else "No live source was reported."
 
 
 def submit(k, i, r, now):
@@ -215,8 +261,10 @@ def submit(k, i, r, now):
     key, slot = i["key"], i["slot"]
     asked = slot == "now"
     packet = k.store.get(i["packet_id"])
-    refs = refs_of((packet["payload"].get("context") or {})) if packet else set()
-    findings, sources = r.get("findings") or [], [line(s, 100) for s in (r.get("sources") or ())][:MAX_SOURCES]
+    context = (packet["payload"].get("context") or {}) if packet else {}
+    refs, known = refs_of(context), json.dumps(context, ensure_ascii=False)
+    findings = r.get("findings") or []
+    sources = [s for s in (model_line(s, known, 100) for s in (r.get("sources") or ())) if s][:MAX_SOURCES]
     if verdict == "send":
         if not 1 <= len(findings) <= MAX_FINDINGS:
             raise ValueError(f"send needs 1 to {MAX_FINDINGS} findings; say `nothing` when nothing needs the user")
@@ -225,54 +273,92 @@ def submit(k, i, r, now):
                 raise ValueError(f"each finding needs text and a category from {', '.join(CATEGORIES)}")
             if f.get("ref") and f["ref"] not in refs:
                 raise ValueError(f"finding ref {f['ref']!r} is not a context ref of this packet")
-        findings = [{**f, "text": line(f["text"], 300)} for f in findings]
+            if f["category"] in NEEDS_REF and not f.get("ref"):
+                raise ValueError(f"a {f['category']} finding needs the `ref` of the context entry it is about")
+        findings = [{**f, "text": model_line(f["text"], known, 300)} for f in findings]
+        if not all(f["text"] for f in findings):
+            raise ValueError("a finding has no text left after links and attachments were removed")
     elif findings:
         raise ValueError("findings belong to verdict send")
     prefs = preferences(k.home)
     with k.store.atomic():
-        row = (k.store.meta(NOW) or {}) if asked else rows(k).get(key)
+        want = k.store.meta(NOW) or {}
+        if asked and key != f"now:{int(want.get('at', 0))}":
+            raise ValueError("this Check In Now is no longer current")
+        row = want if asked else rows(k).get(key)
         if row and (row.get("done_at") or row.get("state") == "failed"):
             return {"result": "existing"}
         out = {"result": "nothing"}
-        quiet = not asked and not prefs["checkin_all_clear"]
-        if verdict == "send" or not quiet:
+        if verdict == "send" or asked or prefs["checkin_all_clear"]:
             start = row.get("start") if row and row.get("start") else now
-            life = NOW_LIFE if asked else SLOTS[slot][3]
             text = text_of(slot, findings, sources) if verdict == "send" else (
-                "Nothing needs you right now." if asked else f"{SLOTS[slot][2]}: nothing needs you. " + (
-                    f"Read: {', '.join(sources)}." if sources else "No live source was read."))
-            out = write(k, key, slot, now, text, asked=asked,
-                        origin={"packet_id": i["packet_id"], "item_ref": i["ref"]}, expires=now + life if asked else max(now, start) + life,
-                        priority="urgent" if asked else "ordinary", cited=[f["ref"] for f in findings if f.get("ref")])
-        close(k, key, now)
+                "Nothing needs you right now." if asked else f"{SLOTS[slot][2]}: nothing needs you. {reported(sources)}")
+            out = write(k, key, slot, now, text, asked=asked, expires=now + NOW_LIFE if asked else max(now, start) + SLOTS[slot][3],
+                        origin={"packet_id": i["packet_id"], "item_ref": i["ref"]}, priority="urgent" if asked else "ordinary",
+                        cited=[f["ref"] for f in findings if f.get("ref")])
+        close(k, key, now, notice=out.get("notice"))
+    return out
+
+
+def status(store, now):
+    """Where Check In Now stands: idle, requested, offered, done or failed; once there is a notice, its state, the reason
+    of its last move (a withdrawal says why) and, while it waits, until when."""
+    want = store.meta(NOW) or {}
+    out = {"state": want.get("state", "idle")}
+    notice = store.get(want["notice"]) if want.get("notice") else None
+    if notice:
+        last = (store.events(notice["id"]) or [{}])[-1]
+        wait = notice["payload"].get("next_eligible") or 0
+        out["notice"] = {"id": notice["id"], "state": notice["state"], "reason": last.get("reason"),
+                         **({"until": wait} if notice["state"] == "scheduled" and wait > now else {})}
     return out
 
 
 def request(k, now):
-    """Check In Now: one packet for the next run of the check-in job. {"result": "requested" | "pending"}; a missing or
-    paused job is an error, so the caller says so at once."""
+    """Check In Now: one packet for the next run of the check-in job, and the status. A missing or paused job is an
+    error, so the caller says so at once; a request still waiting is `pending`."""
     job = k.adapter.cron.job(JOB)
     if not job:
         raise ValueError("the check-in job is not installed; reload the plugin or run the install again")
     if not job.get("enabled", True):
         raise ValueError("the check-in job is paused; resume muse-daily-checkin first")
     with k.store.atomic():
-        want = k.store.meta(NOW) or {}
-        if want.get("state") in ("requested", "offered") and now - want["at"] < NOW_TIMEOUT:
-            return {"result": "pending"}
+        if waiting(k.store.meta(NOW) or {}, now):
+            return {"result": "pending", "status": status(k.store, now)}
         k.store.set_meta(NOW, {"state": "requested", "at": now})
     k.adapter.cron.wake(job["id"])
-    return {"result": "requested"}
+    return {"result": "requested", "status": status(k.store, now)}
+
+
+def fail_now(k, now):
+    """A Check In Now nobody answered in 20 minutes (counted from the offer once a run had it) ends in a plain failure
+    notice, once. Independent of the preferences: a notice drafted while they are invalid waits, unscheduled, for repair."""
+    with k.store.atomic():
+        want = k.store.meta(NOW) or {}
+        if want.get("state") not in ("requested", "offered") or now - base(want) < NOW_TIMEOUT:
+            return 0
+        key = f"now:{int(want['at'])}"
+        made = None
+        try:
+            made = write(k, key, "now", now, "Check In Now did not finish: no run answered in time. Nothing was retried; ask again "
+                         "from the dashboard when you want one.", asked=True, expires=now + NOW_LIFE, priority="urgent", outcome="failed")
+        except ValueError as exc:  # invalid preferences stop the scheduling, not the notice
+            log.warning("Muse could not schedule the Check In Now failure notice: %s", exc)
+            existing = k.store.query("notice", natural_key=keys.checkin_notice_key(key, "failed"), limit=1)
+            made = {"notice": existing[0]["id"]} if existing else None
+        if made:
+            k.store.set_meta(NOW, {**want, "state": "failed", "done_at": now, "notice": made["notice"]})
+        return int(bool(made))
 
 
 def tick(k, now):
-    """Tick step: a row for every slot that started (so one that never ran shows as missed), old rows dropped, and a
-    Check In Now nobody answered in 20 minutes ends in a plain failure notice, once."""
+    """Tick step: a row for every enabled slot that started (so one that never ran shows as missed), rows of what is off
+    or too old dropped, expired packets scrubbed, and the Check In Now timeout."""
+    n = fail_now(k, now)
     try:
         prefs = preferences(k.home)
     except ValueError:
-        return 0
-    n = 0
+        return n
     for e in k.store.query("packet", state="expired", since=now - D):  # an unanswered packet keeps no titles either
         if e["payload"].get("job") == "checkin" and clipped(e["payload"]) != e["payload"].get("context"):
             patch(k.store, e["id"], reason="checkin:scrub", payload={"context": clipped(e["payload"])}, now=now)
@@ -281,16 +367,10 @@ def tick(k, now):
         for name, key, start in started(k, prefs, now):
             if key not in state:
                 state[key], n = {"slot": name, "start": start, "tries": 0}, n + 1
-        state = {key: r for key, r in state.items() if r["start"] > now - KEEP}
+        on = enabled(prefs)  # what is off, or paused by proactive, is not missed
+        state = {key: r for key, r in state.items() if r["start"] > now - KEEP and (r.get("done_at") or r["slot"] in on)}
         if state != rows(k):
             k.store.set_meta(META, state)
-        want = k.store.meta(NOW) or {}
-        if want.get("state") in ("requested", "offered") and now - want["at"] >= NOW_TIMEOUT:
-            key = f"now:{int(want['at'])}"
-            write(k, key, "now", now, "Check In Now did not finish: no run answered in time. Nothing was retried; ask again "
-                  "from the dashboard when you want one.", asked=True, expires=now + NOW_LIFE, priority="urgent", outcome="failed")
-            k.store.set_meta(NOW, {**want, "state": "failed", "done_at": now})
-            n += 1
     return n
 
 

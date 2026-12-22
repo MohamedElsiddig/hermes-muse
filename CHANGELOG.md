@@ -36,11 +36,12 @@ The daily brief is opt-in (`preferences.brief`, default false); existing `PROACT
 - **Check-ins (K13-T26, decision D18). Upgrade note:** a new owned job `daily-checkin` (every 15 minutes, a `checkin` packet
   job with the `checkin` result schema) is created on upgrade; it does nothing until you turn on `checkin_enabled`
   (default false). Then Muse looks at your live sources at `checkin_time` (default 08:00, `checkin_days` daily or
-  weekdays) and tells you up to three findings, naming the sources it read; `midday_checkin` (13:00, only when something
+  weekdays) and tells you up to three findings, naming the sources it reports reading ("Sources reported", unverified); `midday_checkin` (13:00, only when something
   is due within 4 hours or changed) and `evening_lookahead` (20:30, tomorrow, only before an active day) are separate opt-ins,
   and `checkin_all_clear` (default false) also sends a note when nothing needs you. Check-ins go through every existing gate
-  (quiet hours, budgets, pacing, shadow, proactive, final check, learned quieting). The dashboard's `POST /checkin`
-  (Check In Now) answers once, urgent, even with check-ins off; it is never retried, and ends in a plain failure notice if no run
+  (quiet hours, budgets, pacing, shadow, proactive, final check; ratings do not quiet them, they have their own `checkin` category).
+  A check-in time outside `start_hour`/`end_hour` is refused by the preference check. The dashboard's `POST /checkin`
+  (Check In Now, with `GET /checkin/status` for its status and a Manage-tab button) answers once, urgent, delivered at once and outside `urgent_per_day`, even with check-ins off; it is never retried, and ends in a plain failure notice if no run
   answers in 20 minutes. Health `checkin_missed` reports a slot unanswered after 185 minutes. No schema change; a new
   preference group is chat-only.
 

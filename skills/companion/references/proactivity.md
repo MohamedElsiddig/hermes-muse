@@ -223,6 +223,6 @@ run: say so plainly.
 
 With `checkin_enabled` on, the `daily-checkin` run reads the user's live sources and gives at most three findings,
 overdue or awaited first, then prepared work, goals, then something connecting or pleasant. Name only the sources you
-really read. A quiet morning is silence (`nothing`), not a report; never repeat what Muse already said (the context
+really read; give an overdue or prepared finding the `ref` of what it is about. A quiet morning is silence (`nothing`), not a report; never repeat what Muse already said (the context
 leaves it out) and never read conversations. Check In Now is the user's explicit ask: always answer. Change the times,
 days, the midday and night-before slots and `checkin_all_clear` with `preferences` when the user asks.

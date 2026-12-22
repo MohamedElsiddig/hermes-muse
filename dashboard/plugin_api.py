@@ -756,6 +756,11 @@ def decisions(stage: str | None = None, reason: str | None = None, category: str
                              cursor=cursor_v, limit=limit_n), headers=NO_STORE)
 
 
+@router.get("/checkin/status")
+def checkin_status(selected_profile: str | None = None):
+    return JSONResponse(read(_views.Views(home(selected_profile)).checkin), headers=NO_STORE)
+
+
 @router.get("/funnel")
 def funnel(days: int = Query(7, ge=1, le=365), selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).funnel, days=days), headers=NO_STORE)

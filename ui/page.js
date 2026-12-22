@@ -158,6 +158,19 @@ function museNextBriefText(value) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(value);
   return match ? match[1] + '-' + match[2] + '-' + match[3] + ' ' + match[4] + ':' + match[5] : '';
 }
+function museCheckinText(status) {
+  const n = status && status.notice;
+  switch (status && status.state) {
+    case 'requested': case 'offered': return 'Check-in requested. It is on its way and will arrive in chat.';
+    case 'failed': return 'The last check-in did not finish' + (n ? ' (a failure notice was sent).' : '.');
+    case 'done':
+      if (!n) return 'The last check-in is done.';
+      if (n.state === 'scheduled') return 'The check-in is held' + (n.reason ? ' (' + n.reason + ')' : '') + (n.until ? ' until ' + new Date(n.until * 1000).toLocaleTimeString() : '') + '.';
+      if (n.state === 'withdrawn') return 'The check-in was not delivered' + (n.reason ? ': ' + n.reason : '') + '.';
+      return 'The last check-in was ' + (n.state === 'sent' ? 'delivered' : 'queued for delivery') + '.';
+    default: return '';
+  }
+}
 function museSafeUrl(url) { return /^(https?:|mailto:)/i.test(url) ? url : null; }
 function museStatus(error) {
   if (!error || typeof error !== 'object') return null;
@@ -567,6 +580,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const loopsToken = React.useRef(0);
     const loopsPending = React.useRef(false);
     const [learning, setLearning] = React.useState(null);
+    const [checkin, setCheckin] = React.useState(null);
+    const checkinToken = React.useRef(0);
+    const checkinPending = React.useRef(false);
     const learningToken = React.useRef(0);
     const learningPending = React.useRef(false);
     const [browserList, setBrowserList] = React.useState('candidates');
@@ -929,6 +945,30 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (manageActive.current === captured) loopsPending.current = false;
       }
     }
+    async function loadCheckin() {
+      const captured = manageIdentity, token = ++checkinToken.current;
+      try {
+        const value = await request('/checkin/status', scope);
+        if (checkinToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCheckin(prev => prev && prev.identity === captured && prev.pending ? prev : {identity: captured, pending: false, status: value, error: ''});
+      } catch (e) { /* the button still works; the status is only shown when it can be read */ }
+    }
+    async function askCheckin() {
+      if (checkinPending.current) return;
+      const captured = manageIdentity, token = ++checkinToken.current;
+      checkinPending.current = true;
+      setCheckin(prev => ({identity: captured, pending: true, status: prev && prev.identity === captured ? prev.status : null, error: ''}));
+      try {
+        const value = await request('/checkin', scope, {method: 'POST'});
+        if (checkinToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCheckin({identity: captured, pending: false, status: value.status || {state: 'requested'}, error: ''});
+      } catch (e) {
+        if (checkinToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCheckin(prev => ({identity: captured, pending: false, status: prev && prev.identity === captured ? prev.status : null, error: museErrorText(e)}));
+      } finally {
+        if (checkinToken.current === token && manageActive.current === captured) checkinPending.current = false;
+      }
+    }
     async function resetLearning() {
       if (learningPending.current) return;
       const captured = manageIdentity, token = ++learningToken.current;
@@ -982,14 +1022,17 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++; setCommitments(null);
         learningToken.current++; learningPending.current = false; setLearning(null);
         loopsToken.current++; loopsPending.current = false; setLoops(null);
+        checkinToken.current++; checkinPending.current = false; setCheckin(null);
         return;
       }
       setLearning({identity: manageIdentity, confirm: false, pending: false, message: '', error: ''});
       loadNotices();
       loadCommitments(false);
       loadLoops(false);
+      loadCheckin();
       return () => {
         loopsToken.current++; loopsPending.current = false;
+        checkinToken.current++; checkinPending.current = false;
         noticesToken.current++; noticesPending.current = false; noticesRequest.current++;
         commitmentsToken.current++; commitmentsPending.current = false; commitmentsRequest.current++;
         learningToken.current++; learningPending.current = false;
@@ -1346,6 +1389,20 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       }
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Open loops', 'aria-busy': loading || pending ? true : undefined}, ...kids);
     };
+    const checkinCard = writes => {
+      if (!museCanWrite(writes, 'checkin')) return null;
+      const c = checkin && checkin.identity === manageIdentity ? checkin : {pending: false, status: null, error: ''};
+      const kids = [
+        h('h3', {key:'head', className:'muse-card-head'}, 'Check in now'),
+        h('p', {key:'text', className:'muse-sub'}, 'Ask Muse for a check-in right away: what needs you, from your records and your own live sources. It arrives in chat, even at night.'),
+      ];
+      if (c.error) kids.push(cardAlert('error', 'Could not ask for a check-in.', c.error, askCheckin, c.pending));
+      const line = museCheckinText(c.status);
+      if (line) kids.push(h('p', {key:'status', role:'status', className:'muse-sub'}, line));
+      kids.push(h('div', {key:'action', className:'muse-item-actions'},
+        button('Check in now', askCheckin, c.pending, 'primary', {'aria-label':'Check in now'})));
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Check in now', 'aria-busy': c.pending ? true : undefined}, ...kids);
+    };
     const learningCard = writes => {
       if (!museCanWrite(writes, 'learning')) return null;
       const l = learning && learning.identity === manageIdentity ? learning : {confirm: false, pending: false, message: '', error: ''};
@@ -1523,7 +1580,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
         }
       }
-      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), loopsCard(writes), learningCard(writes), browserCard(), helpCard());
+      return h(React.Fragment, null, settingsNode, noticesCard(writes), commitmentsCard(writes), checkinCard(writes), loopsCard(writes), learningCard(writes), browserCard(), helpCard());
     };
     let content;
     if (tab === 'manage') {

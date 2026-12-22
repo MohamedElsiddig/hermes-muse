@@ -159,8 +159,8 @@ def same_event(p, live):
 
 def unprompted(p):
     """Muse raised it on its own: not a code notice, and not about work the user is waiting for."""
-    from .notifier import MODEL_CATEGORIES, category
-    return category(p) in MODEL_CATEGORIES and category(p) != "assignment" and not p.get("asked")  # Check In Now was asked for
+    from .notifier import PACED, category
+    return category(p) in PACED and category(p) != "assignment" and not p.get("asked")  # Check In Now was asked for
 
 
 def learns(p):

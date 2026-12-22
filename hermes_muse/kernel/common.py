@@ -61,6 +61,13 @@ def check_preferences(prefs):
                   or isinstance(prefs["fence_allow"], list) and all(isinstance(n, str) for n in prefs["fence_allow"])))
     if not valid:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
+    if prefs.get("checkin_enabled"):  # a check-in outside the waking window would only ever wait for it
+        start, end = prefs["start_hour"], prefs["end_hour"]
+        for flag, name in ((None, "checkin_time"), ("midday_checkin", "midday_time"), ("evening_lookahead", "evening_time")):
+            hour = int(prefs.get(name, DEFAULT_PREFERENCES[name])[:2])
+            if (flag is None or prefs.get(flag)) and not (start <= hour < end if start < end else hour >= start or hour < end):
+                raise ValueError(f"{name} {prefs.get(name, DEFAULT_PREFERENCES[name])} is outside the waking window "
+                                 f"start_hour {start} to end_hour {end}; move the time or the window")
     return prefs
 
 

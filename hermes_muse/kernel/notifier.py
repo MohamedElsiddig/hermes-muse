@@ -50,6 +50,7 @@ DATES_TOPIC = "muse-dates"
 BRIEF_TOPIC = "muse-brief"
 COMMITMENT_SUGGESTION_TOPIC = "muse-commitment-suggestion"
 RESEARCH_TOPIC = "muse-research"
+CHECKIN_TOPIC = "checkin"  # check-ins (kernel.checkins): a code category for ratings and learned quieting, but still a model-text notice for every gate
 INGEST_TOPIC = "muse-ingest"  # pushed events nobody reviewed (kernel.detectors)
 DONE_TOPIC = "goal-done"  # every suggested completion (kernel.goals)
 CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
@@ -57,9 +58,10 @@ FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment", LOOP_TOPIC: "open_loop",
-                    COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest"}
+                    COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest", CHECKIN_TOPIC: "checkin"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
+PACED = (*MODEL_CATEGORIES, "checkin")  # what pacing, cooldowns and shadow apply to: a check-in is model text, though ratings never move it
 LOOKBACK_OFFSET = 0.15  # a finished conversation is interrupted only for something well above the usual bar
 HEALTH_AFTER = D      # a health item still open after this becomes a notice for the main session
 KINDS = ("tell", "ask")
@@ -260,7 +262,7 @@ def cooled(store, p, key, priority, at):
 
 def spent_today(store, priority, now, tz):
     return sum(1 for e in store.query("notice", state=SPENT, since=local_midnight(now, tz))
-               if e["payload"].get("priority", "ordinary") == priority)
+               if e["payload"].get("priority", "ordinary") == priority and not e["payload"].get("asked"))
 
 
 def text_of(p):
@@ -427,7 +429,7 @@ def schedule(k, e, now, prefs=None):
         return drop(k, e, "learned_quiet", now)
     requested = p.get("priority", "ordinary")
     capped = "ordinary" if level == "cap" and requested != "ordinary" else requested
-    priority = effective(k.store, capped, prefs, now, tz)
+    priority = capped if p.get("asked") else effective(k.store, capped, prefs, now, tz)  # a Check In Now is not rationed
     spent = spent_today(k.store, priority, now, tz)
     opens = gate(priority, prefs, now, tz, spent)
     eligible = cooled(k.store, p, e["natural_key"], priority, opens)
@@ -679,7 +681,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             item_prefs = topic_prefs(prefs, p.get("topic"))
             eligible = gate(priority, item_prefs, now, tz, spent_today(store, priority, now, tz))
             if (eligible is None or eligible > now or p.get("topic") in item_prefs["blocked_topics"]
-                    or effective(store, priority, item_prefs, now, tz) != priority):
+                    or not p.get("asked") and effective(store, priority, item_prefs, now, tz) != priority):
                 schedule(k, e, now, prefs)
                 continue
             if until := editions.hold(slot, e, now):

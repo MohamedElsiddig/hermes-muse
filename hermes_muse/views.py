@@ -11,7 +11,7 @@ from pathlib import Path
 from .content_io import Files, revision
 from .host import HostAdapter
 from .host.sessions import redact
-from .kernel import cards, commitments, dates, funnel, goals, journal, loops, notifier, why as kernel_why
+from .kernel import cards, checkins, commitments, dates, funnel, goals, journal, loops, notifier, why as kernel_why
 from .kernel.common import D, clip
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -373,6 +373,11 @@ class Views:
     def funnel(self, days=7, now=None):
         """Counts and enums of the last `days` days (kernel.funnel); empty without a Store."""
         return funnel.report(self.store(), time.time() if now is None else now, days, HostAdapter(self.home).now().tzinfo)
+
+    def checkin(self, now=None):
+        """Where Check In Now stands (kernel.checkins.status); idle without a Store."""
+        store = self.store()
+        return checkins.status(store, time.time() if now is None else now) if store else {"state": "idle"}
 
     def why(self, object_id=None, *, packet_id=None, ref=None, now=None):
         """Read-only trace of a notice, packet item or entity: shell, events, origin, packet, item, result, live notice."""

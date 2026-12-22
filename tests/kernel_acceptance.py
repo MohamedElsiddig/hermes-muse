@@ -7966,7 +7966,8 @@ def part_quieting(base):
             "urgent_per_day": 50, "blocked_topics": []}
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
                  "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
-                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC, "open_loop": notifier.LOOP_TOPIC}
+                 "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC, "open_loop": notifier.LOOP_TOPIC,
+                 "checkin": notifier.CHECKIN_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -8006,6 +8007,7 @@ def part_quieting(base):
         ({"topic": notifier.COMMITMENT_TOPIC}, "commitment"),
         ({"topic": notifier.COMMITMENT_SUGGESTION_TOPIC}, "commitment_suggestion"),
         ({"topic": notifier.RESEARCH_TOPIC}, "research"),
+        ({"topic": notifier.CHECKIN_TOPIC}, "checkin"),
         ({"assignment_id": "assignment:a", "goal_id": "g"}, "assignment"),
         ({"goal_id": "g", "interest_id": "interest:i"}, "goal"),
         ({"interest_id": "interest:i"}, "feed"),
@@ -8015,7 +8017,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop", "checkin"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
@@ -14565,7 +14567,7 @@ def part_checkins(base):
         return got, (got["items"][0] if got["items"] else None)
 
     def answer(k, pk, item, verdict="send", **extra):
-        given = {"findings": [{"text": "The synthetic report is ready.", "category": "prepared"}], "sources": ["mail:work"]} if verdict == "send" else {}
+        given = {"findings": [{"text": "The synthetic report is ready.", "category": "goal"}], "sources": ["mail:work"]} if verdict == "send" else {}
         return k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": verdict, **given, **extra}])[0]
 
     def notes(k):
@@ -14595,7 +14597,7 @@ def part_checkins(base):
     p = note["payload"]
     check("K13-T26 send drafts one model-category notice (awaited, topic checkin, evidence, per-slot topic key) naming its sources",
           sent["result"] == "drafted" and p["model_text"] and p["type"] == "awaited" and p["topic_key"] == "checkin:2026-11-05:morning"
-          and p["evidence"][0] == "checkin:2026-11-05:morning" and "Read: mail:work." in p["text"] and p["text"].startswith("Morning check-in")
+          and p["evidence"][0] == "checkin:2026-11-05:morning" and "Sources reported: mail:work." in p["text"] and p["text"].startswith("Morning check-in")
           and p["origin"]["packet_id"] == pk["id"] and p["priority"] == "ordinary", p)
     replay = answer(k, pk, item)
     at(k, clock, 8, 40)
@@ -14603,7 +14605,7 @@ def part_checkins(base):
     check("K13-T26 once per local day: a repeat answer is existing, and no later period offers the morning again",
           replay["result"] == "existing" and packet(k)[0]["id"] is None and len(notes(k)) == 1, replay)
     text = run_deliver(k, host)
-    check("K13-T26 the notice is delivered by muse-deliver like any other", "Morning check-in" in text and "Read: mail:work." in text, text)
+    check("K13-T26 the notice is delivered by muse-deliver like any other", "Morning check-in" in text and "Sources reported: mail:work." in text, text)
     at(k, clock, 8, 5, 1)
     check("K13-T26 the next day is offered again", packet(k)[1] is not None and packet(k)[1]["key"] == "2026-11-06:morning", None)
 
@@ -14611,7 +14613,7 @@ def part_checkins(base):
     at(k, clock, 8, 5)
     pk, item = packet(k)
     k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": "send", "findings": [{"text": "Something is due.", "category": "goal"}]}])
-    check("K13-T26 with no source named, the text says none was read", "No live source was read." in notes(k)[0]["payload"]["text"], notes(k)[0]["payload"]["text"])
+    check("K13-T26 with no source named, the text says none was read", "No live source was reported." in notes(k)[0]["payload"]["text"], notes(k)[0]["payload"]["text"])
 
     # -- all-clear is opt-in -----------------------------------------------------------------------------
     k, clock, host = world("quiet")
@@ -14625,7 +14627,7 @@ def part_checkins(base):
     pk, item = packet(k)
     out = answer(k, pk, item, "nothing", sources=["calendar:home"])
     check("K13-T26 checkin_all_clear sends one short note", out["result"] == "drafted" and "nothing needs you" in notes(k)[0]["payload"]["text"]
-          and "Read: calendar:home." in notes(k)[0]["payload"]["text"], out)
+          and "Sources reported: calendar:home." in notes(k)[0]["payload"]["text"], out)
 
     # -- active days and the night before ----------------------------------------------------------------
     k, clock, host = world("days", checkin_days="weekdays", evening_lookahead=True)
@@ -14702,13 +14704,13 @@ def part_checkins(base):
           and invariants.checkin_missed(k.store, job, day + 8 * H)["level"] == "ok", [health, health2])
 
     # -- the gates --------------------------------------------------------------------------------------------------
-    k, clock, host = world("gates", start_hour=9)
+    k, clock, host = world("gates", ordinary_per_day=0)
     at(k, clock, 8, 5)
     pk, item = packet(k)
     answer(k, pk, item)
     n = notes(k)[0]
-    check("K13-T26 quiet hours hold a check-in set inside them until the waking window", n["payload"]["next_eligible"] >= day + 9 * H and n["state"] == "scheduled"
-          and run_deliver(k, host) == "", n["payload"]["next_eligible"])
+    check("K13-T26 the daily budget gate applies to a check-in (a day with no ordinary notices withdraws it)",
+          n["state"] == "withdrawn" and run_deliver(k, host) == "", n["state"])
     for name, prefs, reason in (("shadow", {"shadow": True}, "shadow"), ("blocked", {"blocked_topics": ["checkin"]}, "topic_blocked")):
         k, clock, host = world("gate_" + name, **prefs)
         at(k, clock, 8, 5)
@@ -14779,7 +14781,7 @@ def part_checkins(base):
     second = checkins.request(k, clock[0])
     pk, item = packet(k)
     check("K13-T26 Check In Now works with check-ins off: a missing or paused job is said at once, one request at a time, the job woken",
-          "not installed" in missing and "paused" in paused and first == {"result": "requested"} and second == {"result": "pending"}
+          "not installed" in missing and "paused" in paused and first["result"] == "requested" and second["result"] == "pending" and first["status"]["state"] == "requested"
           and host.woken.count("job-checkin") == 1 and item["slot"] == "now" and pk["id"], [missing, paused, first, second])
     out = answer(k, pk, item, "nothing")
     n = notes(k)[0]
@@ -14803,7 +14805,7 @@ def part_checkins(base):
     clock[0] += 30 * 60
     check("K13-T26 a Check In Now nobody answered ends in one plain failure notice, is never retried, and can be asked again",
           [n["payload"]["text"][:26] for n in notes(k)] == ["Check In Now did not finis"] and packet(k)[0]["id"] is None
-          and answer(k, pk, item)["result"] == "existing" and checkins.request(k, clock[0]) == {"result": "requested"}, [n["payload"]["text"] for n in notes(k)])
+          and answer(k, pk, item)["result"] == "existing" and checkins.request(k, clock[0])["result"] == "requested", [n["payload"]["text"] for n in notes(k)])
 
     # -- forget ---------------------------------------------------------------------------------------------------------
     k, clock, host = world("forget")
@@ -14823,9 +14825,160 @@ def part_checkins(base):
     check("K13-T26 forgetting what a check-in cited blanks its notice and leaves only refs in the stored packet",
           n.get("forgotten") and "Forgettable" not in json.dumps(n) and "Forgettable" not in stored and ref in stored, [n, stored[:300]])
 
+    # -- review fixes: privacy, model text, own category, Check In Now, honesty, refs, midnight, prefs ------------------
+    k, clock, host = world("veil")
+    people = k.home / "muse" / "memory" / "people"
+    people.mkdir(parents=True)
+    (people / "Bram.md").write_text("# Bram\nSensitive: yes\n", encoding="utf-8")
+    commits.add(k, "chat:veil-1", what="Call Bram about the synthetic invoice", due_at=day + 6 * H, now=day - D)
+    commits.add(k, "chat:veil-2", what="Pay the synthetic rent", due_at=day + 6 * H, now=day - D)
+    clock[0] = day + 7 * H
+    k.tick()
+    for e in k.store.query("notice"):
+        notifier.withdraw(k, e["id"], reason="test", now=clock[0], by_code=True)
+
+    def sent(text, key, **extra):
+        n = notifier.draft(k, text=text, priority="ordinary", title=text, kind="ask", upstream_id=key, goal_id="g-" + key,
+                           extra=extra or None, now=clock[0])
+        got = [c for c in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "x-" + key, clock[0]) if c["id"] == n["id"]]
+        notifier.apply(k, got[0], {"status": "sent", "outcome": "delivered"}, clock[0])
+        return n["id"]
+
+    secret = sent("Synthetic private question", "veilp", private=True)
+    named = sent("Is Bram still coming", "veiln")
+    open_ask = sent("Synthetic open question", "veilo")
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    shown = json.dumps(pk["context"])
+    check("K13-T26 a check-in packet leaves out private notices and anything naming a Sensitive page, as the patrol does",
+          "Pay the synthetic rent" in shown and open_ask in shown and secret not in shown and named not in shown
+          and "Bram" not in shown, shown[:600])
+    k, clock, host = world("veil2")
+    commits.add(k, "chat:veil2-1", what="Pay the synthetic rent", due_at=day + 6 * H, now=day - D)
+    people = k.home / "muse" / "memory"
+    people.mkdir(parents=True)
+    (people / "people").write_text("not a directory", encoding="utf-8")  # the pages cannot be listed
+    clock[0] = day + 7 * H
+    k.tick()
+    for e in k.store.query("notice"):
+        notifier.withdraw(k, e["id"], reason="test", now=clock[0], by_code=True)
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    check("K13-T26 while the pages cannot be read a check-in names no commitment, goal or question",
+          item and not any(n in pk["context"] for n in ("overdue", "soon", "asks", "goals")), pk["context"])
+
+    k, clock, host = world("lines")
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    cases = []
+    for text in ("Open MEDIA:/home/u/.ssh/id_rsa now", "See https://evil.example/x and /home/u/secret.txt", 'media: "/etc/passwd" please'):
+        k2, clock2, host2 = world("lines" + str(len(cases)))
+        at(k2, clock2, 8, 5)
+        pk2, item2 = packet(k2)
+        out = answer(k2, pk2, item2, findings=[{"text": text, "category": "goal"}], sources=["MEDIA:/home/u/.ssh/id_rsa", "mail:work"])
+        body = notes(k2)[0]["payload"]["text"] if notes(k2) else ""
+        cases.append((out.get("result"), body))
+    check("K13-T26 model text keeps no attachment directive, link or absolute path the packet did not hold",
+          all(r == "drafted" and not any(x in b.lower() for x in ("media:", "id_rsa", "evil.example", "/home/", "/etc/")) and "mail:work" in b
+              for r, b in cases), cases)
+
+    k, clock, host = world("category", urgent_per_day=1)
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    answer(k, pk, item)
+    note = notes(k)[0]
+    for value in ("not_useful", "stop"):
+        records.feedback(k, k.store.get(note["id"]), value, now=clock[0])
+    check("K13-T26 a check-in has its own code category: ratings never cap or quiet it, and it is not the patrol's",
+          notifier.category(note["payload"]) == "checkin" and "checkin" in notifier.CODE_CATEGORIES
+          and notifier.learned(k.store, clock[0], "checkin") is None and notifier.learned(k.store, clock[0], "patrol") is None, note["payload"])
+    k, clock, host = world("asked_cap", urgent_per_day=1, start_hour=9, checkin_enabled=False)
+    at(k, clock, 3, 0, 1)
+    for _ in range(2):
+        checkins.request(k, clock[0])
+        pk, item = packet(k)
+        answer(k, pk, item, "nothing")
+        clock[0] += 21 * 60
+        k.tick()
+        clock[0] += 1
+    asked_notes = notes(k)
+    check("K13-T26 a Check In Now is urgent whatever urgent_per_day says, is due at once and does not spend the day's urgent allowance",
+          asked_notes and all(n["payload"]["priority"] == "urgent" and n["payload"]["next_eligible"] <= clock[0] for n in asked_notes)
+          and notifier.spent_today(k.store, "urgent", clock[0], k.tz()) == 0, [n["payload"]["priority"] for n in asked_notes])
+    status = checkins.status(k.store, clock[0])
+    check("K13-T26 the status says where the request stands and, once there is a notice, its state and reason",
+          status["state"] in ("done", "failed") and status["notice"]["id"] and "reason" in status["notice"], status)
+    k, clock, host = world("held", urgent_per_day=0, start_hour=9, checkin_enabled=False)
+    at(k, clock, 3, 0, 1)
+    checkins.request(k, clock[0])
+    pk, item = packet(k)
+    answer(k, pk, item, "nothing")
+    delivered = run_deliver(k, host)
+    check("K13-T26 a Check In Now asked at night is delivered at once with urgent_per_day 0", "Nothing needs you right now." in delivered, delivered)
+
+    k, clock, host = world("timeout_offer", checkin_enabled=False)
+    at(k, clock, 12, 0)
+    checkins.request(k, clock[0])
+    clock[0] += 15 * 60
+    pk, item = packet(k)  # a run takes it 15 minutes after the request
+    clock[0] += 10 * 60
+    k.tick()
+    still = checkins.status(k.store, clock[0])["state"]
+    clock[0] += 11 * 60
+    k.tick()
+    check("K13-T26 the 20 minutes of a Check In Now count from the offer once a run has it",
+          still == "offered" and checkins.status(k.store, clock[0])["state"] == "failed", [still, checkins.status(k.store, clock[0])])
+    k, clock, host = world("timeout_bad", checkin_enabled=False)
+    at(k, clock, 12, 0)
+    checkins.request(k, clock[0])
+    (k.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"start_hour": "x"} -->\n', encoding="utf-8")
+    clock[0] += 21 * 60
+    k.tick()
+    check("K13-T26 the Check In Now timeout ends the request even while the preferences are invalid",
+          checkins.status(k.store, clock[0])["state"] == "failed" and len(notes(k)) == 1, checkins.status(k.store, clock[0]))
+    k, clock, host = world("now_key", checkin_enabled=False)
+    at(k, clock, 12, 0)
+    checkins.request(k, clock[0])
+    pk, item = packet(k)
+    clock[0] += 21 * 60
+    k.tick()
+    clock[0] += 60
+    checkins.request(k, clock[0])
+    stale = answer(k, pk, item)
+    check("K13-T26 an answer to an older Check In Now is refused, not taken for the current one", "no longer current" in stale.get("error", ""), stale)
+
+    k, clock, host = world("refs")
+    at(k, clock, 8, 5)
+    pk, item = packet(k)
+    refless = [answer(k, pk, item, findings=[{"text": "Something is due.", "category": c}]) for c in ("overdue", "prepared")]
+    check("K13-T26 an overdue or prepared finding must carry the ref of what it is about, so forget can clear it",
+          all("needs the `ref`" in r.get("error", "") for r in refless) and notes(k) == [], refless)
+
+    k, clock, host = world("midnight", checkin_time="22:00", end_hour=24)
+    at(k, clock, 22, 5)
+    pk, item = packet(k)
+    clock[0] = day + 22 * H + 40 * 60
+    k.tick()
+    late_pk, late_item = packet(k)
+    clock[0] = day + D + 10 * 60
+    k.tick()
+    check("K13-T26 a slot near midnight is retried after the date changes while its window is open",
+          pk["id"] and late_item and late_item["key"] == "2026-11-05:morning" and late_pk["id"] != pk["id"], [pk["id"], late_pk["id"]])
+    k, clock, host = world("health_rows", checkin_enabled=False)
+    at(k, clock, 12, 0)
+    check("K13-T26 no row for a slot while check-ins are off, or whose window was over when it was first seen",
+          k.store.meta("checkins") in (None, {}), k.store.meta("checkins"))
+    k, clock, host = world("health_late")
+    at(k, clock, 12, 0)
+    rows_late = k.store.meta("checkins") or {}
+    k, clock, host = world("health_pro", proactive=False)
+    at(k, clock, 8, 5)
+    check("K13-T26 proactive false makes no row and no missed slot", rows_late == {} and k.store.meta("checkins") in (None, {}), rows_late)
+
     # -- preferences -----------------------------------------------------------------------------------------------------
     bad = []
-    for change in ({"checkin_time": "8:00"}, {"checkin_time": "24:00"}, {"checkin_days": "never"}, {"midday_checkin": "yes"}, {"evening_time": 2030}):
+    for change in ({"checkin_time": "8:00"}, {"checkin_time": "24:00"}, {"checkin_enabled": True, "checkin_time": "06:00"},
+                   {"checkin_enabled": True, "midday_checkin": True, "midday_time": "23:30"}, {"checkin_days": "never"}, {"midday_checkin": "yes"}, {"evening_time": 2030}):
         try:
             common.check_preferences({**common.DEFAULT_PREFERENCES, **change})
             bad.append(change)

@@ -425,7 +425,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `slot_ref` | required | string — a ref from this packet |
 | `verdict` | required | send / nothing |
 | `findings` |  | array; of {text*, category*, ref} — send: what needs the user, most important first |
-| `sources` |  | array — the live sources you actually read, by name; empty when none |
+| `sources` |  | array — the live sources you read, by name as you report them; empty when none |
 
 ## Content kinds
 
