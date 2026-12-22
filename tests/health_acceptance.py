@@ -157,7 +157,7 @@ def main():
             "packet_expiry": "medium", "packets_idle": "high", "notice_duplicates": "high", "notice_hanging": "medium",
             "notice_unknown": "ok", "runs_ok": "medium", "runs_unclosed": "low", "goals_missed": "high",
             "goal_fade": "medium", "sources_failing": "medium", "source_coverage": "ok", "review_findings": "low", "drain_stopped": "ok",
-            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "fence": "ok", "fence_commands": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
+            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "fence": "ok", "fence_commands": "ok", "fence_off": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
             "probe.symbols": "ok", "probe.cron_sessions": "ok", "probe.delivery_semantics": "medium",
             "probe.delivery_target": "high", "probe.signal_purity": "high", "probe.config_location": "ok",
             "probe.home": "ok", "probe.tool_fence": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
@@ -617,6 +617,23 @@ def main():
               and lost["evidence"] == ["main"] and "1 main sessions not recognized" in denied["detail"]
               and "1 main sessions not recognized" in refused["detail"],
               {"lost": lost["detail"], "denied": denied["detail"], "refused": refused["detail"]})
+
+        # -- the fence switched off is a medium warning that says where to turn it back on -----
+        fenced = base / "fenced"
+        (fenced / "muse").mkdir(parents=True)
+        prefs = fenced / "muse" / "PROACTIVE_PREFERENCES.md"
+        levels = []
+        for header in ({}, {"fence": False}, {"fence": True}, {"fence": False, "fence_tools": [{"name": "shell_run"}]}, "{\"fence\": false"):
+            raw = header if isinstance(header, str) else json.dumps(header)
+            prefs.write_text(f"<!-- hermes-muse {raw} -->\n", encoding="utf-8")
+            levels.append(invariants.fence_off(fenced))
+        prefs.write_text("<!-- hermes-muse {\"fence\": false} -->\n", encoding="utf-8")
+        off = health.check(HostAdapter(fenced), now=now)
+        off = next(f for f in off if f["id"] == "fence_off")
+        check("fence_off: medium only while the fence is validly off (invalid or unreadable preferences keep it on), "
+              "with the Dashboard as the fix",
+              [f["level"] for f in levels] == ["ok", "medium", "ok", "ok", "ok"] and off["level"] == "medium"
+              and "Dashboard" in off["fix"] and "Background job permissions" in off["fix"], [levels, off])
 
         # -- an old 0.3.16 store, migrated, reproduces its stuck watermark and duplicate sends -----
         from store_v2_acceptance import NOW, sample

@@ -279,6 +279,24 @@ def dynamic(base):
           and kept and narrowed["ok"] and narrowed_header["fence_commands"] == [{**fence_entry, "jobs": ["patrol"]}] and narrowed_header["fence_allow"] == []
           and narrowed_header["fence_web_jobs"] == ["research"] and removed["ok"],
           {k: r.get("code") for k, r in refused.items()} | {"kept": kept, "narrowed": narrowed, "removed": removed})
+    tool_entry = {"name": "mcp_notes_search", "jobs": ["patrol", "watch"]}
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps({**base_header, "fence_tools": [tool_entry]}) + " -->\n# Preferences\n", encoding="utf-8")
+    unchanged = prefs_path.read_text(encoding="utf-8").splitlines()[0]
+    refused = {"off": call("muse_manage", "preferences", {"fence": False}),
+               "added": call("muse_manage", "preferences", {"fence_tools": [tool_entry, {"name": "mcp_notes_list"}]}),
+               "wider": call("muse_manage", "preferences", {"fence_tools": [{**tool_entry, "jobs": ["patrol", "nightly"]}]}),
+               "phone": call("muse_manage", "preferences", {"fence_jobs": {"mobile_location": ["patrol", "nightly"]}})}
+    bad_name = call("muse_manage", "preferences", {"fence_tools": [{"name": "mcp_notes_delete"}]})
+    kept = prefs_path.read_text(encoding="utf-8").splitlines()[0] == unchanged
+    narrowed = call("muse_manage", "preferences", {"fence_tools": [{**tool_entry, "jobs": ["watch"]}], "fence_allow": ["reminders.status"], "fence": True})
+    header = json.loads(prefs_path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
+    removed = call("muse_manage", "preferences", {"fence_tools": []})
+    check("fence switch and tools: chat cannot turn the fence off, add a tool or widen a tool's or phone tool's jobs, "
+          "refuses a write-looking name, and may turn it on, narrow or remove",
+          all(not r["ok"] and r["code"] == "permission_denied" and "Dashboard" in r["error"] for r in refused.values())
+          and not bad_name["ok"] and bad_name["code"] == "invalid_argument" and "delete" in bad_name["error"] and kept
+          and narrowed["ok"] and header["fence_tools"] == [{**tool_entry, "jobs": ["watch"]}] and header["fence"] is True and removed["ok"],
+          {k: r.get("code") for k, r in refused.items()} | {"bad": bad_name, "narrowed": narrowed, "removed": removed})
     prefs_path.write_text("<!-- hermes-muse " + json.dumps(base_header) + " -->\n# Preferences\n", encoding="utf-8")
 
     valid_raw = prefs_path.read_text(encoding="utf-8")

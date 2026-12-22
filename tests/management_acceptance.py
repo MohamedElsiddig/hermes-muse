@@ -425,6 +425,24 @@ def main(base):
               and "himalaya envelope list" in [b["command"] for b in catalog.get("builtins", [])]
               and "bash" in catalog.get("rules", {}).get("shells", []) and "watch" in catalog.get("jobs", []),
               {"ok": ok.status_code, "refused": {k: detail(r) for k, r in refused.items()}, "fence": list(catalog)})
+        tools = {"fence": False, "fence_tools": [{"name": "mcp_notes_search", "jobs": ["patrol"]}]}
+        ok = client.put("/preferences", json={"expected_revision": rev, **tools})
+        rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
+        before = (home_f / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes()
+        refused = {name: client.put("/preferences", json={"expected_revision": rev, "fence_tools": [{"name": value}]})
+                   for name, value in (("verb", "mcp_notes_delete"), ("family", "terminal"), ("pattern", "a b"),
+                                       ("builtin", "mobile_location"))}
+        refused["switch"] = client.put("/preferences", json={"expected_revision": rev, "fence": "off"})
+        check("the Dashboard turns the fence off and adds a read tool; a bad tool name or switch value is 400 naming its field, "
+              "and the catalog lists the phone tools and the tool rules",
+              ok.status_code == 200 and header_of(home_f) == {**changes, **tools}
+              and {k: r.status_code for k, r in refused.items()} == dict.fromkeys(refused, 400)
+              and [detail(refused[k]).get("field") for k in ("verb", "family", "pattern", "builtin", "switch")]
+              == ["fence_tools[0].name"] * 4 + ["fence"]
+              and (home_f / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == before
+              and {"name": "mobile_location", "kind": "tool", "command": "mobile_location"} in catalog.get("builtins", [])
+              and "log" in catalog.get("rules", {}).get("tool_writes", []) and "terminal" in catalog.get("rules", {}).get("families", []),
+              {"ok": ok.status_code, "refused": {k: detail(r) for k, r in refused.items()}})
 
     home_t = make_home(base, "profile-topic-pause", {})
     with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):

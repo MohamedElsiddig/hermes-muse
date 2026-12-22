@@ -14104,7 +14104,8 @@ def part_fence(base):
     status = {"command": "remindctl status --json"}
     phone = ("mobile_devices", "mobile_request_result", "mobile_calendar_events", "mobile_reminders_list",
              "mobile_health_summary", "mobile_location", "mobile_contacts_search", "mobile_alarms_list")
-    lost = [(j, t) for j in ("j-patrol", "j-watch", "j-checkin") for t in phone if denied(call(t, j, "phone"))]
+    quiet = {"notify_when_ready": False}
+    lost = [(j, t) for j in ("j-patrol", "j-watch", "j-checkin") for t in phone if denied(call(t, j, "phone", quiet))]
     opened = [(j, t) for j in ("j-intake", "j-nightly", "j-research", "j-feed", "j-recheck") for t in phone
               if not denied(call(t, j, "nophone"))]
     check("K13-T25 patrol, watch and check-in runs read the phone through Hermes Mobile's read tools, other jobs do not",
@@ -14115,9 +14116,9 @@ def part_fence(base):
     slipped = [(j, t) for j in ("j-patrol", "j-watch", "j-checkin") for t in phone_writes
                if not denied(call(t, j, f"w-{t}"))]
     check("K13-T25 every Hermes Mobile write and any unknown mobile tool stay refused", not slipped, slipped)
-    spent = [call("mobile_location", run="phonecap") for _ in range(fence.READS)]
+    spent = [call("mobile_location", run="phonecap", args=quiet) for _ in range(fence.READS)]
     check("K13-T25 phone reads count against the run's read budget",
-          spent == [None] * fence.READS and denied(call("mobile_location", run="phonecap"))
+          spent == [None] * fence.READS and denied(call("mobile_location", run="phonecap", args=quiet))
           and denied(call("session_search", run="phonecap")), None)
     k.store.set_meta("fence_audit", [])  # the refusals above would crowd the capped audit checked further down
     check("K13-T25 a check-in run may run an approved read command and nothing else in the shell",
@@ -14442,6 +14443,97 @@ def part_fence(base):
     return k
 
 
+
+
+def part_fence_switch(base):
+    """The fence's On/Off switch and the user's read tools (owner decision on D17)."""
+    from hermes_muse.kernel import fence
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    owned = {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"},
+             "j-watch": {"script": "hermes-muse/hermes-muse-watch-abc.py"},
+             "j-nightly": {"script": "hermes-muse/hermes-muse-nightly-review.py"}}
+    host.cron.jobs = host.cron.owned_jobs = lambda: dict(owned)
+    host.tool_info = SimpleNamespace(read_only=lambda name: False)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: clock[0])
+    hk = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: None)
+    pref = Path(k.home) / "muse" / "PROACTIVE_PREFERENCES.md"
+
+    def write(raw):
+        pref.write_text("<!-- hermes-muse " + (raw if isinstance(raw, str) else json.dumps(raw)) + " -->\n", encoding="utf-8")
+
+    def refusal(tool, job="j-patrol", run="r1", args=None):
+        return hk.pre_tool(tool_name=tool, args=args or {}, task_id=f"cron:{job}:{run}", tool_call_id="c")
+
+    def denied(tool, job="j-patrol", run="r1", args=None):
+        out = refusal(tool, job, run, args)
+        return bool(out) and out["action"] == "block"
+    quiet = {"notify_when_ready": False}
+
+    write({"fence": False})
+    check("fence off: Muse job runs are not fenced at all",
+          not any(denied(t, j, "off") for t in ("terminal", "write_file", "send_message", "mcp_x_delete") for j in ("j-patrol", "j-nightly"))
+          and not k.store.meta("fence_audit") and not k.store.meta("fence_runs"), k.store.meta("fence_audit"))
+    write({"fence": True})
+    check("fence on again refuses", denied("terminal", run="on"), None)
+    for raw in ('{"fence": false', {"fence": "no"}, {"fence": False, "start_hour": 99},
+                {"fence": False, "fence_tools": [{"name": "terminal_read"}]}):
+        write(raw)
+        if not denied("terminal", run="closed"):
+            check("invalid or unreadable preferences keep the fence on", False, raw)
+    mine = {"name": "mcp_notes_search", "jobs": ["patrol"]}
+    write({"fence_tools": [mine]})
+    check("a user tool runs in its jobs only; unknown names stay refused",
+          not denied("mcp_notes_search", run="t1") and denied("mcp_notes_search", "j-watch", "t1")
+          and denied("mcp_notes_search", "j-nightly", "t1") and denied("mcp_notes_list", run="t1"), None)
+    write({"fence_tools": [{"name": "mcp_notes_search"}]})
+    check("a user tool without jobs gets patrol, watch and checkin",
+          not denied("mcp_notes_search", "j-watch", "t2") and denied("mcp_notes_search", "j-nightly", "t2"), None)
+    spent = [denied("mcp_notes_search", run="cap") for _ in range(fence.READS)]
+    check("a user tool counts as a read against the run budget", not any(spent) and denied("mcp_notes_search", run="cap")
+          and denied("session_search", run="cap"), None)
+    write({"fence_allow": [n for n in fence.BUILTINS if n != "mobile_location"], "fence_jobs": {"mobile_contacts_search": ["nightly"]}})
+    check("built-in phone tools are ticked off and given jobs like built-in commands",
+          denied("mobile_location", run="p1", args=quiet) and not denied("mobile_calendar_events", run="p1", args=quiet)
+          and denied("mobile_contacts_search", run="p1", args=quiet) and not denied("mobile_contacts_search", "j-nightly", "p1", quiet), None)
+    write({"fence_allow": []})
+    check("an empty fence_allow keeps no phone tool either", denied("mobile_calendar_events", run="p2", args=quiet), None)
+    write({"fence_tools": [{"name": "mobile_notes_list"}]})
+    k.store.set_meta("fence_audit", [])
+    asked = {t: [denied(t, run="nwr", args=a) for a in ({}, {"notify_when_ready": True}, {"notify_when_ready": "false"}, quiet)]
+             for t in ("mobile_calendar_events", "mobile_location", "mobile_notes_list")}
+    told = refusal("mobile_reminders_list", run="nwr", args={"days": 3})["message"]
+    rows = k.store.meta("fence_audit")
+    check("a phone read runs only with notify_when_ready false (built-in or user-added mobile_ tool), so no follow-up run "
+          "escapes the fence; the refusal says how, and the audit keeps names only",
+          all(v == [True, True, True, False] for v in asked.values())
+          and not denied("mobile_devices", run="nwr") and not denied("mobile_request_result", run="nwr", args={"request_id": "x"})
+          and "notify_when_ready" in told and "mobile_request_result" in told
+          and {r["reason"] for r in rows} == {"phone_follow_up"} and "days" not in json.dumps(rows) and "true" not in json.dumps(rows).lower(),
+          [asked, told, rows])
+    bad = {"write verb": "mcp_notes_delete", "log": "mobile_health_log", "start": "mobile_timer_start",
+           "complete": "mobile_reminder_complete", "camelCase write": "createIssue", "shell family": "terminal",
+           "code": "execute_code", "file": "read_file", "patch": "patch", "memory": "memory", "cron": "cronjob_list",
+           "delegate": "delegate_task", "browser": "browser_snapshot", "message": "send_message", "web": "web_search",
+           "muse": "muse_job", "too long": "a" * 129, "space": "a b", "built-in again": "mobile_location"}
+    got = {}
+    for label, name in bad.items():
+        try:
+            common.check_preferences({**common.DEFAULT_PREFERENCES, "fence_tools": [{"name": name}]})
+            got[label] = None
+        except ValueError as exc:
+            got[label] = str(exc)
+    check("write-looking, refused-family, malformed and built-in names are refused and the field named",
+          all(v and "fence_tools[0]" in v for v in got.values()), {n: v for n, v in got.items() if not v or "fence_tools[0]" not in v})
+    for value in ({"name": "mcp_a_get", "jobs": ["nope"]}, {"name": "mcp_a_get", "extra": 1}):
+        try:
+            common.check_preferences({**common.DEFAULT_PREFERENCES, "fence_tools": [value]})
+            check("an unknown job or field in a user tool is refused", False, value)
+        except ValueError:
+            pass
+    check("older preference files without the new keys stay valid and fenced", common.check_preferences(dict(common.DEFAULT_PREFERENCES))["fence"] is True
+          and fence.settings(make_home(base / "old", {}))["fence_tools"] == [], None)
+    return k
 
 
 def part_loops(base):
@@ -15780,7 +15872,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("ops", part_ops)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("ops", part_ops)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
