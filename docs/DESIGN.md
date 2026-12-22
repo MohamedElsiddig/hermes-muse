@@ -755,8 +755,13 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
 
     Ownership with the other voices: the daily brief, detectors, maintenance and fade questions and reminders write
     notices that cite goals or commitments; for 2 days a check-in leaves those out, and on a day with a brief it omits
-    all the categories the brief is made of. It never reads conversations (the look-back owns a finished chat; open loops will
-    own what was raised in one) and takes no external action. Prepared Start/Hide cards wait for the task-deck work.
+    all the categories the brief is made of. It never reads conversations (the look-back owns a finished chat) and takes no external action. Open loops
+    (K13-T29) are not listed in a check-in or the daily brief: each raises its own single reminder and the companion
+    line offers it when the user touches it, so listing it again would be a second voice for the same item. A check-in
+    carries no Start card (K13-T28, D20): its topic key is per slot and day, so Hide would rest nothing, "the same
+    development never again" cannot be judged for a list of up to three findings, and one instruction on three findings
+    is ambiguous; a prepared finding already points at its prepared file, and patrol and ponder `send` are where a card
+    is offered.
 
     **Check In Now** (dashboard `POST /checkin`, kernel `checkins.request`) works with check-ins off: one packet for the next run
     of the job, which is woken at once. It always answers, urgent, delivered at once even at night, and neither counted in nor cut by `urgent_per_day`: findings, "Nothing needs
