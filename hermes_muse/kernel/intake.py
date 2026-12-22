@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact
-from . import commitments, dates, suggestions
+from . import claims, commitments, dates, people, suggestions
 from .common import D, count_today, one, patch
 from .sources import classify
 from .store import signal_key
@@ -19,6 +19,9 @@ COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due")
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
+CLAIM_FIELDS = (*claims.LIMITS, "quote")
+NOT_OWN = re.compile(r"forwarded message|original message|begin forwarded|转发的?邮件|原始邮件", re.I)
+MAIL_FROM, MAIL_SENT = re.compile(r"[\s*]*From:"), re.compile(r"\b(?:Sent|Date):")
 MONTH_DAY = re.compile(r"^(\d{2})-(\d{2})$")
 
 
@@ -65,6 +68,38 @@ def _check_quote(signal, quote, field="commitment.quote"):
     excerpt_text = redact((signal or {}).get("payload", {}).get("excerpt") or "")
     if not quote or _norm(quote) not in _norm(excerpt_text):
         raise ValueError(f"{field} must be text from the message excerpt")
+
+
+def _own_blocks(text):
+    """The unbroken runs of the user's own lines: ">" lines and the excerpt's cut break a run, and nothing from a
+    forwarded or replied mail header on is the user's."""
+    lines, blocks = text.splitlines(), [[]]
+    for n, line in enumerate(lines):
+        if NOT_OWN.search(line) or (MAIL_FROM.match(line) and any(map(MAIL_SENT.search, lines[n:n + 4]))):
+            break
+        if line.lstrip().startswith((">", "…[")):
+            blocks.append([])
+        else:
+            blocks[-1].append(line)
+    return ["\n".join(block) for block in blocks]
+
+
+def _prepare_claim(signal, raw):
+    """Validate one claim object before any write; the quote must be the user's own words in the excerpt and hold the
+    value."""
+    if not isinstance(raw, dict):
+        raise ValueError("claim must be an object")
+    extra = sorted(set(raw) - set(CLAIM_FIELDS))
+    if extra:
+        raise ValueError(f"claim.{extra[0]} is not a field; fields: {', '.join(CLAIM_FIELDS)}")
+    values = claims.validated(raw)
+    quote = commitments.text(raw.get("quote"), "claim.quote", commitments.QUOTE_MAX, required=True)
+    # shortcut: pasted text without a ">" mark reads as the user's own; mark pasted blocks when the host reports them
+    if not any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(signal["payload"].get("excerpt") or "")):
+        raise ValueError("claim.quote must be one unbroken part of the user's own lines in the excerpt")
+    if people.fold(values["value"]) not in people.fold(quote):
+        raise ValueError("claim.value must appear in claim.quote")
+    return {**values, "quote": quote}
 
 
 def _prepare_annual_date(signal, raw):
@@ -265,11 +300,11 @@ def _apply_annual(k, signal, values, now):
 
 
 def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None,
-            project=None):
+            project=None, claim=None):
     """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, suggest, or update/done/drop
     on an id from the packet's context.open_commitments), one annual_date (label, month_day, kind, optional quote), or
     one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
-    disposal. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
+    disposal; and one claim (subject, predicate, value, quote), never applied again on a replay. A goal_hint naming an open goal records it as progress (activity, next check) and notifies nobody;
     assignments are started only by the patrol."""
     if disposition not in DISPOSITIONS:
         raise ValueError(f"disposition must be one of {', '.join(DISPOSITIONS)}")
@@ -279,6 +314,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         raise ValueError("annual_date is allowed only with disposition=saved")
     if project is not None and disposition != "saved":
         raise ValueError("project is allowed only with disposition=saved")
+    if claim is not None and disposition != "saved":
+        raise ValueError("claim is allowed only with disposition=saved")
     facts = [str(f).strip()[:1000] for f in facts or () if str(f).strip()][:20]
     replayed = False
     moved = None
@@ -292,6 +329,7 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
             action, values = _prepare(k, e, commitment, allowed_ids, now)
         project_values = _prepare_project(e, project) if project is not None else None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
+        claim_values = _prepare_claim(e, claim) if claim is not None else None
         replayed = e["state"] == "disposed"
         if replayed:
             if action:
@@ -309,6 +347,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 _apply_project(k, e, project_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
+            if claim_values is not None:
+                claims.assert_(k, claim_values, e["natural_key"], e["payload"].get("created") or now, now)
     if replayed:
         return e
     if goal_hint and goal_hint != "new":

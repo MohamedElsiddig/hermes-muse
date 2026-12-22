@@ -145,7 +145,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -196,7 +196,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -270,6 +270,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `disposition` | required | saved / ignored / context |
 | `facts` |  | array |
 | `goal_hint` |  | string — the id of the context.open_goals entry this message is about, or 'new' to propose a goal |
+| `claim` |  | object |
 | `commitment` |  | object |
 | `annual_date` |  | object |
 | `project` |  | object |

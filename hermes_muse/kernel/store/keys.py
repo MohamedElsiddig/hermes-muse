@@ -98,6 +98,12 @@ def commitment_key(signal_ref, what):
     return "commit:" + hashlib.sha256(f"{signal_ref}|{' '.join(str(what).casefold().split())}".encode()).hexdigest()[:24]
 
 
+def claim_key(subject, predicate, value):
+    """Claim natural key: one claim per normalized subject, predicate and value."""
+    norm = [" ".join(str(v).replace("\0", " ").casefold().split()) for v in (subject, predicate, value)]
+    return "claim:" + hashlib.sha256("\0".join(norm).encode()).hexdigest()[:24]
+
+
 def commitment_notice_key(entity_id, due_at):
     """The reminder notice key of a commitment at one due time; a new due time is a new key."""
     return f"commitment:{entity_id}:{float(due_at)}"

@@ -72,6 +72,9 @@ MACHINES = {
     "decision": Machine("logged", {"logged": (90 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
     "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
+    # What the user stated, one active value per (subject, predicate); replaced ones stay as history (kernel.claims).
+    "claim": Machine("active", {}, edges({"active": "superseded retracted", "superseded": "active retracted",
+                                          "retracted": "active"})),
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
     "annual_date": Machine("active", {}, edges({"active": "removed"})),
     # A soft commitment or described project awaiting the user's yes/no; one notice, 7 days, then expired.

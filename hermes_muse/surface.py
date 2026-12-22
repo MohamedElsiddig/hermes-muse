@@ -17,7 +17,7 @@ from pathlib import Path
 from . import health, install
 from .content_io import DomainError, Files, revision
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .locks import file_lock
@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -300,6 +300,8 @@ def page(field, text, offset):
 def row(e):
     p = e["payload"]
     label = p.get("title") or p.get("label") or p.get("text") or p.get("message") or p.get("reason") or p.get("excerpt") or p.get("handle") or p.get("what") or ""
+    if e["kind"] == "claim":
+        label = " ".join(filter(None, (p.get("subject"), p.get("predicate"), p.get("value"))))
     return {"id": e["id"], "state": e["state"], "title": str(label)[:200], "updated": e["updated"],
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 
@@ -525,8 +527,12 @@ class Surface:
         if kind in CONTENT:
             return self.read_content(kind, d)
         store, offset = self.k.store, d.get("offset", 0)
+        # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
+        shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
         if d.get("id"):
             e = self.entity(kind, d["id"])
+            if not shown(e):
+                raise KeyError(f"unknown {kind} {d['id']!r}; list them with read(kind={kind})")
             out = {**e, "events": store.events(e["id"])[-10:]}
             found = kind == "goal" and goals.read(self.k.home, e["natural_key"])
             if found:
@@ -544,7 +550,7 @@ class Surface:
                     if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
         else:
             rows = [row(e) for e in reversed(store.query(kind))
-                    if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
+                    if shown(e) and (not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold())]
         items, chars = [], 0
         for r in rows[offset:offset + limit]:
             chars += len(json.dumps(r, ensure_ascii=False, default=str))
