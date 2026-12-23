@@ -2081,7 +2081,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         } else {
           const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
           const showBrief = writes.includes('brief');
-          const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !MUSE_FENCE_FIELDS.includes(name) && writes.includes(name));
+          // only number and topic fields have a generic control; booleans are switches or live in their own card (fence_hq)
+          const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !museFenceField(name) && writes.includes(name)
+            && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer')));
           const showTimed = writes.includes('timed_reminders_quiet_hours');
           const showDelivery = deliveryFields.length > 0;
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
