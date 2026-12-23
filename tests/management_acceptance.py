@@ -175,6 +175,29 @@ def cards_part(base):
             api._host.require_token = old_require
         check("K13-T22 the answer route needs the host token",
               denied == 401 and k.store.get(keys.notice_of_card(two))["payload"].get("answer") is None, denied)
+    # -- v0.7 F14: a draft card's buttons are Don't send and Undo; Send and Edit are chat-only
+    deck = __import__(api._package + ".kernel.deck", fromlist=["check_draft"])
+    cands = __import__(api._package + ".kernel.candidates", fromlist=["decisions_of"])
+    made = deck.check_draft({"channel": "email", "to": ["ana@example.test"], "subject": "Re"}, "Hello Ana",
+                            {"reply": {"with": ["ana@example.test"]}}, "Ana asked")
+    d = api._notifier.draft(k, text="Ana asked", title="Lease", upstream_id="gmail:message:draft1", topic="lease", extra={"card": {"draft": made}}, now=time.time())
+    common.patch(k.store, d["id"], "scheduled", reason="test", now=time.time()) if d["state"] == "drafted" else None
+    common.patch(k.store, d["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=time.time())
+    common.patch(k.store, d["id"], "sent", reason="test", payload={"sent_at": time.time()}, now=time.time())
+    dcard = keys.card_id(d["id"])
+    with patched(home=lambda selected_profile=None: home, write_home=lambda: home):
+        view = client.get(f"/notices/{dcard}").json()
+        send = client.post(f"/notices/{dcard}/answer?profile=cards", json={"action": "send"})
+        edit = client.post(f"/notices/{dcard}/answer?profile=cards", json={"action": "edit"})
+        untouched = k.store.get(d["id"])["payload"]["card"]
+        hide = client.post(f"/notices/{dcard}/answer?profile=cards", json={"action": "hide"})
+    check("v07 F14 the draft card offers Don't send and no Send; send and edit are refused ('This card does not offer that.') and write nothing",
+          [a["label"] for a in view["actions"] if a["body"].get("action") in ("hide", "send", "edit")] == ["Don't send"]
+          and send.status_code == 409 and edit.status_code == 409 and send.json()["detail"]["message"] == "This card does not offer that."
+          and "started" not in untouched and "edited" not in untouched, [view["actions"], send.text, edit.text])
+    check("v07 F14 Don't send (hide) through the route declines the draft and logs draft_declined without text",
+          hide.status_code == 200 and [(x["reason"], x["verdict"]) for x in cands.decisions_of(k.store, d["id"]) if x["stage"] == "draft"] == [("draft_declined", "withdrawn")]
+          and "ana@" not in json.dumps(cands.decisions_of(k.store, d["id"])), hide.text)
     with patched(home=lambda selected_profile=None: blank, write_home=lambda: blank):
         codes = [client.get(f"/notices/{one}").status_code,
                  client.post(f"/notices/{one}/answer?profile=blank", json={"choice": "Yes"}).status_code]

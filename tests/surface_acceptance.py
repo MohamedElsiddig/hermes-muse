@@ -1752,6 +1752,45 @@ def part_v07_scaffold(base):
           "title*, ts, url, event, reply}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
 
 
+def part_v07_drafts(base):
+    """v0.7 F14 on the model surface: send and edit are the user's own turn only; every other caller is refused and nothing is written."""
+    from hermes_muse.kernel import deck
+    k = Kernel(make_home(base, {"drafts": True, "ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0}),
+               adapter=Host(lambda: T0), clock=lambda: T0)
+    ui = s.Surface(k)
+
+    def call(value, caller, nid):
+        return ui.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": nid, "value": value}}, caller)
+
+    def fresh(upstream):
+        made = deck.check_draft({"channel": "email", "to": ["ana@example.test"], "subject": "Re"}, "Hello Ana", {"reply": {"with": ["ana@example.test"]}}, "Ana asked")
+        n = notifier.draft(k, text="Ana asked", title="Ana", upstream_id=upstream, topic=upstream, extra={"card": {"draft": made}}, now=T0)
+        claimed = notifier.claim(k, {"id": "j-deliver", "deliver": "bot-chat"}, f"exec-{upstream}", T0)
+        notifier.apply(k, next(c for c in claimed if c["id"] == n["id"]), {"status": "sent", "outcome": "delivered"}, T0)
+        return n["id"]
+
+    nid = fresh("m-1")
+    callers = {"cron": CRON_CALL, "child": {**MAIN_CALL, "kind": "child"}, "automation": {**MAIN_CALL, "kind": "automation"},
+               "group": {**MAIN_CALL, "kind": "group"}, "other": {**MAIN_CALL, "kind": "other"}}
+    denied = {(name, value): call(value, who, nid) for name, who in callers.items() for value in ("send", "edit")}
+    row = k.store.get(nid)["payload"]["card"]
+    check("v07 F14 send and edit from cron, child, automation, group and other are permission_denied and the card stays ready",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in denied.values()) and "started" not in row and "edited" not in row,
+          {f"{a}/{b}": r.get("code") for (a, b), r in denied.items()})
+    check("v07 F14 an unknown notice id is not_found, and a notice without a draft card is invalid_argument",
+          call("send", MAIN_CALL, "notice:forged")["code"] == "not_found"
+          and call("send", MAIN_CALL, notifier.draft(k, text="x", title="x", upstream_id="plain", now=T0)["id"])["code"] == "invalid_argument", None)
+    got = call("send", MAIN_CALL, nid)
+    check("v07 F14 the user's own turn gets the approved draft (text, recipients, hash) once; a second send is invalid_argument",
+          got["ok"] and got["result"]["result"] == "approved" and got["result"]["to"] == ["ana@example.test"] and got["result"]["body"] == "Hello Ana"
+          and call("send", MAIN_CALL, nid)["code"] == "invalid_argument" and call("edit", MAIN_CALL, nid)["code"] == "invalid_argument", got)
+    other = fresh("m-2")
+    check("v07 F14 edit by the user returns the draft and ends the approval; send is then refused",
+          call("edit", MAIN_CALL, other)["result"]["result"] == "edit" and call("send", MAIN_CALL, other)["code"] == "invalid_argument", None)
+    check("v07 F14 the action table is unchanged: feedback is still one of the 14 writes, none of them in AUTOMATION for send or edit",
+          len(s.MAIN) == 17 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
+
+
 def main():
     static()
     why_surface()
@@ -1760,6 +1799,7 @@ def main():
         dynamic(Path(tmp) / "a")
         native(Path(tmp) / "b")
         part_v07_scaffold(Path(tmp) / "c")
+        part_v07_drafts(Path(tmp) / "d")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

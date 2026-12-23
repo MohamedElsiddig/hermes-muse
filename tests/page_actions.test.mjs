@@ -3287,6 +3287,39 @@ test('Start cards: a notice row shows what Start would do, Hide and Undo POST to
 });
 
 
+test('Draft cards: the row says send and edit happen in chat, offers Don\'t send and Undo, and never a Send button', async () => {
+  const calls = [];
+  const row = {id: 'notice-2', state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'lease', category: 'patrol', rateable: true,
+    rating: null, sent_at: 1700000000, title: 'Lease reply', text: 'Ana asked for the signed lease.',
+    card: {state: 'ready', prompt: 'Reply draft', undo: false, draft: true}};
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.endsWith('/card')) {
+      calls.push({path, options});
+      return {result: 'ok', id: row.id, state: options.body.action === 'hide' ? 'hidden' : 'ready'};
+    }
+    if (path.startsWith('/notices')) return {items: [row], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const item = () => rowWith(tree, 'Recent notices', 'Lease reply');
+  const labelled = label => nodes(item()).find(n => n.props['aria-label'] === label);
+  assert.match(text(item()), /reply "send" in chat to send it as written/);
+  assert.equal(buttonIn(item(), 'Send'), undefined);
+  assert.equal(buttonIn(item(), 'Hide card'), undefined);
+  assert.ok(labelled("Don't send: Lease reply"));
+  await click(item(), "Don't send");
+  tree = await page.settle();
+  assert.ok(labelled('Undo hiding card: Lease reply'));
+  assert.deepEqual(calls.map(c => c.options.body), [{action: 'hide'}]);
+  page.unmount();
+});
+
+
 // -- Background job permissions card (the fence) ----------------------------------------------------
 const fenceCatalog = {
   builtins: [{name: 'himalaya.account.list', command: 'himalaya account list'}, {name: 'reminders.status', command: 'remindctl status'},

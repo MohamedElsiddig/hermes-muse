@@ -1088,6 +1088,58 @@ def part_f4(base):
            "ans": ans, "denied": denied, "released": [e["id"] for e in released]})
 
 
+def part_v07_drafts(base):
+    """F14 on the real HostAdapter: the owner's turn sees the draft line and can approve once; a cron run cannot; the text
+    line stays off a route that is not private."""
+    from hermes_state import SessionDB
+    from hermes_muse import surface as s
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, deck, notifier
+
+    home = base / "v07-profile"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron")])
+    adapter = HostAdapter(home)
+    k = Kernel(home, adapter=adapter)
+    now = time.time()
+    made = deck.check_draft({"channel": "email", "to": ["ana@example.test"], "subject": "Re: Lease"}, "Hi Ana, signing Thursday.",
+                            {"reply": {"with": ["ana@example.test"]}}, "Ana asked for the lease")
+    n = notifier.draft(k, text="Ana asked for the lease", title="Lease", upstream_id="wp6-v07-draft", topic="lease", extra={"card": {"draft": made}}, now=now)
+    start = notifier.draft(k, text="Plan the trip", title="Trip", upstream_id="wp6-v07-start", topic="trip", extra={"card": {"prompt": "Draft an itinerary"}}, now=now)
+    claimed = notifier.claim(k, {"id": "v07-deliver", "deliver": "bot-chat"}, "wp6-v07-exec", now + 1)
+    for e in claimed:
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now + 2)
+    hint = Hooks(k, clock=lambda: now + 3).deck_hint(now + 3) or ""
+    lines = {n["id"]: [ln for ln in hint.split("\n") if n["id"] in ln] for n in (n, start)}
+    on_route, off_route = notifier.message(claimed), notifier.message(claimed, deck=False)
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        owner = {"kind": adapter.caller(session_id="owner"), "session_id": "owner"}
+        cron = {"kind": adapter.caller(session_id="cron-s"), "session_id": "cron-s"}
+    finally:
+        os.environ.update(saved)
+    ui = s.Surface(k)
+    payload = {"kind": "notice", "id": n["id"], "value": "send"}
+    denied = ui.handle("muse_manage", {"action": "feedback", "data": payload}, cron)
+    got = ui.handle("muse_manage", {"action": "feedback", "data": payload}, owner)
+    again = ui.handle("muse_manage", {"action": "feedback", "data": payload}, owner)
+    check("v07 F14 real host: the owner's turn is told the draft with the clarify choices in order, the start card keeps its own line, "
+          "the text line shows only on a private route, a cron run is refused and the owner's send works once",
+          owner["kind"] == "user" and cron["kind"] == "cron" and len(lines[n["id"]]) == 1 and len(lines[start["id"]]) == 1
+          and lines[n["id"]][0].index('"Not now"') < lines[n["id"]][0].index('"Send"') < lines[n["id"]][0].index('"Edit"')
+          and "value=start" in lines[start["id"]][0] and "value=send" not in lines[start["id"]][0]
+          and 'Reply "send"' in on_route and 'Reply "start"' in on_route and 'Reply "send"' not in off_route and "ana@example.test" not in off_route
+          and denied["code"] == "permission_denied" and got["ok"] and got["result"]["result"] == "approved"
+          and got["result"]["to"] == ["ana@example.test"] and again["code"] == "invalid_argument",
+          {"owner": owner["kind"], "cron": cron["kind"], "hint": hint, "denied": denied, "got": got, "again": again})
+
+
 def part_command(base):
     """K6/T8: the `/muse` slash command registers only when the host has ask_choice, rates a recent sent
     model-category notice through the kernel feedback writer, and refuses non-user callers."""
@@ -1335,6 +1387,7 @@ def main():
         part_ponder(home)
         part_entry(home, ids)
         part_f4(base)
+        part_v07_drafts(base)
         part_command(base)
         part_hooks(home, ids)
         part_marker(home, ids)

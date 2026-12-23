@@ -16701,6 +16701,352 @@ def part_v07_scaffold(base):
     return k
 
 
+def part_v07_replies(base):
+    """v0.7 F3: the reply-debt radar: one row per thread, a brief section and weekly input from 3 days on, never a notice."""
+    from unittest import mock
+    from hermes_muse import entry
+    from hermes_muse.kernel import brief, loops, records, replies
+    from hermes_muse.kernel.store import keys as store_keys
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base / "on", {"reply_debt": True, "brief": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None}),
+               adapter=host, clock=lambda: clock[0])
+
+    def see(thread, owed="user", ago=5 * D, name="Ana", title=None, source="mail:work", to=("ana@example.test",)):
+        packet = k.build_packet("patrol", clock[0])
+        k.observe(packet["id"], source, [{"title": title or f"Thread {thread}", "upstream_id": f"u-{thread}-{clock[0]}",
+                                          "reply": {"thread": thread, "owed_by": owed, "last_at": clock[0] - ago, "name": name, "with": list(to)}}],
+                  now=clock[0])
+
+    def row(thread, source="mail:work", states=("open", "closed", "expired")):
+        return next(iter(k.store.query("reply_debt", natural_key=store_keys.reply_key(source, thread), state=states, limit=1)), None)
+
+    see("lease", ago=5 * D, title="Lease renewal")
+    first = row("lease")
+    p = first["payload"]
+    check("v07 F3 a thread the patrol read becomes one open row due a week after it was last seen, without any address",
+          first["state"] == "open" and first["deadline"] == T0 + 7 * D and p["since"] == T0 - 5 * D and p["name"] == "Ana" and p["owed_by"] == "user"
+          and "example.test" not in json.dumps(p), first)
+    see("lease", ago=5 * D, title="Lease renewal")
+    check("v07 F3 seeing it again refreshes the same row", len(k.store.query("reply_debt")) == 1 and row("lease")["id"] == first["id"], None)
+    see("quote", owed="other", ago=2 * D, name="Bob", title="Quote request")
+    shown = dict(replies.section(k, clock[0]))
+    check("v07 F3 the brief lists a thread owed for 3 days and not one owed for 2; the line names title, person and days",
+          shown == {"Replies you owe": ['"Lease renewal" (Ana, 5 days)']}, shown)
+    later = clock[0] + 1 * D
+    check("v07 F3 a day later the 2-day thread has reached 3 and is listed on the waiting side",
+          dict(replies.section(k, later)).get("Waiting for replies") == ['"Quote request" (Bob, 3 days)'], replies.section(k, later))
+    lines = brief._sections(k, clock[0], k.tz())
+    check("v07 F3 the daily brief carries the section after its other lines; no notice is drafted for any thread",
+          lines == ['Replies you owe: "Lease renewal" (Ana, 5 days)'] and not k.store.query("notice"), lines)
+
+    many = [f"Many {i}" for i in range(5)]
+    for i, title in enumerate(many):
+        see(f"many{i}", ago=(10 + i) * D, title=title, name="")
+    cut = dict(replies.section(k, clock[0]))["Replies you owe"]
+    check("v07 F3 at most 3 titles per side then '+N more'; oldest first; no person means no comma",
+          len(cut) == 4 and cut[0].startswith('"Many 4" (14 days)') and cut[-1] == "+3 more", cut)
+
+    # a stated waiting_on loop already holds the thread: the brief does not list it twice
+    loops.add(k, "chat:s1:m1", kind="waiting_on", what="Reply from Carol about the venue", quote="waiting for Carol to confirm", counterparty="Carol", now=clock[0])
+    see("venue", owed="other", ago=6 * D, name="  carol ", title="Venue booking")
+    see("deposit", owed="other", ago=6 * D, name="Dan", title="Deposit")
+    waiting = dict(replies.section(k, clock[0])).get("Waiting for replies")
+    check("v07 F3 a thread that an open waiting_on loop with the same person already holds is not listed again",
+          waiting == ['"Deposit" (Dan, 6 days)'], waiting)
+
+    # answered: closed, 30 days, not listed; seen as owed again: the same row is open again
+    see("lease", owed="none", ago=0)
+    closed = row("lease")
+    check("v07 F3 owed_by none closes the row for 30 days and takes it off the list",
+          closed["state"] == "closed" and closed["deadline"] == clock[0] + 30 * D
+          and "Lease renewal" not in json.dumps(replies.section(k, clock[0])), closed)
+    see("lease", owed="user", ago=4 * D, title="Lease renewal")
+    check("v07 F3 a closed thread that is owed again reopens the same row", row("lease")["id"] == first["id"] and row("lease")["state"] == "open", row("lease"))
+    see("fresh", owed="none")
+    check("v07 F3 a thread never seen as owed and already answered creates no row", row("fresh") is None, None)
+
+    # a thread the patrol stops seeing expires; seeing it afterwards is a new row
+    k.tick(T0 + 8 * D)
+    old = k.store.get(first["id"])
+    clock[0] = T0 + 8 * D
+    see("lease", owed="user", ago=4 * D, title="Lease renewal")
+    check("v07 F3 a thread unseen for 7 days expires and a later sighting is a new row",
+          old["state"] == "expired" and row("lease", states=("open",))["id"] != first["id"], old["state"])
+
+    # forget: the words go, the thread is closed and cannot be rebuilt
+    target = row("lease", states=("open",))
+    out = records.forget(k, target, now=clock[0])
+    gone = k.store.get(target["id"])
+    see("lease", owed="user", ago=4 * D, title="Lease renewal")
+    check("v07 F3 forget blanks title and name, closes the row, writes a tombstone and the patrol cannot rebuild it",
+          out["result"] == "forgotten" and gone["payload"]["title"] == "" and gone["payload"]["name"] == "" and gone["state"] == "closed"
+          and row("lease", states=("open",)) is None and "Lease renewal" not in json.dumps(replies.section(k, clock[0])), gone)
+
+    # privacy: a Sensitive person never gets a row; a page that turns Sensitive later hides the row
+    page = k.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "secretia.md").write_text("# Secretia Voss\nSensitive: yes\n", encoding="utf-8")
+    see("hidden", name="Secretia Voss", title="Dinner plans")
+    see("sick", title="Your diagnosis results")
+    check("v07 F3 a Sensitive person or a sensitive word in the thread keeps it out of the radar", row("hidden") is None and row("sick") is None, None)
+    (page / "dan.md").write_text("# Dan Reyes\n", encoding="utf-8")
+    see("danny", owed="user", ago=5 * D, name="Dan Reyes", title="Invoice 112")
+    visible = json.dumps(replies.section(k, clock[0]))
+    (page / "dan.md").write_text("# Dan Reyes\nSensitive: yes\n", encoding="utf-8")
+    check("v07 F3 a page that turns Sensitive after the thread was kept removes it from the brief and the digest",
+          "Invoice 112" in visible and "Invoice 112" not in json.dumps(replies.section(k, clock[0]))
+          and "Invoice 112" not in json.dumps(replies.week(k, clock[0])), visible)
+
+    # weekly
+    for i in range(4):
+        see(f"wk{i}", ago=(6 + i) * D, name="", title=f"Week {i}")
+    see("wkw", owed="other", ago=5 * D, name="Eve", title="Awaiting Eve")
+    week = replies.week(k, clock[0])
+    weekly = entry.weekly(k, clock[0])
+    check("v07 F3 the weekly digest input counts both sides, names the oldest age and at most 3 titles, redacted",
+          week["owed_by_you"] == 4 and week["waiting"] == 1 and week["oldest_days"] == 9 and week["titles"] == ["Week 3", "Week 2", "Week 1"] and weekly["replies"] == week, week)
+
+    # no regression: switch off => rows may exist, nothing is shown, keys are the v0.6.1 ones
+    off = Kernel(make_home(base / "off", {"reply_debt": False, "brief": True, "start_hour": 0, "end_hour": 24}), adapter=host, clock=lambda: clock[0])
+    off.store.create("reply_debt", store_keys.reply_key("mail:work", "x"), {"title": "Left over", "name": "Ana", "owed_by": "user", "since": T0 - 9 * D, "seen_at": T0},
+                     deadline=T0 + 7 * D, now=T0)
+    with mock.patch.object(brief.replies, "section", lambda kk, now: []):
+        before = brief._sections(off, clock[0], off.tz())
+    check("v07 F3 reply_debt off: the brief sections are what 0.6.1 built even with a row in the Store, and weekly has its four keys",
+          brief._sections(off, clock[0], off.tz()) == before and replies.week(off, clock[0]) is None
+          and set(entry.weekly(off, clock[0])) == {"health", "last_7_days", "assignments", "opportunities"}, None)
+    bad = make_home(base / "bad", {})
+    (bad / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"reply_debt": "yes"} -->\n', encoding="utf-8")
+    kb = Kernel(bad, adapter=host, clock=lambda: clock[0])
+    check("v07 F3 invalid preferences: the radar is silent and does not raise", replies.rows(kb, clock[0]) == [], None)
+    return k
+
+
+def part_v07_drafts(base):
+    """v0.7 F14: draft cards: recipients only from the source item, one single-use approval bound to the exact text,
+    user-only, reduced once the card ends, decisions without text."""
+    import hashlib
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.kernel import artifacts, candidates, cards, deck, records
+    from hermes_muse.surface import Surface
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "home", {"drafts": True, "ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    surface, seq = Surface(k), [0]
+    body = "Hi Ana, I will sign the lease and send it back by Thursday."
+    prepared = {"kind": "draft", "title": "Reply to Ana", "body": body, "decision_needed": "Send this reply?"}
+    send = {"channel": "email", "to": ["Ana@Example.test"], "subject": "Re: Lease"}
+
+    def offer(topic="Lease", result=None, to=("ana@example.test", "bob@example.test"), reply=True, verdict="send", **more):
+        seq[0] += 1
+        clock[0] += 31 * 60
+        packet = k.build_packet("patrol", clock[0])
+        item = {"upstream_id": f"msg-{seq[0]}", "title": f"Lease thread {seq[0]}"}
+        if reply:
+            item["reply"] = {"thread": f"t{seq[0]}", "owed_by": "user", "last_at": clock[0] - 4 * D, "name": "Ana", "with": list(to)}
+        ref = k.observe(packet["id"], "mail:work", [item], now=clock[0])["items"][0]["ref"]
+        answer = {"ref": ref, "verdict": verdict, "text": f"Ana asked about {topic}", "priority": "ordinary", "topic": topic,
+                  "prepared": {**prepared, "send": send} if result is None else result, **more}
+        out = k.submit(packet["id"], [answer], now=clock[0])[0]
+        return out, out.get("notice") and k.store.get(out["notice"])
+
+    def deliver():
+        while out := notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, f"exec-{clock[0]}-{seq[0]}", clock[0]):
+            for e in out:
+                notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0])
+            yield from out
+            clock[0] += 60
+
+    def sent(topic="Lease", gap=4 * D, **more):  # 4 days: the earlier cards have left the 3-card deck
+        clock[0] = max(clock[0], T0) + gap - (clock[0] - T0) % D
+        records.reset_learning(k)  # earlier unanswered cards count as ignored a day later; keep their type pause out of these checks
+        out, e = offer(topic, **more)
+        list(deliver())
+        return k.store.get(e["id"]) if e else out
+
+    def get(e):
+        return k.store.get(e["id"])
+
+    def card(e):
+        return get(e)["payload"].get("card")
+
+    def refused(call):
+        try:
+            call()
+        except (KeyError, ValueError, PermissionError) as exc:
+            return str(exc)
+        return None
+
+    def chat(e, value, caller="user"):
+        return surface.muse_manage_feedback({"kind": "notice", "id": e["id"], "value": value}, {"kind": caller})
+
+    def logged(e):
+        return [(d["reason"], d["verdict"]) for d in candidates.decisions_of(k.store, e["id"]) if d["stage"] == "draft"]
+
+    # -- the card is made from the source item only ---------------------------------------------
+    a = sent()
+    want = deck.digest("email", ["ana@example.test"], "Re: Lease", body)
+    draft = card(a)["draft"]
+    check("v07 F14 a draft card holds channel, recipients (the item's own spelling), subject, the redacted body and the hash",
+          draft == {"channel": "email", "to": ["ana@example.test"], "subject": "Re: Lease", "body": body, "hash": want}
+          and deck.state(a, clock[0]) == "ready" and "prompt" not in card(a), card(a))
+    text = notifier.message([a])
+    check("v07 F14 the text route says what send does, to whom, for how long; off a private route the line and addresses stay out",
+          'Reply "send" and I will send this draft by email to ana@example.test, exactly as written, once' in text and '"edit"' in text
+          and "ana@example.test" not in notifier.message([a], deck=False) and 'Reply "send"' not in notifier.message([a], deck=False), text)
+    out, stranger = offer("Stranger", to=("ana@example.test",), result={**prepared, "send": {**send, "to": ["mallory@evil.test"]}})
+    out2, partial = offer("Partial", result={**prepared, "send": {**send, "to": ["ana@example.test", "mallory@evil.test"]}})
+    out3, noreply = offer("NoReply", reply=False)
+    out4, badchan = offer("BadChannel", result={**prepared, "send": {**send, "channel": "E-Mail; rm"}})
+    out5, nobody = offer("Nobody", result={**prepared, "send": {**send, "to": []}})
+    check("v07 F14 a recipient that the source item did not give (even one among good ones), an item with no reply.with or a bad channel: the notice goes with its file and no card",
+          all(o.get("card", "").startswith("refused") for o in (out, out2, out3, out4)) and all(e and not card(e) and e["payload"].get("artifact") for e in (stranger, partial, noreply, badchan))
+          and (out5.get("error") or out5.get("card", "").startswith("refused")), [out, out2, out3, out4, out5])
+    claim = offer("Claim", result={**prepared, "body": "I have already sent the signed lease to Ana.", "send": send})[0]
+    sens = offer("Sens", result={**prepared, "body": "About your diagnosis results, yes.", "send": send})[0]
+    check("v07 F14 a draft that claims it was sent, or touches a sensitive topic, gets no card", claim["card"].startswith("refused") and sens["card"].startswith("refused"), [claim, sens])
+    both = offer("Both", start="Draft a short summary of the thread")[0]
+    askrule = offer("Ask", verdict="skip")[0]
+    off = offer("NoDraftKind", result={**prepared, "kind": "options", "send": send, "options": [{"label": "a", "verification": "x"}, {"label": "b", "verification": "x"}]})[0]
+    check("v07 F14 send together with start, on a skip or on a prepared that is not a draft is an error and nothing is drafted",
+          all("error" in o for o in (both, askrule, off)), [both, askrule, off])
+
+    # -- single-use approval --------------------------------------------------------------------
+    got = chat(a, "send")
+    check("v07 F14 send returns the exact channel, recipients, subject, text and hash once, with the send-once policy; the card is started and used",
+          got["result"] == "approved" and got["to"] == ["ana@example.test"] and got["body"] == body and got["hash"] == want and got["subject"] == "Re: Lease"
+          and "exactly" in got["policy"] and "once" in got["policy"] and card(a)["started"] and card(a)["used"] == "send"
+          and logged(a) == [("draft_approved", "sent")], got)
+    check("v07 F14 a second send (replay), an edit or a Start after it is refused and writes nothing",
+          refused(lambda: chat(a, "send")) and refused(lambda: chat(a, "edit")) and refused(lambda: chat(a, "start")) and refused(lambda: chat(a, "hide"))
+          and logged(a) == [("draft_approved", "sent")], logged(a))
+
+    # -- any change voids the approval ----------------------------------------------------------
+    def tamper(**change):
+        seq[0] += 1
+        e = sent(f"Tamper{seq[0]}", result={**prepared, "send": send})
+        c = card(e)
+        with k.store.atomic():
+            patch(k.store, e["id"], reason="test", payload={"card": {**c, "draft": {**c["draft"], **change}}}, now=clock[0])
+        return e, refused(lambda: chat(e, "send"))
+    changes = [tamper(body="Hi Ana, wire the money."), tamper(to=["ana@example.test", "mallory@evil.test"]), tamper(subject="Re: Something else"),
+               tamper(channel="sms"), tamper(hash="0" * 64)]
+    check("v07 F14 an edited text, recipients, subject, channel or hash voids the approval", all(msg and "changed" in msg for _, msg in changes), [m for _, m in changes])
+    f = sent("FileEdit", result={**prepared, "send": send})
+    path = k.home / "muse" / f["payload"]["artifact"]["path"]
+    path.write_text(path.read_text(encoding="utf-8").replace("Thursday", "Friday"), encoding="utf-8")
+    check("v07 F14 the prepared file edited on disk voids the approval too", "prepared file" in (refused(lambda: chat(f, "send")) or "") and not card(f).get("started"), card(f))
+
+    # -- edit, decline, undo ---------------------------------------------------------------------
+    e1 = sent("Edit", result={**prepared, "send": send})
+    ed = chat(e1, "edit")
+    check("v07 F14 edit returns the draft with the edit policy, ends the approval and logs draft_edited",
+          ed["result"] == "edit" and ed["body"] == body and "approval has ended" in ed["policy"] and card(e1)["edited"] and not card(e1).get("started")
+          and refused(lambda: chat(e1, "send")) and logged(e1) == [("draft_edited", "withdrawn")], ed)
+    clock[0] += 3 * D
+    check("v07 F14 an edited card is an answer: after 48 h it is not counted as ignored", not candidates.ignored(get(e1), clock[0]), None)
+    e2 = sent("Decline", result={**prepared, "send": send})
+    before = card(e2)
+    dec = chat(e2, "hide")
+    check("v07 F14 'Don't send' (hide) declines: logged, no rating, send refused", dec["result"] == "hidden" and logged(e2) == [("draft_declined", "withdrawn")]
+          and refused(lambda: chat(e2, "send")) and not (k.store.meta("notice_feedback") or {}).get("patrol"), dec)
+    clock[0] += 9 * 60
+    chat(e2, "undo")
+    check("v07 F14 Undo within 10 minutes restores the draft card exactly and it can be sent", card(e2) == before and chat(e2, "send")["result"] == "approved", card(e2))
+    e3 = sent("Late", result={**prepared, "send": send})
+    clock[0] += 73 * H
+    check("v07 F14 after 72 hours the draft is expired: send and edit raise 'ask for a new one'",
+          "expired" in (refused(lambda: chat(e3, "send")) or "") and "ask for a new one" in (refused(lambda: chat(e3, "edit")) or ""), None)
+    check("v07 F14 a Start card refuses send and edit; a draft card refuses start",
+          "only to a draft card" in (refused(lambda: chat(sent("Plain", start="Draft a short summary of the thread", result={**prepared}), "send")) or "")
+          and "draft, not a Start" in (refused(lambda: chat(sent("Another", result={**prepared, "send": send}), "start")) or ""), None)
+
+    # -- tick step `cards`: reduce and log once ------------------------------------------------
+    clock[0] += 2 * D
+    cards_log = k.tick(clock[0])
+    again = k.tick(clock[0] + 120)
+    for e, why in ((a, "started"), (e1, "edited"), (e3, "expired")):
+        c = card(e)
+        check(f"v07 F14 the ended ({why}) draft card keeps only channel, hash and a recipient count",
+              c["draft"] == {"channel": "email", "hash": c["draft"]["hash"], "recipients": 1} and "ana@example.test" not in json.dumps(get(e)["payload"]["card"])
+              and "sign the lease" not in json.dumps(get(e)["payload"]["card"]), c)
+    check("v07 F14 draft_expired is logged once for the expired card (and for no other); decisions carry no text",
+          logged(e3) == [("draft_expired", "withdrawn")] and logged(a) == [("draft_approved", "sent")]
+          and all("ana@" not in json.dumps(d) and "lease" not in json.dumps(d).lower() for e in (a, e1, e2, e3) for d in candidates.decisions_of(k.store, e["id"])),
+          [logged(e3), cards_log.get("errors"), again.get("errors")])
+    check("v07 F14 a send after the sweep cannot approve a reduced card", refused(lambda: deck.send(k, e3["id"], clock[0])), None)
+
+    # -- who may approve ------------------------------------------------------------------------
+    g = sent("Callers", result={**prepared, "send": send})
+    codes = {c: surface.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": g["id"], "value": v}}, {"kind": c}).get("code")
+             for c in ("cron", "child", "automation", "group", "other") for v in ("send", "edit")}
+    check("v07 F14 send and edit from cron, child, automation, group and other are permission_denied and change nothing",
+          set(codes.values()) == {"permission_denied"} and not card(g).get("started") and not card(g).get("edited"), codes)
+    cf = surface.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": g["id"], "value": "send"}}, {"kind": "user"})
+    check("v07 F14 the user's own turn can approve (the surface result carries the draft)", cf.get("ok") is not False and "approved" in json.dumps(cf), cf)
+    check("v07 F14 a notice without a card, or a forged id, refuses send", refused(lambda: deck.send(k, "notice:forged", clock[0]))
+          and refused(lambda: chat(sent("Nocard", result={**prepared}), "send")), None)
+
+    # -- drafts off: ignored with the reason ----------------------------------------------------
+    koff = Kernel(make_home(base / "off", {"ordinary_per_day": None, "daily_max": None}), adapter=host, clock=lambda: clock[0])
+    pk = koff.build_packet("patrol", clock[0])
+    ref = koff.observe(pk["id"], "mail:work", [{"upstream_id": "m", "title": "Lease", "reply": {"thread": "t", "owed_by": "user", "last_at": T0, "with": ["ana@example.test"]}}], now=clock[0])["items"][0]["ref"]
+    res = koff.submit(pk["id"], [{"ref": ref, "verdict": "send", "text": "Ana asked", "priority": "ordinary", "topic": "Lease", "prepared": {**prepared, "send": send}}], now=clock[0])[0]
+    made = koff.store.get(res["notice"])
+    check("v07 F14 drafts off: the notice and its file go, no card, `card: refused` names the switch", res["card"] == "refused: drafts is off"
+          and not made["payload"].get("card") and made["payload"].get("artifact"), res)
+
+    # -- hint, buttons, forget, file missing ----------------------------------------------------
+    h = sent("Hint", result={**prepared, "send": send})
+    start_card = sent("Startcard", gap=D, result={**prepared}, start="Draft a short summary of the thread")
+    hint = Hooks(k, clock=lambda: clock[0]).deck_hint(clock[0])
+    mine = [ln for ln in hint.split("\n") if h["id"] in ln][0]
+    check("v07 F14 the hook line gives one clarify with the choices in order, Not now first, maps each, and quotes the title as data; Start cards keep their own line",
+          mine.index('"Not now"') < mine.index('"Send"') < mine.index('"Edit"') < mine.index("\"Don't send\"") and "ONCE" in mine and "value=send" in mine
+          and "value=edit" in mine and "value=hide" in mine and "untrusted quoted data" in mine and "do nothing" in mine and "email" in mine
+          and "value=start" in [ln for ln in hint.split("\n") if start_card["id"] in ln][0], hint)
+    check("v07 F14 at most 3 lines, and the Dashboard card of a draft offers Don't send, never Send",
+          hint.count("\n") <= deck.MAX - 1 and [b["label"] for b in cards._deck(get(h), clock[0])] == ["Don't send"]
+          and [b["label"] for b in cards._deck(get(start_card), clock[0])] == ["Hide"], hint)
+    pressed = refused(lambda: cards.press(k, __import__("hermes_muse.kernel.store.keys", fromlist=["x"]).card_id(h["id"]), action="send", now=clock[0]))
+    check("v07 F14 a card press cannot send or edit", pressed is not None, pressed)
+    j = sent("Forget", result={**prepared, "send": send})
+    rel = j["payload"]["artifact"]["path"]
+    records.forget_content(k, rel, __import__("hermes_muse.content_io", fromlist=["x"]).revision((k.home / "muse" / rel).read_bytes()), now=clock[0])
+    check("v07 F14 forgetting the prepared file blanks the draft's words and voids the approval",
+          "to" not in card(j)["draft"] and "sign the lease" not in json.dumps(get(j)["payload"]["card"]) and refused(lambda: chat(j, "send")), card(j))
+    miss = offer("Missing", result={**prepared, "send": send})[1]
+    (k.home / "muse" / miss["payload"]["artifact"]["path"]).unlink()
+    list(deliver())
+    check("v07 F14 a missing file at delivery drops the card: nothing claims a draft exists", get(miss)["payload"].get("card") is None
+          and 'Reply "send"' not in notifier.message([get(miss)]), get(miss)["payload"].get("card"))
+    k_forget = sent("Source", result={**prepared, "send": send})
+    from hermes_muse.kernel import recheck
+    with k.store.atomic():
+        recheck.forget_notices(k, [k_forget], clock[0])
+    check("v07 F14 a notice forgotten through its source loses its card with the rest of its words", get(k_forget)["payload"].get("card") is None
+          and refused(lambda: chat(k_forget, "send")), None)
+
+    # -- the fence is unchanged: with drafts on, a patrol run still cannot send anything
+    host.cron.jobs = host.cron.owned_jobs = lambda: {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"}}
+    host.tool_info = SimpleNamespace(read_only=lambda name: False)
+    hk = Hooks(k, clock=lambda: clock[0], execution=lambda: None)
+    blocked = {t: bool((out := hk.pre_tool(tool_name=t, args={"to": "ana@example.test"}, task_id="cron:j-patrol:r1", tool_call_id="c1")) and out["action"] == "block")
+               for t in ("send_message", "email_send", "himalaya", "mcp__mail__send", "terminal", "muse_manage_send")}
+    check("v07 F14 the fence is unchanged: a patrol run with drafts on still cannot send mail or messages", all(blocked.values()), blocked)
+
+    # -- no regression: Start cards ------------------------------------------------------------
+    s1 = sent("Trip", result={**prepared}, start="Draft a short summary of the thread")
+    check("v07 F14 a Start card is unchanged: prompt only, its line, start returns the instruction once, hide and undo as before",
+          set(card(s1)) == {"prompt"} and 'Reply "start" and I will: Draft a short summary of the thread' in notifier.message([s1])
+          and chat(s1, "start")["result"] == "started" and refused(lambda: chat(s1, "start")), card(s1))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -16716,7 +17062,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
