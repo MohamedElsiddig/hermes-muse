@@ -254,7 +254,8 @@ def commitment_update_part(base):
     bodies = [({}, "body"), ({"state": "done"}, "state"), ({"due_at": "tomorrow"}, "due_at"), ({"due_at": None}, "due_at"),
               ({"due_at": True}, "due_at"), ({"repeat": "yearly"}, "repeat"), ({"repeat": "days"}, "every_days"),
               ({"output": "answer"}, "output"), ({"prepare": "x" * 501}, "prepare"), ({"what": ""}, "what"),
-              ({"every_days": 3}, "every_days"), ({"prepare": 5}, "prepare")]
+              ({"every_days": 3}, "every_days"), ({"prepare": 5}, "prepare"),
+              ({"repeat": None}, "repeat"), ({"output": None}, "output"), ({"repeat": 5}, "repeat")]
     with patched(write_home=lambda: home, authorize=lambda request: None):
         bad = [(client.post(url, json=body), field) for body, field in bodies]
         undated_prep = client.post(f"/commitments/{undated['id']}/update", json={"prepare": "Look it up"})

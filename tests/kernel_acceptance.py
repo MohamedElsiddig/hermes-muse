@@ -18393,7 +18393,7 @@ def part_v08_reminders_data(base):
                           extra=commitments.extras({"repeat": "day"}, first, utc_tz), now=T0)
     ghost = first + 500 * D + 13 * H
     check("v08 a daily series last seen 500 days ago lands on the next future occurrence, fires nothing late and cannot fail the step",
-          commitments.due(k, ghost) >= 1 and commitments.due(k, ghost + 1) >= 1
+          commitments.due(k, ghost) >= 1 and commitments.due(k, ghost + 1) == 0
           and k.store.get(old["id"])["payload"]["occurrence"] == first + 501 * D
           and k.store.get(old["id"])["payload"]["reminded_at"] is None
           and commitments.next_due(first, commitments.extras({"repeat": "day"}, first, utc_tz)["repeat"], first + 1000 * D, utc_tz) == first + 1001 * D, None)
@@ -18405,6 +18405,16 @@ def part_v08_reminders_data(base):
     g = k.store.get(day["id"])["payload"]
     check("v08 a daily occurrence 13 hours old is not fired late: the series moves to the next occurrence",
           g["occurrence"] == first + 2 * D and g["reminded_at"] is None, g)
+
+    stale_wk = commitments.add(k, "stale-week", kind="reminder", what="Stale weekly", due_at=first, timed=True,
+                               extra=commitments.extras({"repeat": "week"}, first, utc_tz), now=T0)
+    stale_plain = commitments.add(k, "stale-plain", kind="reminder", what="Stale plain", due_at=first, timed=True, now=T0)
+    commitments.due(k, first + 3 * 7 * D + 2 * D)
+    keyed = lambda c, at: [n for n in k.store.query("notice") if n["natural_key"] == store_keys.commitment_notice_key(c["id"], at)]
+    sw = k.store.get(stale_wk["id"])["payload"]
+    check("v08 a never-reminded series older than the grace moves on without a late fire; a plain commitment still fires late (v0.7)",
+          sw["occurrence"] == first + 28 * D and sw["reminded_at"] is None and not keyed(stale_wk, first)
+          and keyed(stale_plain, first), [sw["occurrence"], bool(keyed(stale_plain, first))])
 
     # -- the chat dedupe -----------------------------------------------------------------------------------
     made = commitments.add(k, "chat:session:7", kind="reminder", what="Renew the domain", due_at=first + 3 * D, origin="chat", now=T0)

@@ -1278,7 +1278,7 @@ def dynamic(base):
     check("T15 static: commitment_update schema exact (write, required id; id/state/due_at/what; state enum done/dropped; what maxLength 300; additionalProperties false)",
           s.MAIN["commitment_update"][0] == "write"
           and schema10["required"] == ["id"]
-          and set(schema10["properties"]) == {"id", "state", "due_at", "what", "prepare", "repeat", "every_days", "output"}
+          and set(schema10["properties"]) == {"id", "state", "due_at", "what", "prepare", "repeat", "every_days", "output", "quote"}
           and schema10["properties"]["id"] == s.ID
           and schema10["properties"]["state"] == {"type": "string", "enum": ["done", "dropped"]}
           and schema10["properties"]["due_at"] == s.TIME
@@ -1867,6 +1867,18 @@ def part_v08_create(base):
     foreign = call("commitment_update", {"id": cid, "prepare": "wipe the disk"})
     check("v08 a non-empty prepare set through commitment_update must also be the user's own words in the current message",
           foreign["code"] == "invalid_argument" and foreign["field"] == "data.prepare", foreign)
+    # a repeat newly set in chat needs the user's own words; an existing series may change its rule
+    req = {"id": cid, "repeat": "day", "due_at": "2026-10-31T09:00:00"}
+    no_quote = call("commitment_update", req)
+    foreign_quote = call("commitment_update", {**req, "quote": "never said this"})
+    own_quote = call("commitment_update", {**req, "quote": "Remind me every Saturday at 9"})
+    rule = call("commitment_update", {"id": cid, "repeat": "week"})
+    check("v08 a repeat newly set through commitment_update needs a quote that is the user's own words; changing an existing series' rule does not",
+          no_quote["code"] == "invalid_argument" and no_quote["field"] == "data.quote"
+          and foreign_quote["code"] == "invalid_argument" and foreign_quote["field"] == "data.quote"
+          and own_quote["ok"] and rule["ok"] and k.store.get(cid)["payload"]["repeat"]["every"] == "week"
+          and call("commitment_update", {"id": cid, "state": "done", "quote": "Remind me"})["code"] == "invalid_argument",
+          [no_quote, foreign_quote, own_quote, rule])
     k2 = Kernel(make_home(base / "s2", {}), adapter=host, clock=lambda: T0 + 3 * D)
     ui2 = s.Surface(k2)
     turn["ref"] = "chat:44"
@@ -1877,6 +1889,13 @@ def part_v08_create(base):
           done["ok"] and done["result"]["result"] == "next" and done["result"]["state"] == "open" and done["result"]["due_at"].startswith("2026-11-02T09:00")
           and ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": mk["result"]["id"], "state": "dropped"}}, MAIN_CALL)["result"]["state"] == "dropped",
           done)
+    turn["ref"] = "chat:45"
+    future = ui2.handle("muse_manage", {"action": "commitment_create", "data": {
+        "what": "Later", "quote": "Remind me every Saturday", "due_at": "2026-11-10T09:00:00", "repeat": "week"}}, MAIN_CALL)
+    early = ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": future["result"]["id"], "state": "done"}}, MAIN_CALL)
+    check("v08 Done on a series whose occurrence is not due yet reports unchanged with a note, not next",
+          early["ok"] and early["result"]["result"] == "unchanged" and "not due yet" in early["result"]["note"]
+          and early["result"]["due_at"].startswith("2026-11-10T09:00") and early["result"]["state"] == "open", early)
     return k
 
 

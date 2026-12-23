@@ -1234,7 +1234,7 @@ def part_v08_offer(base):
     def say(session, text, kind=None):
         with closing(sqlite3.connect(home / "state.db")) as db, db:
             db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) VALUES (?,?,?,?,?,?)",
-                       (session, "user", text, now, f"uid-{session}-{text[:12]}", kind))
+                       (session, "user", text, now, f"uid-{session}-{time.time_ns()}", kind))
 
     def prefs(**changes):
         (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
@@ -1288,6 +1288,10 @@ def part_v08_offer(base):
         answering = ctx("owner", "renew the lease by the 30th", [reply_row, {"role": "assistant", "content": "Heads up."}])
         check("v08 a turn that answers a Muse delivery gets reply buttons' turn, not an offer",
               "[Muse reminder offer]" not in answering and len(k.store.meta("reminder_offers") or {}) == 1, answering[-200:])
+        explicit = ctx("owner", "remind me tomorrow to call Ana")
+        check("v08 an explicit \"remind me ...\" gets no offer (the model or intake handles it directly) and no mark",
+              "[Muse reminder offer]" not in explicit and len(k.store.meta("reminder_offers") or {}) == 1, explicit[-200:])
+        now += 700  # the reply window of the first offer is over
         retry = ctx("owner", "renew the lease by the 30th")
         k.store.set_meta("reminder_offers", {})
         sig2 = adapter.sessions.live_turn("owner")["ref"]
@@ -1295,6 +1299,40 @@ def part_v08_offer(base):
         held = ctx("owner", "renew the lease by the 30th")
         check("v08 a message that already is a commitment gets no offer; a never-offered, unanswered one still does",
               "[Muse reminder offer]" in retry and "[Muse reminder offer]" not in held, None)
+        # a reply to an offer is not offered again, and the original words still make the reminder
+        from hermes_muse import surface as surface_mod
+        now += 700
+        k.store.set_meta("reminder_offers", {})
+        original = "I need to renew the license by Friday"
+        say("owner", original)
+        first_offer = ctx("owner", original)
+        say("owner", "tomorrow at 5")
+        reply = ctx("owner", "tomorrow at 5")
+        check("v08 an offer, then a typed time as the reply: the reply is not offered again",
+              "[Muse reminder offer]" in first_offer and "[Muse reminder offer]" not in reply, reply[-200:])
+        ui = surface_mod.Surface(k)
+        made = ui.handle("muse_manage", {"action": "commitment_create", "data": {
+            "what": "Renew the license", "quote": "renew the license by Friday", "due_at": "2026-12-25T17:00:00", "kind": "reminder"}},
+            {"kind": "user", "session_id": "owner"})
+        k.tick()
+        sigs = {e["natural_key"]: e["id"] for e in k.store.query("signal")}
+        orig_ref = next(r for r in sigs if r.startswith("owner:") and k.store.get(sigs[r])["payload"]["excerpt"] == original)
+        reply_ref = next(r for r in sigs if k.store.get(sigs[r])["payload"]["excerpt"] == "tomorrow at 5")
+        from hermes_muse.kernel import intake
+        intake.dispose(k, orig_ref, "saved", commitment={"action": "add", "kind": "reminder", "what": "Renew the license (intake)",
+                                                          "quote": "renew the license by Friday", "due": "2026-12-25T17:00:00"}, now=now)
+        intake.dispose(k, reply_ref, "saved", now=now)
+        rows = [c for c in k.store.query("commitment") if c["payload"]["what"].startswith("Renew the license")]
+        check("v08 create with the original quote after the reply passes, makes one row for the offered message, and intake on both messages adds none",
+              made["ok"] and made["result"]["result"] == "created" and len(rows) == 1 and rows[0]["payload"]["signal_ref"] == orig_ref
+              and rows[0]["payload"]["origin"] == "chat", [made, [r["payload"] for r in rows]])
+        # an open-commitments line takes the turn: no offer beside it
+        now += 700
+        commitments.add(k, "owner:due-today", kind="reminder", what="Pay the invoice", due_at=now, origin="chat", now=now)
+        say("owner", "snooze it until tomorrow")
+        snooze = ctx("owner", "snooze it until tomorrow")
+        check("v08 a message beside the open-commitments line (\"snooze it until tomorrow\") gets no offer",
+              "[Muse open commitments]" in snooze and "[Muse reminder offer]" not in snooze, snooze[-300:])
     finally:
         os.environ.update(saved)
 
