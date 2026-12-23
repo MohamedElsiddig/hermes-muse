@@ -1,4 +1,6 @@
 # Unreleased
+- Edited exact-time reminders go out at the new time (fix): a reminder redrafted after a user edit (due time, wording, quote or kind) was held for a prepared run up to five minutes past its due time, and the early notice's prepared run was gone. An edited commitment now carries `no_prep`, so its redraft is not held and goes out at the first delivery after the new due time. A series advance clears the mark.
+- The "Want a reminder?" offer is no longer hidden by a shared label (fix): a message counted as "about an open commitment" when it shared any word with one, so test labels like "[Muse test v093]" hid it. Now a reply word (snooze, done...) or two shared meaningful words are needed; bracketed tags and words with digits are ignored.
 
 # 0.9.3 — Exact-time reminders on time, reminder offer on busy days (2026-12-24)
 - Exact-time reminders go out at their time (fix): a timed reminder is drafted 15 minutes ahead and held until it is due, so its interactive prep starts before the due time, and the first tick after it wakes `muse-deliver` once instead of waiting for the next 10-minute run. Editing, finishing or dropping it before then withdraws it as before. Date-only reminders and the `prepare` path are unchanged.
