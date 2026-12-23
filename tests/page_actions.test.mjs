@@ -60,7 +60,7 @@ async function goTo(page, view) {
   if (view === 'Manage') { await click(tree, 'Manage'); return page.settle(); }
   await click(tree, 'Goals');
   tree = await page.settle();
-  const tab = nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\d+$/, '') === view);
+  const tab = nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\s*\d+$/, '') === view);
   assert.ok(tab, 'Goals sub-tab ' + view);
   tab.props.onClick();
   return page.settle();
@@ -2931,7 +2931,10 @@ test('Manage renders an expanded static help card "What can Muse do?" without ca
   assert.ok(alerts(tree).some(n => text(n).includes('Could not load settings')), 'settings card keeps its own error state');
   const details = nodes(card).find(n => n.tag === 'details');
   assert.ok(details);
-  assert.notEqual(details.props.open, true, 'v0.9 R13: the help fold starts closed under Tools & help');
+  assert.ok(!details.props.open, 'v0.9 R13: the help fold starts closed under Tools & help');
+  details.props.onToggle({target: {open: true}});
+  tree = await page.settle();
+  assert.equal(nodes(manageCardByLabel(tree, 'What can Muse do?')).find(n => n.tag === 'details').props.open, true, 'it opens on toggle');
   const summary = nodes(details).find(n => n.tag === 'summary');
   assert.ok(summary);
   assert.equal(text(summary), 'What can Muse do?');
@@ -3828,7 +3831,7 @@ test('Commitments show the repeat rule and a short prepare line; a plain row is 
 });
 
 // -- v0.9 Manage redesign ---------------------------------------------------------------------
-const tab = (tree, label) => nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\d+$/, '') === label);
+const tab = (tree, label) => nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\s*\d+$/, '') === label);
 const radio = (tree, group, label) => {
   const g = nodes(tree).find(n => n.props.role === 'radiogroup' && n.props['aria-label'] === group);
   assert.ok(g, 'radiogroup ' + group);
@@ -3997,7 +4000,7 @@ test('Fence folds are catalog-driven, with an HQ family switch only when /settin
   // without the preference: the family still lists, no extra switch
   let {page, tree} = await fenceManage(async () => { throw new Error('no save'); }, {fence_allow: ['himalaya.account.list']}, catalog);
   const folds = nodes(tree).filter(n => n.tag === 'details' && n.props.className === 'muse-disclose');
-  const fold = title => folds.find(f => nodes(f).some(n => n.tag === 'h4' && text(n) === title));
+  const fold = title => folds.find(f => nodes(f).some(n => n.props.className === 'muse-h3' && text(n) === title));
   assert.match(text(fold('Built-in read commands').children[0]), /1 of 2 on/);
   assert.match(text(fold('Built-in read tools (phone)').children[0]), /0 of 1 on/);
   assert.ok(fold('Hermes HQ app device reads'));
@@ -4102,7 +4105,7 @@ test('R14: Goals shows four sub-tabs with counts, Dates offers Stop in chat, and
   await click(tree, 'Goals tab');
   tree = await page.settle();
   const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
-  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Goals0', 'Commitments1', 'Open loops0', 'Dates1']);
+  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
   assert.equal(tab(tree, 'Commitments').props['aria-selected'], true, 'the link opens Commitments');
   assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
   tree = await goTo(page, 'Dates');
@@ -4148,4 +4151,64 @@ test('Unsaved limit drafts survive a trip to another tab and back while the revi
   assert.equal(inputById(t, 'muse-pref-end_hour').props.value, '20');
   assert.ok(unsavedBadge(t));
   page.unmount();
+});
+
+test('Staged permissions, including the HQ switch, survive an immediate switch save that bumps the revision', async () => {
+  const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}};
+  const hq = [{name: 'device_location', kind: 'tool', command: 'device_location', switch: 'fence_hq'}];
+  let base = settingsFull({values: {...fenceValues, fence_hq: false}, fields: schemas, writes: Object.keys(schemas)});
+  const puts = [];
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); base = {...base, preferences: savedPrefs(base.preferences, opts.body, 'r' + (puts.length + 1))}; return {preferences: base.preferences}; }
+    return path === '/settings' ? {...base, fence: {...fenceCatalog, builtins: [...fenceCatalog.builtins, ...hq]}} : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  inputById(tree, 'muse-fence-hq').props.onChange();
+  tree = await page.settle();
+  inputById(tree, 'muse-brief').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-fence-hq').props.checked, true, 'the HQ draft is still staged');
+  await click(tree, 'Save permissions');
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', brief: true}, {expected_revision: 'r2', fence_hq: true}]);
+  assert.equal(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Unsaved permission changes'), false, 'a saved draft is the new baseline');
+  page.unmount();
+});
+
+test('Switching HQ on with an explicit allow list also ticks the HQ tools; switching it off leaves them', async () => {
+  const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}};
+  const hq = ['device_location', 'device_alarms'].map(name => ({name, kind: 'tool', command: name, switch: 'fence_hq'}));
+  const catalog = {...fenceCatalog, builtins: [...fenceCatalog.builtins, ...hq]};
+  const puts = [];
+  const base = settingsFull({values: {...fenceValues, fence_hq: false, fence_allow: ['reminders.status']}, fields: schemas, writes: Object.keys(schemas)});
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? {...base, fence: catalog} : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  inputById(tree, 'muse-fence-hq').props.onChange();
+  tree = await page.settle();
+  for (const name of ['device_location', 'device_alarms']) assert.equal(checkbox(tree, 'Allow ' + name).props.checked, true, name);
+  assert.equal(checkbox(tree, 'Allow himalaya account list').props.checked, false, 'other built-ins unchanged');
+  inputById(tree, 'muse-fence-hq').props.onChange();
+  tree = await page.settle();
+  assert.equal(checkbox(tree, 'Allow device_location').props.checked, true, 'switching off keeps them');
+  inputById(tree, 'muse-fence-hq').props.onChange();
+  tree = await page.settle();
+  await click(tree, 'Save permissions');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', fence_hq: true, fence_allow: ['reminders.status', 'device_location', 'device_alarms']}]);
+  page.unmount();
+});
+
+test('MUSE_PACE matches the kernel PACE table so the presets cannot drift', () => {
+  const py = read('../hermes_muse/kernel/common.py');
+  const table = /^PACE = (\{[\s\S]*?\}\})$/m.exec(py);
+  assert.ok(table, 'PACE table found in common.py');
+  const parsed = JSON.parse(table[1].replace(/\bNone\b/g, 'null'));
+  assert.deepEqual(Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k.toLowerCase(), v])), MUSE_PACE);
 });
