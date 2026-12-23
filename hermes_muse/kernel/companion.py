@@ -212,11 +212,16 @@ REPLYING = re.compile(r"\b(snooze|done|finished|drop (?:it|this)|forget (?:it|th
 
 def about_open(k, message, now):
     """Whether a message is about a commitment on the open-commitments line (due today or reminded lately): it answers a
-    reminder (snooze, done...) or shares words with one."""
-    said, tz = _words(message), k.tz()
+    reminder: it has a reply word (snooze, done...) or shares two words with one. Bracketed tags and words with
+    digits ("[Muse test v093]") do not count, so a shared label does not hide the offer."""
+    said, tz = _topic_words(message), k.tz()
     rows = [c["payload"].get("what") or "" for c in k.store.query("commitment", state="open")
             if commitments.listed(c["payload"], now, tz)]
-    return bool(rows and (REPLYING.search(message) or any(said & _words(w) for w in rows)))
+    return bool(rows and (REPLYING.search(message) or any(len(said & _topic_words(w)) >= 2 for w in rows)))
+
+
+def _topic_words(text):
+    return {w for w in _words(re.sub(r"\[[^\]]*\]", " ", text)) if not any(c.isdigit() for c in w)}
 
 
 def reminder_offer(k, session_id, message, history, now, taken=()):
