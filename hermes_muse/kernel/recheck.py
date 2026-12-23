@@ -132,7 +132,7 @@ def delta(k, p, now):
         return sorted((e for e in rows if (at(e) or 0) > since), key=at, reverse=True)
 
     signals = newest(k.store.query("signal", since=since), lambda e: e["payload"].get("created"))[:DELTA]
-    sent = newest(k.store.query("notice", state=notifier.SPENT), lambda e: e["payload"].get("dispatched_at"))
+    sent = newest(k.store.query("notice", state=notifier.SPENT, since=since), lambda e: e["payload"].get("dispatched_at"))
     view = claims.veil(k)  # a title can be private, or carry what a job may not see
     out = {"new_signals": [{"ref": e["natural_key"], "at": e["payload"].get("created"),
                             "text": clip(intake.item(e)["excerpt"], CLIP)} for e in signals],
@@ -420,6 +420,7 @@ def forget_copies(k, refs, now):
 
 
 BLANK = ("text", "message", "title", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
+TEXTLESS = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None, "card": None}
 
 
 def forget_notices(k, notices, now):
@@ -433,20 +434,9 @@ def forget_notices(k, notices, now):
             continue
         if e["state"] in notifier.UNSENT:
             notifier.withdraw(k, e["id"], reason="forget", now=now, by_code=True)
-        blank = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None, "card": None,
-                 "forgotten": True}
+        blank = {**TEXTLESS, "forgotten": True}
         if p.get("topic") not in notifier.TOPIC_CATEGORIES:  # a code topic is Muse's own enum, and names its category
             blank.update(topic="", topic_key="")
         if p.get("answer"):
             blank["answer"] = {"at": p["answer"].get("at")}  # still answered, without the words
         patch(k.store, e["id"], reason="forget", payload=blank, now=now)
-
-
-def scrub(k, now):
-    """Tick step: an expired packet keeps no clips either (submit clears its own)."""
-    n = 0
-    for e in k.store.query("packet", state="expired", since=now - D):
-        if e["payload"].get("job") in ("recheck", "edition") and clipped(e["payload"]) != e["payload"]["items"]:
-            patch(k.store, e["id"], reason="recheck:scrub", payload={"items": clipped(e["payload"])}, now=now)
-            n += 1
-    return n

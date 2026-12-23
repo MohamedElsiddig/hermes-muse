@@ -98,7 +98,7 @@ def unflag(k, slug, state, record, now):
 
 def notices(store, slug):
     """Every notice about this goal, whatever raised it or its key."""
-    return [e for e in store.query("notice") if e["payload"].get("goal_id") == slug
+    return [e for e in store.query("notice", contains=slug) if e["payload"].get("goal_id") == slug
             or f"goal:{slug}" in (e["payload"].get("evidence") or ())]
 
 
@@ -113,10 +113,16 @@ def live(e, now):
     return e["state"] in notifier.UNSENT or e["state"] in notifier.LIVE and e["state_since"] >= now - 7 * D
 
 
+MAINTENANCE = '"maintenance": true'  # how the flag of a nightly maintenance question reads in the stored text (Store.query contains)
+
+
 def maintenance_asks(k, now, states=None):
     """The goals a nightly maintenance question is on its way to, or has just reached, the user about (`states`: or
     simply is in)."""
-    return {e["payload"].get("goal_id") for e in k.store.query("notice") if e["payload"].get("maintenance")
+    rows = k.store.query("notice", state=states, contains=MAINTENANCE) if states else (
+        k.store.query("notice", state=notifier.UNSENT, contains=MAINTENANCE)
+        + k.store.query("notice", state=notifier.LIVE, since=now - 7 * D, contains=MAINTENANCE))
+    return {e["payload"].get("goal_id") for e in rows if e["payload"].get("maintenance")
             and (e["state"] in states if states else live(e, now))}
 
 

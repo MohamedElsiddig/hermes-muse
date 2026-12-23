@@ -111,6 +111,10 @@ def one(store, kind, natural_key):
     return rows[0] if rows else None
 
 
+def one_line(value, limit):
+    return " ".join(str(value or "").split())[:limit]
+
+
 def clip(text, limit):
     """Head and tail of `text` within `limit` characters."""
     text = str(text or "")

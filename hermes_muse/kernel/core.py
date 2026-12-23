@@ -3,10 +3,12 @@ import logging
 import time
 
 from ..host import resolve_home
-from . import artifacts, assignments, brief, checkins, claims, commitments, companion, dates, detectors, editions, funnel, goals, intake, journal, lookback, loops, notifier, packets, ponder, recheck, review, runs, suggestions, usage
+from .common import D
+from . import artifacts, assignments, brief, checkins, claims, commitments, companion, dates, detectors, editions, funnel, goals, intake, journal, lookback, loops, notifier, packets, ponder, recheck, retention, review, runs, suggestions, usage
 from .store import Store
 
 log = logging.getLogger(__name__)
+FULL_TICK, FULL_EVERY = "last_full_tick", 60  # a tick within this many seconds of a full one skips the heavy steps
 
 
 class Kernel:
@@ -55,13 +57,26 @@ class Kernel:
 
     # -- clock ---------------------------------------------------------------------------------------
     def tick(self, now=None):
+        """One tick (see _tick) over a single read connection."""
+        with self.store.reading():
+            return self._tick(now)
+
+    def _tick(self, now):
         """Every due business exit once, in dependency order; idempotent and safe from concurrent processes.
 
         Receipts are read before store TTLs move `sending` to `unknown`; watches renew before they expire.
         Nothing is sent here: only the muse-deliver run claims and prints notices (entry.deliver).
-        One failing step is reported and does not stop the others.
+        One failing step is reported and does not stop the others. The steps that read the history (packet clips, journal,
+        artifacts, retention, funnel) run only when no full tick ran in the last FULL_EVERY seconds: every cron
+        run ticks, and several start together. Receipts, deadlines, reminders and detectors run every time.
         """
         now = self._now(now)
+        try:
+            ticked = self.store.meta(FULL_TICK)
+        except Exception as exc:  # an unreadable store fails the steps below, which report it
+            log.warning("Muse kernel tick could not read %s: %s", FULL_TICK, exc)
+            ticked = None
+        full = ticked is None or not 0 < now - ticked < FULL_EVERY
         report, errors = {}, {}
         moved = []
 
@@ -72,6 +87,10 @@ class Kernel:
                 log.warning("Muse kernel tick step %s failed: %s", name, exc)
                 errors[name] = f"{type(exc).__name__}: {exc}"
 
+        def heavy(name, fn):
+            if full:
+                step(name, fn)
+
         step("goals_synced", lambda: goals.sync(self, now))
         step("signals_captured", lambda: intake.capture(self, now))
         step("receipts", lambda: notifier.reconcile(self, now))
@@ -80,9 +99,9 @@ class Kernel:
         step("claims", lambda: claims.expire(self, now))
         step("lookback", lambda: lookback.tick(self, now))
         step("editions", lambda: editions.tick(self, now))
-        step("artifacts", lambda: artifacts.sweep(self, now))
+        heavy("artifacts", lambda: artifacts.sweep(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
-        step("journal", lambda: journal.sweep(self, now))
+        heavy("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))
         step("dates", lambda: dates.due(self, now))
         step("loops", lambda: loops.due(self, now))
@@ -90,7 +109,7 @@ class Kernel:
         step("brief", lambda: brief.due(self, now))
         step("checkins", lambda: checkins.tick(self, now))
         step("rechecks", lambda: recheck.timeouts(self, now))
-        step("recheck_clips", lambda: recheck.scrub(self, now))
+        heavy("packet_clips", lambda: packets.clip_expired(self, max(now - D, ticked or 0), now))
         step("watch_jobs_paused", lambda: sum(self._pause(self.store.get(m["id"]), "watch expired")
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))
@@ -102,7 +121,10 @@ class Kernel:
         step("runs_closed", lambda: runs.check(self, now))
         step("shadow", lambda: packets.shadow_tick(self, now))
         step("usage", lambda: usage.tick(self, now))
-        step("funnel", lambda: funnel.rollup(self, now))
+        heavy("retention", lambda: retention.run(self, now))
+        heavy("funnel", lambda: funnel.rollup(self, now))
+        if full:
+            step("full_tick", lambda: self.store.set_meta(FULL_TICK, now))
         return {**report, **({"errors": errors} if errors else {})}
 
     def _pause(self, watch, reason):

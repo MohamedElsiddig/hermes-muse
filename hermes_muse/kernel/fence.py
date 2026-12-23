@@ -202,7 +202,7 @@ def message(tool, reason, home=None, job=None):
 
 def spend(store, run, kind, now, reads=READS):
     """Count one call of `run` against its budget; the reason when it is refused."""
-    with store.atomic():
+    with store.atomic(durable=False):  # a budget count lost in a power cut only gives the run its calls back
         runs = {r: c for r, c in (store.meta(RUNS) or {}).items() if now - c["at"] < D}
         used = runs.setdefault(run, {"read": 0, "lookup": 0, "blocked": 0})
         reason = None
@@ -220,7 +220,7 @@ def spend(store, run, kind, now, reads=READS):
 
 def audit(store, job, tool, reason, now, tz):
     tool, day = tool if NAME.fullmatch(tool) else "invalid", local_day(now, tz)
-    with store.atomic():
+    with store.atomic(durable=False):
         rows = [r for r in store.meta(AUDIT) or [] if now - r["at"] < AUDIT_DAYS * D]
         same = next((r for r in rows if (r["day"], r["job"], r["tool"], r["reason"]) == (day, job, tool, reason)), None)
         if same:

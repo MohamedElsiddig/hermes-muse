@@ -440,9 +440,19 @@ def native_delivery(store, now):
                 "Read the gateway log for plugin_card lines; set the native_ui preference to false to send text only")
 
 
+def retention(store, now):
+    """Retention (kernel.retention) ran within 3 days of the last full tick. Low: only the history grows meanwhile."""
+    ticked, ran = store.meta("last_full_tick"), store.meta("retention")
+    late = ticked is not None and (ran is None or ticked - ran["at"] > 3 * D)
+    return item("retention", "low" if late else "ok", int(late), 0,
+                "the retention step has not run for over 3 days although ticks did" if late else
+                (f"last ran {(now - ran['at']) / H:.0f}h ago" if ran else "not run yet"), (),
+                "Read the kernel tick's errors for the `retention` step; finished rows pile up until it runs")
+
+
 STORE_CHECKS = (native_delivery, deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
                 assignments, circuit_breaker, token_cap,
-                shadow_forgotten, detectors, push_dropped, fence)
+                shadow_forgotten, detectors, push_dropped, fence, retention)
 
 
 # -- Host --------------------------------------------------------------------------------------------

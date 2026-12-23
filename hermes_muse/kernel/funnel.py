@@ -18,11 +18,12 @@ REDO_DAYS = 4  # rewritten on every tick: an ignore is only known IGNORE_AFTER a
 
 
 def load(store, since=None):
-    """The rows the counts come from; `since` bounds those whose own timestamps cannot be newer than their state."""
+    """The rows the counts come from; `since` bounds each by its last write, which no timestamp the counts use can
+    be newer than (a rating changes a notice without moving its state)."""
     if store is None:
         return {kind: [] for kind in ("run", "packet", "candidate", "decision", "notice")}
     return {**{kind: store.query(kind, since=since) for kind in ("run", "packet", "candidate", "decision")},
-            "notice": store.query("notice")}  # a rating arrives without a state change, so notices are not bounded
+            "notice": store.query("notice", touched=since)}
 
 
 def count(rows, start, end, now):

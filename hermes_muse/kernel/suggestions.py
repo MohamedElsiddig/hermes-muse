@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from ..content_io import DomainError, Files
 from ..locks import file_lock
 from . import commitments, goals, notifier
-from .common import one, patch, preferences
+from .common import one, one_line, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "project")
@@ -45,10 +45,6 @@ def _due(value):
     if type(value) not in (int, float) or value != value or value in (float("inf"), float("-inf")):
         raise ValueError("due_at must be epoch seconds or None")
     return float(value)
-
-
-def _one_line(value, limit):
-    return " ".join(str(value or "").split())[:limit]
 
 
 def _normalized(name):
@@ -128,13 +124,13 @@ def notice_text(k, e):
     """Deterministic redacted notice text for one suggestion, clipped to notifier.TEXT_MAX."""
     p = e["payload"]
     if p.get("kind") == "commitment":
-        what = _one_line(p.get("what"), WHAT_MAX)
-        quote = _one_line(p.get("quote"), QUOTE_MAX) or what
+        what = one_line(p.get("what"), WHAT_MAX)
+        quote = one_line(p.get("quote"), QUOTE_MAX) or what
         when = (f" on {datetime.fromtimestamp(p['due_at'], k.tz()).strftime('%Y-%m-%d %H:%M')}"
                 if p.get("due_at") is not None else "")
         return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}? Reply yes or no.'[:notifier.TEXT_MAX]
-    name = _one_line(p.get("name"), NAME_MAX)
-    summary = _one_line(p.get("summary"), SUMMARY_MAX)
+    name = one_line(p.get("name"), NAME_MAX)
+    summary = one_line(p.get("summary"), SUMMARY_MAX)
     weekday = p.get("weekday")
     if weekday is None:
         created = p.get("created")
