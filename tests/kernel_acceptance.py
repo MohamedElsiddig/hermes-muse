@@ -18560,7 +18560,7 @@ def part_v081_prepare(base):
     # -- request, wake, offer, answer -----------------------------------------------------------------
     k, clock, host = world("answer")
     e = row(k, "p:1", timed=True)
-    check("v081 not yet due: nothing is requested and no job is woken", commitments.due(k, T0 - 120) == 0 and host.woken == []
+    check("v081 more than 20 minutes before the due time nothing is requested and no job is woken", commitments.due(k, T0 - 60 - 21 * 60) == 0 and host.woken == []
           and payload(k, e).get("prep") is None, None)
     commitments.due(k, T0)
     commitments.due(k, T0 + 30)
@@ -18807,6 +18807,89 @@ def part_v081_prepare(base):
     clipped = k.store.get(pk["id"])["payload"]["items"][0]
     check("v081 a submitted packet keeps only kind, ref, commitment and due of the reminder item",
           set(clipped) == {"kind", "ref", "commitment", "due"}, clipped)
+
+    # -- the run starts 20 minutes early; an early answer is held until the due time -------------------------------------
+    due_at = T0 + 30 * 60
+    k, clock, host = world("early")
+    e = row(k, "e:1", due=due_at, timed=True)
+    plain_early = commitments.add(k, "e:plain", kind="reminder", what="Plain one", due_at=due_at, timed=True, now=T0 - D)
+    commitments.due(k, due_at - 21 * 60)
+    before = payload(k, e).get("prep")
+    commitments.due(k, due_at - 20 * 60)
+    check("v081 a prepared run is requested 20 minutes before the due time (and the job woken); not earlier; a plain row is untouched",
+          before is None and payload(k, e)["prep"]["state"] == "requested" and host.woken == ["job-checkin"]
+          and "prep" not in payload(k, plain_early) and notes(k, plain_early) == [] and notes(k, e) == [], payload(k, e).get("prep"))
+    pk, item = offer(k, clock, due_at - 10 * 60)
+    held = reply(k, pk, item, text="Early answer.", at=due_at - 10 * 60 + 5)
+    commitments.due(k, due_at - 60)
+    check("v081 an answer 10 minutes early is held: no notice, reminded_at unset, the prepared result kept in prep (ready)",
+          held["result"] == "held" and notes(k, e) == [] and payload(k, e)["reminded_at"] is None and payload(k, e)["prep"]["state"] == "ready"
+          and payload(k, e)["prep"]["outcome"]["text"].endswith("Early answer."), [held, payload(k, e)["prep"]])
+    again = reply(k, pk, item, text="A second answer.", at=due_at - 30)
+    commitments.due(k, due_at)
+    n = notes(k, e)
+    check("v081 at the due time the held answer goes out: one notice, v0.7 key, on_time, prepared, reminded_at = the due tick; a replayed answer is existing",
+          again["result"] == "existing" and len(n) == 1 and n[0]["payload"]["text"].endswith("Early answer.") and n[0]["payload"]["on_time"] is True
+          and n[0]["payload"]["prepared"] is True and n[0]["natural_key"] == store_keys.commitment_notice_key(e["id"], due_at)
+          and payload(k, e)["reminded_at"] == due_at and payload(k, e)["prep"]["state"] == "done" and "outcome" not in payload(k, e)["prep"],
+          [again, n and n[0]["payload"]["text"], payload(k, e)["prep"]])
+    k, clock, host = world("early_untimed")
+    e = row(k, "e:2", due=due_at)
+    commitments.due(k, due_at - 20 * 60)
+    pk, item = offer(k, clock, due_at - 19 * 60)
+    reply(k, pk, item, text="Untimed early.", at=due_at - 18 * 60)
+    commitments.due(k, due_at - 1)
+    waited = notes(k, e) == []
+    commitments.due(k, due_at)
+    check("v081 an untimed prepared reminder answered early also goes out at the due time, not before",
+          waited and len(notes(k, e)) == 1 and notes(k, e)[0]["payload"]["text"].endswith("Untimed early."), None)
+    k, clock, host = world("early_none")
+    e = row(k, "e:3", due=due_at, timed=True)
+    commitments.due(k, due_at - 20 * 60)
+    commitments.due(k, due_at + 299)
+    quiet = notes(k, e) == []
+    commitments.due(k, due_at + 300)
+    check("v081 an exact-time reminder nobody answered goes out plain 5 minutes after the due time, never before",
+          quiet and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "timeout" and notes(k, e)[0]["payload"]["text"] == plain_text, None)
+    k, clock, host = world("early_nothing")
+    e = row(k, "e:4", due=due_at)
+    commitments.due(k, due_at - 20 * 60)
+    pk, item = offer(k, clock, due_at - 19 * 60)
+    reply(k, pk, item, "nothing", blocked="needs the mailbox", at=due_at - 18 * 60)
+    commitments.due(k, due_at - 1)
+    waited = notes(k, e) == []
+    commitments.due(k, due_at)
+    check("v081 an early `nothing` is held too: the plain reminder with the blocked line goes out at the due time",
+          waited and len(notes(k, e)) == 1 and notes(k, e)[0]["payload"]["text"].endswith("Could not prepare: needs the mailbox")
+          and payload(k, e)["prep"]["why"] == "empty", None)
+    k, clock, host = world("early_off")
+    e = row(k, "e:5", due=due_at)
+    host.cron_jobs["daily-checkin"]["enabled"] = False
+    commitments.due(k, due_at - 15 * 60)
+    waited = notes(k, e) == [] and payload(k, e).get("prep") is None and host.woken == []
+    commitments.due(k, due_at)
+    check("v081 a refused early request waits: nothing goes out early, the plain reminder (job_off) goes at the due time",
+          waited and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "job_off", None)
+    k, clock, host = world("early_edit")
+    e = row(k, "e:6", due=due_at)
+    commitments.due(k, due_at - 20 * 60)
+    pk, item = offer(k, clock, due_at - 19 * 60)
+    reply(k, pk, item, text="Held answer.", at=due_at - 18 * 60)
+    commitments.update(k, e["id"], what="Weekly digest, reworded", now=due_at - 17 * 60)
+    check("v081 editing the wording clears a held prepared result (a new run is requested at the next tick)",
+          payload(k, e)["prep"] is None and notes(k, e) == [], payload(k, e).get("prep"))
+    k, clock, host = world("early_series")
+    first = T0 - 60
+    series = commitments.add(k, "e:series", kind="reminder", what="Daily digest", due_at=first, timed=True, now=T0 - D,
+                             extra=commitments.extras({"repeat": "day", "prepare": "list my goals"}, first, k.tz()))
+    commitments.due(k, T0)
+    commitments.due(k, T0 + 61 * 60)  # no answer: the plain reminder went out
+    commitments.due(k, first + D - 21 * 60)
+    stayed = payload(k, series)["due_at"] == first
+    commitments.due(k, first + D - 19 * 60)
+    cur = payload(k, series)
+    check("v081 a prepared series moves to its next occurrence 20 minutes early so that one is requested early too",
+          stayed and cur["due_at"] == first + D and cur["prep"]["state"] == "requested" and cur["reminded_at"] is None, [stayed, cur.get("prep")])
 
     # -- review fixes: what-only edit, queued and punctual timeouts, every prepared field, normal check-ins, Health fix lines ----
     k, clock, host = world("whatedit")
