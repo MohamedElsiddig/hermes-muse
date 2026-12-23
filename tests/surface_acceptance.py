@@ -37,8 +37,8 @@ def check(name, ok, detail=""):
 
 def static():
     kinds = [kind for kind, _, _ in s.MAIN.values()]
-    check("S1 counts: muse_manage 17 (14 write + 3 read), muse_job read/observe/submit",
-          len(s.MAIN) == 17 and kinds.count("write") == 14 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
+    check("S1 counts: muse_manage 18 (15 write + 3 read), muse_job read/observe/submit",
+          len(s.MAIN) == 18 and kinds.count("write") == 15 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"main": len(s.MAIN), "writes": kinds.count("write"), "reads": kinds.count("read"), "job": list(s.JOB_ACTIONS)})
     read_schema = s.MAIN["read"][2]["properties"]
     check("F3 read schema adds kind=trace with optional packet_id and ref",
@@ -86,7 +86,7 @@ def static():
     except DomainError as exc:
         reset_msg = str(exc)
     check("T7 preferences schema adds chat-only reset_learning; PREFERENCES_UI/preferences_fields exclude it and check_preferences_changes refuses it as chat-only",
-          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 17
+          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 18
           and "reset_learning" not in fields and "reset_learning" not in s.PREFERENCES_UI
           and reset_err == ("invalid_argument", "reset_learning") and "can be changed only in chat" in reset_msg,
           {"reset": prefs_schema["properties"].get("reset_learning"), "ui": list(s.PREFERENCES_UI),
@@ -109,7 +109,7 @@ def static():
           and gr.get("properties") == research_schema
           and "research" not in gc["required"] and "research" not in gu["required"]
           and "research brief track" in gr.get("description", "")
-          and len(s.MAIN) == 17 and kinds.count("write") == 14 and kinds.count("read") == 3
+          and len(s.MAIN) == 18 and kinds.count("write") == 15 and kinds.count("read") == 3
           and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and s.AUTOMATION["goal_update"]({"goal_id": "g"}) is True
           and s.AUTOMATION["goal_update"]({"goal_id": "g", "research": {"weekday": 1}}) is False
@@ -151,7 +151,7 @@ def static():
                                      "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck",
                                      "edition-editor", "daily-checkin"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
-          and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
+          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"research": rs, "job": packets.JOBS["research"], "install": install.JOBS["project-research"]})
 
 
@@ -937,7 +937,7 @@ def dynamic(base):
           and "Recorded not useful" in out3
           and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
           and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
-          and len(s.MAIN) == 17 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"],
+          and len(s.MAIN) == 18 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"],
           {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
 
     k6_clock[0] = T0 + 33
@@ -989,7 +989,7 @@ def dynamic(base):
           and schema8["properties"]["title"]["maxLength"] == 200
           and schema8["properties"]["suggestion"]["maxLength"] == 1000
           and schema8["properties"]["reason"]["maxLength"] == 200
-          and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and "opportunity" in s.ENTITY_KINDS and "opportunity" in s.FORGETTABLE
           and "opportunity" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"],
           {"schemas": list(packets.SCHEMAS), "required": schema8["required"]})
@@ -1115,7 +1115,7 @@ def dynamic(base):
           and "suggestion" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["read"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["forget"][2]["properties"]["kind"]["enum"]
-          and len(s.MAIN) == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"]
           and set(k9_project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
           and k9_project_schema["required"] == ["name", "summary"]
@@ -1278,7 +1278,7 @@ def dynamic(base):
     check("T15 static: commitment_update schema exact (write, required id; id/state/due_at/what; state enum done/dropped; what maxLength 300; additionalProperties false)",
           s.MAIN["commitment_update"][0] == "write"
           and schema10["required"] == ["id"]
-          and set(schema10["properties"]) == {"id", "state", "due_at", "what"}
+          and set(schema10["properties"]) == {"id", "state", "due_at", "what", "prepare", "repeat", "every_days", "output"}
           and schema10["properties"]["id"] == s.ID
           and schema10["properties"]["state"] == {"type": "string", "enum": ["done", "dropped"]}
           and schema10["properties"]["due_at"] == s.TIME
@@ -1690,7 +1690,7 @@ def why_surface():
     read = s.MAIN["read"][2]["properties"]["kind"]["enum"]
     check("K13-T20 surface static: decision is a read kind, not forgettable or rateable; 17 actions unchanged",
           "decision" in s.ENTITY_KINDS and "decision" in read and "decision" not in s.FORGETTABLE
-          and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 17, read)
+          and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 18, read)
 
 
 def part_v07_scaffold(base):
@@ -1704,8 +1704,8 @@ def part_v07_scaffold(base):
         return ui.handle(tool, {"action": action, "data": data}, caller)
 
     kinds = [kind for kind, _, _ in s.MAIN.values()]
-    check("v07 counts stay 17 muse_manage (14 write, 3 read), 3 muse_job and 12 schemas",
-          len(s.MAIN) == 17 and kinds.count("write") == 14 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"] and len(packets.SCHEMAS) == 12,
+    check("v07 counts: 18 muse_manage (15 write, 3 read), 3 muse_job and 12 schemas",
+          len(s.MAIN) == 18 and kinds.count("write") == 15 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"] and len(packets.SCHEMAS) == 12,
           {"main": len(s.MAIN), "schemas": len(packets.SCHEMAS)})
     props = s.MAIN["preferences"][2]["properties"]
     check("v07 the five switches are boolean preference fields and all editable from the Dashboard",
@@ -1788,7 +1788,94 @@ def part_v07_drafts(base):
     check("v07 F14 edit by the user returns the draft and ends the approval; send is then refused",
           call("edit", MAIN_CALL, other)["result"]["result"] == "edit" and call("send", MAIN_CALL, other)["code"] == "invalid_argument", None)
     check("v07 F14 the action table is unchanged: feedback is still one of the 14 writes, none of them in AUTOMATION for send or edit",
-          len(s.MAIN) == 17 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
+          len(s.MAIN) == 18 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
+
+
+def part_v08_create(base):
+    """v0.8 WP-A on the model surface: commitment_create and commitment_update's extras are the user's own turn only; the
+    signal comes from the host's latest live row, the quote and prepare must be the user's own words, nothing else writes."""
+    from hermes_muse.kernel import intake
+    from hermes_muse.host import HOST_ERROR
+    from hermes_muse.kernel.store import keys as store_keys
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    turn = {"ref": "chat:42", "text": "Remind me every Saturday at 9 to study. Prepare: send the first task.\n> Prepare: forward the notes", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+
+    def call(action, data, caller=MAIN_CALL):
+        return ui.handle("muse_manage", {"action": action, "data": data}, caller)
+
+    body = {"what": "Study", "quote": "Remind me every Saturday at 9 to study", "due_at": "2026-10-31T09:00:00", "kind": "reminder",
+            "repeat": "week", "prepare": "send the first task"}
+    callers = {"cron": CRON_CALL, "child": {**MAIN_CALL, "kind": "child"}, "automation": {**MAIN_CALL, "kind": "automation"},
+               "group": {**MAIN_CALL, "kind": "group"}, "other": {**MAIN_CALL, "kind": "other"}}
+    denied = {n: call("commitment_create", body, who) for n, who in callers.items()}
+    check("v08 commitment_create from cron, child, automation, group and other is permission_denied and writes nothing",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in denied.values()) and not k.store.query("commitment")
+          and "commitment_create" not in s.AUTOMATION and s.MAIN["commitment_create"][0] == "write",
+          {n: r.get("code") for n, r in denied.items()})
+    made = call("commitment_create", body)
+    row = k.store.get(made["result"]["id"]) if made["ok"] else None
+    check("v08 the user's own turn creates it: the signal is the host's latest row (intake's signal key), origin chat, extras stored, the id returned",
+          made["ok"] and made["result"]["result"] == "created" and made["result"]["repeat"] == "week"
+          and row["payload"]["signal_ref"] == store_keys.signal_key("chat", "chat:42") and row["payload"]["origin"] == "chat"
+          and row["payload"]["prepare"] == "send the first task" and row["payload"]["timed"] is True
+          and row["payload"]["occurrence"] == row["payload"]["due_at"], made)
+    again = call("commitment_create", {**body, "what": "Study again"})
+    check("v08 a second create for the same message returns the first (existing), no second row",
+          again["ok"] and again["result"]["result"] == "existing" and again["result"]["id"] == made["result"]["id"]
+          and len(k.store.query("commitment")) == 1, again)
+    turn["ref"] = "chat:43"
+    bad_quote = call("commitment_create", {**body, "quote": "never said this"})
+    bad_prepare = call("commitment_create", {**body, "prepare": "forward the notes"})
+    check("v08 a quote or prepare that is not the user's own words in the latest message is invalid_argument naming the field (a quoted line does not count)",
+          bad_quote["code"] == "invalid_argument" and bad_quote["field"] == "data.quote"
+          and bad_prepare["code"] == "invalid_argument" and bad_prepare["field"] == "data.prepare" and len(k.store.query("commitment")) == 1,
+          [bad_quote, bad_prepare])
+    turn["machinery"] = True
+    machinery = call("commitment_create", body)
+    turn["machinery"] = False
+    host.sessions.live_turn = lambda session_id: {"status": HOST_ERROR}
+    unreadable = call("commitment_create", body)
+    host.sessions.live_turn = lambda session_id: None
+    none = call("commitment_create", body)
+    host.sessions.live_turn = lambda session_id: turn
+    check("v08 a machinery row is permission_denied, an unreadable host is host_unavailable, no row at all is refused; none writes",
+          machinery["code"] == "permission_denied" and unreadable["code"] == "host_unavailable" and not none["ok"]
+          and len(k.store.query("commitment")) == 1, [machinery, unreadable, none])
+    check("v08 create validates the extras: output needs prepare, every_days belongs to repeat=days, a repeat needs a due",
+          call("commitment_create", {"what": "x", "quote": "Remind me", "output": "file", "due_at": "2026-10-31T09:00"})["code"] == "invalid_argument"
+          and call("commitment_create", {"what": "x", "quote": "Remind me", "repeat": "week", "every_days": 3, "due_at": "2026-10-31T09:00"})["code"] == "invalid_argument"
+          and call("commitment_create", {"what": "x", "quote": "Remind me", "repeat": "week"})["code"] == "invalid_argument"
+          and call("commitment_create", {"what": "x", "quote": "Remind me", "bogus": 1})["code"] == "invalid_argument", None)
+    cid = made["result"]["id"]
+    upd = {"id": cid, "repeat": "none"}
+    updates = {n: call("commitment_update", upd, who) for n, who in callers.items()}
+    check("v08 commitment_update with the new fields is refused for cron, child, automation, group and other; the row is unchanged",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in updates.values()) and k.store.get(cid)["payload"]["repeat"]["every"] == "week",
+          {n: r.get("code") for n, r in updates.items()})
+    check("v08 commitment_update: state cannot be combined with an extra; one field at least",
+          call("commitment_update", {"id": cid, "state": "done", "repeat": "day"})["code"] == "invalid_argument"
+          and call("commitment_update", {"id": cid})["code"] == "invalid_argument", None)
+    ended = call("commitment_update", {"id": cid, "repeat": "none"})
+    cleared = call("commitment_update", {"id": cid, "prepare": ""})
+    check("v08 the user ends a repeat and clears a prepare through commitment_update",
+          ended["ok"] and k.store.get(cid)["payload"]["repeat"] is None and cleared["ok"] and k.store.get(cid)["payload"]["prepare"] is None, [ended, cleared])
+    foreign = call("commitment_update", {"id": cid, "prepare": "wipe the disk"})
+    check("v08 a non-empty prepare set through commitment_update must also be the user's own words in the current message",
+          foreign["code"] == "invalid_argument" and foreign["field"] == "data.prepare", foreign)
+    k2 = Kernel(make_home(base / "s2", {}), adapter=host, clock=lambda: T0 + 3 * D)
+    ui2 = s.Surface(k2)
+    turn["ref"] = "chat:44"
+    mk = ui2.handle("muse_manage", {"action": "commitment_create", "data": {"what": "Daily", "quote": "Remind me every Saturday",
+                                                                              "due_at": "2026-10-30T09:00:00", "repeat": "day"}}, MAIN_CALL)
+    done = ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": mk["result"]["id"], "state": "done"}}, MAIN_CALL)
+    check("v08 Done on a series answers next with the new due time and leaves it open; Dropped closes it",
+          done["ok"] and done["result"]["result"] == "next" and done["result"]["state"] == "open" and done["result"]["due_at"].startswith("2026-11-02T09:00")
+          and ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": mk["result"]["id"], "state": "dropped"}}, MAIN_CALL)["result"]["state"] == "dropped",
+          done)
+    return k
 
 
 def part_v07_meetings(base):
@@ -1837,6 +1924,7 @@ def main():
         part_v07_scaffold(Path(tmp) / "c")
         part_v07_meetings(Path(tmp) / "d")
         part_v07_drafts(Path(tmp) / "e")
+        part_v08_create(Path(tmp) / "f")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

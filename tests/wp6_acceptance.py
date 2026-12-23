@@ -1192,6 +1192,91 @@ def part_v07_buttons(base):
           {"owner": owner[-300:], "again": again[-100:], "cron": cron, "group": group, "delivery": delivery_turn[-200:]})
 
 
+def part_v08_offer(base):
+    """v0.8 WP-A on the real HostAdapter: the in-turn "Want a reminder?" line is asked once per live message, only for a
+    user turn that sounds like something to remember, with Not now first; the hook marks the message and nothing else."""
+    from hermes_state import SessionDB
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, commitments, notifier
+
+    home = base / "v08-offer"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    now = time.time()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat", ), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
+
+    def say(session, text, kind=None):
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid, display_kind) VALUES (?,?,?,?,?,?)",
+                       (session, "user", text, now, f"uid-{session}-{text[:12]}", kind))
+
+    def prefs(**changes):
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"start_hour": 9, "end_hour": 22, **changes}) + " -->\n# Preferences\n", encoding="utf-8")
+
+    prefs()
+    adapter = HostAdapter(home)
+    k = Kernel(home, adapter=adapter, clock=lambda: now)
+    hk = Hooks(k, clock=lambda: now)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+
+    def ctx(session, message, history=()):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        domain = "I need to renew the domain next week"
+        say("owner", domain)
+        first = ctx("owner", domain)
+        marks = k.store.meta("reminder_offers") or {}
+        again = ctx("owner", domain)
+        k.tick()
+        signal = next(e["natural_key"] for e in k.store.query("signal"))
+        check("v08 the offer line comes once for a live message that sounds like something to remember, Not now first, and marks the message",
+              "[Muse reminder offer]" in first and '["Not now","Yes, <your proposed local time>","Change time"' in first
+              and "commitment_create" in first and "[Muse reminder offer]" not in again and list(marks) == [signal],
+              {"first": first[-400:], "marks": marks, "signal": signal})
+        check("v08 the message the host reports as the latest turn has intake's signal id", adapter.sessions.live_turn("owner")["ref"] == signal, None)
+        say("owner", "thanks, that is great")
+        say("cron-s", "Remember to renew the domain next week")
+        say("group-s", "Remember to renew the domain next week")
+        check("v08 small talk, a cron turn and a group turn get no offer",
+              "[Muse reminder offer]" not in ctx("owner", "thanks, that is great") and "[Muse reminder offer]" not in ctx("cron-s", "Remember to renew the domain next week")
+              and "[Muse reminder offer]" not in ctx("group-s", "Remember to renew the domain next week"), None)
+        say("owner", "remind me about the passport every Friday")
+        prefs(proactive=False)
+        off = ctx("owner", "remind me about the passport every Friday")
+        prefs(blocked_topics=[notifier.COMMITMENT_TOPIC])
+        blocked = ctx("owner", "remind me about the passport every Friday")
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {broken -->\n", encoding="utf-8")
+        invalid = ctx("owner", "remind me about the passport every Friday")
+        prefs()
+        check("v08 proactive off, a blocked muse-commitment topic and unreadable preferences each give no offer and no mark",
+              "[Muse reminder offer]" not in off + blocked + invalid and len(k.store.meta("reminder_offers") or {}) == 1, None)
+        say("owner", "renew the lease by the 30th")
+        reply_row = {"role": "user", "display_kind": "internal_notification",
+                     "content": '[Cronjob "muse-deliver" output \u2014 scheduled job, not the user.]\n\nThe form is due tomorrow'}
+        answering = ctx("owner", "renew the lease by the 30th", [reply_row, {"role": "assistant", "content": "Heads up."}])
+        check("v08 a turn that answers a Muse delivery gets reply buttons' turn, not an offer",
+              "[Muse reminder offer]" not in answering and len(k.store.meta("reminder_offers") or {}) == 1, answering[-200:])
+        retry = ctx("owner", "renew the lease by the 30th")
+        k.store.set_meta("reminder_offers", {})
+        sig2 = adapter.sessions.live_turn("owner")["ref"]
+        commitments.add(k, sig2, kind="reminder", what="Renew the lease", due_at=now + D, origin="chat", now=now)
+        held = ctx("owner", "renew the lease by the 30th")
+        check("v08 a message that already is a commitment gets no offer; a never-offered, unanswered one still does",
+              "[Muse reminder offer]" in retry and "[Muse reminder offer]" not in held, None)
+    finally:
+        os.environ.update(saved)
+
+
 def part_command(base):
     """K6/T8: the `/muse` slash command registers only when the host has ask_choice, rates a recent sent
     model-category notice through the kernel feedback writer, and refuses non-user callers."""
@@ -1441,6 +1526,7 @@ def main():
         part_f4(base)
         part_v07_drafts(base)
         part_v07_buttons(base)
+        part_v08_offer(base)
         part_command(base)
         part_hooks(home, ids)
         part_marker(home, ids)
