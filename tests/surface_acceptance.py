@@ -1791,6 +1791,42 @@ def part_v07_drafts(base):
           len(s.MAIN) == 17 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
 
 
+def part_v07_meetings(base):
+    """v0.7 meetings on the model surface: observe keeps `recurring`, feedback marks a seen meeting, a job run never reads a title
+    naming a hidden person, forget clears it."""
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {"meeting_prep": True}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+
+    def call(tool, action, data, caller=MAIN_CALL):
+        return ui.handle(tool, {"action": action, "data": data}, caller)
+
+    patrol = json.loads(job_output(k, "proactive-watch"))
+    event = {"id": "e1", "start": T0 + 2 * 3600, "end": T0 + 3 * 3600, "attendees": 3, "external": 0, "response": "accepted", "recurring": True}
+    bad = call("muse_job", "observe", {"packet_id": patrol["id"], "source_id": "calendar:work", "items": [{"title": "T", "event": {**event, "recurring": "yes"}}]}, CRON_CALL)
+    check("F1 observe refuses a non-boolean `recurring` naming the field", not bad["ok"] and bad["field"].endswith("recurring"), bad)
+    ok = call("muse_job", "observe", {"packet_id": patrol["id"], "source_id": "calendar:work",
+                                      "items": [{"title": "Standup with Marcus Webb", "upstream_id": "e1@r", "event": event}]}, CRON_CALL)
+    rows = k.store.query("meeting")
+    check("F1 observe through the surface keeps the row, with `recurring`", ok["ok"] and len(rows) == 1 and rows[0]["payload"]["recurring"] is True, ok)
+    mid = rows[0]["id"]
+    marked = call("muse_manage", "feedback", {"kind": "meeting", "id": mid, "value": "useful"})
+    check("F1 feedback(kind=meeting, useful) sets the override from the main session", marked["ok"] and k.store.get(mid)["payload"]["override"] == "on", marked)
+    refused = call("muse_manage", "feedback", {"kind": "meeting", "id": mid, "value": "not_useful"})
+    check("F1 feedback(kind=meeting, not_useful) is refused and writes nothing", not refused["ok"] and refused["code"] == "invalid_argument"
+          and k.store.get(mid)["payload"]["override"] == "on", refused)
+    check("F1 a job run reads the meeting while no hidden person is named", mid in json.dumps(call("muse_manage", "read", {"kind": "meeting"}, CRON_CALL)), None)
+    page = k.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "marcus.md").write_text("# Marcus Webb\nSensitive: yes\n", encoding="utf-8")
+    listed, one = (call("muse_manage", "read", {"kind": "meeting", **({"id": mid} if i else {})}, CRON_CALL) for i in (0, 1))
+    check("F1 once that person's page is Sensitive, a job run neither lists nor reads the meeting; the user still does",
+          "Marcus" not in json.dumps(listed) and not one["ok"] and "Marcus" in json.dumps(call("muse_manage", "read", {"kind": "meeting", "id": mid})), [listed, one])
+    gone = call("muse_manage", "forget", {"kind": "meeting", "id": mid})
+    check("F1 forget(kind=meeting) clears the title and leaves a tombstone", gone["ok"] and k.store.get(mid)["payload"]["title"] == ""
+          and k.store.query("tombstone", natural_key=k.store.get(mid)["natural_key"]), gone)
+
+
 def main():
     static()
     why_surface()
@@ -1799,7 +1835,8 @@ def main():
         dynamic(Path(tmp) / "a")
         native(Path(tmp) / "b")
         part_v07_scaffold(Path(tmp) / "c")
-        part_v07_drafts(Path(tmp) / "d")
+        part_v07_meetings(Path(tmp) / "d")
+        part_v07_drafts(Path(tmp) / "e")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

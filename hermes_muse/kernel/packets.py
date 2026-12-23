@@ -204,7 +204,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                    sources={"type": "array", "maxItems": checkins.MAX_SOURCES, "items": {"type": "string", "maxLength": 100},
                             "description": "the live sources you read, by name as you report them; empty when none"}),
 }
-KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "goal": "goals", "signal": "goals",
+KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "meeting": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
                "research": "research", "recheck": "recheck", "maintenance": "maintenance", "edition": "edition", "checkin": "checkin"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity", "maintenance"),
@@ -228,8 +228,9 @@ def patrol_items(k, n, now, offered):
     due_notices = notifier.due_items(k, now)[:n]
     quiet, around = lookback.items(k, now)
     capture = capture_fields(switches(k))
-    return due_notices + due + quiet + detectors.items(k, now), {
-        **around, **({"capture": capture} if capture else {}),
+    meet = meetings.items(k, now)
+    return due_notices + due + quiet + detectors.items(k, now) + meet, {
+        **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
         "rules": assignments.rule_context(k, due),
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
@@ -276,6 +277,10 @@ def _event(raw, path, now):
            "attendees": _field(raw.get("attendees", 0), f"{path}.attendees", "count"),
            "external": _field(raw.get("external", 0), f"{path}.external", "count"),
            "response": raw.get("response", "none")}
+    if type(raw.get("recurring", False)) is not bool:
+        raise ValueError(f"{path}.recurring must be true or false")
+    if raw.get("recurring"):  # kept only when true, so an event without it is stored as before
+        out["recurring"] = True
     if out["response"] not in EVENT_RESPONSES:
         raise ValueError(f"{path}.response must be one of {', '.join(EVENT_RESPONSES)}")
     if not start < end <= start + EVENT_MAX_LEN or not now - EVENT_BEHIND <= start <= now + EVENT_AHEAD:
@@ -591,6 +596,7 @@ def build(k, job, now):
             assignments.offered(k, items, now)
             count_packet(k, job, now)
             detectors.offered(k, items, now)
+            meetings.offered(k, items, now)
     if created and job == "recheck":
         recheck.stamp(k, items, e["id"], now)
     if created and job == "edition":
@@ -791,6 +797,7 @@ HANDLERS = {
     "notice": due_notice_result,
     "lookback": lambda k, i, r, now: lookback.submit(k, i, r, origin_of(i), now),
     "detector": lambda k, i, r, now: detectors.submit(k, i, r, origin_of(i), now),
+    "meeting": lambda k, i, r, now: meetings.submit(k, i, r, origin_of(i), now),
     "goal": lambda k, i, r, now: goals.assess(k, i["ref"], r.get("assessment"), r.get("progress_note"), r.get("evidence"), r.get("text"), now),
     "assignment": lambda k, i, r, now: assignments.report(k, i["ref"], r.get("state"), conclusion=r.get("conclusion"), evidence=r.get("evidence"),
                                                           question=r.get("question"), expected_end=r.get("expected_end"),

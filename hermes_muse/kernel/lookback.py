@@ -8,7 +8,6 @@ user text and untrusted data.
 """
 import logging
 
-from ..content_io import DomainError, Files, revision
 from ..host.sessions import redact
 from . import artifacts, candidates, commitments, goals, loops, notifier, people, recheck, suggestions
 from .common import D, H, clip, local_day, one, patch, preferences
@@ -239,25 +238,3 @@ def forget(k, signal_key, session_id, now):
     for state in ("issued", "submitted", "expired"):
         scrub(k.store, now, state, keep=lambda i: i.get("ref") not in refs)
     recheck.forget_notices(k, [e for e in k.store.query("notice") if e["payload"].get("lookback_signal") == signal_key], now)
-
-
-def forget_files(k, signal_key, now):
-    """Delete the prepared files of a forgotten signal's look-back notices, delivered ones too. Raises while one cannot
-    be removed, so a forget never reports success with the file still there; forgetting again retries."""
-    files, stuck = Files(k.home), False
-    with artifacts.lock(k):
-        for e in k.store.query("notice"):
-            meta = e["payload"].get("artifact")
-            if e["payload"].get("lookback_signal") != signal_key or not meta:
-                continue
-            try:
-                raw = artifacts.read(k.home, meta["path"])
-                if raw is not None:
-                    files.unlink(meta["path"], revision(raw))
-            except (OSError, DomainError):
-                log.warning("prepared file of %s could not be removed", e["id"], exc_info=True)
-                stuck = True
-                continue
-            patch(k.store, e["id"], reason="forget", now=now, payload={"artifact": None, "attachment": None})
-    if stuck:
-        raise DomainError("host_unavailable", "forgotten, but a prepared file could not be removed; fix the file and forget again")

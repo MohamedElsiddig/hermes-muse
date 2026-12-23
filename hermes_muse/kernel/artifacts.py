@@ -138,3 +138,26 @@ def acted(p):
     """Payload update when the user acts on a notice that brought a file."""
     meta = p.get("artifact")
     return {"artifact": {**meta, "state": "acted_on"}} if meta and meta.get("state") == "attached" else {}
+
+
+def forget_files(k, notices, now):
+    """Delete the prepared files of these notices (a forgotten signal's look-back notices, or a forgotten meeting's), delivered
+    ones too. Raises while one cannot be removed, so a forget never reports success with the file still there; forgetting
+    again retries."""
+    files, stuck = Files(k.home), False
+    with lock(k):
+        for e in notices:
+            meta = (k.store.get(e["id"])["payload"]).get("artifact")
+            if not meta:
+                continue
+            try:
+                raw = read(k.home, meta["path"])
+                if raw is not None:
+                    files.unlink(meta["path"], revision(raw))
+            except (OSError, DomainError):
+                log.warning("prepared file of %s could not be removed", e["id"], exc_info=True)
+                stuck = True
+                continue
+            patch(k.store, e["id"], reason="forget", now=now, payload={"artifact": None, "attachment": None})
+    if stuck:
+        raise DomainError("host_unavailable", "forgotten, but a prepared file could not be removed; fix the file and forget again")

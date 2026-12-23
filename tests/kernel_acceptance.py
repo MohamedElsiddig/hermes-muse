@@ -17239,6 +17239,373 @@ def part_v07_drafts(base):
     check("v07 F14 a Start card is unchanged: prompt only, its line, start returns the instruction once, hide and undo as before",
           set(card(s1)) == {"prompt"} and 'Reply "start" and I will: Draft a short summary of the thread' in notifier.message([s1])
           and chat(s1, "start")["result"] == "started" and refused(lambda: chat(s1, "start")), card(s1))
+
+
+def part_v07_meetings(base):
+    """v0.7 F1 meeting prep and F2 after-event capture: the row, the window, the prep notice and its file, pacing, the note,
+    privacy, forget, and the switches-off shape."""
+    from hermes_muse.content_io import DomainError
+    from hermes_muse.kernel import artifacts, candidates, lookback, meetings, pacing
+    from hermes_muse.kernel import preferences as kernel_preferences
+    from hermes_muse.kernel.store import keys as store_keys
+
+    off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, "min_gap_minutes": 0}
+    clock = [T0]
+    start, end = T0 + 3 * H, T0 + 4 * H  # the prep window is 11:45 to 12:40, the note goes from 14:00 to 17:00
+
+    def world(name, **prefs):
+        clock[0] = T0
+        (base / name).mkdir()
+        return Kernel(make_home(base / name, {**off, **prefs}), adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+
+    def packet(k):
+        """A new patrol packet: the issued one is closed first, so each call re-reads the Store."""
+        for e in k.store.query("packet", state="issued"):
+            k.submit(e["id"], [], clock[0])
+        return k.build_packet("patrol", clock[0])
+
+    def see(k, title="Board sync", eid="e1", **event):
+        pk = packet(k)
+        ev = {"id": eid, "start": start, "end": end, "attendees": 4, "external": 1, "response": "accepted", **event}
+        k.observe(pk["id"], "calendar:work", [{"title": title, "upstream_id": eid + "@r1", "event": ev}], now=clock[0])
+        return pk
+
+    def rows(k):
+        return k.store.query("meeting")
+
+    def row(k):
+        return rows(k)[0]
+
+    def prep_item(k):
+        got = packet(k)
+        return got, next((i for i in got["items"] if i["kind"] == "meeting"), None)
+
+    def answer(k, got, item, **r):
+        return k.submit(got["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", **r}])[0]
+
+    prepared = {"kind": "brief", "title": "Board sync prep", "body": "Who: four guests, one outside. Agenda: numbers, hiring.",
+                "decision_needed": "which topic to lead with"}
+    notes = lambda k, kind=None: [n for n in k.store.query("notice") if n["payload"].get("meeting") == kind or kind is None and n["payload"].get("meeting")]
+
+    # -- the row: upsert, reschedule, declined, tombstone -----------------------------------------
+    k = world("on", meeting_prep=True, meeting_capture=True)
+    see(k)
+    m = row(k)
+    p = m["payload"]
+    check("F1 observe keeps one upcoming row: counts only, the redacted title, deadline = end + 12h",
+          len(rows(k)) == 1 and m["state"] == "upcoming" and m["deadline"] == end + 12 * H and m["natural_key"] == store_keys.meeting_key("calendar:work", "e1")
+          and set(p) == {"source_id", "upstream_id", "title", "start", "end", "attendees", "external", "response", "recurring",
+                         "override", "prep_notice", "prep_offers", "capture_notice"}
+          and p["title"] == "Board sync" and p["attendees"] == 4 and p["external"] == 1 and p["prep_offers"] == 0, m)
+    records.feedback(k, m, "useful", now=clock[0])
+    see(k, title="Board sync (moved)", start=start + H, end=end + H, attendees=6)
+    m2 = row(k)
+    check("F1 a reschedule patches the same row (new times, title, counts, deadline) and keeps the user's override",
+          len(rows(k)) == 1 and m2["id"] == m["id"] and m2["payload"]["start"] == start + H and m2["payload"]["attendees"] == 6
+          and m2["payload"]["title"].endswith("(moved)") and m2["deadline"] == end + H + 12 * H and m2["payload"]["override"] == "on", m2)
+    k2 = world("declined_first", meeting_prep=True)
+    see(k2, response="declined")
+    check("F1 an event first seen already declined is not kept", rows(k2) == [], rows(k2))
+    page = k2.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "secretia.md").write_text("# Secretia Voss\nSensitive: yes\n", encoding="utf-8")
+    see(k2, title="Diagnosis results review", eid="xsensitive")
+    see(k2, title="Sync with Secretia Voss", eid="xpage")
+    check("F1 a sensitive word, or a person on a Sensitive page, in the title: no row is kept", rows(k2) == [], rows(k2))
+
+    # -- D27: who is important --------------------------------------------------------------------
+    base_p = {"response": "accepted", "external": 0, "start": 0, "end": 30 * 60, "override": None, "recurring": False}
+    imp = lambda **c: meetings.important({**base_p, **c})
+    check("F1 D27: an outside guest, or 30 minutes, makes it important; 25 internal minutes and recurring internal ones do not",
+          imp(external=1, end=10 * 60) and imp() and not imp(end=25 * 60) and not imp(recurring=True) and imp(recurring=True, external=2), None)
+    check("F1 the override comes first (on or off), but a declined meeting is never important",
+          imp(end=25 * 60, override="on") and not imp(external=3, override="off") and not imp(external=3, response="declined", override="on"), None)
+    check("F1 meeting feedback: useful sets the override on, stop sets it off, anything else is refused",
+          records.feedback(k, row(k), "stop", now=clock[0])["result"] == "recorded" and row(k)["payload"]["override"] == "off"
+          and records.feedback(k, row(k), "useful", now=clock[0]) and row(k)["payload"]["override"] == "on", None)
+    try:
+        records.feedback(k, row(k), "not_useful", now=clock[0])
+        refused = ""
+    except ValueError as exc:
+        refused = str(exc)
+    check("F1 not_useful is refused for a meeting and names the values", "useful" in refused and "stop" in refused, refused)
+
+    # -- the window and the offers ----------------------------------------------------------------
+    k = world("window", meeting_prep=True)
+    see(k)
+    seen_at = {}
+    for label, t in (("early", start - 76 * 60), ("open", start - 75 * 60), ("late", start - 20 * 60), ("closed", start - 19 * 60)):
+        clock[0] = t
+        seen_at[label] = prep_item(k)[1] is not None
+    check("F1 the item appears only from 75 to 20 minutes before the start, and a packet without one has no extra context",
+          seen_at == {"early": False, "open": True, "late": True, "closed": False} and "open_commitments" not in packet(k)["context"], seen_at)
+    k = world("offers", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got = [prep_item(k)[1] for _ in range(3)]
+    check("F1 a meeting is offered at most twice, and the item carries counts and ISO times but no attendee names",
+          got[0] and got[1] and got[2] is None and row(k)["payload"]["prep_offers"] == 2
+          and set(got[0]) == {"kind", "ref", "title", "attendees", "external", "source_id", "upstream_id", "start", "end"}
+          and got[0]["start"].startswith("2026-10-29T13:00") and got[0]["ref"] == row(k)["id"], got[0])
+    k = world("nonprep", meeting_capture=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    check("F1 meeting_prep off: no item even inside the window", prep_item(k)[1] is None, None)
+    k = world("routine", meeting_prep=True)
+    see(k, external=0, end=start + 25 * 60)
+    clock[0] = start - 60 * 60
+    check("F1 an unimportant meeting (25 minutes, internal) is never offered", prep_item(k)[1] is None, None)
+
+    # -- submit: send with a file, skip, refusals -------------------------------------------------
+    k = world("send", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    check("F1 a packet with a meeting brings the open commitments and loops to cite",
+          {"open_commitments", "open_loops"} <= set(got["context"]), sorted(got["context"]))
+    out = answer(k, got, item, text="Board sync at 13:00 with 1 outside guest. Prep attached.", prepared=prepared,
+                 topic="whatever", type="alert")
+    n = k.store.get(out["notice"])
+    q = n["payload"]
+    check("F1 send with `prepared` writes the file and one notice: topic meeting, type prepared, expires at the start, code keys",
+          out["result"] == "drafted" and n["natural_key"] == store_keys.meeting_notice_key(item["ref"], "prep") and q["topic"] == "meeting"
+          and q["type"] == "prepared" and q["topic_key"] == item["ref"] and q["evidence"] == [item["ref"]] and q["meeting"] == "prep"
+          and n["deadline"] == start and q["model_text"] is True and (k.home / "muse" / q["attachment"]).read_text(encoding="utf-8").count("hiring") == 1
+          and q["artifact"]["kind"] == "brief" and row(k)["payload"]["prep_notice"] == n["id"], [n["state"], n["deadline"], q])
+    check("F1 the notice is scheduled, and the same meeting is never offered again", n["state"] == "scheduled" and prep_item(k)[1] is None, n["state"])
+    again = meetings.submit(k, item, {"verdict": "send", "priority": "ordinary", "text": "again", "prepared": prepared}, None, clock[0])
+    check("F1 a second answer for the same meeting is not_pending and writes nothing", again == {"result": "not_pending"} and len(notes(k)) == 1, again)
+
+    k = world("refusals", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    base_r = {"verdict": "send", "priority": "ordinary", "text": "Prep", "prepared": prepared}
+    cases = {"start": {"start": "draft the agenda"}, "about": {"about": "n1"}, "options": {"options": ["a", "b"]}, "recommendation": {"recommendation": "x"},
+             "prepared.send": {"prepared": {**prepared, "send": {"to": "ana@example.test"}}}, "prepared.kind": {"prepared": {**prepared, "kind": "draft"}},
+             "priority": {"priority": "urgent", "urgent_reason": "x"}, "verdict": {"verdict": "supersede"}}
+    errors = {}
+    for name, change in cases.items():
+        try:
+            meetings.submit(k, item, {**base_r, **change}, None, clock[0])
+            errors[name] = None
+        except ValueError as exc:
+            errors[name] = str(exc)
+    check("F1 start, about, options, recommendation, prepared.send, another file kind, urgent and other verdicts are refused; nothing is written",
+          all(errors.values()) and not notes(k) and row(k)["payload"]["prep_notice"] is None, errors)
+    plain = meetings.submit(k, item, {"verdict": "send", "priority": "time_sensitive", "text": "Board sync soon, nothing to decide."}, None, clock[0])
+    check("F1 a plain text send still passes the hard gates: no decision and no file is withdrawn as no_decision_value",
+          plain["state"] == "withdrawn" and [d["reason"] for d in candidates.decisions_of(k.store, plain["notice"])] == ["no_decision_value"], plain)
+
+    k = world("skip", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    out = k.submit(got["id"], [{"candidate_ref": item["ref"], "verdict": "skip"}])[0]
+    logged = [d["payload"] for d in k.store.query("decision") if d["payload"]["reason"] == "meeting_skip"]
+    check("F1 skip logs the decision meeting_skip (an id and an enum), makes no notice and marks the row skipped",
+          out.get("result") == "skipped" and len(logged) == 1 and logged[0]["category"] == "meeting" and not notes(k)
+          and row(k)["payload"]["prep_notice"] == "skipped" and prep_item(k)[1] is None, [out, logged])
+
+    # -- declined withdraws an unsent prep; accepted again re-opens the row -----------------------
+    k = world("decline", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    out = answer(k, got, item, text="Prep", prepared=prepared)
+    clock[0] += 60
+    see(k, response="declined")
+    check("F1 declined moves the row to cancelled and withdraws the unsent prep",
+          row(k)["state"] == "cancelled" and k.store.get(out["notice"])["state"] == "withdrawn", [row(k)["state"], k.store.get(out["notice"])["state"]])
+    see(k, response="accepted")
+    check("F1 accepted again moves a cancelled row back to upcoming", row(k)["state"] == "upcoming" and len(rows(k)) == 1, row(k)["state"])
+    k.store.tick(end + 13 * H)
+    check("F1 a row past end + 12h is done through Store.tick", row(k)["state"] == "done", row(k)["state"])
+    see(k)
+    check("F1 a done row is not reopened by a later observation", row(k)["state"] == "done" and len(rows(k)) == 1, row(k)["state"])
+
+    # -- pacing: a prep is not held by the cap, the reserve or the gap ---------------------------
+    prefs = {**common.DEFAULT_PREFERENCES, "daily_max": 1, "min_gap_minutes": 180}
+    busy = {"count": 1, "last": T0, "signal": 0}
+    prep_p = {"topic": "meeting", "priority": "ordinary", "model_text": True, "type": "prepared", "meeting": "prep"}
+    note_p = {**prep_p, "meeting": "capture", "model_text": False, "type": "alert"}
+    other_p = {"topic": "weather", "priority": "ordinary", "model_text": True, "type": "alert"}
+    check("F1 pacing.hold: a prep is not held by daily_max, min_gap or the reserve; typing still holds it; the capture note and other notices are held",
+          pacing.hold(busy, prep_p, prefs, T0 + H, UTC) is None and pacing.hold({**busy, "signal": T0 + H - 60}, prep_p, prefs, T0 + H, UTC)[0] == "active_user"
+          and pacing.hold(busy, note_p, prefs, T0 + H, UTC)[0] == "daily_max" and pacing.hold(busy, other_p, prefs, T0 + H, UTC)[0] == "daily_max", None)
+
+    # -- F2: the note after the meeting -----------------------------------------------------------
+    k = world("capture", meeting_capture=True)  # works with meeting_prep off
+    see(k)
+    see(k, title="Sync (25m)", eid="short", external=0, end=start + 25 * 60)
+    see(k, title="Declined one", eid="dec", response="accepted")
+    see(k, title="Declined one", eid="dec", response="declined")
+    clock[0] = end + 60
+    check("F2 nothing before the note is due", meetings.tick(k, start + 60) == 0 and not notes(k), None)
+    handled = meetings.tick(k, clock[0])
+    made = notes(k, "capture")
+    n = made[0]
+    q = n["payload"]
+    done = k.store.query("meeting", natural_key=store_keys.meeting_key("calendar:work", "e1"))[0]
+    check("F2 one code-written note for the ended important meeting: text, topic, key, kind tell, ordinary, expires end + 12h, row done",
+          handled == 1 and len(made) == 1 and q["text"] == "\u201cBoard sync\u201d has ended. Any action items or follow-ups from it? Tell me and I'll keep track; no reply needed."
+          and q["topic"] == "meeting" and q["kind"] == "tell" and q["priority"] == "ordinary" and q["evidence"] == [done["id"]]
+          and n["natural_key"] == store_keys.meeting_notice_key(done["id"], "capture") and n["deadline"] == end + 12 * H
+          and not q.get("model_text") and done["state"] == "done" and done["payload"]["capture_notice"] == n["id"], [handled, q])
+    check("F2 no second note, none for a declined or an unimportant unprepped meeting; the unimportant one stays upcoming",
+          meetings.tick(k, clock[0] + 600) == 0 and len(notes(k)) == 1
+          and {m["payload"]["title"]: m["state"] for m in rows(k)} == {"Board sync": "done", "Sync (25m)": "upcoming", "Declined one": "cancelled"}, None)
+    k3 = world("late_note", meeting_capture=True)
+    see(k3)
+    clock[0] = end + 3 * H + 60
+    meetings.tick(k3, clock[0])
+    check("F2 no note after end + 3h; the row waits and Store.tick moves it to done at end + 12h",
+          not notes(k3) and row(k3)["state"] == "upcoming", None)
+    k3.store.tick(end + 12 * H + 1)
+    check("F2 such a row is done by its deadline", row(k3)["state"] == "done" and not notes(k3), row(k3)["state"])
+    k4 = world("switch_off", meeting_prep=True)
+    see(k4)
+    clock[0] = end + 60
+    check("F2 meeting_capture off: no note and the row is untouched", meetings.tick(k4, clock[0]) == 0 and not notes(k4) and row(k4)["state"] == "upcoming", None)
+    k5 = world("prepped", meeting_prep=True, meeting_capture=True)
+    see(k5, external=0, end=start + 25 * 60)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k5)
+    check("F2 a short internal meeting is not offered a prep, so it gets no note", item is None, None)
+    records.feedback(k5, row(k5), "useful", now=clock[0])
+    got, item = prep_item(k5)
+    answer(k5, got, item, text="Prep", prepared=prepared)
+    records.feedback(k5, row(k5), "stop", now=clock[0])  # important no more, but it was prepared: the note still goes
+    clock[0] = start + 26 * 60 + 60
+    meetings.tick(k5, clock[0])
+    check("F2 a prepared meeting gets its note even when it is no longer important", len(notes(k5, "capture")) == 1, notes(k5))
+    k6 = world("proactive_off", meeting_capture=True, proactive=False)
+    see(k6)
+    clock[0] = end + 60
+    meetings.tick(k6, clock[0])
+    nn = notes(k6, "capture")
+    check("F2 proactive: false withdraws the note", len(nn) == 1 and nn[0]["state"] == "withdrawn", [n["state"] for n in nn])
+    k7 = world("badprefs", meeting_capture=True)
+    see(k7)
+    (k7.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"meeting_capture": "yes"} -->\n', encoding="utf-8")
+    clock[0] = end + 60
+    try:
+        meetings.tick(k7, clock[0])
+        raised = False
+    except ValueError:
+        raised = True
+    check("F2 invalid preferences raise before any row moves", raised and row(k7)["state"] == "upcoming" and not notes(k7), None)
+    k8 = world("rated", meeting_capture=True)
+    see(k8)
+    clock[0] = end + 60
+    meetings.tick(k8, clock[0])
+    nid = notes(k8)[0]["id"]
+    for value in ("stop", "not_useful", "not_useful", "not_useful"):
+        records.feedback(k8, k8.store.get(nid), value, now=clock[0])
+    check("F2 ratings of category meeting never move learned quieting", notifier.learned(k8.store, clock[0], "meeting") is None
+          and "meeting" in notifier.CODE_CATEGORIES, None)
+    k9 = world("tick", meeting_capture=True)
+    see(k9)
+    clock[0] = end + 60
+    report = k9.tick()
+    check("F2 the `meetings` tick step runs inside Kernel.tick without errors and sends the note", not report.get("errors") and len(notes(k9, "capture")) == 1, report.get("errors"))
+
+    # -- privacy: a page that turns Sensitive later hides the row ---------------------------------
+    k = world("later", meeting_prep=True, meeting_capture=True)
+    see(k, title="Catch-up with Marcus Webb")
+    page = k.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "marcus.md").write_text("# Marcus Webb\nSensitive: yes\n", encoding="utf-8")
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    check("F1 a person who is Sensitive later: the row is not offered, and a late send is not_pending",
+          item is None and meetings.submit(k, {"ref": row(k)["id"]}, {"verdict": "send", "priority": "ordinary", "text": "Prep", "prepared": prepared},
+                                           None, clock[0]) == {"result": "not_pending"}, None)
+    clock[0] = end + 60
+    meetings.tick(k, clock[0])
+    check("F2 ... and gets no note either", not notes(k) and row(k)["state"] == "upcoming", None)
+
+    # -- forget ----------------------------------------------------------------------------------
+    k = world("forget", meeting_prep=True, meeting_capture=True)
+    pk = see(k, title="Quarterly numbers with Ana")
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    out = answer(k, got, item, text="Quarterly numbers at 13:00. Prep attached.", prepared=prepared)
+    clock[0] = end + 60
+    meetings.tick(k, clock[0])
+    m = row(k)
+    attached = k.home / "muse" / k.store.get(out["notice"])["payload"]["attachment"]
+    existed = attached.exists()
+    done = records.forget(k, m, now=clock[0])
+    m, texts = row(k), [(n["payload"].get("text"), n["payload"].get("title")) for n in k.store.query("notice")]
+    check("F1 forget blanks the row, tombstones its key, blanks every notice (prep and note), deletes the file and clears the attachment",
+          done["result"] == "forgotten" and m["payload"]["title"] == "" and m["payload"]["upstream_id"] is None and m["payload"]["forgotten"]
+          and k.store.query("tombstone", natural_key=m["natural_key"]) and all(t == ("", "") for t in texts) and len(texts) == 2
+          and existed and not attached.exists() and k.store.get(out["notice"])["payload"]["artifact"] is None
+          and k.store.get(out["notice"])["payload"]["attachment"] is None,
+          [done, texts, m["payload"], bool(k.store.query("tombstone", natural_key=m["natural_key"])), existed, attached.exists(), k.store.get(out["notice"])["payload"].get("artifact")])
+    blob = json.dumps([e["payload"] for e in k.store.query("packet")] + [e["payload"] for e in k.store.query("notice")], ensure_ascii=False)
+    check("F1 forget leaves the title and event in no packet and no notice", "Quarterly numbers" not in blob and "Ana" not in blob and "calendar:work" in blob
+          and all(not i.get("event") and not i.get("title") for e in k.store.query("packet") for i in e["payload"]["observed"] if i.get("source_id")), None)
+    see(k, title="Quarterly numbers with Ana")
+    check("F1 after a forget the same event is never kept again; forgetting twice is harmless",
+          len(rows(k)) == 1 and rows(k)[0]["payload"]["title"] == "" and records.forget(k, row(k), now=clock[0])["result"] == "forgotten", None)
+    try:
+        records.feedback(k, row(k), "useful", now=clock[0])
+        marked = True
+    except KeyError:
+        marked = False
+    check("F1 a forgotten meeting cannot be marked", not marked, None)
+
+    # -- artifacts.forget_files: the move from lookback ------------------------------------------
+    k = world("files", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    out = answer(k, got, item, text="Prep", prepared=prepared)
+    held = k.store.get(out["notice"])
+    kept = k.home / "muse" / held["payload"]["attachment"]
+    original, target = kept.read_bytes(), kept.with_name("elsewhere")
+    target.write_bytes(original)
+    kept.unlink()
+    kept.symlink_to(target)
+    try:
+        artifacts.forget_files(k, [held], clock[0])
+        stuck = ""
+    except DomainError as exc:
+        stuck = exc.code if hasattr(exc, "code") else "DomainError"
+    check("F1 artifacts.forget_files refuses to succeed while a file cannot be removed, and keeps the notice's artifact",
+          bool(stuck) and k.store.get(held["id"])["payload"]["artifact"], stuck)
+    kept.unlink()
+    kept.write_bytes(original)
+    artifacts.forget_files(k, [held], clock[0])
+    check("F1 retried, it deletes the file and clears artifact and attachment; look-back keeps no copy of the function",
+          not kept.exists() and k.store.get(held["id"])["payload"]["artifact"] is None and not hasattr(lookback, "forget_files"), None)
+
+    # -- no regression: every switch off is the scaffold ------------------------------------------
+    k = world("reg", meeting_prep=True, meeting_capture=True)
+    see(k)  # a row exists, important and in its window, from when the switches were on
+    clock[0] = start - 60 * 60
+    for name in ("meeting_prep", "meeting_capture"):
+        kernel_preferences.update(k.home, {name: False}, expected_revision=kernel_preferences.snapshot(k.home)["revision"])
+    got = packet(k)
+    v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
+            "blocked_topics", "recent_outcomes"}
+    stub = SimpleNamespace(items=lambda kk, now: [], around=lambda kk, i: {}, offered=lambda kk, i, now: None, observed=lambda kk, i, now: None)
+    with mock.patch.object(packets, "meetings", stub):
+        baseline = packets.patrol_items(k, 8, clock[0], set())
+    now_items, now_context = packets.patrol_items(k, 8, clock[0], set())
+    check("no regression: switches off, patrol_items (items and context) equals the scaffold's, a meeting row notwithstanding",
+          json.dumps(now_items, sort_keys=True, default=str) == json.dumps(baseline[0], sort_keys=True, default=str)
+          and json.dumps(now_context, sort_keys=True, default=str) == json.dumps(baseline[1], sort_keys=True, default=str)
+          and now_items == [] and set(now_context) == v061 and set(got["context"]) == v061 and got["items"] == [], sorted(got["context"]))
+    before = k.store.get(row(k)["id"])["version"]
+    clock[0] = end + 60
+    report = k.tick()
+    check("no regression: switches off, the tick sends no note, moves no row and reports no error",
+          not report.get("errors") and not k.store.query("notice") and row(k)["state"] == "upcoming" and row(k)["version"] == before, report.get("errors"))
+    k.observe(packet(k)["id"], "calendar:work", [{"title": "Plain", "upstream_id": "u", "event": {"id": "n", "start": start, "end": end}}], now=clock[0])
+    check("no regression: switches off, observe drops the event and keeps no new row", len(rows(k)) == 1, rows(k))
     return k
 
 
@@ -17257,7 +17624,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

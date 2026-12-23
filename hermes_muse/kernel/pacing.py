@@ -69,7 +69,7 @@ def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
     holds for the message (an urgent one skips those and opens nothing)."""
     if exempt(p) or p.get("priority") == "urgent":
         return None
-    scheduled = notifier.category(p) == "checkin"  # counted in daily_max, but the user chose its time: no cap, reserve or gap
+    scheduled = notifier.category(p) == "checkin" or p.get("meeting") == "prep"  # counted in daily_max, but its time is fixed (the user's check-in, the meeting): no cap, reserve or gap
     cap, used = prefs["daily_max"], snap["count"] + claimed
     if cap and not scheduled:
         if used >= cap:

@@ -880,6 +880,39 @@ that ever had a notice is never drafted again. A new `due_at` makes new keys and
 fire, the due reminder, the daily brief, nightly maintenance asks, annual-date leads and check-in "soon" are unchanged and
 cover other moments. An invalid preference file means off. Detectors stay goal-only.
 
+## Meetings: prep and the after-event note (v0.7, `meeting_prep`, `meeting_capture`, default off)
+
+`kernel/meetings.py`. When `context.capture` lists `event`, the patrol adds an `event` (stable id, start, end, attendee and
+outside-guest counts, response, `recurring`) to the calendar items it observes; `packets.observe` keeps it only when a
+switch is on and the title is neither Sensitive nor names a hidden person, and `meetings.observed` upserts one `meeting` row
+per source and event id (a reschedule patches it, a declined one is `cancelled` until accepted again, a forgotten one is
+never kept again, an event first seen declined is not kept). Only counts are stored, never names; the deadline is the end
+plus 12 hours, then `Store.tick` makes it `done`.
+
+**Prep (F1).** Important means an outside guest, or 30 minutes or more, unless the meeting is a recurring internal one;
+the user's override (`feedback(kind=meeting, value=useful|stop)` on a meeting patrol has already seen) comes first, and a
+declined meeting never is. From 75 to 20 minutes before the start an important meeting with no prep is offered to the
+patrol as a `meeting` item (at most twice; the packet brings `open_commitments` and `open_loops` to cite). The patrol
+answers `send` (ordinary or time_sensitive, optionally a `prepared` brief, plan or finding, nothing to send) or `skip`
+(decision `meeting_skip`); code sets topic `meeting`, type `prepared`, topic key = the meeting id, expiry = the start, and
+the notice key `meeting:<hex>:prep`. It passes every model-notice gate (hard gates, cooldowns of its own topic key, shadow,
+`proactive`, recheck, editions); `pacing.hold` treats it like a scheduled check-in, so it counts in `daily_max` but the cap, the
+18:00 reserve and the gap do not hold it, while the typing delay and presence do. A prep that cannot be sent before the
+start expires and its decision is logged.
+
+**Note (F2).** The `meetings` tick step (after `loops`) writes one note per important or prepared meeting that ended
+less than 3 hours ago: the quoted title, "has ended. Any action items or follow-ups from it?", kind `tell`, ordinary, topic
+`meeting`, text by code (no `model_text`, so shadow and model cooldowns do not apply; pacing, quiet hours, budget, editions
+and `proactive: false` do), then the row is `done`. The user's reply is an ordinary message, and intake alone turns it into
+commitments or loops. Category `meeting` is a code category: ratings never move learned quieting. Invalid preferences raise
+before a row moves.
+
+**Privacy and forget.** The row is re-checked against the Sensitive pages whenever it is offered, answered or noted, and a
+job run reading `meeting` never sees such a title. `forget(kind=meeting)` blanks the title and upstream id, writes a
+tombstone, blanks every notice drafted from it (prep and note), clears the title, event and upstream id in patrol packets,
+and deletes its prepared file (`artifacts.forget_files`, shared with the look-back forget; it raises while a file cannot be
+removed, so forgetting again retries).
+
 ## Task deck
 
 `kernel/deck.py` (K13-T28): a patrol or ponder `send` may carry `start`, one instruction to prepare or draft. It is kept as
