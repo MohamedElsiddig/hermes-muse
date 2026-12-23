@@ -1127,6 +1127,8 @@ def part_v07_drafts(base):
     ui = s.Surface(k)
     payload = {"kind": "notice", "id": n["id"], "value": "send"}
     denied = ui.handle("muse_manage", {"action": "feedback", "data": payload}, cron)
+    with closing(sqlite3.connect(home / "state.db")) as db, db:  # the owner's own words in this turn: approval by typing send
+        db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)", ("owner", "user", "ok, send it", now + 4, "wp6-v07-send"))
     got = ui.handle("muse_manage", {"action": "feedback", "data": payload}, owner)
     again = ui.handle("muse_manage", {"action": "feedback", "data": payload}, owner)
     check("v07 F14 real host: the owner's turn is told the draft with the clarify choices in order, the start card keeps its own line, "

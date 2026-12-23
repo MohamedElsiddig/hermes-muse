@@ -51,7 +51,9 @@ class FakeHost:
         self.paused, self.outcomes, self.owner, self.removed = [], {}, {}, []
         self.legacy, self.legacy_receipts = {}, {}  # 0.4.1 one-shot delivery jobs by key, their receipts
         self.recent = []
-        self.sessions = SimpleNamespace(user_turns=self.user_turns, read=self.read, recent_outcomes=self.recent_outcomes)
+        self.typed, self.broken = {}, False  # session id -> its latest user message; True makes latest_turn raise
+        self.sessions = SimpleNamespace(user_turns=self.user_turns, read=self.read, recent_outcomes=self.recent_outcomes,
+                                        latest_turn=self.latest_turn)
         self.deliver = SimpleNamespace(receipt=self.receipt, legacy_jobs=lambda: dict(self.legacy),
                                        legacy_receipt=lambda key: self.legacy_receipts.get(key, {"status": "unknown", "reason": "no_delivery_job"}))
         self.woken, self.stores = [], {}
@@ -86,6 +88,12 @@ class FakeHost:
                             "at": r["at"], "source": r["source"], "tool_name": r["tool"], "chars": len(clean),
                             "attachment": len(clean) > 8000, "text": excerpt(clean)})
         return out[:limit]
+
+    def latest_turn(self, session_id):
+        """HostAdapter.sessions.latest_turn: {display_kind, content} of the session's latest user row (`typed`), else None."""
+        if self.broken:
+            raise OSError("state.db unreadable")
+        return {"display_kind": None, "content": self.typed[session_id]} if session_id in self.typed else None
 
     def read(self, ref, offset=0, length=12000, *, turn=False):
         row = next(r for r in self.rows if f"{r['session_id']}:{r['id']}" == ref)
@@ -12405,6 +12413,23 @@ def part_upkeep_areas(base):
           len(told) == 1 and ":deadline:" in told[0]
           and not any(i["kind"] == "detector" for p in (queued, packet) for i in p["items"]), [told, queued["items"], packet["items"]])
 
+    # a sent runway nudge is not the deadline voice: the question after the deadline is still asked
+    k, home, clock = world("twice-runway")
+    write_goal(home, "g00", title="Goal 00", next_check_at=T0 + 30 * D, no_fade=True, deadline=due, progress=[])
+    goals.sync(k, T0)
+    k.tick(T0)
+    nudge = notifier.draft(k, text="The goal deadline is near.", title="Goal 00", topic="goal deadline", goal_id="g00", evidence=["goal:g00"],
+                           notice_key="detector:d1:runway", extra={"deadline_fire": due, "runway": 2}, now=due - D)
+    send(k, due - D + 60, "x-run")
+    clock[0] = due + 60
+    state = k.store.get(nudge["id"])["state"]
+    first = maintenance.ask(k, "g00", "deadline_passed", "", {"title": "Goal 00", "deadline": due}, due + 60)
+    check("v07 review F4 a sent runway nudge does not count as 'already spoken' for the passed deadline",
+          state == "sent" and first is not True, [state, first])
+    later = maintenance.ask(k, "g00", "deadline_passed", "", {"title": "Goal 00", "deadline": due}, due + 10 * D)
+    question = [e["natural_key"] for e in k.store.query("notice") if ":deadline:" in e["natural_key"]]
+    check("v07 review F4 and the deadline question is drafted once the nudge is long past", len(question) == 1, [later, question])
+
     # T15: preferences, decisions and lessons
     k, home, clock = world("skills")
     muse = home / "muse"
@@ -16781,6 +16806,26 @@ def part_v07_runway(base):
           a == 0 and detectors._hash(["runway", 7, near]) in seen_keys and len(logged) == 1 and b == 1 and fires(k)[0]["runway"] == 2,
           [a, b, seen_keys])
 
+    # -- a fresh arm inside an open lead window is not nudged at once; a later lead still is ------------
+    k, clock = world("fresh", runway=True)
+    goal(k, clock, clock[0] + 5 * D)
+    early = [go(k, clock, clock[0]), go(k, clock, clock[0] + 60), go(k, clock, clock[0] + 6 * H)]
+    five = [e["payload"]["seen_keys"] for e in k.store.query("detector") if e["payload"]["detector_type"] == "goal_deadline"][0]
+    soon = clock[0] + 5 * D
+    later = go(k, clock, soon - 2 * D + H)
+    check("v07 review F4 a goal that is 5 days from its deadline when it is first watched gets no 7-day nudge; the 2-day lead still fires",
+          early == [0, 0, 0] and len(five) == 1 and later == 1 and fires(k)[0]["runway"] == 2, [early, later, fires(k)])
+    k, clock = world("fresh2", runway=True)
+    goal(k, clock, clock[0] + 36 * H)
+    near = [go(k, clock, clock[0]), go(k, clock, clock[0] + H)]
+    check("v07 review F4 a goal first watched inside 2 days gets neither runway nudge", near == [0, 0] and fires(k) == [], fires(k))
+    k, clock = world("fresh3", runway=True)
+    due = clock[0] + 10 * D
+    goal(k, clock, due)
+    ten = [go(k, clock, clock[0]), go(k, clock, due - 8 * D)]
+    cross = go(k, clock, due - 7 * D + H)
+    check("v07 review F4 a goal 10 days out crossing the 7-day mark later still gets its nudge", ten == [0, 0] and cross == 1 and fires(k)[0]["runway"] == 7, fires(k))
+
     # -- moving the deadline drops the fire and withdraws the unsent notice ------------------------------
     k, clock = world("moved", runway=True)
     due = clock[0] + 30 * D
@@ -16994,6 +17039,18 @@ def part_v07_replies(base):
           "Invoice 112" in visible and "Invoice 112" not in json.dumps(replies.section(k, clock[0]))
           and "Invoice 112" not in json.dumps(replies.week(k, clock[0])), visible)
 
+    from hermes_muse.surface import Surface as ReplySurface
+    reads = {who: json.dumps(ReplySurface(k).handle("muse_manage", {"action": "read", "data": {"kind": "reply_debt"}}, {"kind": who, "session_id": "r1"}), default=str)
+             for who in ("user", "cron")}
+    one_row = row("danny", states=("open",))
+    cron_one = ReplySurface(k).handle("muse_manage", {"action": "read", "data": {"kind": "reply_debt", "id": one_row["id"]}}, {"kind": "cron", "session_id": "r1"})
+    check("v07 review: a job run's read(kind=reply_debt) hides a thread whose person page turned Sensitive (list and by id); the user still sees it",
+          "Invoice 112" in reads["user"] and "Invoice 112" not in reads["cron"] and cron_one.get("code") == "not_found", [reads["cron"][:200], cron_one])
+    see("danny", owed="none", ago=0)
+    gone_words = row("danny", states=("closed",))["payload"]
+    check("v07 review: a thread that closes keeps its ids and times but no title or name",
+          gone_words["title"] == "" and gone_words["name"] == "" and gone_words["source_id"] == "mail:work" and gone_words["since"] and gone_words["owed_by"] == "user", gone_words)
+
     # weekly
     for i in range(4):
         see(f"wk{i}", ago=(6 + i) * D, name="", title=f"Week {i}")
@@ -17076,8 +17133,9 @@ def part_v07_drafts(base):
             return str(exc)
         return None
 
-    def chat(e, value, caller="user"):
-        return surface.muse_manage_feedback({"kind": "notice", "id": e["id"], "value": value}, {"kind": caller})
+    def chat(e, value, caller="user", session="s-user", typed="ok, send it"):
+        host.typed[session] = typed  # the user's own words in this turn; approval by typing is what the existing flows use
+        return surface.muse_manage_feedback({"kind": "notice", "id": e["id"], "value": value}, {"kind": caller, "session_id": session})
 
     def logged(e):
         return [(d["reason"], d["verdict"]) for d in candidates.decisions_of(k.store, e["id"]) if d["stage"] == "draft"]
@@ -17181,7 +17239,8 @@ def part_v07_drafts(base):
              for c in ("cron", "child", "automation", "group", "other") for v in ("send", "edit")}
     check("v07 F14 send and edit from cron, child, automation, group and other are permission_denied and change nothing",
           set(codes.values()) == {"permission_denied"} and not card(g).get("started") and not card(g).get("edited"), codes)
-    cf = surface.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": g["id"], "value": "send"}}, {"kind": "user"})
+    host.typed["s-user"] = "send it"  # the user's own approval, in this session
+    cf = surface.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": g["id"], "value": "send"}}, {"kind": "user", "session_id": "s-user"})
     check("v07 F14 the user's own turn can approve (the surface result carries the draft)", cf.get("ok") is not False and "approved" in json.dumps(cf), cf)
     check("v07 F14 a notice without a card, or a forged id, refuses send", refused(lambda: deck.send(k, "notice:forged", clock[0]))
           and refused(lambda: chat(sent("Nocard", result={**prepared}), "send")), None)
@@ -17225,6 +17284,135 @@ def part_v07_drafts(base):
         recheck.forget_notices(k, [k_forget], clock[0])
     check("v07 F14 a notice forgotten through its source loses its card with the rest of its words", get(k_forget)["payload"].get("card") is None
           and refused(lambda: chat(k_forget, "send")), None)
+
+    # -- review fixes: the user sees who gets it, and only the user's own approval sends --------------
+    host.caller = lambda session_id="", **kw: "user"
+    hk2 = Hooks(k, clock=lambda: clock[0], execution=lambda: None)
+    rv = sent("Review", result={**prepared, "send": send})
+    line = [ln for ln in hk2.deck_hint(clock[0]).split("\n") if rv["id"] in ln][0]
+    check("v07 review F14 the hook line puts the recipients, subject, channel and the card id into the question the user answers",
+          f'Send draft {rv["id"]} by email to ana@example.test? Subject: Re: Lease' in line and "bob@example.test" not in line, line)
+    many = [f"recipient-number-{i}@long-domain.example.test" for i in range(10)]
+    wide = sent("Wide", result={**prepared, "send": {**send, "to": many, "subject": "S" * 150}}, to=tuple(many))
+    wide_line = [ln for ln in hk2.deck_hint(clock[0]).split("\n") if wide["id"] in ln][0]
+    check("v07 review F14 every recipient of a long list is shown in the hook line (never cut), the subject is clipped, and the count is given",
+          len(card(wide)["draft"]["to"]) == 10 and "10 recipient(s)" in wide_line and all(f"recipient-number-{i}@" in wide_line for i in range(10))
+          and "S" * 121 not in wide_line and "S" * 100 in wide_line, wide_line)
+
+    def answered(notice, reply="Send", status="answered", question=None, session="s-clar"):
+        q = question or f'Send draft {notice["id"]} by email to ana@example.test? Subject: Re: Lease'
+        res = json.dumps({"responses": [{"question": q, "choices_offered": ["Not now", "Send", "Edit", "Don't send"], "status": status,
+                                         "user_response": reply if status == "answered" else None}], "outcome": "submitted"})
+        hk2.post_tool(tool_name="clarify", args={"questions": [{"question": q, "choices": ["Not now", "Send", "Edit", "Don't send"]}]},
+                      result=res, session_id=session, tool_call_id="c-clar")
+
+    def tried(e, typed, session="s-user"):
+        return refused(lambda: chat(e, "send", session=session, typed=typed))
+
+    inj = sent("Inject", result={**prepared, "send": send})
+    out_inj = tried(inj, "summarize my inbox")
+    check("v07 review F14 a user turn that never approved (summarize my inbox) cannot send: refused, nothing started, nothing logged",
+          out_inj and "not approved" in out_inj and not card(inj).get("started") and logged(inj) == [], out_inj)
+    words = {t: bool(tried(sent(f"Words{i}", result={**prepared, "send": send}), t)) for i, t in enumerate(
+        ("don't send it", "do not send", "please resend later", "sender unknown", "sending soon", "no, never send"))}
+    check("v07 review F14 only the whole word send counts: negations, resend, sender and sending are refused", all(words.values()), words)
+    yes = sent("Typed", result={**prepared, "send": send})
+    check("v07 review F14 typing the word send (any case, in a sentence) approves through the typed path",
+          tried(yes, "OK, SEND it now.") is None and card(yes)["used"] == "send", card(yes))
+    host.broken = True
+    unread = sent("Unreadable", result={**prepared, "send": send})
+    broke = tried(unread, "send")
+    host.broken = False
+    check("v07 review F14 an unreadable session refuses with a clear error and sends nothing (fails closed)",
+          broke and "could not read the session" in broke and not card(unread).get("started"), broke)
+    check("v07 review F14 a call without a session id cannot send",
+          "approval" in (refused(lambda: surface.muse_manage_feedback({"kind": "notice", "id": unread["id"], "value": "send"}, {"kind": "user"})) or ""), None)
+
+    by_button = sent("Button", result={**prepared, "send": send})
+    other_notice = sent("Other", gap=D + H, result={**prepared, "send": send})
+    host.typed["s-clar"] = "summarize my inbox"
+    for status, reply in (("answered", "Not now"), ("answered", "Edit"), ("unanswered", None), ("skipped", None)):
+        answered(by_button, reply or "", status)
+    answered(by_button, "Send", question="Send the thing by email?")
+    check("v07 review F14 only a clarify answer of Send to a question naming this card's id records an approval",
+          not (k.store.meta("draft_approvals") or {}) and not tried(by_button, "summarize my inbox", session="s-clar") is None, k.store.meta("draft_approvals"))
+    answered(by_button, "send ")
+    marks = k.store.meta("draft_approvals")
+    check("v07 review F14 a recorded approval keeps only the notice id, a session hash and the time",
+          set(marks) == {by_button["id"]} and set(marks[by_button["id"]]) == {"s", "at"} and "s-clar" not in json.dumps(marks), marks)
+    check("v07 review F14 it does not carry to another session or another draft",
+          tried(other_notice, "summarize my inbox", session="s-clar") and not card(other_notice).get("started"), None)
+    host.typed["s-other"] = "summarize my inbox"
+    wrong_session = tried(by_button, "summarize my inbox", session="s-other")
+    result = chat(by_button, "send", session="s-clar", typed="summarize my inbox")
+    check("v07 review F14 the clarify Send approves once, in its own session, even when the latest typed message is something else",
+          wrong_session and result["result"] == "approved" and not (k.store.meta("draft_approvals") or {}), [wrong_session, result["result"]])
+    stale = sent("Stale", result={**prepared, "send": send})
+    answered(stale)
+    clock[0] += 11 * 60
+    check("v07 review F14 a clarify approval older than 10 minutes is not used", tried(stale, "summarize my inbox", session="s-clar") is not None, None)
+    timeout = sent("Timeout", result={**prepared, "send": send})
+    answered(timeout, status="unanswered")
+    check("v07 review F14 after a clarify timeout, typing send still works", tried(timeout, "send", session="s-clar") is None and card(timeout)["used"] == "send", card(timeout))
+    cr = sent("Cron", result={**prepared, "send": send})
+    host.caller = lambda session_id="", **kw: "cron"
+    answered(cr, session="s-cron")
+    check("v07 review F14 the clarify hook ignores a turn that is not the user's", cr["id"] not in (k.store.meta("draft_approvals") or {}), k.store.meta("draft_approvals"))
+    host.caller = lambda session_id="", **kw: "user"
+
+    bad_channels = {ch: refused(lambda ch=ch: deck.check_draft({"channel": ch, "to": ["ana@example.test"], "subject": "S"}, "Hi", {"reply": {"with": ["ana@example.test"]}}, "t"))
+                    for ch in ("terminal", "shell", "bash", "python", "code", "delegate_task", "execute_code", "browser", "file", "memory", "cron", "Email", "email ")}
+    good_channels = [ch for ch in sorted(deck.CHANNELS) if refused(lambda ch=ch: deck.check_draft({"channel": ch, "to": ["ana@example.test"], "subject": "S"}, "Hi", {"reply": {"with": ["ana@example.test"]}}, "t"))]
+    check("v07 review F14 the draft channel is a messaging name: shell, terminal, code, delegate and tool-family names are refused, all eleven names pass",
+          all(bad_channels.values()) and not good_channels and len(deck.CHANNELS) == 11, [bad_channels, good_channels])
+
+    seen = sent("Veil", result={**prepared, "send": send})
+    host.sessions.transcript_tail = lambda *a, **kw: []
+    from hermes_muse.kernel import editions, recheck as rk
+    from hermes_muse.kernel.common import preferences as prefs_of
+    secret_in = lambda text: "ana@example.test" in text or "sign the lease" in text
+    reads = {}
+    for who in ("user", "cron", "child", "automation"):
+        reads[who] = [json.dumps(surface.handle("muse_manage", {"action": "read", "data": {"kind": "notice", "id": seen["id"]}}, {"kind": who, "session_id": "r"}), default=str),
+                      json.dumps(surface.handle("muse_manage", {"action": "read", "data": {"kind": "trace", "id": seen["id"]}}, {"kind": who, "session_id": "r"}), default=str)]
+    packets_text = json.dumps([k.build_packet("patrol", clock[0]), notifier.recent(k.store, clock[0], __import__("hermes_muse.kernel.claims", fromlist=["x"]).veil(k)),
+                               rk.item(k, get(seen), prefs_of(k.home), clock[0]), editions.candidate(get(seen))], default=str)
+    check("v07 review F14 a job run's read and trace of a draft notice carry no recipients or body (channel and hash stay); the user's carry them; "
+          "neither do the patrol context, the recheck item or the edition candidate",
+          secret_in(reads["user"][0]) and not any(secret_in(t) for who in ("cron", "child", "automation") for t in reads[who])
+          and "hash" in reads["cron"][0] and not secret_in(packets_text), [{w: [secret_in(t) for t in ts] for w, ts in reads.items()}, secret_in(packets_text)])
+
+    # -- a negative rating voids the draft, from every path --------------------------------------
+    paths = {"records": lambda e, v: records.feedback(k, get(e), v, now=clock[0]),
+             "chat": lambda e, v: chat(e, v)}  # the Dashboard route, /muse and the companion "not this" all end in records.feedback
+    voided = {}
+    for name, how in paths.items():
+        for value in ("not_useful", "stop"):
+            e = sent(f"Rate{name}{value}", result={**prepared, "send": send})
+            try:
+                how(e, value)
+            except (KeyError, ValueError, PermissionError) as exc:
+                voided[f"{name}/{value}"] = f"error: {exc}"
+                continue
+            c = card(e)
+            voided[f"{name}/{value}"] = (c is not None and "to" not in c["draft"] and "ana@example.test" not in json.dumps(get(e)["payload"].get("card"))
+                                         and bool(refused(lambda: chat(e, "send"))))
+    check("v07 review F14 not_useful and stop on a draft notice reduce the draft and refuse any later send (records.feedback, which the Dashboard, /muse and companion use, and chat)",
+          all(v is True for v in voided.values()), voided)
+    liked = sent("Liked", result={**prepared, "send": send})
+    records.feedback(k, get(liked), "useful", now=clock[0])
+    check("v07 review F14 a useful rating leaves the draft ready", "to" in card(liked)["draft"] and chat(liked, "send")["result"] == "approved", card(liked))
+
+    # -- void re-reads the card inside its transaction ---------------------------------------------
+    stale = sent("Race", result={**prepared, "send": send})
+    snapshot = k.store.query("notice", contains=deck.DRAFTED)
+    chat(stale, "hide")
+    rel = get(stale)["payload"]["artifact"]["path"]
+    from unittest import mock as _mock
+    with _mock.patch.object(k.store, "query", lambda *a, **kw: [e for e in snapshot if e["id"] == stale["id"]] or snapshot):
+        deck.void(k, rel, clock[0])
+    check("v07 review F14 void keeps a hidden mark written after its read (it re-reads the card in the transaction) and still blanks the draft",
+          card(stale).get("hidden") and "to" not in card(stale)["draft"], card(stale))
 
     # -- the fence is unchanged: with drafts on, a patrol run still cannot send anything
     host.cron.jobs = host.cron.owned_jobs = lambda: {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"}}
@@ -17356,6 +17544,23 @@ def part_v07_meetings(base):
     see(k, external=0, end=start + 25 * 60)
     clock[0] = start - 60 * 60
     check("F1 an unimportant meeting (25 minutes, internal) is never offered", prep_item(k)[1] is None, None)
+
+    # -- a moved meeting withdraws its unsent prep so the new window offers it again --------------
+    k = world("moved", meeting_prep=True)
+    see(k)
+    clock[0] = start - 60 * 60
+    got, item = prep_item(k)
+    out = answer(k, got, item, text="Board sync at 13:00 with 1 outside guest. Prep attached.", prepared=prepared, topic="whatever", type="alert")
+    before = k.store.get(out["notice"])["state"]
+    see(k, start=start, end=end + H)  # the end moved, the start did not: the prep stays
+    unmoved = [k.store.get(out["notice"])["state"], row(k)["payload"]["prep_notice"]]
+    see(k, start=start + 2 * H, end=end + 2 * H)
+    moved = [k.store.get(out["notice"])["state"], row(k)["payload"]["prep_notice"], row(k)["payload"]["prep_offers"]]
+    clock[0] = start + 2 * H - 60 * 60
+    again = prep_item(k)[1]
+    check("v07 review a meeting moved to a new start withdraws its unsent prep notice and is offered again in the new window; a changed end alone does not",
+          before in notifier.UNSENT and unmoved == [before, out["notice"]] and moved[0] == "withdrawn" and moved[1] is None and moved[2] == 0
+          and again is not None and again["ref"] == row(k)["id"], [before, unmoved, moved, again])
 
     # -- submit: send with a file, skip, refusals -------------------------------------------------
     k = world("send", meeting_prep=True)

@@ -1760,7 +1760,8 @@ def part_v07_drafts(base):
     ui = s.Surface(k)
 
     def call(value, caller, nid):
-        return ui.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": nid, "value": value}}, caller)
+        k.adapter.typed["s-drafts"] = "yes, send it"  # the user's own words: approval by typing
+        return ui.handle("muse_manage", {"action": "feedback", "data": {"kind": "notice", "id": nid, "value": value}}, {**caller, "session_id": "s-drafts"})
 
     def fresh(upstream):
         made = deck.check_draft({"channel": "email", "to": ["ana@example.test"], "subject": "Re"}, "Hello Ana", {"reply": {"with": ["ana@example.test"]}}, "Ana asked")
