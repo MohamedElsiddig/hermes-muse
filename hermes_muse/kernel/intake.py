@@ -277,7 +277,7 @@ def _prepare(k, signal, raw, allowed, now):
         due = _parse_due(k, raw["due"], now) if "due" in raw else None
         if kind == "reminder" and due is None:
             raise ValueError("commitment.due is required for a reminder")
-        return action, {"kind": kind, "what": what, "quote": quote, "due_at": due}
+        return action, {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": commitments.has_time(raw.get("due"))}
     if ref is None:
         raise ValueError(f"commitment.ref is required for {action}")
     if allowed is not None and ref not in allowed:
@@ -304,7 +304,8 @@ def _prepare(k, signal, raw, allowed, now):
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
             raise ValueError("commitment.due is required for a reminder")
-        return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due}
+        return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due,
+                          "timed": commitments.has_time(raw.get("due"))}
     if any(f in raw for f in ("kind", "what", "quote", "due")):
         raise ValueError(f"commitment.{action} accepts only action and ref")
     target = "done" if action == "done" else "dropped"
@@ -319,10 +320,11 @@ def _apply(k, signal, action, values, now, replayed=False):
     if action == "suggest":
         return suggestions.add(k, "commitment", signal["natural_key"],
                                fields={"what": values["what"], "quote": values["quote"],
-                                       "due_at": values["due_at"], "due_kind": values["kind"]}, now=now)
+                                       "due_at": values["due_at"], "due_kind": values["kind"],
+                                       "timed": values["timed"]}, now=now)
     if action == "add":
         return commitments.add(k, signal["natural_key"], kind=values["kind"], what=values["what"],
-                               quote=values["quote"], due_at=values["due_at"], now=now)
+                               quote=values["quote"], due_at=values["due_at"], timed=values["timed"], now=now)
     if action in ("done", "drop"):
         if values.get("noop"):
             return k.store.get(values["ref"])
@@ -342,10 +344,10 @@ def _apply(k, signal, action, values, now, replayed=False):
     if not changed:
         if not replayed and values["due_at"] is not commitments.UNSET and p.get("reminded_at") is not None:
             return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
-                                      due_at=values["due_at"], now=now)
+                                      due_at=values["due_at"], timed=values["timed"], now=now)
         return e
     return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
-                              due_at=values["due_at"], now=now)
+                              due_at=values["due_at"], timed=values["timed"], now=now)
 
 
 def _apply_project(k, signal, values, now):

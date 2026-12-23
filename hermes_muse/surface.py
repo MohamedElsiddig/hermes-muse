@@ -491,7 +491,8 @@ class Surface:
             result = d["state"]
         else:
             commitments.update(self.k, e["id"], what=d.get("what"),
-                               due_at=self.time(d["due_at"]) if "due_at" in d else commitments.UNSET, now=now)
+                               due_at=self.time(d["due_at"]) if "due_at" in d else commitments.UNSET,
+                               timed=commitments.has_time(d.get("due_at")), now=now)
             result = "updated"
         row = self.k.store.get(e["id"])
         p = row["payload"]

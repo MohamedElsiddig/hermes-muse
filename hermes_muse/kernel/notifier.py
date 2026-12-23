@@ -131,9 +131,12 @@ def check_ask(options=None, recommendation=None):
     return options, recommendation
 
 
-def topic_prefs(prefs, topic):
-    """A code-owned topic may be exempt from a budget: the daily brief ignores ordinary_per_day (even 0)."""
-    return {**prefs, "ordinary_per_day": None} if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None else prefs
+def topic_prefs(prefs, topic, on_time=False):
+    """A code-owned topic may be exempt from a budget: the daily brief ignores ordinary_per_day (even 0).
+    `on_time` (a reminder the user gave an exact time) opens the waking window: quiet hours do not hold it."""
+    if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None:
+        prefs = {**prefs, "ordinary_per_day": None}
+    return {**prefs, "start_hour": 0, "end_hour": 24} if on_time and topic == COMMITMENT_TOPIC else prefs
 
 
 def category(p):
@@ -421,7 +424,7 @@ def schedule(k, e, now, prefs=None):
     its interest closed or its category is learned quiet."""
     prefs = prefs or preferences(k.home)
     p, tz = e["payload"], k.tz()
-    prefs = topic_prefs(prefs, p.get("topic"))
+    prefs = topic_prefs(prefs, p.get("topic"), p.get("on_time"))
     if interest_closed(k, p):
         return drop(k, e, "interest_closed", now)
     if stopped(prefs, p):
@@ -690,7 +693,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 candidates.record_decision(store, e, stage="claim", reason="evidence_stale", verdict="held", now=now, tz=tz)
                 continue
             priority = p.get("priority", "ordinary")
-            item_prefs = topic_prefs(prefs, p.get("topic"))
+            item_prefs = topic_prefs(prefs, p.get("topic"), p.get("on_time"))
             eligible = gate(priority, item_prefs, now, tz, spent_today(store, priority, now, tz))
             if (eligible is None or eligible > now or p.get("topic") in item_prefs["blocked_topics"]
                     or not p.get("asked") and effective(store, priority, item_prefs, now, tz) != priority):

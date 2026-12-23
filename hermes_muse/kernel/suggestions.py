@@ -30,7 +30,7 @@ TITLE_MAX = 200
 DEFAULT_HOUR = 9
 RESEARCH_CRITERIA = "A research brief with cited sources, a summary and one concrete next step, saved in this goal's files."
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-COMMITMENT_FIELDS = ("what", "quote", "due_at", "due_kind")
+COMMITMENT_FIELDS = ("what", "quote", "due_at", "due_kind", "timed")
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
 
 
@@ -73,7 +73,8 @@ def _fields(kind, fields):
             raise ValueError(f"commitment.due_kind must be one of {', '.join(commitments.KINDS)}")
         if due_kind == "reminder" and due is None:
             raise ValueError("a reminder needs due_at")
-        return {"kind": "commitment", "title": what, "what": what, "quote": quote, "due_at": due, "due_kind": due_kind}
+        return {"kind": "commitment", "title": what, "what": what, "quote": quote, "due_at": due, "due_kind": due_kind,
+                "timed": fields.get("timed") is True and due is not None}
     extra = sorted(set(fields) - set(PROJECT_FIELDS))
     if extra:
         raise ValueError(f"project.{extra[0]} is not a field; fields: {', '.join(PROJECT_FIELDS)}")
@@ -202,7 +203,7 @@ def accept(k, id, *, now, mark=None):
                     withdraw_notices(k, id, "suggestion:duplicate_commitment", now)
                     return moved
                 c = commitments.add(k, p["signal_ref"], kind=p.get("due_kind") or "commitment", what=p.get("what"),
-                                    quote=p.get("quote"), due_at=p.get("due_at"), now=now)
+                                    quote=p.get("quote"), due_at=p.get("due_at"), timed=bool(p.get("timed")), now=now)
                 moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
                               payload={"outcome": "accepted", "commitment_id": c["id"], **extra}, now=now)
                 withdraw_notices(k, id, "suggestion:accepted", now)

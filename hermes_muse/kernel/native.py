@@ -112,7 +112,7 @@ def uncertain(k, chat, now):
         p = e["payload"]
         if not (p.get("ui_claim") and p.get("ui_chat") == chat["id"] and p.get("ui_probes", 0) < PROBES and notifier.text_of(p)):
             continue
-        item = notifier.topic_prefs(prefs, p.get("topic"))
+        item = notifier.topic_prefs(prefs, p.get("topic"), p.get("on_time"))
         at = notifier.gate(p.get("priority", "ordinary"), item, now, tz)  # None: that priority is off
         if (at is not None and p.get("topic") not in item["blocked_topics"] and not notifier.stopped(prefs, p)
                 and not notifier.shadowed(prefs, p)):

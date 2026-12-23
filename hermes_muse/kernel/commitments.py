@@ -9,6 +9,7 @@ muse-commitment, notice key commitment:<id>:<due_at>, evidence commitment:<id>, 
 and sets reminded_at, even when the draft already exists or is withdrawn by blocked_topics; invalid preferences
 fail the step before anything is marked. Updating due_at clears reminded_at so a new due time reminds again.
 """
+import re
 from datetime import datetime
 
 from ..host.sessions import redact
@@ -51,12 +52,17 @@ def _deadline(due_at, created):
     return due_at + KEEP if due_at is not None else created + UNDATED
 
 
-def _payload(kind, what_clean, quote_clean, due_at, signal_ref, created, reminded_at=None):
+def has_time(value):
+    """Whether an ISO 8601 due string carries a time of day (code-derived; the model never sets `timed`)."""
+    return isinstance(value, str) and re.search(r"[T ]\d", value.strip()) is not None
+
+
+def _payload(kind, what_clean, quote_clean, due_at, signal_ref, created, reminded_at=None, timed=False):
     return {"what": what_clean, "quote": quote_clean, "kind": kind, "due_at": due_at,
-            "signal_ref": signal_ref, "created": created, "reminded_at": reminded_at}
+            "signal_ref": signal_ref, "created": created, "reminded_at": reminded_at, "timed": bool(timed and due_at is not None)}
 
 
-def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, now):
+def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, timed=False, now):
     """Create a commitment for one signal: idempotent by natural key, at most one commitment per signal, and
     a forgotten natural key (tombstone) refuses old evidence."""
     if kind not in KINDS:
@@ -68,7 +74,7 @@ def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, now)
         raise ValueError("a reminder needs due_at")
     signal_ref = str(signal_ref)
     key = keys.commitment_key(signal_ref, what_clean)
-    payload = _payload(kind, what_clean, quote_clean, due, signal_ref, now)
+    payload = _payload(kind, what_clean, quote_clean, due, signal_ref, now, timed=timed)
     deadline = _deadline(due, now)
     with k.store.atomic():
         if one(k.store, "tombstone", key):
@@ -81,7 +87,7 @@ def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, now)
         return k.store.create("commitment", key, payload, deadline=deadline, now=now, reason="commitment:add")
 
 
-def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, now):
+def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, timed=False, now):
     """Change an open commitment; what/kind must stay valid, a reminder needs a due time, and setting due_at
     clears reminded_at so the new time reminds again."""
     if kind is not None and kind not in KINDS:
@@ -111,6 +117,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, now
         if changed and due_clean is UNSET and withdraw_notices(k, entity_id, "commitment:updated", now):
             reminded = None  # the old reminder was withdrawn; let the next tick redraft with the new text
         payload = {"what": new_what, "quote": new_quote, "kind": new_kind, "due_at": new_due, "reminded_at": reminded}
+        if due_clean is not UNSET:
+            payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
         moved = patch(k.store, entity_id, reason="commitment:update", payload=payload,
                       deadline=_deadline(new_due, created), now=now)
         if moved and changed and due_clean is not UNSET:
@@ -160,7 +168,8 @@ def due(k, now):
                 continue
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
-                           topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"], now=now)
+                           topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
+                           extra={"on_time": True} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
             handled += 1
     return handled
