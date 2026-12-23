@@ -9,6 +9,7 @@ from .common import D, patch
 from .recheck import HOOK_WAIT
 
 KIND = "memory_receipt"
+RECORD_WAIT = 2  # post_tool_call is off the model's critical path: wait longer than the turn hooks do
 
 
 def state_of(receipt):
@@ -24,7 +25,7 @@ FAILED = {
 
 
 def record(k, tool_call_id, *, session_id, tool, state, now, **details):
-    with k.store.atomic(wait=HOOK_WAIT):  # a hook runs inside the user's turn: a busy Store raises instead of waiting 15 s
+    with k.store.atomic(wait=RECORD_WAIT):  # raises on a busy Store; the hook keeps it and writes it on its next call
         return k.store.create(KIND, str(tool_call_id), {"session_id": session_id, "tool": tool, "state": state, "at": now, **details}, now=now)
 
 

@@ -48,8 +48,9 @@ SECRETS = [
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
-    # password/passphrase values without digits, 8+ chars; not code (a call or index follows) nor an already redacted value
-    (re.compile(r"(?i)(\b(?:password|passphrase)[\"']?\s*[:：=]\s*[\"']?)(?!\[REDACTED)(?![^\s]*[(\[])[^\s\"'<>,;()]{8,}"), r"\1[REDACTED]"),
+    # password/passphrase values without digits, 8+ chars; not code (a call or index follows), a placeholder ($ { < %),
+    # a snake_case or CamelCase identifier, nor an already redacted value (shortcut: `correct_horse_battery` is skipped too)
+    (re.compile(r"(\b(?i:password|passphrase)[\"']?\s*[:：=]\s*[\"']?)(?![$\{<%])(?!\[REDACTED)(?![^\s]*[(\[])(?!(?:[a-z]+(?:_[a-z]+)+|(?:[A-Z][a-z]+){2,})(?![^\s\"'<>,;()]))[^\s\"'<>,;()]{8,}"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b(Bearer\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}"), r"\1[REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"), "[REDACTED]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{35}"), "[REDACTED]"),
@@ -446,9 +447,12 @@ def activity_query(db, since, limit=5000):
             (since, *args, limit))
 
 
-class Sessions(Part):
-    skipped = 0  # rows the last user_turns could not parse; the caller counts them
+class Turns(list):
+    """user_turns' result; `skipped` counts the rows that could not be parsed (per call, never shared)."""
+    skipped = 0
 
+
+class Sessions(Part):
     @property
     def path(self):
         return self.home / "state.db"
@@ -461,10 +465,9 @@ class Sessions(Part):
         """
         if not self.path.exists():
             return []
-        self.skipped = 0
         with reader(self.path) as db:
             rows = db.execute(*turns_query(db, since, roles, limit)).fetchall()
-        turns, seen = [], set()
+        turns, seen = Turns(), set()
         for row in rows:
             try:
                 text = as_text(row["content"])
@@ -480,7 +483,7 @@ class Sessions(Part):
                               "tool_name": row["tool_name"], "chars": len(clean),
                               "attachment": len(clean) > EXCERPT, "text": excerpt(clean)})
             except Exception as exc:
-                self.skipped += 1
+                turns.skipped += 1
                 self.adapter.fault("sessions.user_turns.row", exc)
         return turns
 

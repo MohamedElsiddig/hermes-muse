@@ -84,17 +84,20 @@ OBSERVED_KEEP = 30 * 86400
 
 
 def scrub_observed(k, now):
-    """Blank title, upstream_id and url of observed items in patrol packets older than 30 days; at most once a day.
-    shortcut: packet rows themselves stay until retention deletes them; walks all closed packets once a day."""
+    """Blank title, upstream_id and url of observed items in patrol packets that closed more than 30 days ago; at most
+    once a day, and only packets closed since the previous cutoff (`observed_scrubbed_to`).
+    shortcut: the query still loads the packets of the last 30 days to skip them; add an upper bound to Store.query if
+    that grows."""
     if now - (k.store.meta("observed_scrubbed_at", 0) or 0) < 86400:
         return 0
-    scrubbed = 0
+    cutoff, scrubbed = now - OBSERVED_KEEP, 0
     with k.store.atomic():
-        for e in k.store.query("packet", state=("submitted", "expired")):
+        for e in k.store.query("packet", state=("submitted", "expired"), since=k.store.meta("observed_scrubbed_to", 0) or 0):
             observed = e["payload"].get("observed") or ()
-            if e["state_since"] < now - OBSERVED_KEEP and any(i.get(f) for i in observed for f in OBSERVED_TEXT):
+            if e["state_since"] < cutoff and any(i.get(f) for i in observed for f in OBSERVED_TEXT):
                 patch(k.store, e["id"], reason="journal:scrub",
                       payload={"observed": [{**i, **{f: None for f in OBSERVED_TEXT}} for i in observed]}, now=now)
                 scrubbed += 1
         k.store.set_meta("observed_scrubbed_at", now)
+        k.store.set_meta("observed_scrubbed_to", cutoff)
     return scrubbed

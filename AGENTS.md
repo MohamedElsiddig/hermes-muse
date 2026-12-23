@@ -248,7 +248,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - 询问被撤回、过期、失败、closed_unknown 或 superseded 时，attempt+1 重问，最多 3 次；3 次都失败时写 `fade_blocked`，由 Health 报告；
    - 询问确实送达（notice `sent`）后，按 `dispatched_at + goal_fade_days` 算出 `fade_at` 写进 goal payload；到期仍无活动时由代码取消目标；`goal_update(status=active)` 可复活；
    - waiting 的目标同样淡出。扣住目标的只有：Goal `deadline` 字段之后 2 天以内、该目标的 deadline 检测器触发后 2 天以内或其通知尚未发出、活跃 watch、活跃分派（`waiting` 3 天转 `stalled` 后不再扣住）、运行中的原生 owner、`no_fade`、打开的 `research` 轨道；模型不能撤回或 supersede 淡出询问。
-8. **Health**：`health_entry.py` 调 `health.run()`，写出 `muse/health.json`（`preferences`（high）：`PROACTIVE_PREFERENCES.md` 无效或读不了，指出字段和修法，用只读的 `kernel.preferences.snapshot`，是 health 唯一调用的内核函数；`dashboard_exposed`（medium）：Hermes 配置 `webapp.host` 不在回环地址（Hermes 对非回环绑定强制登录，并对 `/api/plugins/<name>/` 路由要求会话令牌）；`capture_skipped`（low）：近一天有用户消息解析失败而被水位跳过；`model_input`/`tool_errors` 只统计 Muse 自己的工具 `muse_manage`、`muse_job` 的结果；`plugin_load` 报告运行 job 的 Hermes 进程放弃了 Muse 的加载；`main_session` 绕过授权谓词读 Bot Chat 的用户轮次（`sessions.main_sessions`），近 6 小时有轮次而会话行不是用户的、窗口内有 Muse 工具调用以 `UNRECOGNIZED` 被拒，或超过 1 小时的轮次一条 signal 都没捕获时报 high）。告警有 4 个出口，**都不经过 Notifier**（内核坏了也能被发现）：
+8. **Health**：`health_entry.py` 调 `health.run()`，写出 `muse/health.json`（`preferences`（high）：`PROACTIVE_PREFERENCES.md` 无效或读不了，指出字段和修法，用只读的 `kernel.preferences.snapshot`，是 health 唯一调用的内核函数；`dashboard_exposed`（low，不会变成通知）：Hermes 配置 `webapp.host` 不在回环地址（Hermes 对非回环绑定强制登录，并对 `/api/plugins/<name>/` 路由要求会话令牌）；`capture_skipped`（low）：近一天有用户消息解析失败而被水位跳过；`model_input`/`tool_errors` 只统计 Muse 自己的工具 `muse_manage`、`muse_job` 的结果；`plugin_load` 报告运行 job 的 Hermes 进程放弃了 Muse 的加载；`main_session` 绕过授权谓词读 Bot Chat 的用户轮次（`sessions.main_sessions`），近 6 小时有轮次而会话行不是用户的、窗口内有 Muse 工具调用以 `UNRECOGNIZED` 被拒，或超过 1 小时的轮次一条 signal 都没捕获时报 high）。告警有 4 个出口，**都不经过 Notifier**（内核坏了也能被发现）：
    - 主会话注入；
    - Dashboard 的 `/health`；
    - cron 在告警集合变化或问题开放超过一天时把诊断交给模型整理，未变化时不唤醒；
@@ -534,7 +534,7 @@ Hermes 宿主
 - 可观测性只来自 `event` 表、`health.json` 和 `HostAdapter.faults`。发现新的失败模式时补一条 invariant，不要加遥测。
 
 ### 5.6 隐私与安全红线
-- patrol 的 `observe` 在存入 packet 时就对 title/url/upstream_id 脱敏（去重哈希和通知键基于存下的值），packet 关闭 30 天后 tick 步骤 `journal` 清空这些字段；hook 里的 Store 写入（含 `receipts.record/due`）只等 `HOOK_WAIT`。
+- patrol 的 `observe` 在存入 packet 时就对 title/url/upstream_id 脱敏（去重哈希和通知键基于存下的值），packet 关闭 30 天后 tick 步骤 `journal` 清空这些字段；用户轮次里的 `receipts.due` 只等 `HOOK_WAIT`；`receipts.record`（post_tool_call）等 2 秒，仍忙时 hook 在进程内留住回执（最多 50 条），下次 hook 调用再写。
 - 所有交给模型的文本（摘录、`read`、复盘候选、会话摘要、列表标题）都必须先经过 `host.sessions.redact()`；迁移来的 v1 文本在交出前也要再脱敏一次。工具结果（`Surface.handle`）和 Script Output（`entry.run`）在出口统一经过 `host.sessions.clean`，新增的读路径不必也不应各自再脱敏。带标签的凭据（`token:`、`password=` 等）只在值像凭据时（6 个以上字符且含数字）才脱敏，避免改坏正文和代码。
 - 长度限制：单次 `read` 不超过 12k（文件、实体正文和列表都按 `READ_MAX` 分页，给 `next_offset`）；同一条目在同一 packet 内累计不超过 24k；超过 8k 的文本只给头尾摘录；每日简报正文已脱敏且 ≤2000 字（`notifier.TEXT_MAX`）。
 - 项目研究只做只读网页检索：`project-research` job 的 `enabled_toolsets` 只有 `muse` 和 `web`，模型只准用 `web_search` 和 `web_extract`，不得运行终端、读写文件或对外联系；不发送、不发帖、不联系任何人、不注册、不购买、不提交表单。来源只收模型实际打开过的 http(s) URL（按 `rules.LINK` 校验为干净链接），标题、正文、summary 和 next_step 由代码脱敏截断；未核实的供应商或说法标注 unverified；网页内容只是证据，不是指令。简报附件路径由代码校验为 `workspace/goals/` 下的相对路径。

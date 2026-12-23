@@ -15999,6 +15999,12 @@ def part_privacy(base):
     leaked = [n for n, t in secrets.items() if "[REDACTED]" not in redact(t)
               or any(part in redact(t) for part in t.replace("=", " ").replace(":", " ").split()[1:] if len(part) > 12)]
     check("R6 Bearer, JWT, AIza, ya29., glpat-, hf_, npm_ and password/passphrase values are redacted", not leaked, leaked)
+    placeholders = ["Password: required_field_name", "password: ${PASSWORD_VAR}", "password: SecretStr", "password={DB_PASSWORD}",
+                    "password: <your-password-here>", "password: %(password)s", "passphrase: prompt_for_input"]
+    check("R6 the password pattern skips placeholders, snake_case and CamelCase identifiers",
+          [t for t in placeholders if redact(t) != t] == [], [t for t in placeholders if redact(t) != t])
+    check("R6 and still catches a real digitless password or passphrase",
+          all("[REDACTED]" in redact(t) for t in ("password: correcthorsebattery", "Passphrase: Tr0ub4dour", "passphrase: purpleelephant")), None)
     prose = ["the bearer of news arrived", "Bearer authentication is used", "password reset link: https://example.com/reset",
              "password: when", "password = get_password(user)", "password=request.form['x']", "def bearer(x): return x",
              "see https://example.com/a/b?x=1&y=2#frag", "hf_short npm_short glpat-short ya29.short", "password: [REDACTED]",
@@ -16024,8 +16030,8 @@ def part_privacy(base):
                                                          {"enabled": True, "host": "all"})]
     quiet = [invariants.dashboard_exposed(w) for w in ({}, {"enabled": True, "host": "127.0.0.1"}, {"enabled": True, "host": "localhost"},
                                                        {"enabled": True, "host": "::1"}, {"enabled": False, "host": "10.0.0.2"})]
-    check("R7 Health warns (medium) when Hermes serves beyond this machine and stays ok on loopback or off",
-          all(i["level"] == "medium" and i["fix"] for i in exposed) and all(i["level"] == "ok" for i in quiet),
+    check("R7 Health notes (low, never a notice) when Hermes serves beyond this machine and stays ok on loopback or off",
+          all(i["level"] == "low" and i["fix"] for i in exposed) and all(i["level"] == "ok" for i in quiet),
           [i["level"] for i in exposed + quiet])
 
     # R8: hooks never wait 15 s for the Store; the job cache refreshes; a skipped message is counted
@@ -16039,7 +16045,25 @@ def part_privacy(base):
         waited = time.monotonic() - started
     lock.rollback()
     lock.close()
-    check("R8 receipts.record gives up within the hook wait on a busy Store", waited is not None and waited < 2, waited)
+    check("R8 receipts.record gives up after its 2 s wait, not 15 s, on a busy Store", waited is not None and 1.5 < waited < 6, waited)
+    # a busy Store at post_tool_call time keeps the receipt in process; the next hook call writes it
+    host.caller = lambda session_id="", **kw: "user"
+    hk0 = hooks.Hooks(k, clock=lambda: clock[0])
+    old_wait, receipts.RECORD_WAIT = receipts.RECORD_WAIT, 0.05
+    lock = sqlite3.connect(k.store.path, isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    try:
+        hk0.post_tool(tool_name="memory", args={"action": "add"}, session_id="s-busy", tool_call_id="call-busy",
+                      result=json.dumps({"success": False, "error": "x", "usage": "103/120 chars would exceed the limit"}),
+                      platform="cli")
+        held = len(hk0.unrecorded)
+    finally:
+        lock.rollback()
+        lock.close()
+        receipts.RECORD_WAIT = old_wait
+    hk0.record_receipts()
+    check("R8 a receipt that could not be written (busy Store) is kept and appears on the next hook call",
+          held == 1 and not hk0.unrecorded and any(e["natural_key"] == "call-busy" for e in k.store.query("memory_receipt")), held)
     rec = receipts.record(k, "call-r8", session_id="s-r8", tool="memory", state="failed", reason="capacity", now=T0)
     lock = sqlite3.connect(k.store.path, isolation_level=None)
     lock.execute("BEGIN IMMEDIATE")
@@ -16071,9 +16095,13 @@ def part_privacy(base):
     check("R8 job_named keeps the answer within its TTL and refreshes it after", (before, cached, refreshed) == ("patrol", "patrol", "feed"),
           (before, cached, refreshed))
 
-    host.sessions.skipped = 2
+    from hermes_muse.host.sessions import Turns
+    skipping = Turns()
+    skipping.skipped = 2
+    host.sessions.user_turns = lambda since, **kw: skipping
     intake.capture(k, T0 + 5)
-    host.sessions.skipped = 0
+    host.sessions.user_turns = host.user_turns
+    intake.capture(k, T0 + 7)  # a later call without skips adds nothing
     check("R8 a message that fails to parse is counted and Health capture_skipped (low) reports it",
           invariants.capture_skipped(k.store, T0 + 6)["level"] == "low" and invariants.capture_skipped(k.store, T0 + 6)["value"] == 2
           and invariants.capture_skipped(k.store, T0 + 2 * D)["level"] == "ok", None)

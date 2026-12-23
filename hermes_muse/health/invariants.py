@@ -430,7 +430,7 @@ def dashboard_exposed(web):
     except ValueError:
         loopback = False  # a name or a keyword such as `all`: more than this machine
     exposed = bool(web.get("enabled")) and not loopback
-    return item("dashboard_exposed", "medium" if exposed else "ok", int(exposed), 0,
+    return item("dashboard_exposed", "low" if exposed else "ok", int(exposed), 0,
                 f"Hermes serves its Webapp on {host}, not only on this machine; Muse's Dashboard routes rely on Hermes' sign-in"
                 if exposed else "not listening beyond this machine", (),
                 "Confirm the Hermes dashboard login is on (Hermes requires it for non-loopback binds), or set webapp.host to 127.0.0.1")

@@ -40,7 +40,7 @@ def capture(k, now):
         migration = store.meta("migration")
         since = migration["at"] if migration else now - D
     turns = k.adapter.sessions.user_turns(since)
-    skipped = getattr(k.adapter.sessions, "skipped", 0)
+    skipped = getattr(turns, "skipped", 0)  # per call (host Turns); a plain list has none
     if skipped:  # the watermark moves past a message that failed to parse: count it so Health can say so
         with store.atomic():
             store.set_meta("capture_skipped", [*[r for r in store.meta("capture_skipped", []) if r[0] > now - 7 * D], [now, skipped]])

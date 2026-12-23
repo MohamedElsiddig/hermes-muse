@@ -942,15 +942,15 @@ records the user's own choice. Not done: why and artifact buttons, and buttons o
 Patrol `observe` stores titles, URLs and upstream ids redacted (`host.sessions.redact`, then clipped); the duplicate hash and notice keys are
 computed over those stored values, so an item without a secret hashes as before. A packet's observed `title`, `upstream_id` and `url` are blanked
 30 days after it closed (tick step `journal`, at most once a day). The secret patterns also cover `Bearer` tokens, JWTs (`eyJ…`), `AIza…`,
-`ya29.`, `glpat-`, `hf_`, `npm_` and `password:`/`passphrase:` values of 8+ characters (not code, not an already redacted value).
-Writes made in the user's turn by memory-receipt hooks wait at most `HOOK_WAIT` (50 ms) for the Store and give up (the receipt stays pending).
+`ya29.`, `glpat-`, `hf_`, `npm_` and `password:`/`passphrase:` values of 8+ characters (not code, not an already redacted value, not a placeholder starting with `$ { < %`, not a snake_case or CamelCase identifier).
+`receipts.due` in the user's turn waits at most `HOOK_WAIT` (50 ms) and leaves the receipts pending. `receipts.record` (post_tool_call, off the critical path) waits 2 s; if the Store is still busy the hook keeps the receipt in process (50 at most) and writes it on its next hook call.
 
 ## Health
 
 `health_entry.py` runs `health.run()` every 30 minutes and atomically writes `muse/health.json`: the 7 host probes
 (`symbols`, `cron_sessions`, `delivery_semantics`, `delivery_target`, `signal_purity`, `config_location`, `home`)
 plus invariants over the Store, deliveries, Muse's own tool results (`muse_manage`, `muse_job`; other tools' output
-belongs to the host and the user's tools), jobs, the main session (`main_session`) and the plugin load (`plugin_load`), plus: `preferences` (high: PROACTIVE_PREFERENCES.md invalid or unreadable, which stops every delivery; the detail names the fields), `dashboard_exposed` (medium: `webapp.host` in the Hermes config is beyond loopback; Hermes puts a sign-in in front of every non-loopback bind and enforces its session token on `/api/plugins/<name>/` routes, so this asks you to confirm that), and `capture_skipped` (low: a user message the host returned but Muse could not parse, so the intake watermark moved past it). Each health item has an id, level
+belongs to the host and the user's tools), jobs, the main session (`main_session`) and the plugin load (`plugin_load`), plus: `preferences` (high: PROACTIVE_PREFERENCES.md invalid or unreadable, which stops every delivery; the detail names the fields), `dashboard_exposed` (low, so never a notice: `webapp.host` in the Hermes config is beyond loopback; Hermes puts a sign-in in front of every non-loopback bind and enforces its session token on `/api/plugins/<name>/` routes, so this asks you to confirm that), and `capture_skipped` (low: a user message the host returned but Muse could not parse, so the intake watermark moved past it). Each health item has an id, level
 (`ok/low/medium/high`), detail, evidence and fix. Alerts never use the Notifier; they reach the user through the
 main-session injection, the Dashboard and Desktop page, and a health job that asks an agent to phrase changed alerts.
 Unchanged alerts do not wake the agent until an incident has remained open for a day. A follow-up waits for the
