@@ -1024,10 +1024,16 @@ user's current message).
 The in-turn offer: `Hooks.offer_hint` calls `companion.reminder_offer`, which adds one `[Muse reminder offer]` line (choices Not now,
 Yes <time>, Change time, optionally Repeat) to the user's live turn when the message matches `companion.TIME_HINT` (English wording
 only), `proactive` is on, `muse-commitment` is not blocked, preferences are readable, the message is no commitment yet, has not been
-offered and is not an answer to a delivery. It marks the message in meta `reminder_offers` (ids and times, 7 days, 200 entries), so
+offered, is not an answer to a delivery and is not about an open commitment (a reply such as snooze/done, or a word shared with one; an
+open-commitments line alone no longer blocks it, and beside an offer that line shrinks to its rows with `+N more`). It marks the message in meta `reminder_offers` (ids and times, 7 days, 200 entries), so
 intake then drops only a hedge (`suggest`) for an offered message (`commitment: skipped`, `offered_in_turn`); an explicit `add`
 is kept, and returns the chat-made row when there is one, so nothing is lost or doubled. Shortcut: an offered message the agent
 never asked about is not captured later.
+
+Exact-time reminders (v0.9.3): a timed commitment without `prepare` is drafted `commitments.NOTICE_LEAD` (15 minutes) before it is due,
+with `not_before = due_at` in the payload; `notifier.schedule` gates from `max(now, not_before)`, so it stays held until the due time
+(claim re-checks keep it held) while `interactive` prep can start before it. The first tick after the due time wakes `muse-deliver`
+once (`commitments.wake_due`, marker `due_woken`). Editing, closing or forgetting before the due time withdraws it as before.
 
 ## Smart reminders: fire time (v0.8.1, WP-B)
 

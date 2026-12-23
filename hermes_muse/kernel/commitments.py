@@ -44,6 +44,7 @@ EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 # The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
 PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
 PREP_QUEUE, PREP_PUNCTUAL = 60 * 60, 5 * 60  # a request not yet offered waits up to an hour; an exact-time reminder is never over 5 minutes late
+NOTICE_LEAD = 15 * 60  # an exact-time reminder is drafted this long before it is due (held until then), so prep can start early
 PREP_LEAD = 20 * 60  # the run is requested this long before the due time, so an answer is ready when it is due
 PREP_LEASE, PREP_TRIES = 15 * 60, 2
 PREP_TEXT, BLOCKED_MAX, LINKS_MAX = 1500, 200, 5
@@ -313,6 +314,13 @@ def close(k, entity_id, state, now):
         return moved
 
 
+def listed(p, now, tz):
+    """Whether a commitment payload belongs on the open-commitments line: due today or reminded in the last 24 hours."""
+    due, reminded = p.get("due_at"), p.get("reminded_at")
+    return (type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == datetime.fromtimestamp(now, tz).date()
+            or type(reminded) in (int, float) and now - D <= reminded <= now)
+
+
 def _notice_text(what, quote):
     body = f"Reminder: {what}"
     if quote:
@@ -326,10 +334,12 @@ def due(k, now):
     rolled = rollover(k, now)
     rows = [e for e in k.store.query("commitment", state="open")
             if e["payload"].get("due_at") is not None and e["payload"].get("reminded_at") is None]
-    pending = [e for e in rows if e["payload"]["due_at"] <= now]
+    pending = [e for e in rows if e["payload"]["due_at"] <= now
+               or e["payload"].get("timed") and not e["payload"].get("prepare") and e["payload"]["due_at"] <= now + NOTICE_LEAD]
     early = [e for e in rows if e["payload"].get("prepare") and now < e["payload"]["due_at"] <= now + PREP_LEAD
              and (e["payload"].get("prep") or {}).get("due") != e["payload"]["due_at"]]
     if not pending and not early:
+        wake_due(k, now)
         return rolled + runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
     handled, woke, sent = 0, None, 0
@@ -347,7 +357,8 @@ def due(k, now):
         with k.store.atomic():
             e = k.store.get(candidate["id"])
             p = e["payload"]
-            if (e["state"] != "open" or p.get("due_at") is None or p["due_at"] > now
+            ahead = p.get("timed") and not p.get("prepare") and p.get("due_at") is not None and p["due_at"] <= now + NOTICE_LEAD
+            if (e["state"] != "open" or p.get("due_at") is None or p["due_at"] > now and not ahead
                     or p.get("reminded_at") is not None):
                 continue
             if p.get("prepare"):
@@ -357,14 +368,31 @@ def due(k, now):
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
-                           extra={"on_time": True} if p.get("timed") else None, now=now)
+                           extra={"on_time": True, "not_before": p["due_at"]} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
-            handled += 1
+            handled, sent = handled + 1, sent + bool(p.get("timed") and not ahead)  # an exact-time one drafted at its time, no earlier, goes out now
     if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout
         k.adapter.cron.wake(woke["id"])
     if sent:  # a fallback or ready answer drafted now goes out now, not at the next 10-minute delivery cycle
         wake_deliver(k)
+    wake_due(k, now)
     return rolled + handled + runway(k, now)
+
+
+def wake_due(k, now):
+    """An exact-time reminder drafted ahead (`not_before`) that has just become eligible wakes the deliver job once (marker `due_woken`), so it goes out
+    at its time instead of at the next 10-minute cycle."""
+    marked = 0
+    for e in k.store.query("notice", state="scheduled"):
+        p = e["payload"]
+        if p.get("not_before") and not p.get("due_woken") and (p.get("next_eligible") or 0) <= now:
+            with k.store.atomic():
+                cur = k.store.get(e["id"])
+                if cur["state"] == "scheduled" and not cur["payload"].get("due_woken"):
+                    patch(k.store, cur["id"], reason="due:woken", payload={"due_woken": now}, now=now)
+                    marked += 1
+    if marked:
+        wake_deliver(k)  # outside the transactions
 
 
 # -- prepared reminders ---------------------------------------------------------------------------------

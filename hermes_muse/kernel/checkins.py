@@ -50,7 +50,7 @@ CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
-PREP_NEAR, PREP_ON_TIME, PREP_MIN, TAIL = 15 * 60, 5 * 60, 120, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
+PREP_NEAR, PREP_ON_TIME, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 5 * 60, 120, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
 
 
 def rows(k):

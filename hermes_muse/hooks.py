@@ -93,17 +93,17 @@ def _stamp(at, tz):
     return datetime.fromtimestamp(at, tz).strftime("%Y-%m-%d %H:%M")
 
 
-def commitments_line(rows, now, tz):
-    """One injected line for open commitments due today or reminded in the last 24 hours; read-only."""
-    today = datetime.fromtimestamp(now, tz).date()
+def commitments_line(rows, now, tz, short=False):
+    """One injected line for open commitments due today or reminded in the last 24 hours; read-only. `short`: rows and a
+    pointer only, for a turn where the reminder offer needs the room."""
     picked = []
     for e in rows:
         p = e.get("payload") or {}
         due, reminded = p.get("due_at"), p.get("reminded_at")
-        due_today = type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == today
-        reminded_recent = type(reminded) in (int, float) and now - D <= reminded <= now
-        if not (due_today or reminded_recent):
+        if not commitments.listed(p, now, tz):
             continue
+        due_today = type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == datetime.fromtimestamp(now, tz).date()
+        reminded_recent = type(reminded) in (int, float) and now - D <= reminded <= now
         parts = []
         if due_today:
             parts.append(f"due {_stamp(due, tz)} profile time")
@@ -120,11 +120,14 @@ def commitments_line(rows, now, tz):
             series = (f" (repeats {rule} {r.get('at')}: Done means done for this one, next is {_stamp(after, tz)} "
                       f"profile time; Drop ends the series)")
         picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
-                       f'{e["id"]} "{what}" {", ".join(parts)}{series}'))
+                       f'{e["id"]} "{what}" {", ".join(parts)}{"" if short else series}'))
     if not picked:
         return None
     picked.sort(key=lambda item: item[:3])
     head = "; ".join(item[3] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
+    if short:
+        return (f"[Muse open commitments] {head}. Not about this message; if the user answers one, apply it with "
+                f"muse_manage commitment_update (state done or dropped, or a new due_at).")
     return (f"[Muse open commitments] {head}. In this reply, for a due reminder or item the user is answering, ask once "
             f'with native clarify choices ["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"] (the first writes '
             f'nothing: Hermes marks it "(Recommended)"; there is no Drop button, a typed drop still maps: "Drop" -> state="dropped") '
@@ -336,13 +339,18 @@ class Hooks:
         self._cancel(session_id)
         now = self.clock()
         self._mark(session_id, now, True)
+        commit = self.commitment_hint(now)
         lines = [health.injection(self.k.home, now), self._changed(session_id, self.summary(now)),
-                 self.receipts(session_id, now), self.commitment_hint(now), self.annual_date_hint(now),
+                 self.receipts(session_id, now), commit, self.annual_date_hint(now),
                  self.suggestion_hint(), self.card_hint(now), self.deck_hint(now)]
         lines = [line for line in lines if line]
         lines += self.reply_hint(kwargs, now, lines)
         lines += self.setup_hint(session_id, kwargs, now, lines)
-        lines += self.offer_hint(session_id, kwargs, now, lines)
+        # the reminder offer has the room before the open-commitments line: with an offer that line shrinks to its rows
+        offer = self.offer_hint(session_id, kwargs, now, [line for line in lines if line is not commit])
+        if offer and commit:
+            lines[lines.index(commit)] = self.commitment_hint(now, short=True)
+        lines += offer
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 
@@ -430,9 +438,9 @@ class Hooks:
             return None
         return receipts.explain(hits)
 
-    def commitment_hint(self, now):
+    def commitment_hint(self, now, short=False):
         """One line for open commitments due today or reminded in the last day; read-only, repeated each turn."""
-        return commitments_line(self.k.store.query("commitment", state="open"), now, self.k.tz())
+        return commitments_line(self.k.store.query("commitment", state="open"), now, self.k.tz(), short)
 
     def annual_date_hint(self, now):
         """One line for active annual dates on a lead day; read-only, repeated each turn."""

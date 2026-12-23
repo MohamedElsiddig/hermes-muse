@@ -207,13 +207,24 @@ def promises(text):
 
 # shortcut: a captured promise may echo text Muse had read (mail, a page); it is only ever quoted back as a one-line
 # title, so filter by source if that is not enough.
+REPLYING = re.compile(r"\b(snooze|done|finished|drop (?:it|this)|forget (?:it|this)|postpone|reschedule)\b", re.I)
+
+
+def about_open(k, message, now):
+    """Whether a message is about a commitment on the open-commitments line (due today or reminded lately): it answers a
+    reminder (snooze, done...) or shares words with one."""
+    said, tz = _words(message), k.tz()
+    return bool(REPLYING.search(message) or any(said & _words(c["payload"].get("what") or "") for c in k.store.query("commitment", state="open")
+                                                if commitments.listed(c["payload"], now, tz)))
+
+
 def reminder_offer(k, session_id, message, history, now, taken=()):
     """The in-turn "Want a reminder?" line for a live user message that sounds like something to remember, once per
     message: the message is marked offered (meta reminder_offers, ids only) so intake does not ask again. Nothing when
     proactive is off, the topic is blocked or preferences are unreadable, the message is already a commitment or was
-    offered, or it answers a Muse delivery (reply buttons own that turn)."""
+    offered, it answers a Muse delivery (reply buttons own that turn), or it is about an open commitment."""
     if (not isinstance(message, str) or not TIME_HINT.search(message) or EXPLICIT.search(message)
-            or answered(history, message) or any(line.startswith("[Muse open commitments]") for line in taken)):
+            or answered(history, message)):
         return None
     try:
         prefs = preferences(k.home)
@@ -222,7 +233,7 @@ def reminder_offer(k, session_id, message, history, now, taken=()):
     turn = k.adapter.sessions.live_turn(session_id)
     if (not prefs["proactive"] or notifier.COMMITMENT_TOPIC in prefs["blocked_topics"] or not turn
             or turn.get("status") == HOST_ERROR or turn["machinery"]
-            or len("\n".join(taken)) + len(OFFER) >= BUDGET):
+            or len("\n".join(taken)) + len(OFFER) >= BUDGET or about_open(k, message, now)):
         return None
     ref = turn["ref"]
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no offer this turn

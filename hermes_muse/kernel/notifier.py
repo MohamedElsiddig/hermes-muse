@@ -443,7 +443,7 @@ def schedule(k, e, now, prefs=None):
     capped = "ordinary" if level == "cap" and requested != "ordinary" else requested
     priority = capped if p.get("asked") else effective(k.store, capped, prefs, now, tz)  # a Check In Now is not rationed
     spent = spent_today(k.store, priority, now, tz)
-    opens = gate(priority, prefs, now, tz, spent)
+    opens = gate(priority, prefs, max(now, p.get("not_before") or 0), tz, spent)  # not_before: an exact-time reminder drafted ahead
     eligible = cooled(k.store, p, e["natural_key"], priority, opens)
     if p.get("topic") and p["topic"] in prefs["blocked_topics"] or eligible is None:
         return drop(k, e, "topic_blocked" if eligible is not None else "priority_off", now)
@@ -458,7 +458,7 @@ def schedule(k, e, now, prefs=None):
         moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
                       payload={"next_eligible": eligible, **over}, now=now,
                       deadline=candidates.extended(e, eligible) if eligible > now else None)
-        if moved and eligible > now:
+        if moved and eligible > max(now, p.get("not_before") or 0):
             limit = prefs.get(f"{priority}_per_day")
             why = "cooldown" if eligible > opens else "budget" if limit is not None and spent >= limit else "quiet_hours"
             candidates.record_decision(k.store, moved, stage="schedule", reason=why, verdict="held", now=now, tz=tz, until=eligible)
