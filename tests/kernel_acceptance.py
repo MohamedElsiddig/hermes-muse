@@ -6393,7 +6393,7 @@ def part_commitment(base):
         evidence = f"commitment:{eid}"
         return [n for n in kd.store.query("notice") if evidence in (n["payload"].get("evidence") or ())]
 
-    clock_d[0] = d1 - 60
+    clock_d[0] = d1 - 20 * 60  # an exact-time reminder is drafted 15 minutes ahead (v0.9.3), held until due_at
     before = kd.tick()
     check("K1 before due_at nothing is reminded",
           before.get("commitments") == 0 and not notices_for(cd1["id"]) and kd.store.get(cd1["id"])["payload"]["reminded_at"] is None,
@@ -19391,6 +19391,76 @@ def part_v092_prep(base):
     return k
 
 
+def part_v093_timed(base):
+    """v0.9.3: an exact-time reminder is drafted up to 15 minutes ahead and held until its due time, so its prep starts before it;
+    the first tick after the due time wakes deliver once."""
+    from hermes_muse.kernel import checkins, commitments, notifier
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), clock, host
+
+    def row(k, ref, due, timed=True):
+        return commitments.add(k, ref, kind="reminder", what="Pay the synthetic invoice", quote="pay it", due_at=due, timed=timed, now=T0 - D)
+
+    def notice(k, e):
+        return next((n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ())), None)
+
+    k, clock, host = world("ahead")
+    due = T0 + 600
+    e = row(k, "a:1", due)
+    commitments.due(k, T0)
+    n = notice(k, e)
+    p = k.store.get(n["id"])["payload"]
+    check("v093 a timed commitment due in 10 min has its notice drafted now, held until the due time, with reminded_at set",
+          n and n["state"] == "scheduled" and p["next_eligible"] == due and p["on_time"]
+          and k.store.get(e["id"])["payload"]["reminded_at"] == T0, p)
+    checkins.prep_tick(k, T0)
+    prep = k.store.get(n["id"])["payload"].get("prep") or {}
+    check("v093 its prep is requested before the due time and waits until due + 300 s", prep.get("state") == "requested"
+          and prep.get("until") == due + 300 and "job-checkin" in host.woken, prep)
+    check("v093 nothing is claimed before the due time", notifier.claim(k, host.cron.job("deliver"), "x-early", T0 + 300) == [])
+    host.woken.clear()
+    commitments.due(k, T0 + 300)
+    check("v093 no deliver wake before it is eligible", "job-deliver" not in host.woken, host.woken)
+    commitments.due(k, due + 5)
+    commitments.due(k, due + 20)
+    check("v093 the first tick after the due time wakes deliver once", host.woken.count("job-deliver") == 1
+          and k.store.get(n["id"])["payload"].get("due_woken") == due + 5, host.woken)
+
+    k, clock, host = world("edit")
+    e = row(k, "e:1", T0 + 600)
+    commitments.due(k, T0)
+    n = notice(k, e)
+    commitments.update(k, e["id"], due_at=T0 + 3600, timed=True, now=T0 + 10)
+    check("v093 editing due_at before the due time withdraws the early notice", k.store.get(n["id"])["state"] == "withdrawn",
+          k.store.get(n["id"])["state"])
+    e2 = row(k, "e:2", T0 + 700)
+    commitments.due(k, T0 + 20)
+    n2 = notice(k, e2)
+    commitments.close(k, e2["id"], "done", T0 + 30)
+    check("v093 closing the commitment before the due time withdraws the early notice", n2 and k.store.get(n2["id"])["state"] == "withdrawn", n2)
+
+    k, clock, host = world("dateonly")
+    e = row(k, "d:1", T0 + 600, timed=False)
+    commitments.due(k, T0)
+    check("v093 a reminder without an exact time is not drafted ahead", notice(k, e) is None, None)
+    commitments.due(k, T0 + 600)
+    check("v093 it is drafted at its due time as before", notice(k, e) is not None and "on_time" not in notice(k, e)["payload"], None)
+
+    k, clock, host = world("off", interactive=False)
+    e = row(k, "o:1", T0 + 600)
+    commitments.due(k, T0)
+    n = notice(k, e)
+    check("v093 with interactive off the early notice is drafted but not requested", n is not None
+          and checkins.prep_tick(k, T0) == 0 and not (k.store.get(n["id"])["payload"].get("prep")), None)
+    return k
+
+
 def part_v09_fence_hq(base):
     """v0.9 WP-E (D43): the Hermes HQ app's device reads, a built-in fence family that is off until `fence_hq` is on."""
     from hermes_muse import fence_rules
@@ -19487,7 +19557,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v09_fence_hq", part_v09_fence_hq)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v093_timed", part_v093_timed), ("v09_fence_hq", part_v09_fence_hq)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

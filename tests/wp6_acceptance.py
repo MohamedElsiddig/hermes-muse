@@ -5,6 +5,7 @@ Temporary HERMES_HOME only; the scheduler never runs, so no job executes and not
 Usage: PYTHONPATH=<hermes-agent> <hermes venv python> tests/wp6_acceptance.py
 """
 import json
+import re
 import os
 import shutil
 import sqlite3
@@ -1334,6 +1335,22 @@ def part_v08_offer(base):
         snooze = ctx("owner", "snooze it until tomorrow")
         check("v08 a message beside the open-commitments line (\"snooze it until tomorrow\") gets no offer",
               "[Muse open commitments]" in snooze and "[Muse reminder offer]" not in snooze, snooze[-300:])
+        # v0.9.3: a busy day does not kill the offer; a message about an open commitment still gets none
+        for n in range(12):
+            commitments.add(k, f"owner:busy-{n}", kind="reminder", what=f"Synthetic errand number {n} for the garage", due_at=now,
+                            origin="chat", now=now)
+        dentist = "I need to call the dentist on Thursday at 3pm"
+        say("owner", dentist)
+        busy = ctx("owner", dentist)
+        c_busy = next((ln for ln in busy.splitlines() if ln.startswith("[Muse open commitments]")), "")
+        check("v093 with 12 open commitments due today the offer still fires, beside a short commitments line of 3 rows and +N more, within the budget",
+              "[Muse reminder offer]" in busy and re.search(r"; \+\d+ more\.", c_busy)
+              and c_busy.count("profile time") == 3 and len(busy) < 1500, [len(busy), c_busy])
+        about = "I should check on the garage errand on Friday at 4pm"
+        say("owner", about)
+        touched = ctx("owner", about)
+        check("v093 a message sharing words with an open commitment gets no offer", "[Muse reminder offer]" not in touched
+              and "[Muse open commitments]" in touched, touched[-300:])
     finally:
         os.environ.update(saved)
 
