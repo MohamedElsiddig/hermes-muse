@@ -178,8 +178,8 @@ def titles(goals):
 # The one choice table. An entry is a function (store, notice, now) -> (choices, what each choice does, on_card) or None.
 # Choices are in display order with the one that writes nothing FIRST: Hermes marks the first "(Recommended)". Every
 # mapping is an existing muse_manage action; `on_card` is True when the Desktop card already offers the same buttons.
-# The first entry that fits a notice wins. To add one (runway, meeting prep), write a function like these and append it to
-# REPLY; nothing else in this file changes.
+# The first entry that fits a notice wins. To add one, write a function like these and append it to REPLY (a goal runway
+# nudge also carries `deadline_fire`, so _runway sits before _goal); nothing else in this file changes.
 def _answer(e, label="the label"):
     """The first step of a choice on a question notice (a tell cannot be answered)."""
     if e["payload"].get("kind") != "ask":
@@ -240,7 +240,30 @@ def _start(store, e, now):
             "returns. Hide: value=hide.", False)
 
 
-REPLY = [_ask_options, _assignment, _goal, _loop, _start]
+def _runway(store, e, now):
+    p = e["payload"]
+    if e["natural_key"].rsplit(":", 1)[-1].startswith("runway"):  # the commitment nudge; the card already has Done and Drop
+        c = cards._subject(store, p, notifier.COMMITMENT_TOPIC, "commitment")
+        if not c or c["state"] != "open":
+            return None
+        return (("On track", "Done", "Drop"), f'Done: commitment_update id={c["id"]} state=done. Drop: state=dropped.', True)
+    if p.get("runway") and p.get("goal_id") and not p.get("answer"):  # the goal nudge, from the deadline detector
+        return (("On track", "Need help"), f'Need help: read(kind=goal id={p["goal_id"]}), then offer ONE read-only check or draft '
+                "and write nothing until they pick it.", False)
+    return None
+
+
+def _meeting(store, e, now):
+    p = e["payload"]
+    ref = next(iter(p.get("evidence") or ()), None)
+    m = store.get(ref) if ref else None
+    if p.get("topic") != notifier.MEETING_TOPIC or p.get("meeting") != "prep" or not m or m["kind"] != "meeting":
+        return None
+    return (("Not now", "Keep prepping these", "Not important"), f'Keep prepping: feedback kind=meeting id={m["id"]} value=useful. '
+            "Not important: value=stop.", False)
+
+
+REPLY = [_ask_options, _assignment, _runway, _goal, _loop, _start, _meeting]
 REPLY_MAX = 3  # notices one reply-buttons line covers
 REPLY_HEAD = ("[Muse reply buttons] The user is answering a Muse delivery. Per item: if their message already settles it, "
               "apply it; else ask ONCE now with native clarify (one call, one question per item) and exactly these choices, in "
