@@ -211,15 +211,21 @@ arguments carry `notify_when_ready: false`, and so does any user-added tool name
 `mobile_request_result`. With the flag on (Hermes Mobile's default) and `cron.allow_agent_scheduling` set, a pending
 request would schedule a follow-up agent run in the profile that is not a Muse run and so not fenced.
 
-**Tools you add.** The same card adds read-only tools by exact name (`fence_tools`, at most 30: `{name, jobs}`, jobs
+**Tools you add.** The same card adds read-only tools by exact name (`fence_tools`, at most 30: `{name, jobs, args}`, jobs
 default patrol, watch and check-in), for example a connector or MCP tool without a read-only hint. A name is 1-128
 letters, digits and `_ . : -`; it is split into words (on those characters and camelCase) and refused when a word is a
 write word (the command write verbs plus log, start, stop, complete, add, schedule, submit, toggle, enable, disable,
 insert, put, patch, modify, rename, share, invite, call, dial, play, generate, manage, execute, launch, kill) or names a
 family Muse refuses or rules separately (terminal, shell, code, file, process, memory, cron, delegate, subagent, browser,
-computer, message, web, vision, video, image, muse, skill, todo, clarify, connection, connector, ...), or when it is a
-built-in name. An added tool counts as a read, in its jobs only; every other unknown name stays refused. Chat may only
-remove an added tool or give it fewer jobs. The check is by name, so a tool that writes under a harmless name passes:
+computer, web, vision, video, image, muse, skill, clarify), or when it is a built-in name. Words that only mark a domain
+(message, messages, messaging, todo, connection, connector) no longer refuse a name that has no write word; the card
+warns before saving ("This tool's name mentions messages. Only allow it if it only reads."). An entry may also carry `args` (`{name: value}`, at most 5, JSON scalars): a call is refused as `tool_args`, naming the
+arguments to pass, unless it carries every one with exactly that value; this is how a tool of any app's plugin is made safe
+to run unattended (the Hermes Mobile `notify_when_ready: false` rule is the built-in case of the same check and still
+refuses as `phone_follow_up`). The card's "Refused recently" list (names and counts from the last 7 days of
+`meta.fence_audit`, only names that could be allowed, served in `GET /settings` as `fence.refused`) has an "Allow as read
+tool" button that pre-fills the form and saves nothing. An added tool counts as a read, in its jobs only; every other unknown name stays refused. Chat may only
+remove an added tool, give it fewer jobs or add required `args`; removing or changing one is Dashboard only. The check is by name, so a tool that writes under a harmless name passes:
 the choice is yours, and Health `fence_commands` lists every added tool by name and job.
 
 **Approved read commands.** Patrol, watch and check-in runs may also call `terminal` with exactly one of these built-ins
