@@ -349,7 +349,7 @@ withdraws it; invalid preferences fail the step before anything is marked. Updat
 undated commitments never notify. A due the user gave with a time of day (code-derived `timed: true`; intake, suggestion accept and
 `commitment_update` all set it from the due string, and changing `due_at` resets it) puts `on_time: true` on the reminder notice, which
 then skips quiet hours (`notifier.topic_prefs` opens the waking window) and is sent at its due time; a date-only due (09:00) and rows
-without `timed` still wait for waking hours, and the budget, `blocked_topics` and `proactive` still apply. The main session reads them (`read(kind="commitment")`, `status` open counts) and
+without `timed` still wait for waking hours (preference `timed_reminders_quiet_hours`, default true, a missing key reads as true, editable in chat and on the Manage tab: when false `topic_prefs` opens no window, so every reminder waits, decided at schedule and at claim), and the budget, `blocked_topics` and `proactive` still apply. The main session reads them (`read(kind="commitment")`, `status` open counts) and
 ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdrawn) or updates/closes it directly with
 `muse_manage commitment_update` (user-only: `state` done/dropped closes it; `due_at` or `what` edits it; at least one
 is given and `state` cannot be combined with them; a same-state terminal replay returns `unchanged` without writing;
@@ -989,10 +989,10 @@ and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /comm
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
 profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,
 preferences are invalid or the clock read fails) and preferences holds
-only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `start_hour`, `end_hour`, `ordinary_per_day`,
+only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `timed_reminders_quiet_hours`, `start_hour`, `end_hour`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `daily_max`, `min_gap_minutes`, `bundle_max`, `blocked_topics`), plus the revision, merged values, defaults, field
 schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage
-tab loads settings and offers a Daily brief switch plus a Proactive delivery card (waking hours, daily caps with
+tab loads settings and offers a Daily brief switch, an Exact-time reminders switch plus a Proactive delivery card (waking hours, daily caps with
 blank nullable caps as unlimited and 0 off, urgent cap, and removable blocked-topic chips), both built from the
 server field schemas and `capabilities.writes`. Numeric inputs, chips and the switch share one revision; the card
 shows an Unsaved changes badge, Discard resets drafts, and Save sends only changed fields with that revision.
