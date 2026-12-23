@@ -62,6 +62,23 @@ def enum(*values):
 
 S, REF = {"type": "string"}, {"type": "string", "description": "a ref from this packet"}
 ASSIGNED = ("dispatch", "forwarded")  # patrol verdicts on an observed item that a rule sends to an executor
+PREPARED = {**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artifacts.KINDS),
+                title={"type": "string", "maxLength": artifacts.TITLE_MAX},
+                body={"type": "string", "maxLength": artifacts.BODY_MAX, "description": "the draft, options or findings themselves, in markdown"},
+                decision_needed={"type": "string", "maxLength": artifacts.DECISION_MAX},
+                commit_boundary={"type": "string", "maxLength": artifacts.BOUNDARY_MAX, "description": "what has not been done and waits for the user"},
+                checked_at={"type": "string", "maxLength": artifacts.CHECKED_MAX},
+                options={"type": "array", "minItems": artifacts.OPTIONS_MIN, "maxItems": artifacts.OPTIONS_MAX,
+                         "items": obj(["label", "verification"], label={"type": "string", "maxLength": artifacts.LABEL_MAX},
+                                      verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})},
+                send=obj(["channel", "to"], channel={"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z][a-z0-9_.-]*$",
+                                                     "description": "the tool the user's agent will send with, for example email"},
+                         to={"type": "array", "minItems": 1, "maxItems": REPLY_WITH_MAX, "items": {"type": "string", "maxLength": ADDRESS_MAX},
+                             "description": "recipients: only addresses from this item's reply.with"},
+                         subject={"type": "string", "maxLength": deck.SUBJECT_MAX})),
+          "description": "send of an observed item: work you already did for it, kept as a file that goes with the notice"}
+
+
 SCHEMAS = {  # design 2.6: one result shape per item kind group
     "intake": obj(["ref", "disposition"], ref=REF, disposition=enum(*intake.DISPOSITIONS),
                   facts={"type": "array", "items": S, "maxItems": 20},
@@ -109,21 +126,7 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                   urgent_reason={"type": "string", "maxLength": candidates.TEXTS["urgent_reason"], "description": "priority=urgent: the concrete harm of waiting; required"},
                   score=obj(candidates.COMPONENTS, **{c: {"type": "number", "minimum": 0, "maximum": 1} for c in candidates.COMPONENTS}),
                   start={"type": "string", "maxLength": deck.PROMPT_MAX, "description": "send: offer a Start card; one English instruction to draft, prepare, summarize, research or check something, never to send, pay, book or delete"},
-                  prepared={**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artifacts.KINDS),
-                                  title={"type": "string", "maxLength": artifacts.TITLE_MAX},
-                                  body={"type": "string", "maxLength": artifacts.BODY_MAX, "description": "the draft, options or findings themselves, in markdown"},
-                                  decision_needed={"type": "string", "maxLength": artifacts.DECISION_MAX},
-                                  commit_boundary={"type": "string", "maxLength": artifacts.BOUNDARY_MAX, "description": "what has not been done and waits for the user"},
-                                  checked_at={"type": "string", "maxLength": artifacts.CHECKED_MAX},
-                                  options={"type": "array", "minItems": artifacts.OPTIONS_MIN, "maxItems": artifacts.OPTIONS_MAX,
-                                           "items": obj(["label", "verification"], label={"type": "string", "maxLength": artifacts.LABEL_MAX},
-                                                        verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})},
-                                  send=obj(["channel", "to"], channel={"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z][a-z0-9_.-]*$",
-                                                                       "description": "the tool the user's agent will send with, for example email"},
-                                           to={"type": "array", "minItems": 1, "maxItems": REPLY_WITH_MAX, "items": {"type": "string", "maxLength": ADDRESS_MAX},
-                                               "description": "recipients: only addresses from this item's reply.with"},
-                                           subject={"type": "string", "maxLength": deck.SUBJECT_MAX})),
-                            "description": "send of an observed item: work you already did for it, kept as a file that goes with the notice"},
+                  prepared=PREPARED,
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
                   expected_end={"type": "string", "maxLength": 40, "description": "dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies"},
@@ -206,11 +209,14 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                              "items": obj(["text", "category"], text={"type": "string", "maxLength": 300}, category=enum(*checkins.CATEGORIES),
                                           ref={"type": "string", "maxLength": 200, "description": "a context ref this finding is about"})},
                    sources={"type": "array", "maxItems": checkins.MAX_SOURCES, "items": {"type": "string", "maxLength": 100},
-                            "description": "the live sources you read, by name as you report them; empty when none"}),
+                            "description": "the live sources you read, by name as you report them; empty when none"},
+                   text={"type": "string", "maxLength": commitments.PREP_TEXT, "description": "reminder: the prepared answer"},
+                   blocked={"type": "string", "maxLength": commitments.BLOCKED_MAX, "description": "reminder: what you could not read"},
+                   prepared={**PREPARED, "description": "reminder with output file or draft: the work as a file that goes with the reminder"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "meeting": "patrol", "goal": "goals", "signal": "goals",
                "review": "review", "interest": "feed", "assignment": "assignment", "opportunity": "opportunity",
-               "research": "research", "recheck": "recheck", "maintenance": "maintenance", "edition": "edition", "checkin": "checkin"}
+               "research": "research", "recheck": "recheck", "maintenance": "maintenance", "edition": "edition", "checkin": "checkin", "reminder": "checkin"}
 TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nightly": ("goals", "review", "opportunity", "maintenance"),
                 "feed": ("feed",), "ponder": ("patrol",), "research": ("research",), "recheck": ("recheck",),
                 "edition": ("edition",), "checkin": ("checkin",)}
@@ -469,7 +475,7 @@ def clip(job, payload):
     if job in ("recheck", "edition"):
         return {"items": recheck.clipped(payload)}
     if job == "checkin":
-        return {"context": checkins.clipped(payload)}
+        return {"context": checkins.clipped(payload), "items": checkins.clipped_items(payload)}
     if job == "patrol":
         return {"items": lookback.clipped(payload["items"])}
     return {}
@@ -817,6 +823,7 @@ HANDLERS = {
     "maintenance": lambda k, i, r, now: maintenance.record(k, i, {**r, "origin": origin_of(i)}, now),
     "edition": editions.editor_result,
     "checkin": lambda k, i, r, now: checkins.submit(k, i, r, now),
+    "reminder": commitments.prepared,
 }
 REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref", "notice_ref", "slot_ref")
 

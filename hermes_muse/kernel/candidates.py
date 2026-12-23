@@ -29,7 +29,8 @@ TYPE_INTERRUPTION = {"awaited": 0, "prepared": 1, "goal": 2, "followup": 2, "ale
 NEEDS_DECISION = ("prepared", "goal", "followup")
 TEXTS = {"claim": 300, "rationale": 300, "novelty_basis": 300, "decision_needed": 200, "urgent_reason": 200}
 FIELDS = ("type", "freshness", "score", *TEXTS)
-STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow", "editor", "draft")
+STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow", "editor", "draft", "prepare")
+PREP_WHY = ("timeout", "empty", "job_off", "circuit", "cap", "veiled", "error")  # why a prepared reminder went out as the plain one
 REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
@@ -42,6 +43,7 @@ REASONS = (
     "edition_drop", "edition_rewrite", "edition_editor_fallback", "detector_skip", "detector_dropped",
     "native_unavailable", "native_duplicate", "native_unknown",
     "draft_approved", "draft_declined", "draft_edited", "draft_expired", "meeting_skip", "runway_absorbed",
+    "prep_late", *(f"prep_fallback:{w}" for w in PREP_WHY),
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 HIDDEN_AFTER = (7 * D, 30 * D, 30 * D)  # a topic rests after its first, second and later hidden card (K13-T28)

@@ -13,6 +13,11 @@ Optional extras (v0.8, all absent on a plain row): `prepare` (the user's own ins
 `repeat` {every, n, weekday, day, at} with `occurrence` (the scheduled time, apart from a snoozed due_at) and
 `occurrences`. One row is one series: done advances it to the next occurrence (`advance`), dropped ends it, a due_at
 change alone moves only the current occurrence. `origin: chat` marks a row made in the live turn (commitment_create).
+
+Prepared reminders (v0.8.1): a due row with `prepare` records `prep` (requested) and wakes the check-in job; its packet
+offers one `reminder` item and `prepared` turns the run's answer into the reminder text. Every path (answer, nothing,
+timeout, job off, the cost breaker, the daily cap, a Sensitive person, a late answer) ends in the same notifier.draft with
+key commitment:<id>:<due_at>, and reminded_at is set in that same transaction: never silent, never twice.
 """
 import re
 from calendar import monthrange
@@ -20,8 +25,8 @@ from datetime import date, datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import notifier
-from .common import D, one, patch, preferences
+from . import candidates, notifier
+from .common import D, local_day, one, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "reminder")
@@ -35,6 +40,12 @@ REPEATS = ("day", "weekdays", "week", "month", "days")
 OUTPUTS = ("answer", "file", "draft")
 EVERY_DAYS = (2, 30)
 EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
+# The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
+PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
+PREP_LEASE, PREP_TRIES = 15 * 60, 2
+PREP_TEXT, BLOCKED_MAX, LINKS_MAX = 1500, 200, 5
+WHYS = candidates.PREP_WHY
+ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def text(value, field, limit, *, required=False):
@@ -296,7 +307,7 @@ def due(k, now):
     if not pending:
         return rolled + runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
-    handled = 0
+    handled, woke = 0, None
     for candidate in pending:
         with k.store.atomic():
             e = k.store.get(candidate["id"])
@@ -304,13 +315,214 @@ def due(k, now):
             if (e["state"] != "open" or p.get("due_at") is None or p["due_at"] > now
                     or p.get("reminded_at") is not None):
                 continue
+            if p.get("prepare"):
+                done, job = fire(k, e, now)
+                handled, woke = handled + done, woke or job
+                continue
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
                            extra={"on_time": True} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
             handled += 1
+    if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout
+        k.adapter.cron.wake(woke["id"])
     return rolled + handled + runway(k, now)
+
+
+# -- prepared reminders ---------------------------------------------------------------------------------
+def _cleared(k, p):
+    """Whether a job run may see this row: it names no person on a Sensitive page (None while the pages cannot be read)."""
+    from . import claims
+    return claims.offerable(k)({"payload": {"subject": " ".join(str(p.get(f) or "") for f in ("what", "quote", "prepare"))}}) is True
+
+
+def _refusal(k, e, job, now):
+    """Why a row cannot be prepared now (a PREP_WHY value), else None."""
+    from . import ops
+    if not job or not job.get("enabled", True):
+        return "job_off"
+    if ops.held(k.store, "checkin", now) is not None:
+        return "circuit"
+    if not _cleared(k, e["payload"]):
+        return "veiled"
+    if (k.store.meta(PREP_COUNTS) or {}).get(local_day(now, k.tz()), 0) >= PREP_DAILY:
+        return "cap"
+    return None
+
+
+def fire(k, e, now):
+    """A due, un-reminded row with `prepare` (caller holds the transaction): (1 when it was reminded now, the job to wake).
+    It requests the run once per due time, waits for it, and falls back at the timeout or when the run cannot be had."""
+    p, prep = e["payload"], e["payload"].get("prep")
+    if prep and prep.get("due") == p["due_at"]:
+        if prep.get("state") in ("requested", "offered") and now - prep["at"] < PREP_TIMEOUT:
+            return 0, None
+        return int(bool(fallback(k, e, "timeout" if prep.get("state") in ("requested", "offered") else "error", None, now))), None
+    job = k.adapter.cron.job(PREP_JOB)
+    if (why := _refusal(k, e, job, now)):
+        return int(bool(fallback(k, e, why, None, now))), None
+    day = local_day(now, k.tz())
+    counts = {d: n for d, n in (k.store.meta(PREP_COUNTS) or {}).items() if d >= local_day(now - 7 * D, k.tz())}
+    k.store.set_meta(PREP_COUNTS, {**counts, day: counts.get(day, 0) + 1})
+    patch(k.store, e["id"], reason="commitment:prepare", now=now,
+          payload={"prep": {"due": p["due_at"], "state": "requested", "at": now, "tries": 0}})
+    return 0, job
+
+
+def prep_item(k, now):
+    """The packet item of the oldest row whose prepared run is requested (or was offered and its lease ran out, once more),
+    else None. A row that turned Sensitive meanwhile falls back instead."""
+    rows = []
+    for e in k.store.query("commitment", state="open"):
+        p, prep = e["payload"], e["payload"].get("prep") or {}
+        if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at") and (p.get("due_at") or now + 1) <= now
+                and (prep["state"] == "requested" or prep["state"] == "offered" and prep["tries"] < PREP_TRIES
+                     and now >= prep.get("offered_at", 0) + PREP_LEASE)):
+            rows.append(e)
+    for e in sorted(rows, key=lambda e: (e["payload"]["prep"]["at"], e["id"])):
+        if not _cleared(k, e["payload"]):
+            with k.store.atomic():
+                cur = k.store.get(e["id"])
+                if cur["payload"].get("reminded_at") is None:
+                    fallback(k, cur, "veiled", None, now)
+            continue
+        p = e["payload"]
+        return {"kind": "reminder", "ref": "r1", "commitment": e["id"], "due": p["due_at"], "title": p.get("what") or "",
+                "prepare": p["prepare"], "output": p.get("output") or "answer",
+                "due_local": datetime.fromtimestamp(p["due_at"], k.tz()).isoformat(timespec="minutes")}
+    return None
+
+
+def offered(k, i, now):
+    """Packet built with this reminder item: count the try."""
+    with k.store.atomic():
+        e = k.store.get(i["commitment"])
+        prep = (e or {"payload": {}})["payload"].get("prep")
+        if prep and prep.get("due") == i["due"] and prep["state"] in ("requested", "offered"):
+            patch(k.store, e["id"], reason="commitment:offered", now=now,
+                  payload={"prep": {**prep, "state": "offered", "tries": prep["tries"] + 1, "offered_at": now}})
+
+
+def _clean(value, limit, budget):
+    """What a run wrote, redacted and bounded: no attachment directive, no absolute path or address, and only links that
+    pass rules.LINK, at most `budget[0]` of them in all (a link the model built from a source is still one the user clicks)."""
+    from .. import rules
+    from . import recheck
+
+    def keep(m):
+        found = m.group().rstrip(".,;:!?)]}'\"`*_")
+        if budget[0] > 0 and rules.link({"url": found}):
+            budget[0] -= 1
+            return m.group()
+        return m.group()[len(found):]
+
+    text = recheck.MEDIA.sub("", recheck.plain(str(value or "")))
+    text = recheck.LINKS.sub(keep, text)
+    return "\n".join(" ".join(redact(row).split()) for row in text.splitlines()).strip()[:limit]
+
+
+def _notify(k, e, text, flag, now, *, prepared=None, extra=None):
+    """The reminder notice of this occurrence, always under the v0.7 key, and reminded_at with it (caller's transaction)."""
+    p = e["payload"]
+    key = keys.commitment_notice_key(e["id"], p["due_at"])
+    args = dict(text=text, priority="ordinary", title="Reminder", notice_key=key, topic=notifier.COMMITMENT_TOPIC, kind="tell",
+                evidence=[f"commitment:{e['id']}"], now=now,
+                extra={**({"on_time": True} if p.get("timed") else {}), "prepared": flag, **(extra or {})})
+    if prepared is None:
+        return notifier.draft(k, **args)
+    from . import artifacts
+    return artifacts.draft(k, key, prepared, **args)
+
+
+def _settle(k, e, made, state, why, now, **fields):
+    prep = {**(e["payload"].get("prep") or {"due": e["payload"]["due_at"], "at": now, "tries": 0}), "state": state, "notice": made["id"],
+            **({"why": why} if why else {})}
+    fails = 0 if state == "done" else e["payload"].get("prep_fails", 0) + 1
+    patch(k.store, e["id"], reason="commitment:reminded", now=now, payload={"reminded_at": now, "prep": prep, "prep_fails": fails, **fields})
+
+
+def fallback(k, e, why, blocked, now):
+    """The v0.7 reminder, plus what the run could not read: the prepared run is over (caller's transaction)."""
+    if why not in WHYS:
+        raise ValueError(f"why must be one of {', '.join(WHYS)}")
+    p = e["payload"]
+    text = _notice_text(p.get("what") or "", p.get("quote"))
+    if blocked:
+        text = f"{text}\nCould not prepare: {blocked}"[:notifier.TEXT_MAX]
+    made = _notify(k, e, text, "fallback", now)
+    candidates.record_decision(k.store, k.store.get(made["id"]), stage="prepare", reason=f"prep_fallback:{why}", verdict="fallback", now=now, tz=k.tz())
+    _settle(k, e, made, "fallback", why, now)
+    return {"result": "fallback", "why": why, "notice": made["id"], "state": made["state"]}
+
+
+def _late(k, e, i, now):
+    """A late or repeated answer: the reminder already went out (or the row is closed, changed or forgotten). Logged once."""
+    made = one(k.store, "notice", keys.commitment_notice_key(i["commitment"], i["due"]))
+    if made:
+        candidates.record_decision(k.store, made, stage="prepare", reason="prep_late", verdict="duplicate", now=now, tz=k.tz())
+    return {"result": "existing"}
+
+
+def prepared(k, i, r, now):
+    """The check-in run's answer (send or nothing) to one reminder item. The answer replaces the reminder text; anything that
+    cannot be sent as written (nothing, empty, a done-claim, a closed row) still ends in exactly one reminder notice."""
+    verdict = r.get("verdict")
+    if verdict not in ("send", "nothing"):
+        raise ValueError("a reminder item takes verdict send or nothing")
+    if r.get("findings"):
+        raise ValueError("findings belong to a check-in item, not a reminder")
+    if verdict == "nothing" and (r.get("text") is not None or r.get("prepared") is not None):
+        raise ValueError("text and prepared belong to verdict send")
+    budget = [LINKS_MAX]
+    blocked = _clean(r.get("blocked"), BLOCKED_MAX, [0]) or None
+    with k.store.atomic():
+        e = k.store.get(i["commitment"])
+        if (e is None or e["state"] != "open" or e["payload"].get("forgotten") or e["payload"].get("due_at") != i["due"]
+                or e["payload"].get("reminded_at") is not None):
+            return _late(k, e, i, now) if e else {"result": "existing"}
+        p = e["payload"]
+        output = p.get("output") or "answer"
+        text = _clean(r.get("text"), PREP_TEXT, budget) if verdict == "send" else ""
+        pr = r.get("prepared")
+        if verdict == "send" and pr is not None:
+            if output == "answer":
+                raise ValueError("prepared needs the reminder's output to be file or draft")
+            from . import artifacts
+            want = ("draft",) if output == "draft" else ("finding", "brief", "plan")
+            if not isinstance(pr, dict) or pr.get("kind") not in want:
+                raise ValueError(f"prepared.kind must be {' or '.join(want)} for output {output}")
+            pr = {**pr, "title": _clean(pr.get("title"), artifacts.TITLE_MAX, [0]), "body": _clean(pr.get("body"), artifacts.BODY_MAX, budget)}
+        if not text and not (pr and pr.get("body")):
+            return fallback(k, e, "empty", blocked, now)
+        from . import deck
+        card, extra = None, {}
+        if pr is not None and pr["kind"] == "draft":
+            card, shown = _draft_card(k, e, r, pr, text, now)
+            extra = {"card": card} if card else {}
+        head = f"Reminder: {p.get('what') or ''}"
+        body = f"{head}\n{text}" if text else head
+        if deck.DONE_CLAIM.search(text) or (pr and deck.DONE_CLAIM.search(f"{pr['title']}\n{pr['body']}")):
+            return fallback(k, e, "error", blocked, now)
+        made = _notify(k, e, body[:notifier.TEXT_MAX], True, now, prepared=pr, extra=extra)
+        _settle(k, e, made, "done", None, now)
+        return {"result": "prepared", "notice": made["id"], "state": made["state"], **({"card": shown} if pr and pr["kind"] == "draft" else {})}
+
+
+def _draft_card(k, e, r, pr, text, now):
+    """(card or None, what happened): an F14 draft card, only while `drafts` is on and every recipient is an address the
+    user wrote in this reminder (its quote or instruction); a refused one leaves the file and no card."""
+    from . import artifacts, deck
+    p = e["payload"]
+    known = sorted(set(ADDRESS.findall(f"{p.get('quote') or ''} {p.get('prepare') or ''}")))
+    try:
+        if not preferences(k.home).get("drafts"):
+            raise ValueError("drafts is off")
+        card, why = deck.attach(k.store, {"draft": deck.check_draft(pr.get("send"), artifacts.clean(pr)["body"], {"reply": {"with": known}}, text)},
+                                keys.commitment_notice_key(e["id"], p["due_at"]), "prepared-reminder", now)
+    except ValueError as exc:
+        return None, f"refused: {exc}"
+    return card, why or "attached"
 
 
 def runway(k, now):

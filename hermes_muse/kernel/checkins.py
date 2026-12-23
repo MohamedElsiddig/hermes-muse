@@ -27,7 +27,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import candidates, claims, notifier, recheck
+from . import candidates, claims, commitments, notifier, recheck
 from .common import D, H, local_day, patch, preferences
 from .store import keys
 
@@ -174,6 +174,9 @@ def waiting(want, now):
 
 def items(k, n, now, offered):
     """(packet items, context) of the one check-in to offer: a requested Check In Now, else the slot that is due."""
+    if (reminder := commitments.prep_item(k, now)):  # a prepared reminder is the whole packet
+        return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 10, "standing_rules": recheck.standing_rules(k),
+                            "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes")}
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
     if want and want["state"] == "requested" and waiting(want, now):
@@ -198,6 +201,8 @@ def items(k, n, now, offered):
 def offered(k, packet_items, now):
     """Packet built: count the try (a Check In Now becomes `offered`)."""
     for i in packet_items:
+        if i["kind"] == "reminder":
+            commitments.offered(k, i, now)
         if i["kind"] != "checkin":
             continue
         with k.store.atomic():
@@ -226,12 +231,20 @@ def clipped(payload):
             **{n: context[n] for n in ("slot", "local_day") if n in context}}
 
 
+def clipped_items(payload):
+    """A packet's items kept after it is answered or expired: a reminder item loses its title and instruction."""
+    return [{n: i[n] for n in ("kind", "ref", "commitment", "due")} if i["kind"] == "reminder" else i for i in payload.get("items") or ()]
+
+
 def scrub(k, refs, now):
     """Forget: drop these refs from the context of every check-in packet that still holds them (a forgotten thing is not
     offered, and an issued packet keeps no copy of its title)."""
     refs = set(refs)
     for e in k.store.query("packet"):
         context = e["payload"].get("context") or {}
+        if e["payload"].get("job") == "checkin" and any(i["kind"] == "reminder" and f"commitment:{i['commitment']}" in refs
+                                                         for i in e["payload"].get("items") or ()):
+            patch(k.store, e["id"], reason="forget", now=now, payload={"items": clipped_items(e["payload"])})
         if e["payload"].get("job") == "checkin" and any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ())):
             kept = {n: [r for r in context[n] if r.get("ref") not in refs] if n in CONTEXT_LISTS else context[n] for n in context}
             # an issued packet remembers the ids (not the words) it lost, so a late answer citing one is dropped, not refused
@@ -284,6 +297,8 @@ def submit(k, i, r, now):
     verdict = r.get("verdict")
     if verdict not in ("send", "nothing"):
         raise ValueError("a check-in item takes verdict send or nothing")
+    if any(r.get(f) is not None for f in ("text", "blocked", "prepared")):
+        raise ValueError("text, blocked and prepared belong to a reminder item")
     key, slot = i["key"], i["slot"]
     asked = slot == "now"
     packet = k.store.get(i["packet_id"])

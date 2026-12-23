@@ -457,6 +457,9 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `verdict` | required | send / nothing |
 | `findings` |  | array; of {text*, category*, ref} — send: what needs the user, most important first |
 | `sources` |  | array — the live sources you read, by name as you report them; empty when none |
+| `text` |  | string; ≤1500 chars — reminder: the prepared answer |
+| `blocked` |  | string; ≤200 chars — reminder: what you could not read |
+| `prepared` |  | object — reminder with output file or draft: the work as a file that goes with the reminder |
 
 ## Content kinds
 

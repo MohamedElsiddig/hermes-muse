@@ -607,6 +607,24 @@ def checkin_missed(store, job, now, readable=True):
                 "Resume or reinstall the muse-daily-checkin job and read its last runs, or turn checkin_enabled off")
 
 
+def reminder_prep(store, job, now, readable=True):
+    """Prepared reminders (kernel.commitments): a row that fell back 3 times in a row, or one waiting while the check-in job is
+    missing or paused, is medium; fallbacks in the last day are low. The plain reminder always goes out."""
+    rows = [e for e in store.query("commitment", state="open") if e["payload"].get("prepare")] if store else []
+    state = "unreadable" if not readable else "missing" if not job else "enabled" if job.get("enabled") else "paused"
+    failing = [e for e in rows if e["payload"].get("prep_fails", 0) >= 3]
+    why = Counter(d["payload"]["reason"].split(":", 1)[1] for d in (store.query("decision", since=now - D) if store else ())
+                  if d["payload"].get("reason", "").startswith("prep_fallback:"))
+    bad = failing or rows and state in ("missing", "paused")
+    return item("reminder_prep", "medium" if bad else "low" if why else "ok", len(failing) or sum(why.values()), 0,
+                (f"{len(failing)} prepared reminders fell back 3 times in a row ({', '.join((e['id'] + ': ' + str((e['payload'].get('prep') or {}).get('why'))) for e in failing[:5])}); "
+                 if failing else "") + f"{sum(why.values())} fell back to the plain reminder in 24h"
+                + (f" ({', '.join(f'{w} {n}' for w, n in why.items())})" if why else "") + f"; muse-daily-checkin {state}",
+                [e["id"] for e in failing] or [e["id"] for e in rows if state in ("missing", "paused")],
+                "Check the instruction and the job's permissions on the Dashboard (Background job permissions); resume or reinstall "
+                "muse-daily-checkin. The plain reminder still goes out")
+
+
 def edition_editor_stalled(store, job, now, readable=True):
     """Windows the edition editor did not answer in 3 days (they went out whole): the job is missing, paused or failing."""
     rows = [e["payload"] for e in store.query("edition", since=now - 3 * D)

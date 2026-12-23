@@ -254,6 +254,8 @@ def veil(k):
     def view(e):
         if e["kind"] == "open_loop":
             return e if ok(loop_view(e["payload"])) else {**e, "natural_key": "", "payload": {"hidden": True}}
+        if e["kind"] == "commitment" and e["payload"].get("prepare"):  # the instruction is the user's; a job run gets it only in its item
+            return {**e, "payload": {**e["payload"], "prepare": None}}
         if e["kind"] != "notice":
             return e
         p = e["payload"]

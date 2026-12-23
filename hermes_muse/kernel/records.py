@@ -135,6 +135,12 @@ def _forget_commitment(k, e, now):
     _forget_drawn(k, f"commitment:{e['id']}", now, brief._label(e["payload"].get("what")))
 
 
+def _forget_prepared(k, ids, now):
+    """Delete the prepared files that went with the reminders of these commitments (outside the transaction: files lock first)."""
+    refs = {f"commitment:{i}" for i in ids}
+    artifacts.forget_files(k, [n for n in k.store.query("notice") if refs & set(n["payload"].get("evidence") or ())], now)
+
+
 def _forget_loop(k, e, now):
     """Scrub one open loop, its tombstone, its unsent reminder, sent ones' words and the copies packets hold."""
     store = k.store
@@ -228,6 +234,11 @@ def forget(k, e, *, now):
             _forget_meeting(k, e, now)
         artifacts.forget_files(k, [n for n in store.query("notice") if e["id"] in (n["payload"].get("evidence") or ())], now)
         return {"result": "forgotten", "id": e["id"]}
+    if kind == "commitment":
+        with store.atomic():
+            _forget_commitment(k, e, now)
+        _forget_prepared(k, [e["id"]], now)
+        return {"result": "forgotten", "id": e["id"]}
     with store.atomic():
         if kind == "detector":
             detectors.forget(k, e, now)
@@ -238,9 +249,6 @@ def forget(k, e, *, now):
             return {"result": "forgotten", "id": e["id"]}
         if kind == "open_loop":
             _forget_loop(k, e, now)
-            return {"result": "forgotten", "id": e["id"]}
-        if kind == "commitment":
-            _forget_commitment(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
         if kind == "annual_date":
             _forget_annual_date(k, e, now)
@@ -267,9 +275,11 @@ def forget(k, e, *, now):
             lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
             stated = claims.forget_source(k, e["natural_key"], now)
             claims.scrub_packets(k, stated, e["natural_key"], e["payload"].get("created"))
+            drawn = []
             for derived in store.query("commitment"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_commitment(k, derived, now)
+                    drawn.append(derived["id"])
             for derived in store.query("open_loop"):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_loop(k, derived, now)
@@ -284,6 +294,7 @@ def forget(k, e, *, now):
                     _forget_suggestion(k, derived, now)
     if kind == "signal":  # outside the transaction: the file lock is always taken first
         artifacts.forget_files(k, [n for n in store.query("notice") if n["payload"].get("lookback_signal") == e["natural_key"]], now)
+        _forget_prepared(k, drawn, now)
     return {"result": "forgotten", "id": e["id"]}
 
 
