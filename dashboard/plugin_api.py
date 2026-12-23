@@ -319,6 +319,9 @@ def _commitment_change(body):
             fail(400, "invalid_argument", f"{key} is not accepted here; only {', '.join(COMMITMENT_EDIT)}", field=key)
     if "due_at" in body and not (type(body["due_at"]) in (int, float) and 0 <= body["due_at"] < 1e11):
         fail(400, "invalid_argument", "due_at must be epoch seconds", field="due_at")
+    for key in ("repeat", "output"):
+        if key in body and not isinstance(body[key], str):
+            fail(400, "invalid_argument", f"{key} must be a string", field=key)
     return body
 
 

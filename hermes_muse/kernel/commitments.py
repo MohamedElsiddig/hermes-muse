@@ -248,25 +248,31 @@ def advance(k, e, after, reason, now, at=None):
 def rollover(k, now):
     """Tick: a repeating commitment whose current occurrence was reminded moves on once the next one is due: to the latest
     occurrence due by now when it is within GRACE (so an unanswered daily reminder still fires every day and `due` fires
-    it), else, the series having lapsed, to the next future one without firing. One bad row cannot stop the step."""
+    it), else, the series having lapsed, to the next future one without firing; a series never reminded and lapsed past
+    GRACE moves on the same way. One bad row cannot stop the step."""
     moved = 0
     for e in k.store.query("commitment", state="open"):
-        p = e["payload"]
-        if not p.get("repeat") or p.get("reminded_at") is None:
+        p, at = e["payload"], None
+        if not p.get("repeat"):
             continue
         try:
-            at = next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz())
-            if at > now:
-                continue
-            while (later := next_due(at, p["repeat"], at, k.tz())) <= now:
-                at = later
-            if now - at > GRACE:
-                at = later  # missed: the first occurrence after now, never a late fire
+            if p.get("reminded_at") is None:  # never reminded and lapsed past GRACE: move on without a late fire
+                if p.get("due_at") is None or now - p["due_at"] <= GRACE:
+                    continue
+            else:
+                at = next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz())
+                if at > now:
+                    continue
+                while (later := next_due(at, p["repeat"], at, k.tz())) <= now:
+                    at = later
+                if now - at > GRACE:
+                    at = later  # missed: the first occurrence after now, never a late fire
         except ValueError:
             continue
         with k.store.atomic():
             cur = k.store.get(e["id"])
-            if cur["state"] == "open" and cur["payload"].get("reminded_at") is not None and cur["payload"].get("occurrence") == p["occurrence"]:
+            q = cur["payload"]
+            if cur["state"] == "open" and q.get("occurrence") == p["occurrence"] and (q.get("reminded_at") is None) == (p.get("reminded_at") is None):
                 moved += bool(advance(k, cur, now, "commitment:next", now, at))
     return moved
 

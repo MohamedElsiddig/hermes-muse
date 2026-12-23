@@ -35,7 +35,8 @@ TIME_HINT = re.compile(  # shortcut: English wording only; the hourly intake sti
     r"\b(?:tomorrow|tonight|next (?:week|month|year|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
     r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due|renew\w*|"
     r"remind\w*|need to|have to|must|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
-OFFERS, OFFER_TTL, OFFER_MAX = "reminder_offers", 7 * D, 200
+EXPLICIT = re.compile(r"\bremind me\b|\bset (?:a )?reminder\b|\breminder for\b", re.I)  # asked outright: no question needed
+OFFERS, OFFER_TTL, OFFER_MAX, OFFER_REPLY = "reminder_offers", 7 * D, 200, 600  # OFFER_REPLY: a reply to the offer counts this long
 OFFER = ('[Muse reminder offer] If this message names something the user must do or remember at a time, ask ONCE now with native '
          'clarify "Want a reminder?" and choices ["Not now","Yes, <your proposed local time>","Change time"(,"Repeat <pattern>" only '
          'if they implied one)]; on Yes call muse_manage commitment_create with what, their own words as quote and due_at (repeat '
@@ -208,7 +209,8 @@ def reminder_offer(k, session_id, message, history, now, taken=()):
     message: the message is marked offered (meta reminder_offers, ids only) so intake does not ask again. Nothing when
     proactive is off, the topic is blocked or preferences are unreadable, the message is already a commitment or was
     offered, or it answers a Muse delivery (reply buttons own that turn)."""
-    if not isinstance(message, str) or not TIME_HINT.search(message) or answered(history, message):
+    if (not isinstance(message, str) or not TIME_HINT.search(message) or EXPLICIT.search(message)
+            or answered(history, message) or any(line.startswith("[Muse open commitments]") for line in taken)):
         return None
     try:
         prefs = preferences(k.home)
@@ -222,11 +224,21 @@ def reminder_offer(k, session_id, message, history, now, taken=()):
     ref = turn["ref"]
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no offer this turn
         seen = {r: v for r, v in (k.store.meta(OFFERS) or {}).items() if now - v["at"] < OFFER_TTL}
-        if ref in seen or any(c["payload"].get("signal_ref") == ref for c in k.store.query("commitment")):
-            return None
+        if (ref in seen or any(c["payload"].get("signal_ref") == ref for c in k.store.query("commitment"))
+                or any(r.startswith(f"{session_id}:") and now - v["at"] <= OFFER_REPLY for r, v in seen.items())):
+            return None  # offered already, handled already, or this is the reply to a recent offer in this conversation
         seen[ref] = {"at": now}
         k.store.set_meta(OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
     return OFFER
+
+
+def offered(k, session_id, now):
+    """{ref, text} of the message this conversation was last offered a reminder for within OFFER_REPLY, else None: the
+    user's own words there still count for the reminder their reply (a time, "yes") completes."""
+    marks = [(v["at"], r) for r, v in (k.store.meta(OFFERS) or {}).items()
+             if r.startswith(f"{session_id}:") and 0 <= now - v["at"] <= OFFER_REPLY]
+    read = k.adapter.sessions.read(max(marks)[1]) if marks else None
+    return {"ref": max(marks)[1], "text": read["text"]} if read and read.get("available") and read.get("text") else None
 
 
 def capture(k, response, message, now):

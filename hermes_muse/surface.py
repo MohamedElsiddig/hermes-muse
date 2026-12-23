@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, companion, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -151,7 +151,8 @@ MAIN = {  # action: (kind, summary, data schema)
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat.",
                           obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX),
                               prepare=text(commitments.PREPARE_MAX), repeat=enum(*commitments.REPEATS, "none"),
-                              every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
+                              every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS),
+                              quote=text(commitments.QUOTE_MAX, "with repeat: the user's own words from their current message"))),
     "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message; the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
@@ -510,9 +511,13 @@ class Surface:
             raise DomainError("host_unavailable", "Muse could not read this conversation's latest message; try again")
         if not turn or turn["machinery"]:
             raise PermissionError("this turn is not the user's own message")
-        if not intake.own_words(turn["text"], commitments.text(quote, field, commitments.QUOTE_MAX, required=True)):
-            raise bad(f"data.{field}", "must be the user's own words from their current message")
-        return turn
+        said = commitments.text(quote, field, commitments.QUOTE_MAX, required=True)
+        if intake.own_words(turn["text"], said):
+            return turn
+        before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
+        if before and intake.own_words(before["text"], said):
+            return before
+        raise bad(f"data.{field}", "must be the user's own words from their current message")
 
     def muse_manage_commitment_create(self, d, call):
         turn = self.own_turn(call, d["quote"], "quote")
@@ -536,12 +541,17 @@ class Surface:
         fields = {"state", "due_at", "what", *commitments.EXTRA_FIELDS}
         if not (fields & set(d)):
             raise bad("data.state", "give at least one of state, due_at, what, prepare, repeat, every_days or output")
-        if "state" in d and (fields - {"state"}) & set(d):
+        if "state" in d and ((fields - {"state"}) | {"quote"}) & set(d):
             raise bad("data.state", "state cannot be combined with the other fields")
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         e = self.entity("commitment", d["id"])
+        if d.get("quote"):
+            self.own_turn(call, d["quote"], "quote")
+        elif d.get("repeat") not in (None, "none") and not e["payload"].get("repeat"):
+            raise bad("data.quote", "a new repeat needs quote: the user's own words from their current message asking for it")
         now = self.now()
+        before = e["payload"].get("occurrence")
         if e["state"] != "open":
             if d.get("state") != e["state"]:
                 raise ValueError(f"commitment is {e['state']}, not open")
@@ -557,11 +567,16 @@ class Surface:
             result = "updated"
         row = self.k.store.get(e["id"])
         p = row["payload"]
-        if row["state"] == "open" and d.get("state") == "done":
-            result = "next"  # a repeating commitment stays open at its next occurrence
+        note = {}
+        if row["state"] == "open" and d.get("state") == "done" and p.get("repeat"):
+            if p.get("occurrence") != before:
+                result = "next"  # the series advanced to its next occurrence
+            else:
+                result = "unchanged"
+                note = {"note": "the current occurrence is not due yet, so nothing moved; it will remind at its time"}
         due_at = self.iso(p.get("due_at"))
         return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
-                "what": p.get("what") or ""}
+                "what": p.get("what") or "", **note}
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]
