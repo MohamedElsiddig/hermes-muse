@@ -14112,7 +14112,7 @@ def part_fence(base):
     check("K13-T25 everything that is not a proven read is denied in a Muse run, unknown names included",
           all(denied(call(t)) for t in writes), [t for t in writes if not denied(call(t, run="r2"))])
     bad_calls = call("tool_call", run="tc1", args={"calls": "{not json"})
-    good_calls = call("tool_call", run="tc2", args={"calls": json.dumps({"calls": [{"name": "muse_job", "arguments": {"action": "submit"}}]})})
+    good_calls = call("tool_call", run="tc2", args={"calls": json.dumps({"calls": [{"name": "muse_job", "arguments": {"action": "submit"}}]})})  # never seen live: Hermes unwraps it
     check("v092 a refused tool_call says the inner tool was never reached and how to resend valid JSON, and still gets no access",
           denied(bad_calls) and denied(good_calls) and all("valid JSON" in m["message"] and "never reached" in m["message"] and '"calls":[{"name":"muse_job"' in m["message"]
                                                           for m in (bad_calls, good_calls)), [bad_calls, good_calls])
@@ -19341,6 +19341,8 @@ def part_v092_prep(base):
     checkins.prep_tick(k, T0)
     p2 = prep(k, n2)
     check("v092 a timed notice 100 s past due is requested with until = due + 300 (200 s from now)", p2.get("until") == T0 - 100 + 300, p2)
+    early = checkins._until(k, k.store.get(n2["id"])["payload"], T0 - 400)  # requested before the due time
+    check("v092 a request made before the due time waits until due + 300 s, not now + 300 s", early == T0 - 100 + 300, early)
     e3 = row(k, "l:3", T0 - 250)
     commitments.due(k, T0)
     n3 = notice(k, e3)
