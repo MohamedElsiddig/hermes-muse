@@ -156,7 +156,7 @@ def due(k, now):
                if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now
                and e["payload"].get("reminded_at") is None]
     if not pending:
-        return 0
+        return runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
     handled = 0
     for candidate in pending:
@@ -171,6 +171,36 @@ def due(k, now):
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
                            extra={"on_time": True} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
+            handled += 1
+    return handled + runway(k, now)
+
+
+def runway(k, now):
+    """Under the `runway` switch: one code reminder 7 and one 2 days before a dated commitment, each only while
+    its window is open and when the commitment was created at least lead+1 days ahead of due_at. Invalid
+    preferences mean off; a key that ever had a notice (even withdrawn) is not drafted again."""
+    try:
+        if not preferences(k.home)["runway"]:
+            return 0
+    except ValueError:
+        return 0
+    tz, handled = k.tz(), 0
+    for e in k.store.query("commitment", state="open"):
+        p = e["payload"]
+        due_at = p.get("due_at")
+        if due_at is None or due_at <= now:
+            continue
+        for lead, inside in ((7, 2), (2, 1)):  # the 7-day window closes once the 2-day one opens
+            if not due_at - lead * D <= now < due_at - inside * D or due_at - p.get("created", now) < (lead + 1) * D:
+                continue
+            key = keys.runway_notice_key(e["id"], due_at, lead)
+            if one(k.store, "notice", key):
+                continue
+            when = datetime.fromtimestamp(due_at, tz).strftime("%Y-%m-%d")
+            days = int(-(-(due_at - now) // D))
+            notifier.draft(k, text=f"Coming up in {days} days ({when}): {p.get('what') or ''}"[:notifier.TEXT_MAX],
+                           priority="ordinary", title="Coming up", notice_key=key, topic=notifier.COMMITMENT_TOPIC,
+                           kind="tell", evidence=[f"commitment:{e['id']}"], now=now)
             handled += 1
     return handled
 

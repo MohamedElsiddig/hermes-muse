@@ -865,6 +865,21 @@ before an event), then waits passively and is dropped 14 days later; a passed ev
 or drops it in chat (`feedback`), and snoozes, edits, reopens or forgets it on the Manage tab (`GET /loops`,
 `POST /loops/{id}`, `POST /loops/{id}/forget`). Forget also blanks the notices drafted from it.
 
+## Deadline runway (`runway`, default off)
+
+With the switch on, a deadline is announced before it arrives. A goal with a `deadline` field gets two more fires on its
+existing `goal_deadline` detector (`kernel/detectors.py`): 7 days and 2 days before (the 7-day lead is skipped once inside 2
+days, so one lead at a time). They are ordinary detector fires (key `hash(["runway", lead, due])`, `runway` and `due` on the
+fire) and go through the patrol, the model notice gates and `told()` like the reached fire; a deadline that moves drops
+the old fire and withdraws its unsent notice, and so does reaching the deadline (the reached fire is then the only voice).
+A deadline written inside a lead window is known to the user, so that lead is absorbed (recorded as seen, decision
+`runway_absorbed`) and the next one still speaks. A dated commitment (`commitments.due`) gets a code reminder at 7 and at 2
+days (key `commitment:<id>:<due_at>:runway<lead>`, topic `muse-commitment`, text `Coming up in N days (<date>): <what>`),
+only when it was created at least lead+1 days ahead; quiet hours, budgets and `blocked_topics` apply, pacing does not, and a key
+that ever had a notice is never drafted again. A new `due_at` makes new keys and withdraws unsent ones. The reached
+fire, the due reminder, the daily brief, nightly maintenance asks, annual-date leads and check-in "soon" are unchanged and
+cover other moments. An invalid preference file means off. Detectors stay goal-only.
+
 ## Task deck
 
 `kernel/deck.py` (K13-T28): a patrol or ponder `send` may carry `start`, one instruction to prepare or draft. It is kept as
