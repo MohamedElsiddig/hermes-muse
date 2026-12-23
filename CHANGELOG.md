@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.7.0 — Deadline runway, meeting prep and after-meeting note, reply-debt radar, draft and approve, reply buttons, cron attribution fix (2026-12-23)
 - Health `cron_sessions` (fix): on Hermes hosts that run many other cron jobs at once, a run was wrongly counted as woken by another job's session in the same seconds, so the probe reported about 40% attribution (medium) while Muse runs were fine. An admitted session is now matched to the exact run its scheduler admission names (`cron:<job>:<execution>`); a malformed or ambiguous admission still matches nothing, and hosts without the admission ledger keep the time window.
 
 - Reply buttons: in your first own turn after a Muse delivery, the assistant offers clarify choices for what that delivery asked (a question's own options, retry or give up on a failed assignment, a goal's fade, done or deadline question, an open loop, a Start card, a runway nudge, a meeting prep note) and acts on the answer in that turn. The first choice always writes nothing (Hermes marks it "(Recommended)"), so the suggestion and reminder prompts now start with Not now and the reminder prompt has no Drop button (type it). Desktop cards gain open-loop Done/Drop and annual-date Stop. An unclear "not this" asks which heads-up once. No new actions or values.
