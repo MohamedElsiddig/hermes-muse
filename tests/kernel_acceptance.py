@@ -17239,6 +17239,7 @@ def part_v07_drafts(base):
     check("v07 F14 a Start card is unchanged: prompt only, its line, start returns the instruction once, hide and undo as before",
           set(card(s1)) == {"prompt"} and 'Reply "start" and I will: Draft a short summary of the thread' in notifier.message([s1])
           and chat(s1, "start")["result"] == "started" and refused(lambda: chat(s1, "start")), card(s1))
+    return k
 
 
 def part_v07_meetings(base):
