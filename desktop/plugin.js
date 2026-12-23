@@ -189,20 +189,22 @@ const MUSE_CSS = `
 .muse-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card);max-width:100%}
 .muse-seg button{flex:1 1 auto;min-height:var(--muse-ctl);min-width:44px;padding:0 16px;border:0;border-radius:var(--muse-radius);background:transparent;cursor:pointer;font-weight:500;white-space:nowrap}
 .muse-seg button:hover:not(:disabled){background:var(--muse-hover)}
-.muse-seg button[aria-selected=true],.muse-seg button[aria-checked=true],.muse-choice[aria-checked=true]{background:var(--color-primary,var(--dt-primary,CanvasText));color:var(--color-primary-foreground,var(--dt-primary-foreground,Canvas));font-weight:700}
+/* .muse-root raises specificity so a host [role=radio] style cannot recolour the selected pill; same pair as .muse-btn.primary */
+.muse-root .muse-seg button[aria-selected=true],.muse-root .muse-seg button[aria-checked=true],.muse-root .muse-choice[aria-checked=true]{background:var(--color-primary,var(--dt-primary,CanvasText));color:var(--color-primary-foreground,var(--dt-primary-foreground,Canvas));font-weight:700}
 .muse-seg button:disabled,.muse-choice:disabled{opacity:.5;cursor:default}
 .muse-subnav{margin:16px 0 0}
 .muse-jump{display:flex;gap:8px;margin:16px 0 0;padding:0 0 4px;overflow-x:auto;scrollbar-width:none}
 .muse-jump a{flex:none;display:inline-flex;align-items:center;min-height:var(--muse-ctl);padding:0 14px;border:1px solid var(--muse-border);border-radius:999px;color:var(--muse-fg);text-decoration:none;font-size:.9rem}
-.muse-set{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:8px 24px;align-items:center;padding:14px 0;border-top:1px solid var(--muse-border)}
+.muse-set{display:grid;grid-template-columns:minmax(0,1fr) 22rem;gap:8px 24px;align-items:start;padding:14px 0;border-top:1px solid var(--muse-border)}
 .muse-set:first-child{border-top:0}
 .muse-set-label{font-weight:600}
-.muse-set-ctl{justify-self:end;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end;min-width:0;max-width:26rem}
-.muse-set-ctl .muse-field{gap:4px}
+.muse-set-ctl{display:grid;gap:8px;justify-items:start;align-content:start;min-width:0}
+.muse-set-ctl .muse-field{gap:8px;margin:0;max-width:100%}
+.muse-set-ctl .muse-topic-add{margin-top:0}
+.muse-set-ctl .muse-topic-add .muse-field-label{flex-basis:100%}
 .muse-set-ctl .muse-field-hint{font-size:.8125rem;color:var(--muse-soft)}
-.muse-set-ctl .muse-sr+.muse-limit{margin-top:0}
 .muse-set>.muse-field-error,.muse-set>.muse-wide{grid-column:1/-1}
-@media (max-width:640px){.muse-set{grid-template-columns:minmax(0,1fr)}.muse-set-ctl{justify-self:stretch;justify-content:flex-start}}
+@media (max-width:640px){.muse-set{grid-template-columns:minmax(0,1fr)}}
 .muse-dirty::after{content:"";display:inline-block;width:8px;height:8px;margin-left:8px;border-radius:50%;background:var(--muse-accent);box-shadow:0 0 0 1px var(--muse-fg);vertical-align:2px}
 .muse-range{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .muse-day{position:relative;grid-column:1/-1;height:24px;border-radius:6px;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--muse-fg) 10%,transparent) 0 1px,transparent 1px calc(100%/24)),color-mix(in srgb,var(--muse-fg) 6%,transparent);overflow:hidden}
@@ -215,6 +217,7 @@ const MUSE_CSS = `
 .muse-stepper{display:inline-flex;align-items:center;gap:0;border:1px solid var(--muse-border);border-radius:var(--muse-radius);height:var(--muse-ctl);overflow:hidden}
 .muse-stepper button{width:var(--muse-ctl);height:100%;border:0;background:transparent;font-size:1.2rem;cursor:pointer}
 .muse-stepper button:disabled{opacity:.35;cursor:default}
+.muse-stepper .muse-input:disabled{opacity:.45}
 .muse-stepper .muse-input{width:4.2rem;height:100%;border:0;border-inline:1px solid var(--muse-border);border-radius:0;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 .muse-unit{font-size:.875rem}
 .muse-disclose{border-top:1px solid var(--muse-border)}
@@ -241,7 +244,7 @@ const MUSE_CSS = `
 .muse-toggle>input:disabled{opacity:.5;cursor:default}
 .muse-state{display:flex;align-items:center;gap:6px;min-height:20px;font-size:.8125rem;color:var(--muse-soft)}
 .muse-state svg{color:var(--muse-ok)}
-.muse-savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0 4px;padding:10px 12px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--background-base,var(--dt-background,Canvas))}
+.muse-savebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0 4px;padding:10px 16px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--background-base,var(--dt-background,Canvas))}
 .muse-savebar>:first-child{margin-right:auto}
 .muse-savebar.dirty{position:sticky;bottom:12px;z-index:2;border-color:var(--muse-accent);box-shadow:0 6px 24px rgba(0,0,0,.25)}
 .muse-chips .muse-chip{min-height:var(--muse-ctl);border-radius:999px}
@@ -1729,7 +1732,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const cardAlert = (key, title, message, onRetry, retryDisabled) => h('div', {key, className:'muse-empty muse-alert', role:'alert'},
       h('strong', null, title), message, onRetry && button('Retry', onRetry, Boolean(retryDisabled)));
     const helpCard = () => h('section', {key:'help', className:'muse-card muse-panel', 'aria-label':'What can Muse do?'},
-      h('details', {className:'muse-disclose', open: Boolean(folds.help), onToggle: e => { const o = Boolean(e && e.target && e.target.open); if (o !== Boolean(folds.help)) setFolds(f => ({...f, help: o})); }},
+      h('details', {className:'muse-disclose', open: Boolean(folds.help), onToggle: e => { if (e && e.currentTarget && e.target !== e.currentTarget) return; const o = Boolean(e && e.target && e.target.open); if (o !== Boolean(folds.help)) setFolds(f => ({...f, help: o})); }},
         h('summary', null, chevron(), h('span', {className:'muse-h3'}, 'What can Muse do?')),
         h('p', {className:'muse-sub'}, 'Muse is a quiet helper in your private chat. It remembers what you ask it to remember, watches what you care about, and only interrupts you when something is worth knowing or needs your decision.'),
         h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
@@ -1806,6 +1809,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const name = item.what || '(untitled)', open = c.editing === item.id, d = open ? c.draft : null;
       const patchDraft = change => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, draft: {...prev.draft, ...change}} : prev);
       const toggle = e => {
+        if (e && e.currentTarget && e.target !== e.currentTarget) return;
         const want = Boolean(e && e.target && e.target.open);
         if (want === open) return;
         setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, editing: want ? item.id : '', actionError: '', actionRetry: null,
@@ -2133,7 +2137,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 const listLabelId = 'muse-pref-' + name + '-label';
                 const inputId = 'muse-pref-' + name + '-input';
                 return h('div', {key: name, className:'muse-field'},
-                  h('span', {id: listLabelId, className:'muse-field-label'}, label),
+                  h('span', {id: listLabelId, className:'muse-sr'}, label),
                   draftTopics.length > 0
                     ? h('ul', {className:'muse-chips', 'aria-labelledby': listLabelId},
                         ...draftTopics.map((topic, i) => h('li', {key: i + ':' + topic, className:'muse-chip'},
@@ -2204,15 +2208,15 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const note = known ? museRangeNote(s, e) : '';
               return h('div', {key:'hours', className:'muse-set', role:'group', 'aria-labelledby':'muse-set-hours'},
                 h('div', null, h('div', {id:'muse-set-hours', className:'muse-set-label'}, 'Waking hours'), h('p', {className:'muse-help'}, MUSE_FIELD_HELP.start_hour)),
-                h('div', {className:'muse-set-ctl muse-range'}, ['start_hour', 'end_hour'].filter(hasField).map(numberControl)),
+                h('div', {className:'muse-set-ctl muse-range'}, ['start_hour', 'end_hour'].filter(hasField).map(n => numberControl(n))),
                 known && h('div', {className:'muse-day', 'aria-hidden':'true'}, ...spans.map(([a, b], i) => h('span', {key: i, style: {left: a / 24 * 100 + '%', width: (b - a) / 24 * 100 + '%'}}))),
                 known && h('div', {className:'muse-day-axis', 'aria-hidden':'true'}, ...['00', '06', '12', '18', '24'].map(t => h('span', {key: t}, t))),
                 note && h('p', {className:'muse-help muse-wide', role:'note'}, note),
                 ...['start_hour', 'end_hour'].filter(n => hasField(n) && !fieldInfo[n].parsed.ok).map(fieldError));
             })();
             // The number input stays the real control (typing, validation and errors unchanged); − and + only step it.
-            function numberControl(name) {
-              const info = fieldInfo[name], schema = info.schema, inputId = 'muse-pref-' + name, hintId = inputId + '-hint';
+            function numberControl(name, off) {
+              const info = fieldInfo[name], dis = disabled || Boolean(off), schema = info.schema, inputId = 'muse-pref-' + name, hintId = inputId + '-hint';
               const step = name === 'min_gap_minutes' ? 15 : 1, cur = info.parsed.ok && typeof info.parsed.value === 'number' ? info.parsed.value : null;
               const bump = d => {
                 const base = cur === null ? (typeof schema.minimum === 'number' ? schema.minimum : 0) : cur + d;
@@ -2223,11 +2227,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 h('label', {htmlFor: inputId, className: name === 'start_hour' || name === 'end_hour' ? 'muse-field-label' : 'muse-sr'}, museFieldLabel(name)),
                 h('span', {className:'muse-limit'},
                   h('span', {className:'muse-stepper'},
-                    h('button', {type:'button', disabled: disabled || (cur !== null && cur <= schema.minimum), 'aria-label':'Decrease ' + museFieldLabel(name), onClick: () => bump(-step)}, '−'),
+                    h('button', {type:'button', disabled: dis || (cur !== null && cur <= schema.minimum), 'aria-label':'Decrease ' + museFieldLabel(name), onClick: () => bump(-step)}, '−'),
                     h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: schema.minimum, max: schema.maximum,
-                      step: 1, inputMode:'numeric', disabled, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + inputId + '-error',
+                      step: 1, inputMode:'numeric', disabled: dis, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + inputId + '-error',
                       'aria-invalid': info.parsed.ok ? undefined : true, onChange: e => updateNumberDraft(name, e.target.value)}),
-                    h('button', {type:'button', disabled: disabled || (cur !== null && cur >= schema.maximum), 'aria-label':'Increase ' + museFieldLabel(name), onClick: () => bump(step)}, '+')),
+                    h('button', {type:'button', disabled: dis || (cur !== null && cur >= schema.maximum), 'aria-label':'Increase ' + museFieldLabel(name), onClick: () => bump(step)}, '+')),
                   (MUSE_UNITS[name] || name === 'min_gap_minutes') && h('span', {className:'muse-unit'}, name === 'min_gap_minutes' ? (cur === null ? 'min' : museGapText(cur)) : MUSE_UNITS[name])),
                 h('p', {id: hintId, className:'muse-field-hint'}, museFieldHint(name, schema)));
             }
@@ -2238,7 +2242,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const pick = v => updateNumberDraft(name, v === 'none' ? noneRaw(name) : v === 'off' ? '0' : mode === 'upto' ? info.raw : fallback);
               const radios = choices.length > 1 && h('div', {role:'radiogroup', 'aria-label': museFieldLabel(name), className:'muse-limit'},
                 ...choices.map(v => h('button', {key: v, type:'button', role:'radio', className:'muse-choice', 'aria-checked': mode === v, disabled, onClick: () => pick(v)}, text[v])));
-              return setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name], [radios, h(React.Fragment, {key:'n'}, numberControl(name))], !info.parsed.ok && fieldError(name));
+              return setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name], [radios, h(React.Fragment, {key:'n'}, numberControl(name, radios && mode !== 'upto'))], !info.parsed.ok && fieldError(name));
             };
             const plainNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name] || '', numberControl(name), !fieldInfo[name].parsed.ok && fieldError(name));
             const draftPace = musePaceOf(Object.fromEntries(Object.keys(MUSE_PACE.normal).map(k => [k, hasField(k) && fieldInfo[k].parsed.ok ? fieldInfo[k].parsed.value : museSavedValue(prefs, k)])));
@@ -2248,7 +2252,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
             const LIMITS = ['daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
             const muchFields = deliveryFields.filter(n => n !== 'start_hour' && n !== 'end_hour');
-            const muchNode = name => fieldInfo[name].kind === 'topics' ? h('div', {key: name, className:'muse-set'}, renderDeliveryField(name))
+            const muchNode = name => fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
               : LIMITS.includes(name) ? limitNode(name) : plainNode(name);
             const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length;
             const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
@@ -2301,7 +2305,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               };
               const fenceSum = museFenceSummary(fd, fenceCatalog, fenceCatalog.refused);
               const fenceOpen = folds.fence !== undefined ? folds.fence : !fd.on || Boolean(settingsCurrent.fenceSaved) || fenceDirty;
-              fenceCard = h('details', {className:'muse-disclose muse-card', open: fenceOpen, onToggle: e => { const o = Boolean(e && e.target && e.target.open); if (o !== fenceOpen) setFolds(f => ({...f, fence: o})); }},
+              fenceCard = h('details', {className:'muse-disclose muse-card', open: fenceOpen, onToggle: e => { if (e && e.currentTarget && e.target !== e.currentTarget) return; const o = Boolean(e && e.target && e.target.open); if (o !== fenceOpen) setFolds(f => ({...f, fence: o})); }},
                 h('summary', null, icon([h('path', {key:'p', d:'M6 3l5 5-5 5'})]), h('span', {className:'muse-h3'}, 'Background job permissions'),
                   h('span', {className:'muse-small'}, fd.on ? fenceSum.text : badge(fenceSum.text, 'danger'), fenceSum.refused ? ' · ' + fenceSum.refused + ' refused recently' : '')),
                 h('div', {className:'muse-disclose-body'},
