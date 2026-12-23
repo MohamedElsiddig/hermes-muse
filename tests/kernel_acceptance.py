@@ -16701,6 +16701,202 @@ def part_v07_scaffold(base):
     return k
 
 
+def part_v07_runway(base):
+    """F4: the runway nudges 7 and 2 days before a goal deadline (detector fires) and a dated commitment (code
+    reminders); with `runway` off nothing differs, and the reached fire and the due reminder keep key and text."""
+    from hermes_muse.kernel import commitments, detectors
+    from hermes_muse.kernel.store import keys as store_keys
+    day = datetime(2026, 11, 5, tzinfo=UTC).timestamp()
+    prefs = {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50, "goal_dormant_days": None}
+
+    def world(name, **extra):
+        (base / name).mkdir()
+        clock = [day + 10 * H]
+        k = Kernel(make_home(base / name, {**prefs, **extra}), adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+        return k, clock
+
+    def goal(k, clock, due):
+        return goals.create(k, title="Synthetic runway goal", criteria="done when checked", now=clock[0], by="user",
+                            session_id="s1", extra={"deadline": due})["goal_id"]
+
+    def fires(k):
+        return [f for e in k.store.query("detector") for f in e["payload"].get("fires", ())]
+
+    def go(k, clock, to):
+        clock[0] = to
+        r = k.tick()
+        assert "detectors" not in r.get("errors", {}), r
+        return r["detectors"]["fired"]
+
+    def send(k):
+        pk = k.build_packet("patrol")
+        item = next(i for i in pk["items"] if i["kind"] == "detector")
+        k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "topic": "synthetic deadline",
+                             "type": "alert", "text": "The synthetic goal deadline is near."}])
+        return item
+
+    def mine(k):
+        return [n for n in k.store.query("notice") if n["natural_key"].startswith("detector:")]
+
+    # -- goals: 7 days, 2 days, then the reached fire, each once -------------------------------------
+    k, clock = world("on", runway=True)
+    due = clock[0] + 30 * D
+    slug = goal(k, clock, due)
+    go(k, clock, clock[0])
+    quiet = [go(k, clock, due - 8 * D)]
+    n7 = go(k, clock, due - 7 * D + H)
+    f7 = fires(k)
+    again = go(k, clock, due - 7 * D + 2 * H)
+    item = send(k)
+    note = mine(k)[0]
+    check("F4 a goal gets one 7-day fire inside the window, once, as an ordinary detector item; nothing before it",
+          quiet == [0] and n7 == 1 and again == 0 and len(f7) == 1 and f7[0]["runway"] == 7 and f7[0]["due"] == due
+          and f7[0]["summary"].startswith("goal “Synthetic runway goal”: deadline in 7 days (")
+          and item["kind"] == "detector" and note["payload"]["runway"] == 7 and note["payload"]["deadline_fire"] == due
+          and fires(k) == [], [f7, note["payload"]])
+    n2 = go(k, clock, due - 2 * D + H)
+    f2 = fires(k)
+    send(k)
+    check("F4 then one 2-day fire (the 7-day lead is skipped inside 2 days)",
+          n2 == 1 and len(f2) == 1 and f2[0]["runway"] == 2 and "in 2 days" in f2[0]["summary"] and go(k, clock, due - 2 * D + 2 * H) == 0, f2)
+    reached = go(k, clock, due + 1)
+    r = fires(k)
+    check("F4 at the deadline the unsent 2-day notice is withdrawn and the reached fire speaks, with its v0.6.1 key and text",
+          reached == 1 and len(r) == 1 and "runway" not in r[0] and r[0]["key"] == detectors._hash(["deadline", due])
+          and r[0]["summary"] == "goal “Synthetic runway goal”: its deadline has been reached"
+          and [n["state"] for n in mine(k) if n["payload"].get("runway") == 2] == ["withdrawn"], [r, [(n["state"], n["payload"].get("runway")) for n in mine(k)]])
+
+    # -- a deadline set inside a window is absorbed for that lead; the next lead still speaks -----------
+    k, clock = world("absorbed", runway=True)
+    slug = goal(k, clock, clock[0] + 30 * D)
+    go(k, clock, clock[0])
+    near = clock[0] + 3 * D
+    goals.update(k, slug, {"deadline": near}, now=clock[0])
+    clock[0] += 60
+    a = go(k, clock, clock[0])
+    seen_keys = [s[0] for e in k.store.query("detector") for s in e["payload"]["seen_keys"]]
+    logged = [e for e in k.store.query("decision") if e["payload"].get("reason") == "runway_absorbed"]
+    b = go(k, clock, near - 2 * D + H)
+    check("F4 a deadline set 3 days out gives no 7-day fire (absorbed, logged), but the 2-day fire still happens",
+          a == 0 and detectors._hash(["runway", 7, near]) in seen_keys and len(logged) == 1 and b == 1 and fires(k)[0]["runway"] == 2,
+          [a, b, seen_keys])
+
+    # -- moving the deadline drops the fire and withdraws the unsent notice ------------------------------
+    k, clock = world("moved", runway=True)
+    due = clock[0] + 30 * D
+    slug = goal(k, clock, due)
+    go(k, clock, clock[0])
+    go(k, clock, due - 7 * D + H)
+    pending = fires(k)
+    go(k, clock, due - 7 * D + 2 * H)
+    k2fires = len(pending)
+    send(k)
+    sent = mine(k)[0]
+    clock[0] += 60
+    goals.update(k, slug, {"deadline": due + 20 * D}, now=clock[0])
+    go(k, clock, clock[0])
+    check("F4 moving the deadline withdraws the unsent runway notice", k2fires == 1 and k.store.get(sent["id"])["state"] == "withdrawn", k.store.get(sent["id"])["state"])
+    go(k, clock, due + 20 * D - 7 * D + H)
+    check("F4 and the new deadline is a new 7-day fire", len(fires(k)) == 1 and fires(k)[0]["due"] == due + 20 * D, fires(k))
+    # a pending 2-day nudge is moot once the deadline is reached
+    k, clock = world("moot", runway=True)
+    due = clock[0] + 30 * D
+    goal(k, clock, due)
+    go(k, clock, clock[0])
+    go(k, clock, due - 2 * D + H)
+    send(k)
+    unsent = mine(k)[0]
+    go(k, clock, due + 1)
+    check("F4 an unsent runway notice is withdrawn when the deadline is reached", k.store.get(unsent["id"])["state"] == "withdrawn", k.store.get(unsent["id"])["state"])
+
+    # -- off: nothing of it, the reached fire is what v0.6.1 made --------------------------------------
+    for name, extra in (("off", {"runway": False}), ("default", {})):
+        k, clock = world(name, **extra)
+        due = clock[0] + 30 * D
+        goal(k, clock, due)
+        go(k, clock, clock[0])
+        steps = [go(k, clock, due - 7 * D + H), go(k, clock, due - 2 * D + H), go(k, clock, due - H), go(k, clock, due + H)]
+        r = fires(k)
+        check(f"F4 runway {name}: no runway fire; the reached fire has the v0.6.1 key, text and fields",
+              steps == [0, 0, 0, 1] and len(r) == 1 and set(r[0]) == {"key", "at", "title", "summary", "diff", "offers", "due"}
+              and r[0]["key"] == detectors._hash(["deadline", due]) and r[0]["summary"].endswith("its deadline has been reached"), [steps, r])
+    (base / "bad").mkdir()
+    kb = Kernel(make_home(base / "bad", prefs), adapter=FakeHost(lambda: day), clock=lambda: day)
+    (kb.home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {not json -->\n", encoding="utf-8")
+    check("F4 an invalid preference file means off", detectors.runway(kb) is False and commitments.runway(kb, day) == 0, None)
+
+    # -- commitments -------------------------------------------------------------------------------------
+    k, clock = world("commit", runway=True)
+    created = clock[0]
+    due = created + 20 * D
+    c = commitments.add(k, "sig", what="Finish chapter 6", due_at=due, now=created)
+
+    def notes(c):
+        return [n for n in k.store.query("notice") if f"commitment:{c['id']}" in n["payload"]["evidence"]]
+
+    before = commitments.due(k, due - 8 * D)
+    at7 = commitments.due(k, due - 7 * D + H)
+    repeat = commitments.due(k, due - 7 * D + 2 * H)
+    n = notes(c)
+    check("F4 a dated commitment gets one 7-day reminder, code-written, with the runway key",
+          before == 0 and at7 == 1 and repeat == 0 and len(n) == 1
+          and n[0]["natural_key"] == store_keys.runway_notice_key(c["id"], due, 7)
+          and n[0]["payload"]["text"].startswith("Coming up in 7 days (") and n[0]["payload"]["text"].endswith("): Finish chapter 6")
+          and n[0]["payload"]["topic"] == notifier.COMMITMENT_TOPIC and n[0]["payload"]["priority"] == "ordinary"
+          and n[0]["payload"]["kind"] == "tell" and not n[0]["payload"].get("model_text"), [before, at7, repeat, [x["natural_key"] for x in n]])
+    at2 = commitments.due(k, due - 2 * D + H)
+    check("F4 and one 2-day reminder", at2 == 1 and len(notes(c)) == 2 and commitments.due(k, due - 2 * D + 2 * H) == 0
+          and commitments.due(k, due - D + H) == 0, len(notes(c)))
+    got = commitments.due(k, due + 1)
+    last = [x for x in notes(c) if x["natural_key"] == store_keys.commitment_notice_key(c["id"], due)]
+    check("F4 at due_at the existing reminder still speaks with its own key and text; it is the only voice then",
+          got == 1 and len(last) == 1 and last[0]["payload"]["text"] == "Reminder: Finish chapter 6" and len(notes(c)) == 3, got)
+    # created inside the lead: none; inside 2 days: none at all
+    inside = commitments.add(k, "inside", what="Soon", due_at=created + 5 * D, now=created)
+    tiny = commitments.add(k, "tiny", what="Sooner", due_at=created + 2 * D, now=created)
+    commitments.due(k, created + H)
+    commitments.due(k, created + 3 * D - H + 2 * H)
+    check("F4 created inside a lead: that lead is skipped (5 days: only the 2-day one; 2 days: none)",
+          [x["natural_key"].rsplit(":", 1)[1] for x in notes(inside) if "runway" in x["natural_key"]] == ["runway2"] and all("runway" not in x["natural_key"] for x in notes(tiny)), [len(notes(inside)), len(notes(tiny))])
+    # a new due time makes new keys and withdraws the old unsent ones
+    k, clock = world("commit2", runway=True)
+    c = commitments.add(k, "sig2", what="File the form", due_at=clock[0] + 20 * D, now=clock[0])
+    old = clock[0] + 20 * D
+    commitments.due(k, old - 7 * D + H)
+    first = [n for n in k.store.query("notice") if f"commitment:{c['id']}" in n["payload"]["evidence"]][0]
+    new = old + 30 * D
+    commitments.update(k, c["id"], due_at=new, now=old - 7 * D + 2 * H)
+    commitments.due(k, new - 7 * D + H)
+    rows = [n for n in k.store.query("notice") if f"commitment:{c['id']}" in n["payload"]["evidence"]]
+    check("F4 commitment_update due_at withdraws the old unsent reminder and starts new keys",
+          k.store.get(first["id"])["state"] == "withdrawn"
+          and any(n["natural_key"] == store_keys.runway_notice_key(c["id"], new, 7) and n["state"] != "withdrawn" for n in rows), [(n["natural_key"], n["state"]) for n in rows])
+    # a withdrawn runway notice is not redrafted each tick; a closed commitment gets none
+    k, clock = world("commit3", runway=True, blocked_topics=[notifier.COMMITMENT_TOPIC])
+    c = commitments.add(k, "sig3", what="Blocked", due_at=clock[0] + 20 * D, now=clock[0])
+    commitments.due(k, clock[0] + 13 * D + H)
+    commitments.due(k, clock[0] + 13 * D + 2 * H)
+    rows = [n for n in k.store.query("notice")]
+    check("F4 blocked_topics withdraws it once and it is not redrafted", len(rows) == 1 and rows[0]["state"] == "withdrawn", [n["state"] for n in rows])
+    k, clock = world("commit4", runway=True)
+    c = commitments.add(k, "sig4", what="Done soon", due_at=clock[0] + 20 * D, now=clock[0])
+    commitments.close(k, c["id"], "done", clock[0])
+    commitments.due(k, clock[0] + 13 * D + H)
+    check("F4 a done commitment gets no runway reminder", k.store.query("notice") == [], None)
+    # off: the v0.6.1 behaviour exactly
+    for name, extra in (("coff", {"runway": False}), ("cdefault", {})):
+        k, clock = world(name, **extra)
+        c = commitments.add(k, "sig", what="Plain", due_at=clock[0] + 20 * D, now=clock[0])
+        a = [commitments.due(k, clock[0] + x) for x in (13 * D + H, 18 * D + H, 20 * D - H)]
+        b = commitments.due(k, clock[0] + 20 * D + 1)
+        rows = k.store.query("notice")
+        check(f"F4 runway {name}: no runway reminder; the due reminder is untouched",
+              a == [0, 0, 0] and b == 1 and len(rows) == 1 and rows[0]["natural_key"] == store_keys.commitment_notice_key(c["id"], clock[0] + 20 * D)
+              and rows[0]["payload"]["text"] == "Reminder: Plain", [a, b])
+    return k
+
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -16716,7 +16912,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
