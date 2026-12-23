@@ -17382,6 +17382,35 @@ def part_v07_drafts(base):
           secret_in(reads["user"][0]) and not any(secret_in(t) for who in ("cron", "child", "automation") for t in reads[who])
           and "hash" in reads["cron"][0] and not secret_in(packets_text), [{w: [secret_in(t) for t in ts] for w, ts in reads.items()}, secret_in(packets_text)])
 
+    # -- a typed send names no draft: with several live it is refused; a clarify grant still approves its own draft only
+    one_live = sent("OneLive", result={**prepared, "send": send})
+    check("v07 review F14 with exactly one live draft a typed send approves it", tried(one_live, "send") is None and card(one_live)["used"] == "send", card(one_live))
+    d1 = sent("Many1", result={**prepared, "send": send})
+    d2 = sent("Many2", gap=D + H, result={**prepared, "send": send})
+    two = [tried(d, "send") for d in (d1, d2)]
+    check("v07 review F14 with two live drafts a typed send is refused for both, with a message saying to tap Send on that draft",
+          all(m and "several drafts" in m for m in two) and not card(d1).get("started") and not card(d2).get("started"), two)
+    answered(d2)
+    wrong = tried(d1, "summarize my inbox", session="s-clar")
+    got2 = chat(d2, "send", session="s-clar", typed="summarize my inbox")
+    check("v07 review F14 two live drafts: a clarify Send approves that draft only; the other still needs its own",
+          wrong and not card(d1).get("started") and got2["result"] == "approved" and card(d2)["used"] == "send", [wrong, got2["result"]])
+    check("v07 review F14 once only one draft is left live, typing send approves it", tried(d1, "send") is None and card(d1)["used"] == "send", card(d1))
+
+    # -- a job run cannot read a draft's file through read(kind=artifact); other artifacts stay readable
+    def file_id(e):
+        return get(e)["payload"]["artifact"]["path"].split("/")[-1].removesuffix(".md")
+    art = lambda e, who: surface.handle("muse_manage", {"action": "read", "data": {"kind": "artifact", "id": file_id(e)}}, {"kind": who, "session_id": "r"})
+    dr, plain = sent("FileDraft", result={**prepared, "send": send}), sent("FilePlain", result={**prepared})
+    ended = sent("FileEnded", result={**prepared, "send": send})
+    records.feedback(k, get(ended), "not_useful", now=clock[0])
+    reads_a = {"draft": {w: art(dr, w) for w in ("user", "cron", "child", "automation")}, "plain": art(plain, "cron"), "ended": art(ended, "cron")}
+    check("v07 review F14 a job run's read(kind=artifact) of a live or ended draft's file is permission_denied, the user's works, a non-draft artifact is unchanged",
+          reads_a["draft"]["user"]["ok"] and "sign the lease" in json.dumps(reads_a["draft"]["user"])
+          and all(reads_a["draft"][w].get("code") == "permission_denied" for w in ("cron", "child", "automation"))
+          and reads_a["ended"].get("code") == "permission_denied" and reads_a["plain"]["ok"] and "sign the lease" in json.dumps(reads_a["plain"]),
+          {w: r.get("code") if isinstance(r, dict) else {x: y.get("code") for x, y in r.items()} for w, r in reads_a.items()})
+
     # -- a negative rating voids the draft, from every path --------------------------------------
     paths = {"records": lambda e, v: records.feedback(k, get(e), v, now=clock[0]),
              "chat": lambda e, v: chat(e, v)}  # the Dashboard route, /muse and the companion "not this" all end in records.feedback
