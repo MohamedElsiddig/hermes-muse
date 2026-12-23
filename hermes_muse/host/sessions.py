@@ -682,7 +682,11 @@ class Sessions(Part):
                 "WHERE started_at > ? AND (source = 'cron' OR id LIKE 'cron\\_%' ESCAPE '\\')", (since,))]
             rows = cron_admissions(db, rows)
         jobs, executions = self.adapter.cron.jobs(), self.adapter.cron.executions(since - 86400)
-        return [{**row, "job_id": match_job(row, jobs, executions)} for row in rows]
+        for row in rows:
+            row["job_id"] = match_job(row, jobs, executions)
+            if "cron_requests" in row:  # admitted: the run is named, never a time window
+                row["execution_id"] = execution_of(row, row["job_id"])
+        return rows
 
     @tolerant(list)
     def tool_results(self, since, oversized=20000, tools=("muse_manage", "muse_job")):
@@ -792,6 +796,14 @@ def cron_admissions(db, rows):
             if admissions:
                 row["cron_requests"] = [r[1] for r in admissions if r[0] == "cron-owner"]
     return rows
+
+
+def execution_of(session, job_id):
+    """The one execution an admitted session's requests name for `job_id`, else None."""
+    ids = {r[len(f"cron:{job_id}:"):] for r in session["cron_requests"] if job_id and isinstance(r, str)
+           and r.startswith(f"cron:{job_id}:")}
+    ids = {i for i in ids if i and ":" not in i}
+    return ids.pop() if len(ids) == 1 else None
 
 
 def match_job(session, jobs, executions):
