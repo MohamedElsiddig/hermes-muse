@@ -5,6 +5,7 @@ muse-deliver run. Part 2, when Hermes is importable, runs Intake and Notifier th
 temporary Hermes home; it creates jobs in that home only and never runs them. No real user data, no live channel.
 Usage: PYTHONPATH=<hermes-agent> <hermes venv python> tests/kernel_acceptance.py
 """
+import hashlib
 import json
 import os
 import re
@@ -17314,11 +17315,17 @@ def part_v07_drafts(base):
     check("v07 review F14 a user turn that never approved (summarize my inbox) cannot send: refused, nothing started, nothing logged",
           out_inj and "not approved" in out_inj and not card(inj).get("started") and logged(inj) == [], out_inj)
     words = {t: bool(tried(sent(f"Words{i}", result={**prepared, "send": send}), t)) for i, t in enumerate(
-        ("don't send it", "do not send", "please resend later", "sender unknown", "sending soon", "no, never send"))}
+        ("don't send it", "do not send", "please resend later", "sender unknown", "sending soon", "no, never send",
+         "please send me the summary", "send it later", "should I send it?", "I won't send", "send it to Bob"))}
     check("v07 review F14 only the whole word send counts: negations, resend, sender and sending are refused", all(words.values()), words)
+    accepted = {}
+    for i, phrase in enumerate(("send", "Send it.", "yes, send", "ok send the draft", "  SEND now!  ")):
+        accepted[phrase] = tried(sent(f"Okay{i}", result={**prepared, "send": send}), phrase)
+    check("v07 review F14 only a message that is just the approval passes the typed path (send, Send it., yes, send, ok send the draft)",
+          all(v is None for v in accepted.values()), accepted)
     yes = sent("Typed", result={**prepared, "send": send})
     check("v07 review F14 typing the word send (any case, in a sentence) approves through the typed path",
-          tried(yes, "OK, SEND it now.") is None and card(yes)["used"] == "send", card(yes))
+          tried(yes, "OK, SEND it.") is None and card(yes)["used"] == "send", card(yes))
     host.broken = True
     unread = sent("Unreadable", result={**prepared, "send": send})
     broke = tried(unread, "send")
@@ -17336,10 +17343,18 @@ def part_v07_drafts(base):
     answered(by_button, "Send", question="Send the thing by email?")
     check("v07 review F14 only a clarify answer of Send to a question naming this card's id records an approval",
           not (k.store.meta("draft_approvals") or {}) and not tried(by_button, "summarize my inbox", session="s-clar") is None, k.store.meta("draft_approvals"))
+    answered(by_button, "send ", question=f'Send draft {by_button["id"]} please?')  # the id alone: no channel, no recipients
+    deceptive = by_button["id"] in (k.store.meta("draft_approvals") or {})
+    answered(by_button, "send ", question=f'Send draft {by_button["id"]} by email to bob@evil.test? Subject: Re: Lease')  # another recipient
+    deceptive = deceptive or by_button["id"] in (k.store.meta("draft_approvals") or {})
+    answered(by_button, "send ", question=f'Send draft {by_button["id"]} to ana@example.test?')  # no channel
+    deceptive = deceptive or by_button["id"] in (k.store.meta("draft_approvals") or {})
+    check("v07 review F14 a clarify Send is not granted when the question lacks the stored channel or any stored recipient, or shows another one",
+          not deceptive, k.store.meta("draft_approvals"))
     answered(by_button, "send ")
     marks = k.store.meta("draft_approvals")
-    check("v07 review F14 a recorded approval keeps only the notice id, a session hash and the time",
-          set(marks) == {by_button["id"]} and set(marks[by_button["id"]]) == {"s", "at"} and "s-clar" not in json.dumps(marks), marks)
+    check("v07 review F14 a recorded approval keeps only the notice id, a session hash, the time and a question hash",
+          set(marks) == {by_button["id"]} and set(marks[by_button["id"]]) == {"s", "at", "h"} and "s-clar" not in json.dumps(marks), marks)
     check("v07 review F14 it does not carry to another session or another draft",
           tried(other_notice, "summarize my inbox", session="s-clar") and not card(other_notice).get("started"), None)
     host.typed["s-other"] = "summarize my inbox"
@@ -17347,6 +17362,12 @@ def part_v07_drafts(base):
     result = chat(by_button, "send", session="s-clar", typed="summarize my inbox")
     check("v07 review F14 the clarify Send approves once, in its own session, even when the latest typed message is something else",
           wrong_session and result["result"] == "approved" and not (k.store.meta("draft_approvals") or {}), [wrong_session, result["result"]])
+    audit = lambda e: [d.get("audit") for d in candidates.decisions_of(k.store, e["id"]) if d["reason"] == "draft_approved"]
+    typed_audit = audit(yes)
+    check("v07 review F14 the draft_approved decision records the path (clarify or typed) and a sha256 prefix of the approving message, no text",
+          audit(by_button) == [{"via": "clarify", "msg": audit(by_button)[0]["msg"]}] and len(audit(by_button)[0]["msg"]) == 12
+          and typed_audit[0]["via"] == "typed" and typed_audit[0]["msg"] == hashlib.sha256(b"OK, SEND it.").hexdigest()[:12]
+          and "OK, SEND" not in json.dumps(candidates.decisions_of(k.store, yes["id"])), [audit(by_button), typed_audit])
     stale = sent("Stale", result={**prepared, "send": send})
     answered(stale)
     clock[0] += 11 * 60
