@@ -18092,12 +18092,12 @@ def part_v08_reminders_data(base):
     commitments.due(k, first + 14 * D + 60)
     rem = k.store.get(s1["id"])["payload"]
     check("v08 the tick does not advance while the next occurrence is still ahead", rem["occurrence"] == first + 14 * D and rem["reminded_at"] is not None, rem)
-    far = first + 14 * D + 3 * 7 * D + 120  # three weeks of ticks never ran
+    far = first + 14 * D + 3 * 7 * D + 2 * D  # three weeks of ticks never ran
     commitments.due(k, far)
     after = k.store.get(s1["id"])["payload"]
     lapsed = next(x for x in k.store.query("notice") if x["natural_key"] == store_keys.commitment_notice_key(s1["id"], first + 14 * D))
-    check("v08 a missed occurrence moves to the latest one due by now (it fires; the lapsed ones never do) and withdraws the old unsent notice",
-          after["occurrence"] == first + 35 * D == after["due_at"] and after["reminded_at"] is not None and after["occurrences"] == 3
+    check("v08 three lapsed weeks fire nothing late: the series lands on the next future occurrence and the old unsent notice is withdrawn",
+          after["occurrence"] == first + 42 * D == after["due_at"] and after["reminded_at"] is None and after["occurrences"] == 3
           and lapsed["state"] == "withdrawn" and k.store.get(s1["id"])["state"] == "open"
           and commitments.due(k, far + 1) == 0
           and not [x for x in k.store.query("notice") if x["natural_key"] in (store_keys.commitment_notice_key(s1["id"], first + 21 * D),
@@ -18136,11 +18136,20 @@ def part_v08_reminders_data(base):
                   keys_seen == sorted(store_keys.commitment_notice_key(row["id"], start + i * step) for i in range(3)), keys_seen)
     old = commitments.add(k, "stale", kind="reminder", what="Old daily", due_at=first, timed=True,
                           extra=commitments.extras({"repeat": "day"}, first, utc_tz), now=T0)
-    ghost = first + 500 * D + 120
-    check("v08 a daily series last seen 500 days ago lands on its latest occurrence and cannot fail the step",
+    ghost = first + 500 * D + 13 * H
+    check("v08 a daily series last seen 500 days ago lands on the next future occurrence, fires nothing late and cannot fail the step",
           commitments.due(k, ghost) >= 1 and commitments.due(k, ghost + 1) >= 1
-          and k.store.get(old["id"])["payload"]["occurrence"] == first + 500 * D
+          and k.store.get(old["id"])["payload"]["occurrence"] == first + 501 * D
+          and k.store.get(old["id"])["payload"]["reminded_at"] is None
           and commitments.next_due(first, commitments.extras({"repeat": "day"}, first, utc_tz)["repeat"], first + 1000 * D, utc_tz) == first + 1001 * D, None)
+
+    day = commitments.add(k, "grace", kind="reminder", what="Grace", due_at=first, timed=True,
+                          extra=commitments.extras({"repeat": "day"}, first, utc_tz), now=T0)
+    commitments.due(k, first + 60)  # fires occurrence 0
+    commitments.due(k, first + D + 13 * H)  # occurrence 1 is 13 hours old: missed
+    g = k.store.get(day["id"])["payload"]
+    check("v08 a daily occurrence 13 hours old is not fired late: the series moves to the next occurrence",
+          g["occurrence"] == first + 2 * D and g["reminded_at"] is None, g)
 
     # -- the chat dedupe -----------------------------------------------------------------------------------
     made = commitments.add(k, "chat:session:7", kind="reminder", what="Renew the domain", due_at=first + 3 * D, origin="chat", now=T0)
