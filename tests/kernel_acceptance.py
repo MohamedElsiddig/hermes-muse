@@ -18096,10 +18096,13 @@ def part_v08_reminders_data(base):
     commitments.due(k, far)
     after = k.store.get(s1["id"])["payload"]
     lapsed = next(x for x in k.store.query("notice") if x["natural_key"] == store_keys.commitment_notice_key(s1["id"], first + 14 * D))
-    check("v08 a missed occurrence moves on once with no late catch-up: three lapsed weeks give the next regular time, its unsent notice is withdrawn",
-          after["occurrence"] == first + 42 * D == after["due_at"] and after["reminded_at"] is None and after["occurrences"] == 3
+    check("v08 a missed occurrence moves to the latest one due by now (it fires; the lapsed ones never do) and withdraws the old unsent notice",
+          after["occurrence"] == first + 35 * D == after["due_at"] and after["reminded_at"] is not None and after["occurrences"] == 3
           and lapsed["state"] == "withdrawn" and k.store.get(s1["id"])["state"] == "open"
-          and commitments.due(k, far + 1) == 0, [after["occurrence"], lapsed["state"]])
+          and commitments.due(k, far + 1) == 0
+          and not [x for x in k.store.query("notice") if x["natural_key"] in (store_keys.commitment_notice_key(s1["id"], first + 21 * D),
+                                                                                store_keys.commitment_notice_key(s1["id"], first + 28 * D))],
+          [after["occurrence"], lapsed["state"]])
     # re-anchor and end of series
     reanchored = commitments.update(k, s1["id"], due_at=utc(2026, 12, 25, 18, 0), timed=True, repeat="month", now=far)
     pr = reanchored["payload"]
@@ -18118,6 +18121,26 @@ def part_v08_reminders_data(base):
     check("v08 Drop ends the series", dropped["state"] == "dropped", dropped["state"])
     check("v08 an update with a prepare but no due is refused",
           raises(lambda: commitments.update(k, commitments.add(k, "series:4", what="Undated", now=T0)["id"], prepare="x", now=T0), "prepare needs a due"), None)
+
+    # -- every occurrence fires exactly once, however late the tick runs after it, and an old series cannot fail the step --
+    for every, step in (("day", D), ("week", 7 * D)):
+        for lag in (60, H):
+            ks = Kernel(make_home(base / f"fire-{every}-{lag}", {"ordinary_per_day": None}), adapter=host, clock=lambda: clock[0])
+            start = utc(2026, 11, 2, 9)
+            row = commitments.add(ks, "fire", kind="reminder", what="Series", due_at=start, timed=True,
+                                  extra=commitments.extras({"repeat": every}, start, utc_tz), now=T0)
+            for i in range(3):
+                commitments.due(ks, start + i * step + lag)
+            keys_seen = sorted(n["natural_key"] for n in ks.store.query("notice") if f"commitment:{row['id']}" in n["payload"]["evidence"])
+            check(f"v08 an unanswered {every} series with ticks {lag}s after each occurrence fires every occurrence exactly once",
+                  keys_seen == sorted(store_keys.commitment_notice_key(row["id"], start + i * step) for i in range(3)), keys_seen)
+    old = commitments.add(k, "stale", kind="reminder", what="Old daily", due_at=first, timed=True,
+                          extra=commitments.extras({"repeat": "day"}, first, utc_tz), now=T0)
+    ghost = first + 500 * D + 120
+    check("v08 a daily series last seen 500 days ago lands on its latest occurrence and cannot fail the step",
+          commitments.due(k, ghost) >= 1 and commitments.due(k, ghost + 1) >= 1
+          and k.store.get(old["id"])["payload"]["occurrence"] == first + 500 * D
+          and commitments.next_due(first, commitments.extras({"repeat": "day"}, first, utc_tz)["repeat"], first + 1000 * D, utc_tz) == first + 1001 * D, None)
 
     # -- the chat dedupe -----------------------------------------------------------------------------------
     made = commitments.add(k, "chat:session:7", kind="reminder", what="Renew the domain", due_at=first + 3 * D, origin="chat", now=T0)
@@ -18174,15 +18197,23 @@ def part_v08_reminders_data(base):
           d3 is not None and d3.get("note_commitment") == "skipped" and d3.get("note_commitment_reason") == "offered_in_turn"
           and not k3.store.query("suggestion"), d3.get("note_commitment"))
     d4 = dispose(msg4, {"action": "add", "kind": "reminder", "what": "Book the venue", "quote": "Remind me to book the venue", "due": "2026-11-18"})
-    check("v08 and Not now is final: an add for an offered message with no chat-made row is skipped, the signal is still disposed",
-          d4.get("note_commitment") == "skipped" and d4["state"] == "disposed"
-          and not any(c["payload"]["what"] == "Book the venue" for c in k3.store.query("commitment")), d4.get("note_commitment"))
+    check("v08 an explicit add for an offered message the model never asked about is still saved (nothing is lost)",
+          "note_commitment" not in d4 and d4["state"] == "disposed"
+          and any(c["payload"]["what"] == "Book the venue" for c in k3.store.query("commitment")), d4.get("note_commitment"))
     k3.store.set_meta("reminder_offers", {msg5: {"at": T0}})
     chat_row = commitments.add(k3, msg5, kind="reminder", what="File the form", due_at=utc(2026, 11, 19, 9), origin="chat", now=nowt)
     d5 = dispose(msg5, {"action": "add", "kind": "reminder", "what": "File the form (intake wording)", "quote": "Remind me to file the form", "due": "2026-11-19"})
     check("v08 an offered message whose reminder the live turn made returns that row: existing, nothing duplicated",
           d5.get("note_commitment") == "existing" and len([c for c in k3.store.query("commitment") if c["payload"]["signal_ref"] == msg5]) == 1
           and chat_row["id"], d5.get("note_commitment"))
+    bad_update = host.add("c3", "user", "Make the study one repeat daily.", T0 - 12)
+    k3.tick()
+    check("v08 intake update with repeat needs the user's words in quote, as add does",
+          raises(lambda: dispose(bad_update, {"action": "update", "ref": sid, "repeat": "day"}), "needs the user's words")
+          and raises(lambda: dispose(bad_update, {"action": "update", "ref": sid, "repeat": "day", "quote": "never said"}), "excerpt")
+          and k3.store.get(sid)["payload"]["repeat"]["every"] == "week", None)
+    dispose(bad_update, {"action": "update", "ref": sid, "repeat": "day", "quote": "repeat daily"})
+    check("v08 and with the quote it re-anchors the series", k3.store.get(sid)["payload"]["repeat"]["every"] == "day", None)
     # an update through intake may carry extras; Done through intake advances a series once
     upd_msg = host.add("c3", "user", "Update the study one: prepare: send the plan summary instead. Also done for this week.", T0 - 10)
     k3.tick()
