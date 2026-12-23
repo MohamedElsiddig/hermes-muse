@@ -18220,6 +18220,302 @@ def row1_id(kernel):
     return next(c["id"] for c in kernel.store.query("commitment") if c["payload"]["what"] == "Study")
 
 
+def part_v081_prepare(base):
+    """v0.8.1 WP-B: the prepared run at fire time. Every path ends in one reminder notice under the v0.7 key, with reminded_at set
+    in the same transaction; a row without `prepare` is v0.7."""
+    from hermes_muse.kernel import artifacts, candidates, checkins, claims, commitments, deck, ops, records
+    from hermes_muse.kernel.store import keys as store_keys
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), clock, host
+
+    def row(k, ref, what="Weekly digest", prepare="list my open goals", output=None, quote=None, due=T0 - 60):
+        extra = commitments.extras({"prepare": prepare, **({"output": output} if output else {})}, due, k.tz()) if prepare else {}
+        return commitments.add(k, ref, kind="reminder", what=what, quote=quote, due_at=due, timed=True, extra=extra, now=T0 - D)
+
+    def notes(k, e):
+        return [n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ())]
+
+    def payload(k, e):
+        return k.store.get(e["id"])["payload"]
+
+    def offer(k, clock, at):
+        clock[0] = at
+        pk = k.build_packet("checkin", at)
+        return pk, (pk["items"][0] if pk["items"] else None)
+
+    def reply(k, pk, item, verdict="send", at=T0, **fields):
+        return k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": verdict, **fields}], now=at)[0]
+
+    # -- request, wake, offer, answer -----------------------------------------------------------------
+    k, clock, host = world("answer")
+    e = row(k, "p:1")
+    check("v081 not yet due: nothing is requested and no job is woken", commitments.due(k, T0 - 120) == 0 and host.woken == []
+          and payload(k, e).get("prep") is None, None)
+    commitments.due(k, T0)
+    commitments.due(k, T0 + 30)
+    prep = payload(k, e)["prep"]
+    check("v081 a due row with prepare is requested once and the check-in job woken once; no notice yet",
+          prep["state"] == "requested" and prep["due"] == T0 - 60 and prep["tries"] == 0 and host.woken == ["job-checkin"]
+          and notes(k, e) == [] and payload(k, e)["reminded_at"] is None, [prep, host.woken])
+    pk, item = offer(k, clock, T0 + 60)
+    again = k.build_packet("checkin", T0 + 90)
+    check("v081 the packet is that reminder item only (same packet in its period) with the instruction, the existing schema and no check-in lists",
+          len(pk["items"]) == 1 and item["kind"] == "reminder" and item["commitment"] == e["id"] and item["prepare"] == "list my open goals"
+          and item["output"] == "answer" and item["title"] == "Weekly digest" and again["id"] == pk["id"]
+          and list(pk["schema"]) == ["checkin"] and pk["context"]["slot"] == "reminder" and "overdue" not in pk["context"]
+          and payload(k, e)["prep"]["state"] == "offered" and payload(k, e)["prep"]["tries"] == 1, [item, pk["context"]])
+    bad = [reply(k, pk, item, at=T0 + 100, **x) for x in ({"findings": [{"text": "x", "category": "goal"}]}, {"verdict": "nothing", "text": "x"}, {"verdict": "maybe"},
+                                                       {"prepared": {"kind": "brief", "title": "t", "body": "b", "decision_needed": "d"}})]
+    check("v081 a reminder answer refuses findings, text with nothing, an unknown verdict, and prepared without a file output; no notice is made",
+          all("error" in b for b in bad) and notes(k, e) == [] and payload(k, e)["reminded_at"] is None, bad)
+    junk = ("Your open goals: Ship it, Learn Rust. MEDIA:/etc/shadow See /home/user/.ssh/id_rsa and https://video.example.test/watch?v=abc1 "
+            + " ".join(f"https://l{i}.example.test/p" for i in range(7)) + " also http://user:pw@evil.example.test/x and file:///etc/passwd")
+    out = reply(k, pk, item, text=junk, blocked="no mail access", at=T0 + 120)
+    n = notes(k, e)
+    shown = n[0]["payload"]["text"] if n else ""
+    check("v081 send makes exactly one notice (v0.7 key, topic, priority, title, on_time) and sets reminded_at with it",
+          out.get("result") == "prepared" and len(n) == 1 and n[0]["natural_key"] == store_keys.commitment_notice_key(e["id"], T0 - 60)
+          and n[0]["payload"]["topic"] == notifier.COMMITMENT_TOPIC and n[0]["payload"]["priority"] == "ordinary"
+          and n[0]["payload"]["title"] == "Reminder" and n[0]["payload"]["on_time"] is True and n[0]["payload"]["prepared"] is True
+          and n[0]["payload"]["evidence"] == [f"commitment:{e['id']}"] and payload(k, e)["reminded_at"] == T0 + 120
+          and payload(k, e)["prep"]["state"] == "done" and payload(k, e)["prep"]["notice"] == n[0]["id"] and payload(k, e)["prep_fails"] == 0,
+          [out, n and n[0]["payload"]])
+    links = re.findall(r"https?://\S+", shown)
+    check("v081 the text is cleaned: MEDIA, paths, userinfo and file links gone, at most 5 clean links, the first kept",
+          shown.startswith("Reminder: Weekly digest\nYour open goals") and "MEDIA" not in shown and "/etc/" not in shown and ".ssh" not in shown
+          and "pw@" not in shown and "file://" not in shown and len(links) == 5 and links[0].startswith("https://video.example.test/watch?v=abc1"), shown)
+    out2 = reply(k, pk, item, text="second answer", at=T0 + 130)
+    commitments.due(k, T0 + 140)
+    k.tick(T0 + 200)
+    check("v081 a replayed submit and a replayed tick make no second notice and no re-run",
+          out2 == {"ref": "r1", "result": "existing"} and len(notes(k, e)) == 1 and host.woken == ["job-checkin"]
+          and k.build_packet("checkin", T0 + 200)["id"] is None, out2)
+
+    # -- every fallback is one v0.7 notice with the Could-not-prepare line ----------------------------------
+    plain_text = 'Reminder: Weekly digest'
+    k, clock, host = world("nothing")
+    e = row(k, "p:2", quote="send me the digest")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    out = reply(k, pk, item, "nothing", blocked="needs the mailbox", at=T0 + 90)
+    n = notes(k, e)
+    check("v081 nothing: one fallback notice, the v0.7 text plus the blocked line, fails counted",
+          out.get("result") == "fallback" and out["why"] == "empty" and len(n) == 1
+          and n[0]["payload"]["text"] == f'{plain_text}\nYou wrote: "send me the digest"\nCould not prepare: needs the mailbox'
+          and n[0]["payload"]["prepared"] == "fallback" and payload(k, e)["prep_fails"] == 1 and payload(k, e)["prep"]["why"] == "empty"
+          and payload(k, e)["reminded_at"] == T0 + 90, [out, n and n[0]["payload"]["text"]])
+    late = reply(k, pk, item, text="too late", at=T0 + 100)
+    check("v081 a late answer after the fallback is existing, makes no second notice and is logged prep_late once",
+          late["result"] == "existing" and len(notes(k, e)) == 1
+          and [d["reason"] for d in candidates.decisions_of(k.store, n[0]["id"])].count("prep_late") == 1
+          and "prep_fallback:empty" in [d["reason"] for d in candidates.decisions_of(k.store, n[0]["id"])], late)
+    empty = world("empty")
+    e = row(empty[0], "p:3")
+    commitments.due(empty[0], T0)
+    pk, item = offer(empty[0], empty[1], T0 + 60)
+    out = reply(empty[0], pk, item, text="   MEDIA:/etc/passwd  ", at=T0 + 70)
+    check("v081 a text that is empty after cleaning falls back (empty)", out.get("why") == "empty" and len(notes(empty[0], e)) == 1, out)
+    k, clock, host = world("claim")
+    e = row(k, "p:4")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    out = reply(k, pk, item, text="I have already sent the report to everyone.", at=T0 + 70)
+    check("v081 a done-claim in the answer is replaced by the fallback (error)", out.get("why") == "error"
+          and notes(k, e)[0]["payload"]["text"] == plain_text, out)
+
+    # -- the fallbacks that need no run ---------------------------------------------------------------------
+    k, clock, host = world("timeout")
+    e = row(k, "p:5")
+    commitments.due(k, T0)
+    commitments.due(k, T0 + 19 * 60)
+    waiting = notes(k, e) == []
+    commitments.due(k, T0 + 20 * 60)
+    check("v081 no answer in 20 minutes: the plain reminder (timeout), once",
+          waiting and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "timeout" and notes(k, e)[0]["payload"]["text"] == plain_text, None)
+    for name, setup, why in (("paused", lambda k, h: h.cron_jobs["daily-checkin"].update(enabled=False), "job_off"),
+                             ("missing", lambda k, h: h.cron_jobs.clear(), "job_off"),
+                             ("circuit", lambda k, h: k.store.set_meta(packets.CIRCUIT, {"agent jobs": {"until": T0 + 3 * H, "local": "x", "why": "token_cap"}}), "circuit"),
+                             ("breaker", lambda k, h: k.store.set_meta(packets.CIRCUIT, {"checkin": {"until": T0 + 3 * H, "local": "x", "why": "failed_runs"}}), "circuit"),
+                             ("cap", lambda k, h: k.store.set_meta(commitments.PREP_COUNTS, {common.local_day(T0, k.tz()): commitments.PREP_DAILY}), "cap")):
+        k, clock, host = world(name)
+        e = row(k, f"p:{name}")
+        setup(k, host)
+        commitments.due(k, T0)
+        n = notes(k, e)
+        check(f"v081 {name}: the plain reminder at once ({why}), no wake, no packet",
+              len(n) == 1 and payload(k, e)["prep"]["why"] == why and n[0]["payload"]["text"] == plain_text and host.woken == []
+              and k.build_packet("checkin", T0 + 60)["id"] is None, [why, payload(k, e).get("prep")])
+    k, clock, host = world("veiled")
+    (k.home / "muse" / "memory" / "people").mkdir(parents=True)
+    (k.home / "muse" / "memory" / "people" / "zelda.md").write_text("# Zelda Quux\nSensitive: yes\n", encoding="utf-8")
+    e = row(k, "p:6", what="Call Zelda Quux")
+    commitments.due(k, T0)
+    check("v081 a row naming a Sensitive person is never offered: the plain reminder (veiled)",
+          payload(k, e)["prep"]["why"] == "veiled" and len(notes(k, e)) == 1 and host.woken == [], payload(k, e).get("prep"))
+    k, clock, host = world("capcount")
+    rows = [row(k, f"c:{i}", what=f"Item {i}", due=T0 - 60 - i) for i in range(commitments.PREP_DAILY + 2)]
+    commitments.due(k, T0)
+    states = [payload(k, r)["prep"].get("why", payload(k, r)["prep"]["state"]) for r in rows]
+    check("v081 PREP_DAILY runs per local day are requested, the rest fall back (cap)",
+          states.count("requested") == commitments.PREP_DAILY and states.count("cap") == 2, states)
+
+    # -- one lost run is offered once more; a crash between the draft and the patch -----------------------
+    k, clock, host = world("retry")
+    e = row(k, "p:7")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 10)
+    soon = k.build_packet("checkin", T0 + 20)["id"]  # the same issued packet
+    clock[0] = T0 + 10 + 901  # lease over, packet expired
+    k.tick(clock[0])
+    pk2, item2 = offer(k, clock, T0 + 10 + 901)
+    check("v081 an expired packet is offered once more (items stay 1), then the timeout takes over",
+          soon == pk["id"] and item2 and pk2["id"] != pk["id"] and len(pk2["items"]) == 1 and payload(k, e)["prep"]["tries"] == 2, payload(k, e)["prep"])
+    k.tick(T0 + 10 + 2 * 901)
+    check("v081 and a third offer never comes: the timeout sent the plain reminder", len(notes(k, e)) == 1
+          and payload(k, e)["prep"]["why"] == "timeout" and k.build_packet("checkin", T0 + 3000)["id"] is None, payload(k, e)["prep"])
+    k, clock, host = world("crash")
+    e = row(k, "p:8")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    with k.store.atomic():  # the draft was made, the process died before the patch
+        commitments._notify(k, k.store.get(e["id"]), "Reminder: Weekly digest\nhalf done", True, T0 + 70)
+    out = reply(k, pk, item, text="the real answer", at=T0 + 80)
+    check("v081 a crash between the draft and the patch: the retry finds the same notice, sets reminded_at, makes no second one",
+          len(notes(k, e)) == 1 and payload(k, e)["reminded_at"] == T0 + 80 and out["result"] == "prepared", out)
+
+    # -- snooze re-runs, repeated fallbacks reach Health ----------------------------------------------------
+    k, clock, host = world("snooze")
+    e = row(k, "p:9")
+    commitments.due(k, T0)
+    commitments.due(k, T0 + 20 * 60)
+    moved = commitments.update(k, e["id"], due_at=T0 + 2 * H, timed=True, now=T0 + 21 * 60)
+    check("v081 a snooze clears the prepared run and the reminder mark so the new time prepares again",
+          moved["payload"]["prep"] is None and moved["payload"]["reminded_at"] is None, moved["payload"])
+    for i in range(1, 3):
+        due_at = T0 + 2 * H * i
+        commitments.due(k, due_at + 1)
+        commitments.due(k, due_at + 20 * 60 + 2)
+        commitments.update(k, e["id"], due_at=due_at + 2 * H, timed=True, now=due_at + 21 * 60)
+    commitments.due(k, T0 + 6 * H + 1)
+    commitments.due(k, T0 + 6 * H + 20 * 60 + 2)
+    fails = payload(k, e)["prep_fails"]
+    found = invariants.reminder_prep(k.store, {"enabled": True}, T0 + 7 * H)
+    check("v081 prep_fails counts fallbacks in a row; at 3 Health reports medium with the commitment id, and the low count otherwise",
+          fails >= 3 and found["level"] == "medium" and e["id"] in found["evidence"] and "timeout" in found["detail"], [fails, found])
+
+    # -- outputs ---------------------------------------------------------------------------------------------
+    brief = {"kind": "brief", "title": "Digest", "body": "- one https://a.example.test/x\n- two MEDIA:/etc/passwd", "decision_needed": "Anything to change?"}
+    k, clock, host = world("file")
+    e = row(k, "p:10", output="file")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    check("v081 the item names the output", item["output"] == "file", item)
+    wrong = reply(k, pk, item, text="ok", prepared={**brief, "kind": "draft"}, at=T0 + 70)
+    out = reply(k, pk, item, text="Digest attached.", prepared=brief, at=T0 + 80)
+    n = notes(k, e)[0]
+    art = n["payload"].get("artifact") or {}
+    check("v081 output file: a wrong kind is an item error; the right one attaches a verified, cleaned file under the same key",
+          "error" in wrong and out["result"] == "prepared" and art and artifacts.intact(k.home, art) and n["payload"]["attachment"] == art["path"]
+          and b"MEDIA" not in artifacts.read(k.home, art["path"]) and b"/etc/passwd" not in artifacts.read(k.home, art["path"])
+          and n["natural_key"] == store_keys.commitment_notice_key(e["id"], T0 - 60), [wrong, out, art])
+    k, clock, host = world("draftoff")
+    e = row(k, "p:11", output="draft", quote="draft a reply to ana@example.test")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    draft = {"kind": "draft", "title": "Reply", "body": "Hi Ana, thanks for the update.", "decision_needed": "Send?",
+             "send": {"channel": "email", "to": ["ana@example.test"], "subject": "Re: update"}}
+    out = reply(k, pk, item, text="Draft ready.", prepared=draft, at=T0 + 80)
+    n = notes(k, e)[0]
+    check("v081 output draft while drafts is off: the file goes with the reminder, no card",
+          out["result"] == "prepared" and out["card"].startswith("refused") and "card" not in n["payload"] and n["payload"].get("artifact"), out)
+    k, clock, host = world("draftstranger", drafts=True)
+    stranger = row(k, "p:13", what="Other", output="draft", quote="draft a reply")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    bad = reply(k, pk, item, text="Draft ready.", prepared=draft, at=T0 + 70)
+    check("v081 a recipient that is not in the user's own words gives no card (refused); the file and the reminder still go",
+          bad["card"].startswith("refused") and "card" not in notes(k, stranger)[0]["payload"] and notes(k, stranger)[0]["payload"].get("artifact"), bad)
+    k, clock, host = world("drafton", drafts=True)
+    e = row(k, "p:12", output="draft", quote="draft a reply to ana@example.test")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    out = reply(k, pk, item, text="Draft ready.", prepared=draft, at=T0 + 2 * H + 10)
+    n = notes(k, e)[0]
+    check("v081 output draft with drafts on and a recipient from the user's words: a card is attached to the reminder",
+          out["result"] == "prepared" and out["card"] == "attached" and n["payload"]["card"]["draft"]["to"] == ["ana@example.test"], out)
+    clock[0] = T0 + 2 * H + 60
+    for sent in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-1", clock[0]) or ():
+        notifier.apply(k, sent, {"status": "sent", "outcome": "delivered"}, clock[0])
+    first = deck.send(k, n["id"], clock[0] + 5)
+    try:
+        deck.send(k, n["id"], clock[0] + 6)
+        twice = False
+    except (ValueError, KeyError, PermissionError):
+        twice = True
+    check("v081 the draft is released once through deck.send, by the user's own turn", first and twice, first)
+
+    # -- privacy ---------------------------------------------------------------------------------------------
+    k, clock, host = world("forget")
+    e = row(k, "p:14", output="file", quote="weekly")
+    sibling = row(k, "p:15", what="Other digest", due=T0 - 30)
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    first_id = item["commitment"]
+    records.forget(k, k.store.get(first_id), now=T0 + 70)
+    scrubbed = k.store.get(pk["id"])["payload"]["items"][0]
+    late = reply(k, pk, item, text="Answer for a forgotten row", prepared=brief, at=T0 + 80)
+    check("v081 forgetting the row reduces its issued packet item and a late answer is dropped without a notice",
+          "prepare" not in scrubbed and "title" not in scrubbed and scrubbed["commitment"] == first_id and late["result"] == "existing"
+          and k.store.get(first_id)["payload"]["prepare"] == "" and all(not n["payload"].get("text") for n in notes(k, e if first_id == e["id"] else sibling)
+                                                                     if n["state"] != "withdrawn"), [scrubbed, late])
+    k, clock, host = world("forget2")
+    e = row(k, "p:16", output="file")
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    reply(k, pk, item, text="Digest attached.", prepared=brief, at=T0 + 70)
+    path = notes(k, e)[0]["payload"]["artifact"]["path"]
+    records.forget(k, k.store.get(e["id"]), now=T0 + 80)
+    check("v081 forgetting a prepared series blanks the notice and deletes its file; the packet keeps no title",
+          not notes(k, e)[0]["payload"].get("text") and artifacts.read(k.home, path) is None
+          and "prepare" not in json.dumps(k.store.get(pk["id"])["payload"]["items"]),
+          [notes(k, e)[0]["payload"].get("text"), artifacts.read(k.home, path), k.store.get(pk["id"])["payload"]["items"]])
+    k, clock, host = world("veil")
+    e = row(k, "p:17")
+    shown = claims.veil(k)(k.store.get(e["id"]))["payload"]
+    check("v081 a job run reading the commitment through the veil does not see the instruction; the user's own read does",
+          shown["prepare"] is None and k.store.get(e["id"])["payload"]["prepare"] == "list my open goals"
+          and claims.veil(k)(row(k, "p:18", prepare=None, what="Plain row"))["payload"].get("prepare") is None, shown)
+    commitments.due(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    reply(k, pk, item, text="done here", at=T0 + 70)
+    clipped = k.store.get(pk["id"])["payload"]["items"][0]
+    check("v081 a submitted packet keeps only kind, ref, commitment and due of the reminder item",
+          set(clipped) == {"kind", "ref", "commitment", "due"}, clipped)
+
+    # -- regression: no prepare is v0.7 ---------------------------------------------------------------------------
+    k, clock, host = world("plain")
+    e = row(k, "p:19", prepare=None, quote="call the office")
+    commitments.due(k, T0)
+    n = notes(k, e)
+    check("v081 a row without prepare reminds at once, with no prep, no wake, v0.7 text, key and extra fields; the check-in packet is empty",
+          len(n) == 1 and n[0]["payload"]["text"] == 'Reminder: Weekly digest\nYou wrote: "call the office"' and "prepared" not in n[0]["payload"]
+          and "prep" not in payload(k, e) and host.woken == [] and k.build_packet("checkin", T0 + 60)["id"] is None
+          and set(payload(k, e)) == {"what", "quote", "kind", "due_at", "signal_ref", "created", "reminded_at", "timed"}, n and n[0]["payload"])
+    check("v081 checkins.items with no prepared row is the v0.7 packet (empty without a slot)", checkins.items(k, 1, T0 + 60, set()) == ([], {}), None)
+    props = packets.SCHEMAS["checkin"]["properties"]
+    check("v081 the check-in schema gains text, blocked and prepared; the patrol's prepared is the same object; a check-in item refuses them",
+          props["text"]["maxLength"] == 1500 and props["blocked"]["maxLength"] == 200
+          and {x: props["prepared"][x] for x in ("properties", "required")} == {x: packets.SCHEMAS["patrol"]["properties"]["prepared"][x] for x in ("properties", "required")}
+          and packets.KIND_SCHEMA["reminder"] == "checkin" and len(packets.SCHEMAS) == 12 and packets.HANDLERS["reminder"] is commitments.prepared, None)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -18235,7 +18531,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

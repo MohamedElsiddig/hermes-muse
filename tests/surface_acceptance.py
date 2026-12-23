@@ -1914,6 +1914,16 @@ def part_v07_meetings(base):
           and k.store.query("tombstone", natural_key=k.store.get(mid)["natural_key"]), gone)
 
 
+def part_v081_schema():
+    """v0.8.1: a reminder item answers with the check-in schema; text, blocked and prepared are only for it."""
+    props = packets.SCHEMAS["checkin"]["properties"]
+    doc = (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8")
+    check("v081 the checkin result schema takes text (1500), blocked (200) and the patrol's prepared; reminder items use it; still 12 schemas",
+          props["text"]["maxLength"] == 1500 and props["blocked"]["maxLength"] == 200 and props["prepared"]["properties"]["send"]
+          and packets.KIND_SCHEMA["reminder"] == "checkin" and len(packets.SCHEMAS) == 12 and "reminder: the prepared answer" in doc
+          and packets.TYPE_SCHEMAS["checkin"] == ("checkin",) and "text" not in packets.SCHEMAS["patrol"]["properties"]["prepared"]["properties"], None)
+
+
 def main():
     static()
     why_surface()
@@ -1925,6 +1935,7 @@ def main():
         part_v07_meetings(Path(tmp) / "d")
         part_v07_drafts(Path(tmp) / "e")
         part_v08_create(Path(tmp) / "f")
+        part_v081_schema()
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

@@ -161,7 +161,7 @@ def main():
             "probe.symbols": "ok", "probe.cron_sessions": "ok", "probe.delivery_semantics": "medium",
             "probe.delivery_target": "high", "probe.signal_purity": "high", "probe.config_location": "ok",
             "probe.home": "ok", "probe.tool_fence": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
-            "model_input": "medium", "jobs_late": "ok", "jobs_paused": "ok", "deliver_stalled": "high", "recheck_stalled": "ok", "native_delivery": "ok", "edition_editor_stalled": "ok", "checkin_missed": "ok", "plugin_load": "ok", "circuit_breaker": "ok", "token_cap": "ok", "shadow_forgotten": "ok",
+            "model_input": "medium", "jobs_late": "ok", "jobs_paused": "ok", "deliver_stalled": "high", "recheck_stalled": "ok", "native_delivery": "ok", "edition_editor_stalled": "ok", "checkin_missed": "ok", "reminder_prep": "ok", "plugin_load": "ok", "circuit_breaker": "ok", "token_cap": "ok", "shadow_forgotten": "ok",
             "host_faults": "ok"}
         by = {f["id"]: f for f in report["invariants"]}
         check("H1 delivery failure is high within one run", levels["delivery"] == "high"
@@ -634,6 +634,39 @@ def main():
               "with the Dashboard as the fix",
               [f["level"] for f in levels] == ["ok", "medium", "ok", "ok", "ok"] and off["level"] == "medium"
               and "Dashboard" in off["fix"] and "Background job permissions" in off["fix"], [levels, off])
+
+        # -- v0.8.1 reminder_prep: medium at 3 fallbacks in a row or a paused job, low for a fallback in 24h, silent otherwise ----
+        from types import SimpleNamespace
+        from hermes_muse.kernel import Kernel, commitments
+        rp_home = base / "rp"
+        (rp_home / "muse").mkdir(parents=True)
+        (rp_home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"ordinary_per_day": null} -->\n', encoding="utf-8")
+        t0 = 1793268000.0
+        rp_host = SimpleNamespace(now=lambda: datetime.fromtimestamp(1793268000.0, timezone.utc), cron=SimpleNamespace(job=lambda key: {"id": "j", "enabled": True}, wake=lambda job_id: True))
+        rk = Kernel(rp_home, adapter=rp_host, clock=lambda: t0)
+
+        def prepared_row(ref):
+            return commitments.add(rk, ref, kind="reminder", what=f"Digest {ref}", due_at=t0 - 60, timed=True,
+                                   extra=commitments.extras({"prepare": "list my goals"}, t0 - 60, rk.tz()), now=t0 - D)
+        quiet = invariants.reminder_prep(rk.store, {"enabled": True}, t0)
+        row = prepared_row("r1")
+        waiting = invariants.reminder_prep(rk.store, None, t0)
+        paused = invariants.reminder_prep(rk.store, {"enabled": False}, t0)
+        for _ in range(3):  # three fallbacks in a row, the writers' way
+            commitments.due(rk, t0)
+            commitments.due(rk, t0 + 21 * 60)
+            commitments.update(rk, row["id"], due_at=t0 + 2 * H, timed=True, now=t0 + 22 * 60)
+            t0 += 2 * H
+        fails = invariants.reminder_prep(rk.store, {"enabled": True}, t0 + 1)
+        one = prepared_row("r2")
+        commitments.close(rk, row["id"], "dropped", t0)
+        commitments.due(rk, t0)
+        commitments.due(rk, t0 + 21 * 60)
+        low = invariants.reminder_prep(rk.store, {"enabled": True}, t0 + 22 * 60)
+        check("H v0.8.1 reminder_prep: silent with nothing prepared; medium when a prepared row waits and the job is missing or paused; "
+              "medium at 3 fallbacks in a row naming the commitment; low for a fallback in the last day, counted by why",
+              quiet["level"] == "ok" and waiting["level"] == "medium" and paused["level"] == "medium" and fails["level"] == "medium"
+              and row["id"] in fails["evidence"] and low["level"] == "low" and "timeout" in low["detail"] and low["fix"], [quiet, waiting, fails, low])
 
         # -- an old 0.3.16 store, migrated, reproduces its stuck watermark and duplicate sends -----
         from store_v2_acceptance import NOW, sample
