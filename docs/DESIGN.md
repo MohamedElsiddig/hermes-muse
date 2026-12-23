@@ -1092,6 +1092,14 @@ file absent or still the installed template, no signal, notice or goal, valid pr
 presets (`common.PACE`, D39: Quiet 1/240/2/5/2/1, Normal the shipped defaults, Chatty 6/60/4/none/6/3 for `daily_max`, `min_gap_minutes`, `bundle_max`, `ordinary_per_day`, `time_sensitive_per_day`, `urgent_per_day`) and the private-chat route come from code; answers are one `preferences` write; the
 state is `meta.setup`, offered once, followed up once within an hour, re-offered on "set me up again".
 
+Trust note: with `interactive` on, text a run prepared after reading mail or the web becomes the body of a code reminder, loop or
+date. It is bounded by `commitments._clean` (redaction, no `MEDIA:` or absolute path, at most 5 clean links), `deck.DONE_CLAIM` and
+`TEXT_MAX`, and the run is fenced read-only, but it is model text; set `interactive: false` for the plain code text. The cap for these
+runs is `NOTICE_PREP_DAILY` = 8 a day, counted apart from the 12 of a commitment's own `prepare`. A timed-out notice wakes
+`muse-deliver` at once. The packet's `tail` is the user's own last two messages only, and is dropped whole if any of them names a
+Sensitive person or the pages cannot be read. Once the user turns `attach_to_session` off, Muse never sets it again for that job.
+A delivery turn's `system.md` wording is static, so `interactive: false` does not revert it (AGENTS.md section 7).
+
 Shortcuts: promises made in an automation turn are not captured; the setup phrases and the reply patterns are English only.
 
 ## In-turn companion

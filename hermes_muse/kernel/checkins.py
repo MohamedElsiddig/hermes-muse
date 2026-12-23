@@ -49,6 +49,7 @@ TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
 CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
+NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
 PREP_NEAR, PREP_ON_TIME, TAIL = 15 * 60, 5 * 60, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
 
 
@@ -178,7 +179,7 @@ def waiting(want, now):
 def items(k, n, now, offered):
     """(packet items, context) of the one check-in to offer: a requested Check In Now, else the slot that is due."""
     if (reminder := commitments.prep_item(k, now) or notice_item(k, now)):  # a prepared reminder is the whole packet
-        tail = k.adapter.sessions.transcript_tail(None, now - 2 * D, TAIL) if "notice" in reminder else None
+        tail = _tail(k, now) if "notice" in reminder else None
         return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 10, "standing_rules": recheck.standing_rules(k),
                             "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"), **({"tail": tail} if tail else {})}
     prefs = preferences(k.home)
@@ -447,12 +448,25 @@ def _fallback(k, e, why, now, blocked=None):
     candidates.record_decision(k.store, k.store.get(e["id"]), stage="prepare", reason=f"prep_fallback:{why}", verdict="fallback", now=now, tz=k.tz())
 
 
+def _tail(k, now):
+    """The user's own last TAIL messages for a prepared run, redacted. All of them or none: one that names a Sensitive person, or
+    any message while the pages cannot be read, drops the whole tail (the rule of a look-back turn)."""
+    rows = [m for m in k.adapter.sessions.transcript_tail(None, now - 2 * D, 5) or [] if m.get("role") == "user"][-TAIL:]
+    return rows if all(commitments._cleared(k, {"what": m["text"]}) for m in rows) else []
+
+
+def _wake_deliver(k):
+    job = k.adapter.cron.job(notifier.DELIVER)  # a notice that fell back to the plain text goes at once, not at the next cycle
+    if job:
+        k.adapter.cron.wake(job["id"])
+
+
 def prep_tick(k, now):
     """Tick step `prep`: a waiting prepared run past its `until` falls back; with `interactive` on (and `proactive`), each
     scheduled code `tell` notice of PREP_TOPICS that becomes eligible within 15 minutes gets one request (state `requested`,
     `until` = 5 minutes on for an exact-time one, else 20) and the check-in job is woken once. A refusal (job off, cost
     breaker, daily cap, a Sensitive person) leaves the plain text. Returns how many notices moved."""
-    n = 0
+    n, timed_out = 0, False
     scheduled = k.store.query("notice", state="scheduled")
     for e in scheduled:
         prep = e["payload"].get("prep") or {}
@@ -462,6 +476,9 @@ def prep_tick(k, now):
                 if cur["state"] == "scheduled" and (cur["payload"].get("prep") or {}).get("state") in ("requested", "offered"):
                     _fallback(k, cur, "timeout", now)
                     n += 1
+                    timed_out = True
+    if timed_out:
+        _wake_deliver(k)
     try:
         prefs = preferences(k.home)
     except ValueError:
@@ -480,10 +497,10 @@ def prep_tick(k, now):
             if cur["state"] != "scheduled" or q.get("prep") or q.get("prepared") is not None:
                 continue
             job = k.adapter.cron.job(commitments.PREP_JOB)
-            if (why := commitments._refusal(k, {"payload": {"what": notifier.text_of(q)}}, job, now)):
+            if (why := commitments._refusal(k, {"payload": {"what": notifier.text_of(q)}}, job, now, NOTICE_COUNTS, NOTICE_PREP_DAILY)):
                 _fallback(k, cur, why, now)
                 continue
-            commitments.count(k, now)
+            commitments.count(k, now, NOTICE_COUNTS)
             patch(k.store, cur["id"], reason="prep:requested", now=now, payload={"prep": {
                 "state": "requested", "at": now, "tries": 0, "until": now + (PREP_ON_TIME if q.get("on_time") else commitments.PREP_TIMEOUT)}})
             woke, n = woke or job, n + 1
