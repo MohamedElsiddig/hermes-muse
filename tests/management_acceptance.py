@@ -469,6 +469,21 @@ def main(base):
         got = client.get("/settings").json()["fence"]
         check("R20c GET /settings lists the tools refused as not read-only that could be allowed, names and counts only",
               got.get("refused") == [{"name": "hq_phone_status", "count": 1}], got.get("refused"))
+        kr.store.set_meta("fence_audit", [{"bad": 1}, "x", {"tool": "t", "reason": "not_read_only", "at": "soon"}])
+        malformed = client.get("/settings")
+        views_cls, real = api._views.Views, api._views.Views.store
+
+        def locked(self):
+            raise sqlite3.OperationalError("database is locked")
+        views_cls.store = locked
+        try:
+            busy = client.get("/settings")
+        finally:
+            views_cls.store = real
+        check("R20 GET /settings never fails because of the refused list: a malformed audit row or a locked Store gives 200 and an empty list",
+              malformed.status_code == 200 and malformed.json()["fence"]["refused"] == []
+              and busy.status_code == 200 and busy.json()["fence"]["refused"] == [] and "builtins" in busy.json()["fence"],
+              [malformed.status_code, busy.status_code])
 
     home_t = make_home(base, "profile-topic-pause", {})
     with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):

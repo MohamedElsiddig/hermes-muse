@@ -3485,7 +3485,7 @@ test('Background job permissions: the switch turns the fence off with a warning,
 
 test('Background job permissions: a domain-word tool warns before saving, required args are saved, and Refused recently pre-fills the form without saving', async () => {
   const sent = [];
-  const catalog = {...fenceCatalog, rules: {...fenceCatalog.rules, domain: ['messages', 'todo'], max_tool_args: 5},
+  const catalog = {...fenceCatalog, rules: {...fenceCatalog.rules, domain: ['messages', 'todo'], read_words: ['list', 'get'], domain_writes: ['respond', 'done'], max_tool_args: 5},
     refused: [{name: 'hq_messages_list', count: 3}, {name: 'conduit_status', count: 1}]};
   const {page, tree: first} = await fenceManage(async (opts, initial) => {
     sent.push(opts.body);
@@ -3500,10 +3500,23 @@ test('Background job permissions: a domain-word tool warns before saving, requir
   assert.equal(inputById(tree, 'muse-fence-tool').props.value, 'hq_messages_list', 'the form is pre-filled');
   assert.deepEqual(sent, [], 'nothing is saved by the button');
   assert.ok(nodes(tree).some(n => n.props.id === 'muse-fence-tool-warning' && /mentions messages\. Only allow it if it only reads\./.test(text(n))), 'warning shown');
+  for (const [args, why] of [['n 1e999', /finite/], ['n 9007199254740993', /at most 9007199254740991/]]) {
+    tree = await fill(page, 'muse-fence-tool-args', args);
+    await click(tree, 'Add tool');
+    tree = await page.settle();
+    assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-tool-error' && why.test(text(n))), args);
+  }
   tree = await fill(page, 'muse-fence-tool-args', 'notify_when_ready maybe');
   await click(tree, 'Add tool');
   tree = await page.settle();
   assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-tool-error' && /argument name, then its required value/.test(text(n))), 'bad args refused');
+  for (const [name, why] of [['hq_messages_respond', /mentions messages must be a read.*"respond" is one/], ['todo_status_done', /"done" is one/], ['messages_x', /must be a read/]]) {
+    tree = await fill(page, 'muse-fence-tool', name);
+    await click(tree, 'Add tool');
+    tree = await page.settle();
+    assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-tool-error' && why.test(text(n))), name);
+  }
+  tree = await fill(page, 'muse-fence-tool', 'hq_messages_list');
   tree = await fill(page, 'muse-fence-tool-args', 'notify_when_ready false\ndevice "main"');
   await click(tree, 'Add tool');
   tree = await page.settle();

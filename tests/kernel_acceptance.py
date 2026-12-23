@@ -14579,9 +14579,22 @@ def part_fence_switch(base):
     for name in ("send_message", "createIssue", "mcp_todo_delete", "list_messages_update", "terminal", "read_file", "web_fetch",
                  "browser_x", "muse_x", "skill_run", "vision_x", "video_x", "image_x", "cron_x", "memory_x", "execute_code", "clarify"):
         check(f"R20b {name} stays refused", fence_rules.tool({"name": name}) is not None, name)
-    domain = ("hq_messages_list", "mcp_todo_list", "conduit_connector_status", "app_connections_get", "readMessages", "mcp_message_get")
-    check("R20b a domain word with no write word is accepted", all(fence_rules.tool({"name": n}) is None for n in domain),
+    domain = ("hq_messages_list", "mcp_todo_list", "conduit_connector_status", "app_connections_get", "readMessages", "mcp_message_get",
+              "messages_list", "todo_search", "connector_status", "listMessages", "hq_todo_get")
+    check("R20b a domain word with a read word and no action word is accepted", all(fence_rules.tool({"name": n}) is None for n in domain),
           {n: fence_rules.tool({"name": n}) for n in domain})
+    acting = ("connector_invoke", "connector_trigger", "messages_respond", "message_broadcast", "todo_done", "todo_close",
+              "connection_authorize", "messages", "todo_list_done", "connector_get_invoke", "SMSReply", "TODOAdd", "message_send2",
+              "messages_list_and_reply", "connector_status_refresh", "todo_get_reopen", "connection_open", "messages_dm", "message_react_get")
+    check("R20b a domain-word name must read and carry no action word: invoke, trigger, respond, done, close, authorize... are refused, "
+          "with the explanation",
+          all(fence_rules.tool({"name": n}) and fence_rules.tool({"name": n})[0] == "name" for n in acting)
+          and "must be a read (list, get, search" in fence_rules.tool({"name": "connector_invoke"})[1], {n: fence_rules.tool({"name": n}) for n in acting if not fence_rules.tool({"name": n})})
+    check("R20b names are split on camelCase, runs of capitals and digits; names without a domain word are judged as before",
+          fence_rules.tool_words("SMSReply") == ["sms", "reply"] and fence_rules.tool_words("TODOAdd") == ["todo", "add"]
+          and fence_rules.tool_words("send2") == ["send", "2"] and fence_rules.tool({"name": "send2"})
+          and fence_rules.tool({"name": "SMSDelete"}) and fence_rules.tool({"name": "mcp_notes_search"}) is None
+          and all(fence_rules.tool({"name": n}) is None for n in ("mcp_notes_check", "mcp_notes_open", "mobile_notes_list", "mcp_v2_get", "getCalendarEvents")), None)
     write({"fence_tools": [{"name": "hq_messages_list"}]})
     check("R20b an accepted domain-word tool runs", not denied("hq_messages_list", run="d1"), None)
     write({})
