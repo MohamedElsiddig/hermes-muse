@@ -69,6 +69,8 @@ Hermes Muse 是一个独立的 Hermes 插件（standalone plugin，MIT）。它�
 | `run` | `running → ok / degraded / failed / abandoned` | 宿主 execution ID | `running`：2h，exit —（由 `runs.check` 依据宿主终态决定） | `runs.start/check`；结果来自宿主执行状态和 packet 处置情况，**不来自模型自评** |
 | `tombstone` | `forgotten`（终态） | 被遗忘对象的 natural_key | 无 | `records.forget`；之后的旧证据不得重建该对象 |
 
+保留（retention，D23，`kernel/retention.py`，tick 步骤 `retention`，只在完整 tick 里、最多每小时一次，`meta.retention={at, removed, blanked}`）：已结束的行在结束 90 天后离开 Store，让 tick 和投递不随月份变慢。**删除**（`Store.purge`，只收不计时状态，连同其事件）：`packet`（`submitted`/`expired`，读者：Health 的 3–7 天窗口、周期批次、why/trace 的来源包——缺失时只显示为空）、`run`（`ok`/`degraded`/`failed`/`abandoned`，读者：断路器 24h、Health、funnel 的 4 天重算）、`candidate`（`expired`，读者：opportunities 的 30 天窗口、why.trace）、`edition`（三个终态，读者：今天和近 7 天）、`lookback`（四个终态，读者：当天）、`decision`（`expired` 即其自身 90 天结束，读者：why/trace、`decisions_of`）。**抹文字、保留行**：`withdrawn`/`expired` 的 notice 超过 90 天后文字类字段置空（`recheck.TEXTLESS`，payload `retired: true`；id、状态、键、决定、评分保留）。**从不动**：goal、claim、commitment、annual_date、open_loop、tombstone、source、signal、finding、opportunity、suggestion、`sent`/`superseded`/`failed`/`closed_unknown` 的 notice，以及任何未结束的行（issued 的 packet、running 的 run）。每次只处理自上次运行以来新到期的窗口；首次（升级后）处理全部已过期的。Health `retention`（low）：完整 tick 在跑但该步骤 3 天没跑。
+
 去重规则：
 - `Store.create()` 遇到同一个 id，或命中该 machine 的 `dedupe` 规则时，返回已有记录（`existing=True`），不报错。
 - **`dedupe` 的默认值 `(ANY, ANY)` 表示同一 kind 内的 natural_key 永久唯一**，不能靠同一个 natural_key 重建实体。需要“再来一次”的实体，必须把代次放进 natural_key（如淡出询问的 `attempt`、watch 的 `n`），或者显式传入 dedupe 窗口。
@@ -489,6 +491,7 @@ Hermes 宿主
 - Store 的每次写入都是 `BEGIN IMMEDIATE` 事务（`busy_timeout` 15s、WAL），状态迁移用 CAS（`WHERE id AND state AND version`）。例外：用户轮次内的记账用 `atomic(wait=秒)`（短等待、`synchronous=NORMAL`，放弃即可）。已是当前 schema 的库打开时不写。
 - **读改写必须在同一个 `store.atomic()` 里完成**。最简单的写法是 `common.patch`；`goals.mirror`、`notifier.supersede`、`Store.tick` 是在 atomic 内先 get 再 transition 的正确示例。
 - `meta.notice_feedback` 的追加（30 天清理、每类 100 条上限）、Notice 的 `feedback` 标记与 `stop` 撤回在同一个 `store.atomic()` 内完成。
+- **tick 节流**：每次 cron run 都会 tick，且常常同时启动。上一次完整 tick 在 60 秒内（`0 < now − meta.last_full_tick < 60`）时，读历史的重步骤（`packet_clips`、`journal`、`artifacts`、`retention`、`funnel`）跳过，其余步骤（回执、TTL、提醒、detector、淡出）照常；完整 tick 在末尾写 `meta.last_full_tick`。同一时刻的两次 tick 都是完整的。投递的 `claim` 不经过节流。过期 packet 的文字由 `packets.clip(job, payload)` 一次裁掉（submit 时、以及 `packet_clips` 步骤对上次完整 tick 以来过期的 packet），不再每次 tick 扫描；`Kernel.tick` 在一条读连接上读（`Store.reading()`，每次读仍取新快照）。读历史必须有界：`candidates.history` 只看最近 91 天（`touched`），`notifier.events` 只读 7 天窗口加其 supersede 链，`Store.query` 的 `contains` 是 SQL 里的文本预过滤（调用方仍检查字段）。
 - `tick()` 幂等、可重入，多个进程同时进入也是安全的。新增定时行为只能有两种形式：`Kernel.tick` 里的一个 step，或某个计时状态的 exit。不要另起调度器或线程；唯一的例外是 hooks 里的后台 tick 线程（同一时间只跑一个）和静默唤醒定时器。
 - **新增的计时状态必须有 deadline**（验收 A3；Health 的 `deadlines` 检查会拦）。到期后的处理只能二选一：
   - 写 exit，由 `Store.tick` 迁移（Health 的 `tick_stalled` 检查会拦）；
