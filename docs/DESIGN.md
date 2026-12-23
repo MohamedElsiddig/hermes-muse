@@ -972,7 +972,11 @@ a turn that does not follow a delivery has no line, so it is asked once; a deliv
 typed answer writes nothing. A notice posted as a Desktop card skips the kinds whose card already carries the buttons.
 The line is left out, not cut, when the other injected lines leave no room within `companion.BUDGET`. Desktop cards gained
 loop Done/Drop and date Stop (`loop_done`, `loop_drop`, `date_stop`, through `records.feedback`; they are not the rating ids).
-To add a kind (runway, meeting prep), append one function to `REPLY`.
+Runway and meeting prep use the same table: a commitment's runway nudge (On track, Done, Drop: `commitment_update`;
+skipped on a Desktop card, which has Done and Drop), a goal's runway nudge (On track, Need help: read the goal and offer one
+read-only check or draft; nothing else is mapped, so it writes nothing) and a meeting prep note (Not now, Keep prepping these,
+Not important: `feedback kind=meeting` useful or stop). `_runway` sits before `_goal` because a goal runway notice also carries
+`deadline_fire`. To add a kind, append one function to `REPLY`.
 
 ## In-turn companion
 

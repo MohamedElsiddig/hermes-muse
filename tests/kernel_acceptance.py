@@ -17874,6 +17874,95 @@ def part_v07_buttons(base):
     return k
 
 
+def part_v07_button_entries(base):
+    """v0.7 reply buttons for the runway nudges and the meeting prep note (own kernel: the line yields when other lines fill the budget)."""
+    from hermes_muse.kernel import commitments, companion, goals
+    from hermes_muse.kernel.store import keys
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.caller = lambda session_id="", **kw: {"a": "automation", "c": "cron", "g": "group"}.get(session_id[0], "user")
+    home = make_home(base / "home", {"ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    hk = hooks.Hooks(k, clock=lambda: clock[0])
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+    seq = [0]
+
+    def sent(**draft):
+        seq[0] += 1
+        draft.setdefault("upstream_id", f"gmail:message:btn{seq[0]}")
+        e = notifier.draft(k, text=draft.pop("text", f"Heads up number {seq[0]}"), now=clock[0], **draft)
+        if e["state"] == "drafted":
+            e = patch(k.store, e["id"], "scheduled", reason="test", now=clock[0])
+        patch(k.store, e["id"], "sending", reason="test", now=clock[0])
+        clock[0] += 1
+        return patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": clock[0]}, now=clock[0])
+
+    def delivery(*rows):
+        body = notifier.SEPARATOR.join(e["payload"]["text"] for e in rows)
+        return [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output — not the user.]\n\n{body}'},
+                {"role": "assistant", "content": "Heads up."}]
+
+    def context(message="ok", history=(), session="s1"):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    def buttons(*rows, session="s1"):
+        got = [l for l in context("ok", delivery(*rows), session).splitlines() if l.startswith("[Muse reply buttons]")]
+        return got[0] if got else ""
+
+    def versions():
+        return {e["id"]: e["version"] for kind in ("notice", "goal", "meeting", "commitment") for e in k.store.query(kind)}
+
+    goals.create(k, title="Paint the shed", criteria="Done", session_id="chat", by="user", now=clock[0])
+    slug = k.store.query("goal")[0]["natural_key"]
+    # -- runway and meeting prep entries --------------------------------------------------------------
+    from hermes_muse.kernel.common import D as DAY
+    due = clock[0] + 8 * DAY
+    commitments.add(k, "sig-runway", what="File the taxes", due_at=due, now=clock[0])
+    rc = next(c for c in k.store.query("commitment") if c["payload"].get("what") == "File the taxes")
+    run_c = sent(topic=notifier.COMMITMENT_TOPIC, title="Coming up", evidence=[f"commitment:{rc['id']}"],
+                 notice_key=keys.runway_notice_key(rc["id"], due, 7))
+    due_c = sent(topic=notifier.COMMITMENT_TOPIC, title="Reminder", evidence=[f"commitment:{rc['id']}"],
+                 notice_key=keys.commitment_notice_key(rc["id"], due))
+    held = versions()
+    line = buttons(run_c)
+    check("v07 runway commitment: On track first, Done, Drop; Done and Drop map to commitment_update, On track writes nothing",
+          '["On track", "Done", "Drop"]' in line and f'commitment_update id={rc["id"]} state=done' in line and "state=dropped" in line
+          and "On track:" not in line and "[Muse reply buttons]" in line, line)
+    check("v07 runway commitment: the hook wrote nothing, and the plain due reminder (not a runway nudge) gets no line",
+          versions() == held and buttons(due_c) == "", None)
+    check("v07 runway commitment: a Desktop card with Done and Drop is not doubled, and a closed commitment gets no line",
+          buttons(patch(k.store, run_c["id"], reason="test", payload={"ui_receipt": {"status": "queued"}}, now=clock[0])) == ""
+          and (commitments.close(k, rc["id"], "done", clock[0]), buttons(k.store.get(run_c["id"])))[1] == "", None)
+    run_g = sent(topic="Deadline", title="Paint the shed", goal_id=slug, extra={"runway": 7, "deadline_fire": clock[0] + 7 * DAY},
+                 notice_key="detector:goal:a1b2c3:4d5e6f")
+    held = versions()
+    line = buttons(run_g)
+    check("v07 runway goal: On track first (writes nothing), Need help = read the goal and offer one read-only check or draft",
+          '["On track", "Need help"]' in line and f"read(kind=goal id={slug})" in line and "ONE read-only" in line
+          and "goal_update" not in line and versions() == held and "[Muse reply buttons]" in line, line)
+    check("v07 runway goal: only the runway nudge, not an ordinary goal notice, gets it",
+          buttons(sent(topic="Deadline", title="Other", goal_id=slug)) == "", None)
+    mp = k.store.create("meeting", keys.meeting_key("calendar:w", "ev-btn"), {"title": "Board", "forgotten": False, "override": None}, deadline=clock[0] + H, now=clock[0])
+    prep = sent(topic=notifier.MEETING_TOPIC, title="Board", evidence=[mp["id"]], extra={"meeting": "prep"}, notice_key=keys.meeting_notice_key(mp["id"], "prep"))
+    capture = sent(topic=notifier.MEETING_TOPIC, title="Board", evidence=[mp["id"]], extra={"meeting": "capture"}, notice_key=keys.meeting_notice_key(mp["id"], "capture"))
+    held = versions()
+    line = buttons(prep)
+    check("v07 meeting prep: Not now first, Keep prepping these (feedback useful), Not important (feedback stop); asked in a user turn only",
+          '["Not now", "Keep prepping these", "Not important"]' in line and f'kind=meeting id={mp["id"]} value=useful' in line
+          and "value=stop" in line and versions() == held and k.store.get(mp["id"])["payload"]["override"] is None
+          and not any("[Muse reply buttons]" in context("ok", delivery(prep), s) for s in ("a1", "c1", "g1")), line)
+    check("v07 meeting prep: the after-event note gets no line, and the line stays inside the budget",
+          buttons(capture) == "" and all(len(buttons(n)) < companion.BUDGET for n in (prep, run_c, run_g)), None)
+    first_ctx = context("hmm", delivery(prep))
+    check("v07 meeting prep: asked once, the next own turn has no line",
+          "[Muse reply buttons]" in first_ctx and "[Muse reply buttons]" not in context("and", [*delivery(prep), {"role": "user", "content": "hmm"}, {"role": "assistant", "content": "ok"}]), None)
+
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -17889,7 +17978,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_together", part_v07_together)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
