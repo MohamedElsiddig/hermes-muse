@@ -297,6 +297,18 @@ def dynamic(base):
           and not bad_name["ok"] and bad_name["code"] == "invalid_argument" and "delete" in bad_name["error"] and kept
           and narrowed["ok"] and header["fence_tools"] == [{**tool_entry, "jobs": ["watch"]}] and header["fence"] is True and removed["ok"],
           {k: r.get("code") for k, r in refused.items()} | {"bad": bad_name, "narrowed": narrowed, "removed": removed})
+    gated = {"name": "mcp_notes_search", "jobs": ["patrol"], "args": {"k": 1}}
+    prefs_path.write_text("<!-- hermes-muse " + json.dumps({**base_header, "fence_tools": [gated]}) + " -->\n# Preferences\n", encoding="utf-8")
+    dropped = call("muse_manage", "preferences", {"fence_tools": [{"name": "mcp_notes_search", "jobs": ["patrol"]}]})
+    changed = call("muse_manage", "preferences", {"fence_tools": [{**gated, "args": {"k": 2}}]})
+    added_arg = call("muse_manage", "preferences", {"fence_tools": [{**gated, "args": {"k": 1, "j": True}}]})
+    bad_arg = call("muse_manage", "preferences", {"fence_tools": [{**gated, "args": {"k": [1]}}]})
+    domain = call("muse_manage", "preferences", {"fence_tools": [gated, {"name": "mcp_messages_list"}]})
+    check("R20a chat may add required args to a tool but not remove or change one; bad args are invalid; a new domain-word tool is "
+          "still an added tool (Dashboard only)",
+          all(not r["ok"] and r["code"] == "permission_denied" and "Dashboard" in r["error"] for r in (dropped, changed, domain))
+          and added_arg["ok"] and not bad_arg["ok"] and bad_arg["code"] == "invalid_argument" and "args" in bad_arg["error"],
+          [dropped, changed, added_arg, bad_arg, domain])
     prefs_path.write_text("<!-- hermes-muse " + json.dumps(base_header) + " -->\n# Preferences\n", encoding="utf-8")
 
     valid_raw = prefs_path.read_text(encoding="utf-8")

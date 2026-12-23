@@ -447,6 +447,28 @@ def main(base):
               and {"name": "mobile_location", "kind": "tool", "command": "mobile_location"} in catalog.get("builtins", [])
               and "log" in catalog.get("rules", {}).get("tool_writes", []) and "terminal" in catalog.get("rules", {}).get("families", []),
               {"ok": ok.status_code, "refused": {k: detail(r) for k, r in refused.items()}})
+        # R20: required arguments and domain words save from the Dashboard; the refused-recently list is read-only
+        app = {"name": "hq_messages_list", "jobs": ["patrol"], "args": {"notify_when_ready": False, "device": "main"}}
+        ok = client.put("/preferences", json={"expected_revision": rev, "fence_tools": [app]})
+        rev = ok.json()["preferences"]["revision"] if ok.status_code == 200 else rev
+        refused = {name: client.put("/preferences", json={"expected_revision": rev, "fence_tools": [{**app, "args": value}]})
+                   for name, value in (("nested", {"a": {"b": 1}}), ("name", {"a b": 1}), ("many", {str(n): 1 for n in range(6)}))}
+        blank = client.get("/settings").json()["fence"]
+        check("R20 the Dashboard saves a tool with required args and a domain-word name; bad args are 400 naming the field; "
+              "without state-v2.db the refused list is empty and nothing is created",
+              ok.status_code == 200 and header_of(home_f)["fence_tools"] == [app]
+              and {k: r.status_code for k, r in refused.items()} == dict.fromkeys(refused, 400)
+              and {detail(r).get("field") for r in refused.values()} == {"fence_tools[0].args"}
+              and blank.get("refused") == [] and "message" in blank["rules"]["domain"] and "message" not in blank["rules"]["families"]
+              and not (home_f / "muse" / "state-v2.db").exists(), {"ok": ok.status_code, "refused": {k: detail(r) for k, r in refused.items()}})
+    home_r, kr = seed_home(base, "profile-refused", 1_000_000.0)
+    api._fence_mod = __import__(api._package + ".kernel.fence", fromlist=["audit"])
+    for tool, reason in (("hq_phone_status", "not_read_only"), ("send_message", "not_read_only"), ("hq_budget_x", "budget")):
+        api._fence_mod.audit(kr.store, "patrol", tool, reason, time.time(), timezone.utc)
+    with patched(home=lambda selected_profile=None: home_r, write_home=lambda: home_r, authorize=lambda request: None):
+        got = client.get("/settings").json()["fence"]
+        check("R20c GET /settings lists the tools refused as not read-only that could be allowed, names and counts only",
+              got.get("refused") == [{"name": "hq_phone_status", "count": 1}], got.get("refused"))
 
     home_t = make_home(base, "profile-topic-pause", {})
     with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):

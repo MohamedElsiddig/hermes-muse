@@ -3302,12 +3302,12 @@ const fenceCatalog = {
 const fenceSchemas = {...deliverySchemas, fence: {type: 'boolean'}, fence_allow: {type: ['array', 'null']}, fence_jobs: {type: 'object'},
   fence_commands: {type: 'array'}, fence_tools: {type: 'array'}, fence_web_jobs: {type: 'array'}};
 const fenceValues = {fence: true, fence_allow: null, fence_jobs: {}, fence_commands: [], fence_tools: [], fence_web_jobs: fenceCatalog.web_jobs};
-async function fenceManage(put, values = {}) {
+async function fenceManage(put, values = {}, catalog = fenceCatalog) {
   const base = settingsFull({values: {...fenceValues, ...values}, fields: fenceSchemas, writes: Object.keys(fenceSchemas)});
   const initial = base.preferences;
   const request = async (path, scope, opts) => {
     if (path === '/preferences') return put(opts, initial);
-    if (path === '/settings') return {...base, fence: fenceCatalog};
+    if (path === '/settings') return {...base, fence: catalog};
     return api()(path);
   };
   const page = mount(request, null);
@@ -3480,6 +3480,39 @@ test('Background job permissions: the switch turns the fence off with a warning,
   tree = await page.settle();
   assert.deepEqual(sent, [{expected_revision: 'r1', fence: false, fence_tools: [{name: 'mcp_notes_search', jobs: ['patrol']}]}]);
   assert.ok(nodes(tree).some(n => n.props.role === 'status' && /Saved\. These commands and tools run unattended/.test(text(n))), 'save warning');
+  page.unmount();
+});
+
+test('Background job permissions: a domain-word tool warns before saving, required args are saved, and Refused recently pre-fills the form without saving', async () => {
+  const sent = [];
+  const catalog = {...fenceCatalog, rules: {...fenceCatalog.rules, domain: ['messages', 'todo'], max_tool_args: 5},
+    refused: [{name: 'hq_messages_list', count: 3}, {name: 'conduit_status', count: 1}]};
+  const {page, tree: first} = await fenceManage(async (opts, initial) => {
+    sent.push(opts.body);
+    return {preferences: savedPrefs(initial, opts.body, 'r2')};
+  }, {}, catalog);
+  const list = nodes(first).find(n => n.props['aria-label'] === 'Refused recently');
+  assert.ok(list, 'the list is shown');
+  assert.match(text(list), /hq_messages_list.*refused 3 times/);
+  assert.match(text(list), /conduit_status.*refused 1 time(?!s)/);
+  await click(first, 'Allow hq_messages_list as read tool');
+  let tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-fence-tool').props.value, 'hq_messages_list', 'the form is pre-filled');
+  assert.deepEqual(sent, [], 'nothing is saved by the button');
+  assert.ok(nodes(tree).some(n => n.props.id === 'muse-fence-tool-warning' && /mentions messages\. Only allow it if it only reads\./.test(text(n))), 'warning shown');
+  tree = await fill(page, 'muse-fence-tool-args', 'notify_when_ready maybe');
+  await click(tree, 'Add tool');
+  tree = await page.settle();
+  assert.ok(alerts(tree).some(n => n.props.id === 'muse-fence-tool-error' && /argument name, then its required value/.test(text(n))), 'bad args refused');
+  tree = await fill(page, 'muse-fence-tool-args', 'notify_when_ready false\ndevice "main"');
+  await click(tree, 'Add tool');
+  tree = await page.settle();
+  assert.ok(rowWith(tree, 'Background job permissions', 'requires notify_when_ready=false, device="main"'));
+  assert.ok(!nodes(tree).some(n => n.props['aria-label'] === 'Allow hq_messages_list as read tool'), 'an added tool leaves the list');
+  await click(tree, 'Save permissions');
+  tree = await page.settle();
+  assert.deepEqual(sent, [{expected_revision: 'r1', fence_tools: [{name: 'hq_messages_list', jobs: ['patrol', 'watch'],
+    args: {notify_when_ready: false, device: 'main'}}]}]);
   page.unmount();
 });
 

@@ -14533,6 +14533,67 @@ def part_fence_switch(base):
             pass
     check("older preference files without the new keys stay valid and fenced", common.check_preferences(dict(common.DEFAULT_PREFERENCES))["fence"] is True
           and fence.settings(make_home(base / "old", {}))["fence_tools"] == [], None)
+    # R20: required arguments, domain words, the refused-recently list; the old rules stay as they were
+    from hermes_muse import fence_rules
+    flag = {"notify_when_ready": False}
+    k.store.set_meta("fence_audit", [])
+    app = {"name": "hq_phone_status", "jobs": ["patrol"], "args": {"device": "main", "limit": 3, "live": False}}
+    write({"fence_tools": [app]})
+    full = {"device": "main", "limit": 3, "live": False}
+    got = {"match": denied("hq_phone_status", run="a1", args=full),
+           "extra args": denied("hq_phone_status", run="a1", args={**full, "q": "x"}),
+           "mismatch": denied("hq_phone_status", run="a1", args={**full, "device": "other"}),
+           "type differs": denied("hq_phone_status", run="a1", args={**full, "live": 0}),
+           "number as bool": denied("hq_phone_status", run="a1", args={**full, "limit": True}),
+           "missing": denied("hq_phone_status", run="a1", args={"device": "main"}),
+           "no args": denied("hq_phone_status", run="a1")}
+    told = refusal("hq_phone_status", run="a1", args={"device": "main"})["message"]
+    rows = k.store.meta("fence_audit")
+    check("R20a a tool with required args runs only when every one matches exactly; the refusal names them; the audit keeps no values",
+          got == {"match": False, "extra args": False, "mismatch": True, "type differs": True, "number as bool": True,
+                  "missing": True, "no args": True}
+          and 'limit=3' in told and 'live=false' in told and 'device' not in told
+          and {r["reason"] for r in rows if r["tool"] == "hq_phone_status"} == {"tool_args"} and "main" not in json.dumps(rows), [got, told, rows])
+    write({"fence_tools": [{"name": "mobile_notes_list", "args": {"folder": "x"}}]})
+    check("R20a a mobile_ tool with args still gets phone_follow_up first, then its own args",
+          refusal("mobile_notes_list", run="a2", args={"folder": "x"})["message"].count("notify_when_ready") >= 1
+          and not denied("mobile_notes_list", run="a2", args={"folder": "x", **flag})
+          and "folder" in refusal("mobile_notes_list", run="a2", args=flag)["message"], None)
+    for bad in ({"a b": 1}, {"x": [1]}, {"x": {"y": 1}}, {"x": "a" * 201}, {str(n): 1 for n in range(6)}, [], "x"):
+        try:
+            common.check_preferences({**common.DEFAULT_PREFERENCES, "fence_tools": [{"name": "mcp_a_get", "args": bad}]})
+            check("R20a malformed args are refused", False, bad)
+        except ValueError as exc:
+            check("R20a malformed args are refused and named", "fence_tools[0].args" in str(exc), str(exc))
+    old = {"fence_tools": [{"name": "mcp_a_get", "jobs": ["patrol"], "args": {"k": 1, "j": "v"}}]}
+    ch = lambda tools: fence_rules.widens(old, {"fence_tools": tools}, fence.BUILTINS)
+    base_t = old["fence_tools"][0]
+    check("R20a adding a required arg narrows; removing or changing one widens (Dashboard only)",
+          ch([{**base_t, "args": {"k": 1, "j": "v", "n": True}}]) is None and ch([base_t]) is None and ch([]) is None
+          and ch([{**base_t, "args": {"k": 1}}]) == "fence_tools" and ch([{k_: v for k_, v in base_t.items() if k_ != "args"}]) == "fence_tools"
+          and ch([{**base_t, "args": {"k": True, "j": "v"}}]) == "fence_tools" and ch([{**base_t, "args": {"k": 2, "j": "v"}}]) == "fence_tools"
+          and ch([{**base_t, "jobs": ["patrol", "watch"]}]) == "fence_tools" and ch([{"name": "mcp_new_get"}]) == "fence_tools", None)
+    for name in ("send_message", "createIssue", "mcp_todo_delete", "list_messages_update", "terminal", "read_file", "web_fetch",
+                 "browser_x", "muse_x", "skill_run", "vision_x", "video_x", "image_x", "cron_x", "memory_x", "execute_code", "clarify"):
+        check(f"R20b {name} stays refused", fence_rules.tool({"name": name}) is not None, name)
+    domain = ("hq_messages_list", "mcp_todo_list", "conduit_connector_status", "app_connections_get", "readMessages", "mcp_message_get")
+    check("R20b a domain word with no write word is accepted", all(fence_rules.tool({"name": n}) is None for n in domain),
+          {n: fence_rules.tool({"name": n}) for n in domain})
+    write({"fence_tools": [{"name": "hq_messages_list"}]})
+    check("R20b an accepted domain-word tool runs", not denied("hq_messages_list", run="d1"), None)
+    write({})
+    for tool in ("hq_messages_list", "hq_phone_status", "send_message", "terminal", "image_x", "mobile_location"):
+        denied(tool, run="rr")
+    denied("terminal", run="rr2", args={"command": "ls"})
+    rows = k.store.meta("fence_audit")
+    k.store.set_meta("fence_audit", [*rows, {"day": "2026-01-01", "job": "patrol", "tool": "old_app_read", "reason": "not_read_only", "count": 4, "at": clock[0] - 8 * 86400},
+                                      {"day": "2026-01-01", "job": "patrol", "tool": "app_budget_read", "reason": "budget", "count": 4, "at": clock[0]}])
+    listed = fence.refused(k.store.meta("fence_audit"), fence.settings(k.home), clock[0])
+    check("R20c the refused-recently list has only names that could be allowed, from the last 7 days, not_read_only, names only",
+          [r["name"] for r in listed] == ["hq_messages_list", "hq_phone_status"] and all(set(r) == {"name", "count"} for r in listed), listed)
+    write({"fence_tools": [{"name": "hq_messages_list"}]})
+    check("R20c an added tool is not listed again", [r["name"] for r in fence.refused(k.store.meta("fence_audit"), fence.settings(k.home), clock[0])]
+          == ["hq_phone_status"], None)
     return k
 
 
