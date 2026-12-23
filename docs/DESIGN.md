@@ -199,6 +199,15 @@ count. The price is stated plainly: beyond the commands below, sources read thro
 of job runs until Hermes can say per action what only reads. Where the host cannot block a tool call, behaviour is unchanged and Health says the
 fence is unavailable.
 
+**HQ device reads (`fence_hq`, off by default).** The Hermes HQ app's read tools are a second built-in family, switched on in
+the Dashboard only (chat can turn it off): `device_location`, `device_contacts_search`, `device_motion` and `device_request_result`
+without a lock, and `device_calendar`/`device_reminders`/`device_alarms` (`action: list`), `device_health` (`action: summary`),
+`device_photos` (`action: search`) and `device_music` (`action: now`), each allowed only with exactly that argument (otherwise
+`tool_args`). A call is allowed only when Hermes says the tool is registered in toolset `hq_device` (`host/tool_info.py`); an
+unreadable registry or another plugin's tool of the same name is refused. `device_draft` never is. They run in patrol, watch and
+check-in, count as reads and follow `fence_allow`/`fence_jobs`. A user's own `fence_tools` entry with one of these names stays valid
+and keeps working by name as before, whether the switch is on or off.
+
 **Phone reads.** Patrol, watch and check-in runs may also call Hermes Mobile's read-only tools (`fence.PHONE`, as the
 Hermes tools reference lists them): `mobile_devices`, `mobile_request_result`, `mobile_calendar_events`,
 `mobile_reminders_list`, `mobile_health_summary`, `mobile_location`, `mobile_contacts_search` and `mobile_alarms_list`.
@@ -1049,6 +1058,41 @@ a submitted packet keeps only `{kind, ref, commitment, due}`; a job run reading 
 `prepare`. Health `reminder_prep`: medium at `prep_fails >= 3` or while a prepared row waits and the check-in job is missing or paused,
 low for fallbacks in the last 24 hours by reason. Shortcut: one prepared reminder per 15-minute period, since the job is not a drain
 job with one item; a second one due at the same time is prepared in the next period.
+
+## Interactive assistant (v0.9, WP-E, `interactive`, default on)
+
+Muse prepares in the background when it can, then opens a real conversation and carries on with the user's answers. It does not
+reword notices: the code text, key, topic and gates are exactly the v0.7 ones, and that text is the fallback.
+
+**Prepare (tick step `prep`, `checkins.prep_tick`).** A scheduled code `tell` notice of topic `muse-commitment` (due reminders and
+the runway nudge), `muse-loops` or `muse-dates` that becomes eligible within 15 minutes (`PREP_NEAR`) gets `payload.prep =
+{state: requested, at, tries, until}` (`until` = 5 minutes on for an exact-time reminder, else 20) and one `cron.wake` of
+`daily-checkin` per tick. It shares the v0.8.1 job item (`kind: reminder`; this one names a `notice` and carries its code `text`,
+a `subject` ref and `context.tail`, the last two user messages), the daily cap (`PREP_DAILY` = 12, `commitments.count`), the refusals
+(`job_off`, `circuit`, `veiled`, `cap`), the cleaning (`commitments._clean`: at most 5 clean links, no `MEDIA:` or absolute path),
+`deck.DONE_CLAIM`, and the decision log `prep_fallback:<why>`. A commitment with its own `prepare` keeps the v0.8.1 path (run first,
+draft after; `payload.prepared` is already set, so `prep_tick` skips it): the design's "draft first, fill before claim" is used only
+for notices without a user instruction. `checkins.prepared` replaces `payload.text` once inside one transaction (`prepared: true`,
+`prep.state = done`) and wakes `muse-deliver`; `nothing`, empty, a done-claim, a late answer, a notice no longer `scheduled` and a
+forgotten one leave the text (the last two answer `existing`; a late one logs `prep_late`). `notifier.claim` skips a notice whose
+prep is requested or offered until its `until`, then sends what it has. The notice stays a code category: no pacing, shadow,
+recheck, edition hold or rating quieting; quiet hours, budgets, `blocked_topics` and `on_time` are unchanged.
+
+**Open.** In Bot Chat the main session's reply to the delivery turn is the opener (`prompts/system.md` paragraph 4: one read-only
+check first if it lets them decide, never a write there, and end with the one question they can answer). Clarify is still never
+used in a delivery turn, because an answer given inside it would be an `automation` turn where Muse writes are refused.
+
+**Continue.** With `interactive` on and a route of explicit platform targets, the deliver run (`notifier.sync_attach`) sets Hermes's
+`attach_to_session` on `muse-deliver` (`Cron.set_attach`, an owned job only), so Hermes mirrors each delivery into the chat as a
+`[Cron delivery: muse-deliver]` user row (`sessions.MIRROR`). `companion._delivery` accepts that row, so the next reply gets the reply
+buttons, the commitment and date hint lines and companion rating. Muse records `meta.attach_set` and resets the field only when it set it.
+
+**First-run setup (R10).** See `companion.setup_line`: one `[Muse setup]` line, only for `user` turns of a fresh profile (preferences
+file absent or still the installed template, no signal, notice or goal, valid preferences, not a reply to a delivery); the questions,
+presets (`common.PACE`, D39: Quiet 1/240/2/5/2/1, Normal the shipped defaults, Chatty 6/60/4/none/6/3 for `daily_max`, `min_gap_minutes`, `bundle_max`, `ordinary_per_day`, `time_sensitive_per_day`, `urgent_per_day`) and the private-chat route come from code; answers are one `preferences` write; the
+state is `meta.setup`, offered once, followed up once within an hour, re-offered on "set me up again".
+
+Shortcuts: promises made in an automation turn are not captured; the setup phrases and the reply patterns are English only.
 
 ## In-turn companion
 

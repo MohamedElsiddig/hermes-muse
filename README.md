@@ -82,7 +82,11 @@ Muse has no connectors. The patrol reads mail, calendars, reminders and the web 
 
 ### Using another Hermes app (HQ, Conduit, ...)
 
-Muse reads through whichever tools your Hermes has, so any app whose plugin gives Hermes device tools works. (1) Describe the source in `muse/TOOLS.md` under an id like `phone:hq` (`<kind>:<account>`, see [sources](skills/companion/references/sources.md)): what to read and which tool does it. (2) Let a patrol run try it once; the Manage tab's "Background job permissions" card then lists the tool under "Refused recently". (3) If the tool only reads, press "Allow as read tool", add any argument the tool needs every time (for example `notify_when_ready false`), choose its jobs and save. Muse never allows a tool by itself, and chat can only narrow this list.
+Muse reads through whichever tools your Hermes has, so any app whose plugin gives Hermes device tools works. (1) Describe the source in `muse/TOOLS.md` under an id like `phone:hq` (`<kind>:<account>`, see [sources](skills/companion/references/sources.md)): what to read and which tool does it. (2) Let a patrol run try it once; the Manage tab's "Background job permissions" card then lists the tool under "Refused recently". (3) If the tool only reads, press "Allow as read tool", add any argument the tool needs every time (for example `notify_when_ready false`), choose its jobs and save. Muse never allows a tool by itself, and chat can only narrow this list. The Hermes HQ app's device reads are the exception: switch on `fence_hq` on the Manage tab (off by default) and Muse allows exactly its read tools (`device_location`, `device_calendar` with `action: list`, and so on) when Hermes registered them in the app's `hq_device` toolset; `device_draft` stays refused. Tools you already added by name keep working.
+
+### Interactive assistant and first-run setup
+
+With `interactive` (on by default) a due reminder, open loop or annual date is checked once, read-only, shortly before it goes: the check-in job fills in the message and ends with the one question that settles it, and any failure sends the plain text as before. On a messaging route Muse asks Hermes to mirror each delivery into that chat, so a reply there ("done", "Friday") is understood. On a new profile the assistant asks about five setup questions once in chat; say "set me up again" to repeat it. `interactive: false` restores the plain behaviour.
 
 ## Preferences
 
