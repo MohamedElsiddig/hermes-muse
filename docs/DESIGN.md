@@ -346,7 +346,10 @@ in `[now - 1d, now + 1y]`); `kind` is commitment or reminder, and a reminder nee
 `commitment:<id>:<due_at>`, topic `muse-commitment` (a code topic), evidence `commitment:<id>`, and deterministic
 text built from `what` and `quote`. It then sets `reminded_at` even if the draft already exists or `blocked_topics`
 withdraws it; invalid preferences fail the step before anything is marked. Updating `due_at` clears `reminded_at`, and
-undated commitments never notify. The main session reads them (`read(kind="commitment")`, `status` open counts) and
+undated commitments never notify. A due the user gave with a time of day (code-derived `timed: true`; intake, suggestion accept and
+`commitment_update` all set it from the due string, and changing `due_at` resets it) puts `on_time: true` on the reminder notice, which
+then skips quiet hours (`notifier.topic_prefs` opens the waking window) and is sent at its due time; a date-only due (09:00) and rows
+without `timed` still wait for waking hours, and the budget, `blocked_topics` and `proactive` still apply. The main session reads them (`read(kind="commitment")`, `status` open counts) and
 ends one with `feedback(value=stop)` (open → dropped, unsent reminder withdrawn) or updates/closes it directly with
 `muse_manage commitment_update` (user-only: `state` done/dropped closes it; `due_at` or `what` edits it; at least one
 is given and `state` cannot be combined with them; a same-state terminal replay returns `unchanged` without writing;
