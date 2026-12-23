@@ -4212,3 +4212,34 @@ test('MUSE_PACE matches the kernel PACE table so the presets cannot drift', () =
   const parsed = JSON.parse(table[1].replace(/\bNone\b/g, 'null'));
   assert.deepEqual(Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k.toLowerCase(), v])), MUSE_PACE);
 });
+
+test('A permissions draft is dropped with a notice when chat narrowed a fence field, and Save permissions sends nothing stale', async () => {
+  const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}};
+  const hq = [{name: 'device_location', kind: 'tool', command: 'device_location', switch: 'fence_hq'}];
+  const tool = {name: 'mcp_notes_search', jobs: ['patrol']};
+  let base = settingsFull({values: {...fenceValues, fence_hq: false, fence_tools: [tool]}, fields: schemas, writes: Object.keys(schemas)});
+  const puts = [];
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r9')}; }
+    return path === '/settings' ? {...base, fence: {...fenceCatalog, builtins: [...fenceCatalog.builtins, ...hq]}} : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  inputById(tree, 'muse-fence-hq').props.onChange();
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-fence-hq').props.checked, true);
+  // chat removes the tool (a narrowing) while the draft is staged; the page reloads settings
+  base = settingsFull({values: {...fenceValues, fence_hq: false, fence_tools: []}, revision: 'r2', fields: schemas, writes: Object.keys(schemas)});
+  await click(tree, 'Feed');
+  tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-fence-hq').props.checked, false, 'the stale draft is dropped');
+  const card = manageCardByLabel(tree, 'Background job permissions');
+  assert.ok(alerts(card).some(n => /Changed elsewhere/.test(text(n))), 'the fold says why');
+  assert.ok(!text(card).includes('mcp_notes_search'), 'the narrowed tool is not shown again');
+  assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, true, 'nothing stale to save');
+  assert.deepEqual(puts, []);
+  page.unmount();
+});
