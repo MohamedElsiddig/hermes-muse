@@ -150,6 +150,12 @@ class Config(Part):
             return load_config() or {}
 
     @tolerant(dict)
+    def webapp(self):
+        """The Hermes `webapp:` settings (host, enabled); empty when unreadable."""
+        web = self.raw().get("webapp")
+        return web if isinstance(web, dict) else {}
+
+    @tolerant(dict)
     def get(self):
         """Muse settings: `plugins.entries.hermes-muse.settings`, then `.config`, over legacy `plugins.hermes-muse`."""
         plugins = self.raw().get("plugins") or {}

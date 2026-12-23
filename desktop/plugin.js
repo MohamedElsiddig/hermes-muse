@@ -1668,7 +1668,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         const data = settingsCurrent.data || {}, prefs = data.preferences;
         if (!prefs || !prefs.parseable || !prefs.valid) {
           settingsNode = empty('Muse preferences are invalid or unreadable',
-            (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + (prefs && prefs.error ? ' ' + prefs.error : ''),
+            'No notice is sent until this is fixed. ' + (prefs && prefs.parseable === true ? 'Fix PROACTIVE_PREFERENCES.md in this profile or change preferences in chat.' : 'Fix PROACTIVE_PREFERENCES.md in this profile.') + ' Set the field named below to a valid value, or delete it from the first line.' + (prefs && prefs.error ? ' ' + prefs.error : ''),
             button('Retry', () => loadSettings()), true);
         } else {
           const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};

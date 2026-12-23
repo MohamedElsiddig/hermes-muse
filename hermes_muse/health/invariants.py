@@ -10,6 +10,7 @@ Tests seed these through the kernel writers, never with hand-written payloads.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections import Counter, defaultdict
 
@@ -404,6 +405,37 @@ def fence_commands(home):
                 (), "These commands and tools run unattended on mail and web content: remove any you do not recognize")
 
 
+def preferences_file(home):
+    """Invalid or unreadable PROACTIVE_PREFERENCES.md stops every delivery (kernel.common.preferences raises); say which
+    field and how to fix it. Uses the read-only snapshot, the one kernel call health makes besides the Store."""
+    from ..kernel.preferences import snapshot
+    try:
+        snap = snapshot(home)
+    except Exception as exc:  # unreadable file: still say so
+        snap = {"valid": False, "error": f"{type(exc).__name__}: {exc}"}
+    bad = not snap["valid"]
+    return item("preferences", "high" if bad else "ok", int(bad), 0,
+                f"{snap.get('error')}: no notice is delivered while it is invalid" if bad else "valid",
+                (), "Edit the first line of muse/PROACTIVE_PREFERENCES.md: set the field named in the detail to a valid value "
+                "or delete it (deleted fields take their defaults)")
+
+
+def dashboard_exposed(web):
+    """Hermes serves its Webapp (and the dashboard routes Muse adds) on an address beyond this machine. Hermes puts a
+    sign-in in front of any non-loopback bind, so this is a prompt to confirm that, not a finding.
+    shortcut: the dashboard's own --host flag is not persisted; only `webapp.host` in the Hermes config is readable."""
+    host = str(web.get("host") or "").strip().strip("[]").lower()
+    try:
+        loopback = host in ("", "localhost") or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False  # a name or a keyword such as `all`: more than this machine
+    exposed = bool(web.get("enabled")) and not loopback
+    return item("dashboard_exposed", "low" if exposed else "ok", int(exposed), 0,
+                f"Hermes serves its Webapp on {host}, not only on this machine; Muse's Dashboard routes rely on Hermes' sign-in"
+                if exposed else "not listening beyond this machine", (),
+                "Confirm the Hermes dashboard login is on (Hermes requires it for non-loopback binds), or set webapp.host to 127.0.0.1")
+
+
 def fence_off(home):
     """The fence switched off: Muse's own job runs may use every tool their toolsets give them (medium while off).
     shortcut: reads the header only, so an invalid other field (which keeps the fence on) still shows it off; that file
@@ -417,6 +449,14 @@ def fence_off(home):
                 "the read-only fence is off: Muse's background job runs are not limited to reading" if off else "fence on",
                 (), "Turn it back on: Dashboard Manage tab, Background job permissions, \"Keep background jobs read-only\" "
                 "(or ask in chat to turn the fence on)")
+
+
+def capture_skipped(store, now):
+    """A user message the host returned but Muse could not parse is never captured (the watermark moves past it)."""
+    n = sum(r[1] for r in store.meta("capture_skipped", []) if r[0] > now - D)
+    return item("capture_skipped", "low" if n else "ok", n, 0,
+                f"{n} user message(s) in the last day could not be read and were skipped" if n else "no message skipped",
+                fix="The host's message format may have changed; run tests/native_host_contract.py and check the host_faults item")
 
 
 def shadow_forgotten(store, now):
@@ -452,7 +492,7 @@ def retention(store, now):
 
 STORE_CHECKS = (native_delivery, deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
                 assignments, circuit_breaker, token_cap,
-                shadow_forgotten, detectors, push_dropped, fence, retention)
+                shadow_forgotten, detectors, push_dropped, fence, retention, capture_skipped)
 
 
 # -- Host --------------------------------------------------------------------------------------------

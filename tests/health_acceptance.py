@@ -157,7 +157,7 @@ def main():
             "packet_expiry": "medium", "packets_idle": "high", "notice_duplicates": "high", "notice_hanging": "medium",
             "notice_unknown": "ok", "runs_ok": "medium", "runs_unclosed": "low", "goals_missed": "high",
             "goal_fade": "medium", "sources_failing": "medium", "source_coverage": "ok", "review_findings": "low", "drain_stopped": "ok",
-            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "fence": "ok", "retention": "ok", "fence_commands": "ok", "fence_off": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
+            "interests_unchecked": "ok", "memory_capacity": "ok", "assignments": "ok", "detectors": "ok", "push_dropped": "ok", "fence": "ok", "retention": "ok", "fence_commands": "ok", "fence_off": "ok", "preferences": "ok", "dashboard_exposed": "ok", "capture_skipped": "ok", "main_session": "ok", "rules": "ok", "people_pages": "ok",
             "probe.symbols": "ok", "probe.cron_sessions": "ok", "probe.delivery_semantics": "medium",
             "probe.delivery_target": "high", "probe.signal_purity": "high", "probe.config_location": "ok",
             "probe.home": "ok", "probe.tool_fence": "ok", "delivery": "high", "executions": "ok", "tool_errors": "medium",
