@@ -1209,6 +1209,25 @@ ignores late responses after a profile change, and hides write controls the capa
 page parses structured errors and, on Desktop where only the message carries status and JSON, the status/body
 from the message too.
 
+Since 0.9 the Manage tab is laid out in two views behind a keyboard tab list (arrow keys, one tab stop), opening on
+Today. A summary card above both says in one line when Muse reaches you, its own daily limit and how many feature
+switches are on, shows the next brief, a health chip (or, for a medium or high health item, its detail and fix in place
+of the panel above the tabs) and the Check in now button with its status. Today lists what needs you (commitments due
+before local midnight with Done/Drop on the existing close route, open loops due within two days, questions from the last
+three days), what is coming up (next brief, notices waiting in `GET /preview`, resting topics) and the Recent notices
+card. Settings groups the same controls under When Muse reaches you (waking hours with a 24-hour bar and an overnight
+note, Daily brief, Exact-time reminders), How much (a Quiet/Normal/Chatty pace preset that only stages drafts — Normal is
+the shipped defaults — No limit/Up to/Off choices and −/+ steppers around the same number inputs, blocked topics, one
+save bar), What Muse does on its own (feature switches, plus Interactive assistant when `/settings` lists `interactive`),
+What background jobs may use (the permissions card in a fold that opens when read-only is off, one fold per catalog family
+with an "N of M on" count, and a Hermes HQ app device reads switch at the top of that family when `/settings` lists
+`fence_hq`, saved with Save permissions) and Tools & help (Learned quieting, Controls and activity, the read-only browser
+and the help card, all folded). Switches still save at once and show Saving… then Saved; hours and limits still save
+with one PUT of the changed fields; unsaved drafts survive a trip to another tab while the revision is unchanged.
+Commitments, open loops and a new Dates list (`GET /annual-dates`, Stop in chat) moved to sub-tabs of the Goals tab
+with counts; their cards, routes and request bodies are unchanged. Status text always pairs an icon with a tint, and
+controls are 44 px on coarse pointers.
+
 `PUT /preferences` authenticates every request with the host request token (`require_token`, else 401), resolves
 the profile only from the request-scoped `?profile=` (`home_for(None)`) and rejects `selected_profile` (400), caps
 the streamed request body at 32 KiB (413, Content-Length or chunked), and accepts a JSON object
