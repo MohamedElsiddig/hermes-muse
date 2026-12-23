@@ -527,11 +527,13 @@ class Hooks:
             asked = (args or {}).get("questions")
             found = json.loads(result) if isinstance(result, str) else result
             now = self.clock()
-            drafts = [e["id"] for e in deck.live(self.k.store, now) if "draft" in e["payload"]["card"]]
+            drafts = {e["id"]: e["payload"]["card"]["draft"] for e in deck.live(self.k.store, now) if "draft" in e["payload"]["card"]}
             for q, r in zip(asked if isinstance(asked, list) else (), found["responses"]):
                 if r.get("status") == "answered" and str(r.get("user_response") or "").strip().casefold() == "send":
-                    for notice_id in (i for i in drafts if isinstance(q, dict) and i in str(q.get("question"))):
-                        deck.grant(self.k, session_id, notice_id, now)
+                    text = str(q.get("question")).casefold() if isinstance(q, dict) else ""
+                    for notice_id, draft in drafts.items():  # the question must show what the stored draft says, not what a model claims
+                        if notice_id.casefold() in text and draft["channel"] in text and all(a.casefold() in text for a in draft["to"]):
+                            deck.grant(self.k, session_id, notice_id, now, text)
         except Exception as exc:  # no approval recorded: the user can still type send
             log.debug("Muse clarify approval skipped: %s", type(exc).__name__)
         return None

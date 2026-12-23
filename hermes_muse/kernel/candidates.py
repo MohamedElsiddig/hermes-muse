@@ -317,7 +317,7 @@ def precheck(p, deadline, now, *, cooldown=None, offset=0.0):
     return None
 
 
-def record_decision(store, e, *, stage, reason, verdict, now, tz, until=None):
+def record_decision(store, e, *, stage, reason, verdict, now, tz, until=None, audit=None):
     """Log one decision about notice `e`; call it inside the transaction that applies it. `verdict` is what happened:
     withdrawn, held, sent or duplicate."""
     from .notifier import category
@@ -327,7 +327,8 @@ def record_decision(store, e, *, stage, reason, verdict, now, tz, until=None):
     ages = [round(now - ref["fetched_at"]) for ref in p.get("evidence_refs") or () if ref.get("fetched_at")]
     return store.create("decision", keys.decision_key(stage, e["id"], reason, day), {
         "stage": stage, "subject": e["id"], "reason": reason, "verdict": verdict, "category": category(p), "score": p.get("score"),
-        "components": p.get("components"), "evidence_ages": ages, "until": until, "day": day, "at": now}, now=now, reason="decide")
+        "components": p.get("components"), "evidence_ages": ages, "until": until, "day": day, "at": now,
+        **({"audit": audit} if audit else {})}, now=now, reason="decide")
 
 
 def decisions_of(store, subject):

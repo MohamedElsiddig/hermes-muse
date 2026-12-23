@@ -951,9 +951,8 @@ name can be the way to send; the draft may not claim it was sent or touch a sens
 limit (3), Hide, Undo and topic rest are shared with Start cards. Muse code never sends. In the user's own live turn the
 hook line shows the recipients, subject and channel (redacted, clipped) and the card id, and tells the agent to ask once with native `clarify`, putting them in the question, (Not now, Send, Edit, Don't send, in that order, so the
 first choice, which Hermes marks "(Recommended)", writes nothing). Send is `feedback(value=send)` and needs the user's own approval, checked by code in `deck.send`: either a clarify answer "Send" to a
-question naming this card's id in this session within 10 minutes (the `post_tool_call` hook on `clarify` records only
-`{notice id, session hash, time}` in `meta.draft_approvals`; it is used once), or the whole word "send" (not negated) in the
-session's latest user message while exactly one draft is live (with several, a typed send names no draft and is refused), read through `HostAdapter.sessions.latest_turn`. A tool call in a turn where the user approved
+question naming this card's id in this session within 10 minutes (the `post_tool_call` hook on `clarify`, only when the question holds the card id, the channel and every stored recipient of that live draft, records only
+`{notice id, session hash, time, question hash}` in `meta.draft_approvals`; it is used once), or a latest user message that is only the approval ("send", "Send it.", "yes, send", "ok send the draft"; "send me the summary" or "should I send it?" do not count) while exactly one draft is live (with several, a typed send names no draft and is refused), read through `HostAdapter.sessions.latest_turn`. A tool call in a turn where the user approved
 nothing (an injected "summarize my inbox"), an unreadable session or a call without a session is refused. Then one transition `ready`
 to `started` inside a single transaction, bound to the hash of the exact text and recipients (and to the prepared file
 being unchanged), valid 72 hours, returning the text and recipients for the agent to send once with its own tool. A second
@@ -963,7 +962,7 @@ can approve: cron, child, automation, group and other are refused, and `AUTOMATI
 from a notice's card (read, trace, patrol context, recheck and edition packets). `not_useful` or `stop` on a draft notice, from any path, reduces
 and voids the draft. The Desktop card has Don't send and Undo only, no Send button. The tick step `cards` cuts an ended draft card (expired, sent, edited, hidden past
 the Undo window, or voided by forgetting its file) to `{channel, hash, recipients}` and logs `draft_expired` once; the decision log
-(stage `draft`: approved, declined, edited, expired) holds ids and enums only.
+(stage `draft`: approved (with `audit {via: clarify|typed, msg: sha256 prefix}`), declined, edited, expired) holds ids and enums only.
 
 ## Reply buttons (v0.7, WP-4)
 

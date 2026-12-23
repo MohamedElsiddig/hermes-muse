@@ -37,8 +37,8 @@ DRAFTED = '"draft": {'  # how a draft card reads in the stored JSON (Store.query
 # Messaging channels only: no shell, terminal, code, delegate, file or other tool family can be named as the way to send.
 CHANNELS = frozenset("email sms whatsapp telegram slack discord signal imessage matrix teams chat".split())
 APPROVAL_LIFE = 10 * 60
-SEND_WORD = re.compile(r"\bsend\b", re.I)
-NOT_SEND = re.compile(r"\b(?:not|no|never|don['’]?t)\s+(?:\w+\s+)?send\b", re.I)
+# the whole message must be the approval: "send me the summary", "send it later" and "should I send it?" are not
+SEND_ONLY = re.compile(r"\s*(?:yes[, ]*|ok(?:ay)?[, ]*)?send(?: it| (?:the )?draft| now)?[.! ]*", re.I)
 SUBJECT_MAX = 200
 SEND_ONCE = ("The user approved exactly this draft. Send exactly this text to exactly these recipients, once, with your own {channel} "
              "tool, now, in this turn. Do not change a word, add a recipient or send anything else; if the tool fails, say so "
@@ -133,9 +133,9 @@ def _card(k, notice_id):
     return e
 
 
-def _log(k, e, reason, now):
+def _log(k, e, reason, now, audit=None):
     candidates.record_decision(k.store, e, stage="draft", reason=reason, verdict="withdrawn" if reason != "draft_approved" else "sent",
-                               now=now, tz=k.tz())
+                               now=now, tz=k.tz(), audit=audit)
 
 
 def _write(k, e, card, reason, now):
@@ -207,12 +207,16 @@ def _fields(notice_id, draft, result, policy):
     return {"result": result, "id": notice_id, **{f: draft[f] for f in ("channel", "to", "subject", "body", "hash")}, "policy": policy}
 
 
-def grant(k, session_id, notice_id, now):
-    """The user picked "Send" in a clarify question about `notice_id` in this session: meta keeps {session hash, at}, no text."""
+def _hash(text):
+    return hashlib.sha256(str(text).encode()).hexdigest()[:12]
+
+
+def grant(k, session_id, notice_id, now, question=""):
+    """The user picked "Send" in a clarify question about `notice_id` in this session: meta keeps {session hash, at, question hash}, no text."""
     from .recheck import HOOK_WAIT, live_key  # recheck imports notifier, which imports this module
     with k.store.atomic(wait=HOOK_WAIT, durable=False):
         marks = {i: m for i, m in (k.store.meta("draft_approvals") or {}).items() if now - m["at"] <= APPROVAL_LIFE}
-        k.store.set_meta("draft_approvals", {**marks, notice_id: {"s": live_key(session_id), "at": now}})
+        k.store.set_meta("draft_approvals", {**marks, notice_id: {"s": live_key(session_id), "at": now, "h": _hash(question)}})
 
 
 def _approved(k, notice_id, session_id, now):
@@ -223,25 +227,26 @@ def _approved(k, notice_id, session_id, now):
     marks = k.store.meta("draft_approvals") or {}
     if (m := marks.get(notice_id)) and m["s"] == live_key(session_id) and now - m["at"] <= APPROVAL_LIFE:
         k.store.set_meta("draft_approvals", {i: v for i, v in marks.items() if i != notice_id})
-        return
+        return "clarify", m.get("h")
     try:
         turn = k.adapter.sessions.latest_turn(session_id)
     except Exception as exc:  # fail closed: an unreadable session is not an approval
         raise ValueError("could not read the session to confirm the user's approval; nothing was sent. Ask again or have them type send") from exc
     said = str((turn or {}).get("content") or "")
-    if not SEND_WORD.search(said) or NOT_SEND.search(said):
+    if not SEND_ONLY.fullmatch(said):
         raise ValueError("the user has not approved sending: ask them with clarify (Send) or have them type send, then call send again")
     if sum("draft" in e["payload"]["card"] for e in live(k.store, now)) > 1:  # a bare "send" does not say which draft
         raise ValueError("several drafts are waiting, so a typed send is not enough: ask the user with clarify for this draft (its Send choice), or have them name it")
+    return "typed", _hash(said)
 
 
 def send(k, notice_id, now, session_id=None):
     """The approval: one ready draft card becomes started and its exact text and recipients are returned, once."""
     with k.store.atomic():
         e, card, draft = _ready_draft(k, notice_id, now)
-        _approved(k, notice_id, session_id, now)
+        via, digest_ = _approved(k, notice_id, session_id, now)
         _write(k, e, {**card, "started": now, "used": "send"}, "card:send", now)
-        _log(k, e, "draft_approved", now)
+        _log(k, e, "draft_approved", now, {"via": via, "msg": digest_})
     return _fields(notice_id, draft, "approved", SEND_ONCE.format(channel=draft["channel"]))
 
 
