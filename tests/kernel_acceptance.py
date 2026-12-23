@@ -5342,7 +5342,7 @@ def part_suggestions(base):
           out_sug.get("state") == "disposed" and s_sug is not None and s_sug["state"] == "pending"
           and s_sug["payload"] == {"kind": "commitment", "title": "Draft the synthetic newsletter", "signal_ref": m_sug,
                                    "created": T0, "notified_at": None, "what": "Draft the synthetic newsletter",
-                                   "quote": "start the synthetic newsletter", "due_at": due_rem, "due_kind": "reminder"}
+                                   "quote": "start the synthetic newsletter", "due_at": due_rem, "due_kind": "reminder", "timed": False}
           and s_sug["deadline"] == T0 + 7 * D
           and s_sug["natural_key"] == store_keys.suggestion_key("commitment", m_sug)
           and k1.store.query("signal", natural_key=m_sug)[0]["state"] == "disposed"
@@ -6169,10 +6169,10 @@ def part_commitment(base):
     c1 = row_for(m1, "Send the synthetic report")
     check("K1 add creates one dated commitment with exact payload, deadline and normalized quote match; signal disposed",
           out1.get("state") == "disposed" and c1 is not None and c1["state"] == "open"
-          and set(c1["payload"]) == {"what", "quote", "kind", "due_at", "signal_ref", "created", "reminded_at"}
+          and set(c1["payload"]) == {"what", "quote", "kind", "due_at", "signal_ref", "created", "reminded_at", "timed"}
           and c1["payload"] == {"what": "Send the synthetic report",
                                 "quote": "review   the DRAFT carefully before   noon", "kind": "commitment",
-                                "due_at": due1, "signal_ref": m1, "created": T0, "reminded_at": None}
+                                "due_at": due1, "signal_ref": m1, "created": T0, "reminded_at": None, "timed": False}
           and c1["natural_key"] == store_keys.commitment_key(m1, "Send the synthetic report")
           and c1["natural_key"] == store_keys.commitment_key(m1, "  SEND the synthetic   report ")
           and c1["deadline"] == due1 + 7 * D
@@ -15696,6 +15696,73 @@ def part_companion(base):
     return k
 
 
+def part_timed_reminders(base):
+    """R19: a reminder due with a time of day skips quiet hours; a date-only one, an old row and every other gate stay."""
+    from hermes_muse.kernel import commitments, intake
+    from hermes_muse.kernel.store import keys as store_keys
+
+    night = T0 + 15 * H  # 01:00 profile time, outside the 9-22 waking window
+    morning = T0 + 23 * H  # 09:00 next day
+    clock = [night]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base / "home", {"ordinary_per_day": 5})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+
+    def remind(signal, due, **kw):
+        c = commitments.add(k, signal, kind="reminder", what=f"Call {signal}", due_at=due, now=T0, **kw)
+        commitments.due(k, due)
+        return c, next(n for n in k.store.query("notice") if f"commitment:{c['id']}" in n["payload"]["evidence"])
+
+    c1, n1 = remind("timed", night, timed=True)
+    check("R19 a timed reminder due in quiet hours is scheduled at its due time",
+          n1["state"] == "scheduled" and n1["payload"]["on_time"] and n1["payload"]["next_eligible"] <= night, n1["payload"])
+    got = notifier.claim(k, host.cron.job("deliver"), "exec-timed", night)
+    check("R19 and claimed then, not held to 09:00", [e["id"] for e in got] == [n1["id"]], [e["state"] for e in got])
+    c2, n2 = remind("dateonly", night)
+    check("R19 a date-only reminder keeps the quiet-hours hold",
+          not n2["payload"].get("on_time") and n2["payload"]["next_eligible"] == morning, n2["payload"].get("next_eligible"))
+    check("R19 has_time reads only a time of day",
+          commitments.has_time("2026-11-02T01:00") and commitments.has_time("2026-11-02 01:00")
+          and not commitments.has_time("2026-11-02") and not commitments.has_time(None), None)
+    made = commitments._payload
+    commitments._payload = lambda *a, **kw: {key: v for key, v in made(*a, **kw).items() if key != "timed"}  # a row from before R19
+    try:
+        legacy = commitments.add(k, "legacy", kind="reminder", what="Call legacy", due_at=night, now=T0, timed=True)
+    finally:
+        commitments._payload = made
+    commitments.due(k, night)
+    n3 = next(n for n in k.store.query("notice") if f"commitment:{legacy['id']}" in n["payload"]["evidence"])
+    check("R19 an old row without the flag is held to 09:00 as before",
+          "timed" not in legacy["payload"] and not n3["payload"].get("on_time") and n3["payload"]["next_eligible"] == morning,
+          n3["payload"].get("next_eligible"))
+    # budget and blocked topics still apply to a timed reminder
+    k2 = Kernel(make_home(base / "home2", {"ordinary_per_day": 0}), adapter=host, clock=lambda: clock[0])
+    c4 = commitments.add(k2, "budget", kind="reminder", what="Call budget", due_at=night, now=T0, timed=True)
+    commitments.due(k2, night)
+    n4 = next(iter(k2.store.query("notice")))
+    check("R19 a zero ordinary budget still withdraws a timed reminder", n4["state"] == "withdrawn", n4["state"])
+    k3 = Kernel(make_home(base / "home3", {"ordinary_per_day": 1}), adapter=host, clock=lambda: clock[0])
+    commitments.add(k3, "spent", kind="reminder", what="Call spent", due_at=night, now=T0, timed=True)
+    commitments.add(k3, "spent2", kind="reminder", what="Call spent2", due_at=night, now=T0, timed=True)
+    commitments.due(k3, night)
+    first = notifier.claim(k3, host.cron.job("deliver"), "exec-b", night)
+    rest = [n for n in k3.store.query("notice") if n["state"] == "scheduled"]
+    check("R19 the daily budget still holds a second timed reminder to tomorrow",
+          len(first) == 1 and len(rest) == 1 and rest[0]["payload"]["next_eligible"] > night, [n["payload"].get("next_eligible") for n in rest])
+    k6 = Kernel(make_home(base / "home6", {"blocked_topics": [notifier.COMMITMENT_TOPIC]}), adapter=host, clock=lambda: clock[0])
+    commitments.add(k6, "blocked", kind="reminder", what="Call blocked", due_at=night, now=T0, timed=True)
+    commitments.due(k6, night)
+    check("R19 blocked_topics still withdraws a timed reminder",
+          next(iter(k6.store.query("notice")))["state"] == "withdrawn", None)
+    # update path flips the flag
+    c5 = commitments.add(k, "flip", kind="reminder", what="Call flip", due_at=night + D, now=T0)
+    commitments.update(k, c5["id"], due_at=night + D + H, timed=True, now=T0)
+    on = k.store.get(c5["id"])["payload"]["timed"]
+    commitments.update(k, c5["id"], due_at=night + D + 2 * H, now=T0)
+    check("R19 updating the due flips timed with it", on is True and k.store.get(c5["id"])["payload"]["timed"] is False, on)
+    return k
+
+
 def part_ops(base):
     """K13-T30: scan wake, packet preview without side effects, Allow Again and the activity timeline."""
     from hermes_muse.kernel import candidates, ops, records
@@ -15872,7 +15939,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("ops", part_ops)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
