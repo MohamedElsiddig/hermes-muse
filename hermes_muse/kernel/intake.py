@@ -319,13 +319,18 @@ def _prepare(k, signal, raw, allowed, now):
         what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True) if "what" in raw else None
         quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else commitments.UNSET
         if quote is not commitments.UNSET and quote is not None:
-            _check_quote(one(k.store, "signal", p.get("signal_ref")), quote)
+            # a repeat is the user's words in this message, checked below; any other quote is checked against its own message
+            _check_quote(signal if raw.get("repeat") not in (None, "none") else one(k.store, "signal", p.get("signal_ref")), quote)
         due = _parse_due(k, raw["due"], now) if "due" in raw else commitments.UNSET
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
             raise ValueError("commitment.due is required for a reminder")
         extra = {f: raw[f] for f in commitments.EXTRA_FIELDS if raw.get(f) is not None}
         refused = None
+        if extra.get("repeat") not in (None, "none"):  # as for add: a series needs the user's words
+            if quote is commitments.UNSET or not quote:
+                raise ValueError("commitment.repeat needs the user's words in quote")
+            _check_quote(signal, quote)
         if extra:
             commitments.extras_update(k, p, resulting_due, *(extra.get(f, commitments.UNSET) for f in ("prepare", "repeat")),
                                       extra.get("every_days"), extra.get("output", commitments.UNSET))  # validate before any write
@@ -425,11 +430,9 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         if commitment is not None:
             allowed_ids = None if allowed is None else {str(x) for x in allowed}
             action, values = _prepare(k, e, commitment, allowed_ids, now)
-            if action in ("add", "suggest") and (k.store.meta("reminder_offers") or {}).get(e["natural_key"]):
-                # the live turn already asked about this message: a hedge is not asked again, and "Not now" is final
-                if action == "suggest" or not any(c["payload"].get("signal_ref") == e["natural_key"]
-                                                  and c["payload"].get("origin") == "chat" for c in k.store.query("commitment")):
-                    action, noted = None, {"commitment": "skipped", "commitment_reason": "offered_in_turn"}
+            if action == "suggest" and (k.store.meta("reminder_offers") or {}).get(e["natural_key"]):
+                # the live turn already asked about this message: a hedge is not asked again; an explicit add is kept
+                action, noted = None, {"commitment": "skipped", "commitment_reason": "offered_in_turn"}
         project_values = _prepare_project(e, project) if project is not None else None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         claim_values = _prepare_claim(e, claim) if claim is not None else None

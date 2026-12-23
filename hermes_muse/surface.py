@@ -524,7 +524,9 @@ class Surface:
                             timed=commitments.has_time(d.get("due_at")), extra=commitments.extras(d, due, self.k.tz()),
                             origin="chat", now=self.now())
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
-                "repeat": (e["payload"].get("repeat") or {}).get("every")}
+                "repeat": (e["payload"].get("repeat") or {}).get("every"),
+                **({"what": e["payload"].get("what"), "note": "this message already has this reminder; one reminder per message, "
+                    "so nothing new was created (change it with commitment_update)"} if before else {})}
 
     def iso(self, at):
         return datetime.fromtimestamp(at, self.k.tz()).isoformat() if type(at) in (int, float) else None
