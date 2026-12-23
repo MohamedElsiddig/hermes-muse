@@ -18,7 +18,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "fence_jobs": {}, "fence_commands": [], "fence_tools": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
                        "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
-                       "timed_reminders_quiet_hours": True}
+                       "timed_reminders_quiet_hours": True, "meeting_prep": False, "meeting_capture": False, "reply_debt": False,
+                       "runway": False, "drafts": False}
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -43,7 +44,8 @@ def check_preferences(prefs):
     ranges = (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50), ("min_gap_minutes", 0, 1440),
               ("bundle_max", 1, 5), ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90))
     bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
-             "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours")
+             "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
+             "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}

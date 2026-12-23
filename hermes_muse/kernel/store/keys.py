@@ -82,6 +82,25 @@ def detector_key(kind, target):
     return f"detector:{kind}:" + hashlib.sha256(" ".join(str(target).split()).encode()).hexdigest()[:24]
 
 
+def meeting_key(source_id, event_id):
+    """One meeting row per source and stable event id (no revision): a reschedule patches the row."""
+    return "meeting:" + hashlib.sha256(f"{source_id}|{event_id}".encode()).hexdigest()[:24]
+
+
+def meeting_notice_key(entity_id, outcome):
+    """The notice of a meeting (`prep` or `capture`); the entity id already reads `meeting:<hex>`."""
+    return f"{entity_id}:{outcome}"
+
+
+def reply_key(source_id, thread):
+    return "reply:" + hashlib.sha256(f"{source_id}|{thread}".encode()).hexdigest()[:24]
+
+
+def runway_notice_key(entity_id, due_at, lead):
+    """The runway reminder of a dated commitment `lead` days before due_at (a new due time is a new key)."""
+    return f"{commitment_notice_key(entity_id, due_at)}:runway{lead}"
+
+
 def checkin_notice_key(slot_key, outcome=""):
     """The notice of one check-in slot (`<local day>:<slot>`, or `now:<requested epoch>`); `outcome` names a failure notice."""
     return f"checkin:{slot_key}" + (f":{outcome}" if outcome else "")

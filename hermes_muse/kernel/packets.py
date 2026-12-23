@@ -15,7 +15,7 @@ import json
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
 from .common import D, H, local_day, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -37,6 +37,12 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "edition": {"type": "edition", "period": 900, "lease": 900, "items": 1},
     "checkin": {"type": "checkin", "period": 900, "lease": 900, "items": 1},
 }
+# Optional extra fields of an observed item and the switches that keep them (empty: dropped, as in v0.6.1).
+CAPTURE = {"event": ("meeting_prep", "meeting_capture"), "reply": ("reply_debt", "drafts")}
+EVENT_RESPONSES = ("accepted", "tentative", "declined", "needs_action", "none")
+REPLY_OWED = ("user", "other", "none")
+REPLY_WITH_MAX, ADDRESS_MAX = 10, 320
+EVENT_MAX_LEN, EVENT_AHEAD, EVENT_BEHIND = 12 * H, 14 * D, D  # an event is kept when end <= start + 12h and start is in [now - 1d, now + 14d]
 PACKET_CAPS = {"recheck": 48}  # issued packets per local day; reaching it trips the job's breaker
 NEVER_TRIPPED = ("intake",)    # what the user says must keep being read
 CIRCUIT, COUNTS = "circuit", "packet_counts"  # meta: {job: {until, local, why}} and {job: {local day: issued}}
@@ -216,8 +222,9 @@ def patrol_items(k, n, now, offered):
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
     quiet, around = lookback.items(k, now)
+    capture = capture_fields(switches(k))
     return due_notices + due + quiet + detectors.items(k, now), {
-        **around,
+        **around, **({"capture": capture} if capture else {}),
         "rules": assignments.rule_context(k, due),
         "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
@@ -225,6 +232,89 @@ def patrol_items(k, n, now, offered):
         "notified": notifier.recent(k.store, now, claims.veil(k)),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
         "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now)}
+
+
+def switches(k):
+    """The capture switches that are on; none when the preferences are invalid (the patrol keeps the v0.6.1 shape)."""
+    try:
+        prefs = preferences(k.home)
+    except ValueError:  # invalid preferences hold every notice anyway
+        return set()
+    return {name for names in CAPTURE.values() for name in names if prefs.get(name)}
+
+
+def capture_fields(on):
+    """The extra observe fields (`event`, `reply`) those switches ask the patrol for: empty when all are off."""
+    return [field for field, names in CAPTURE.items() if on.intersection(names)]
+
+
+def _field(value, label, kind):
+    """One validated field of an event or reply: a bool is not a number, nothing is coerced."""
+    if kind == "text":
+        ok = isinstance(value, str) and value.strip()
+    elif kind == "number":
+        ok = type(value) in (int, float) and value == value and abs(value) != float("inf")
+    else:  # count
+        ok = type(value) is int and 0 <= value <= 500
+    if not ok:
+        raise ValueError(f"{label} must be " + {"text": "a non-empty string", "number": "a number (epoch seconds)",
+                                                      "count": "an integer 0-500"}[kind])
+    return value
+
+
+def _event(raw, path, now):
+    """The kept form of an observed `event`, None when it fails the checks the code owns (a malformed one is an error)."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must be an object")
+    start, end = _field(raw.get("start"), f"{path}.start", "number"), _field(raw.get("end"), f"{path}.end", "number")
+    out = {"id": redact(_field(raw.get("id"), f"{path}.id", "text").strip())[:200], "start": float(start), "end": float(end),
+           "attendees": _field(raw.get("attendees", 0), f"{path}.attendees", "count"),
+           "external": _field(raw.get("external", 0), f"{path}.external", "count"),
+           "response": raw.get("response", "none")}
+    if out["response"] not in EVENT_RESPONSES:
+        raise ValueError(f"{path}.response must be one of {', '.join(EVENT_RESPONSES)}")
+    if not start < end <= start + EVENT_MAX_LEN or not now - EVENT_BEHIND <= start <= now + EVENT_AHEAD:
+        return None
+    return out
+
+
+def _reply(raw, path):
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must be an object")
+    owed = raw.get("owed_by")
+    if owed not in REPLY_OWED:
+        raise ValueError(f"{path}.owed_by must be one of {', '.join(REPLY_OWED)}")
+    to = raw.get("with") or []
+    if not isinstance(to, list) or len(to) > REPLY_WITH_MAX or not all(
+            isinstance(a, str) and 0 < len(a) <= ADDRESS_MAX and not any(c.isspace() for c in a) for a in to):
+        raise ValueError(f"{path}.with must be at most {REPLY_WITH_MAX} addresses of {ADDRESS_MAX} characters without spaces")
+    name = raw.get("name")
+    if name is not None and not isinstance(name, str):
+        raise ValueError(f"{path}.name must be a string")
+    return {"thread": redact(_field(raw.get("thread"), f"{path}.thread", "text").strip())[:200], "owed_by": owed,
+            "last_at": float(_field(raw.get("last_at"), f"{path}.last_at", "number")), "name": redact(name or "").strip()[:80], "with": list(to)}
+
+
+def capture_extras(k, fields, items, clean, now):
+    """Per observed item (same order as `clean`), the `event` and `reply` it keeps: only the fields the switches ask for, and
+    never one whose words are Sensitive or name a hidden person; anything else is dropped without an error."""
+    extras = [{} for _ in clean]
+    if not fields:
+        return extras
+    ok = None  # the people pages are read when the first extra is judged
+    for i, (raw, item) in enumerate(zip(items, clean)):
+        for field in fields:
+            if raw.get(field) is None:
+                continue
+            path = f"items[{i}].{field}"
+            value = _event(raw[field], path, now) if field == "event" else _reply(raw[field], path)
+            if value is None:
+                continue
+            words = f"{item['title']} {value.get('name', '')}".strip()
+            ok = ok or claims.offerable(k)
+            if not claims.sensitive(words) and ok({"payload": {"subject": words, "private": None}}) is True:
+                extras[i][field] = value
+    return extras
 
 
 def people_context(k, now):
@@ -551,6 +641,8 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                       "upstream_id": redact(str(raw["upstream_id"]))[:500] if raw.get("upstream_id") else None,
                       "url": redact(str(raw["url"]))[:1000] if raw.get("url") else None,
                       "ts": float(ts) if type(ts) in (int, float) else None})
+    on = switches(k)
+    extras = capture_extras(k, capture_fields(on), items, clean, now)  # validated before anything is written
     state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error, now=now)
     try:
         table, broken = rules.load(k.home), None
@@ -560,7 +652,7 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
     with k.store.atomic():
         observed = list(k.store.get(packet["id"])["payload"]["observed"])
         seen, told = k.store.meta(PATROL_SEEN, {}), notifier.events(k.store, now)  # nothing here drafts a notice
-        for item in clean:
+        for item, extra in zip(clean, extras):
             item["ref"] = f"o{len(observed) + 1}"
             key, _ = notice_key(item["upstream_id"], [item["url"]] if item["url"] else [], item["title"], item["ts"] or now)
             known = notifier.known(k.store, key, now, told)
@@ -572,7 +664,12 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
             if duplicate:
                 item["duplicate"] = True
                 journal.record(k, packet["id"], item["ref"], item, "duplicate", now=now)
+            item.update(extra)
             observed.append(item)
+            if "event" in item:
+                meetings.observed(k, item, now)
+            if "reply" in item and "reply_debt" in on:
+                replies.observed(k, item, now)
             if not duplicate:
                 out.append({"ref": item["ref"], "notified": known and {"ref": known["id"], "state": known["state"]},
                             **annotation})

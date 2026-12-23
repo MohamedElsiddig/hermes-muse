@@ -48,6 +48,8 @@ def feedback(k, e, value, note="", *, now, choice=None):
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if choice:
         raise ValueError("choice applies only to value=answered")
+    if value in ("send", "edit") and value not in deck.ACTIONS:  # a draft card's actions arrive with the drafts engine
+        raise ValueError(f"value={value} applies only to a draft card")
     if value in deck.ACTIONS:
         if e["kind"] != "notice":
             raise ValueError(f"value={value} applies only to a notice with a card")

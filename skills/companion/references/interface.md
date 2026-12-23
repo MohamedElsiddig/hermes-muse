@@ -102,6 +102,11 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `topic_pause_days` |  | integer; 8–90 — days such a pause lasts (a delivered topic already rests 7); not_useful and stop still pause for 30 days |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
+| `meeting_prep` |  | boolean — true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice) |
+| `meeting_capture` |  | boolean — true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message |
+| `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |
+| `runway` |  | boolean — true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment |
+| `drafts` |  | boolean — true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn |
 | `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
 | `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
@@ -138,13 +143,13 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it and undo takes a hide back within 10 minutes.
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion / open_loop |
+| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion / open_loop / meeting |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
-| `value` | required | useful / not_useful / stop / answered / start / hide / undo |
+| `value` | required | useful / not_useful / stop / answered / start / hide / undo / send / edit |
 | `note` |  | string; ≤500 chars |
 | `choice` |  | string; ≤200 chars — answered: the option the user chose; one of the notice's options when it listed them |
 
@@ -165,7 +170,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop / meeting / reply_debt |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -216,7 +221,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / meeting / reply_debt / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -265,7 +270,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 |---|---|---|
 | `packet_id` | required | string; ≤200 chars — an id returned by Muse |
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
-| `items` | required | array; of {upstream_id, title*, ts, url} |
+| `items` | required | array; of {upstream_id, title*, ts, url, event, reply} |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
 | `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |
 

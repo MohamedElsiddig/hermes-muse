@@ -13,7 +13,7 @@ VERDICTS = ("duplicate", "send", "skip", "withdraw", "supersede", "dispatch", "f
 WHY_MAX = 200
 LIMITS = {"notice_key": 500, "title": 200, "source_id": 100, "upstream_id": 500, "why": 200, "do": 100,
           "rule": 100, "topic": 100}
-OBSERVED_TEXT = ("title", "upstream_id", "url")
+OBSERVED_TEXT = ("title", "upstream_id", "url", "event", "reply")
 SCRUB = ("notice_key", "title", "source_id", "upstream_id", "why", "rule", "topic")
 SEARCH = ("title", "upstream_id", "notice_key", "why")
 FIELDS = ("notice_key", "title", "source_id", "upstream_id", "verdict", "why", "do", "rule", "topic", "at", "origin")
@@ -84,7 +84,7 @@ OBSERVED_KEEP = 30 * 86400
 
 
 def scrub_observed(k, now):
-    """Blank title, upstream_id and url of observed items in patrol packets that closed more than 30 days ago; at most
+    """Blank title, upstream_id, url, event and reply of observed items in patrol packets that closed more than 30 days ago; at most
     once a day, and only packets closed since the previous cutoff (`observed_scrubbed_to`).
     shortcut: the query still loads the packets of the last 30 days to skip them; add an upper bound to Store.query if
     that grows."""

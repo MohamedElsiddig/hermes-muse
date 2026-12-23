@@ -48,7 +48,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop", "meeting", "reply_debt")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -63,7 +63,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop", "meeting", "reply_debt")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -98,6 +98,11 @@ MAIN = {  # action: (kind, summary, data schema)
                         topic_pause_days={**count(8, 90), "description": "days such a pause lasts (a delivered topic already rests 7); not_useful and stop still pause for 30 days"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
+                        meeting_prep={**BOOL, "description": "true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice)"},
+                        meeting_capture={**BOOL, "description": "true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message"},
+                        reply_debt={**BOOL, "description": "true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread)"},
+                        runway={**BOOL, "description": "true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment"},
+                        drafts={**BOOL, "description": "true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn"},
                         timed_reminders_quiet_hours={**BOOL, "description": "true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window"},
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
                         shadow={**BOOL, "description": "true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive"},
@@ -137,9 +142,9 @@ MAIN = {  # action: (kind, summary, data schema)
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL,
                         reset_learning=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it and undo takes a hide back within 10 minutes.",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop"), id=ID,
-                     value=enum("useful", "not_useful", "stop", "answered", "start", "hide", "undo"), note=text(500),
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not.",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting"), id=ID,
+                     value=enum("useful", "not_useful", "stop", "answered", "start", "hide", "undo", "send", "edit"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.",
                           obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX))),
@@ -175,10 +180,20 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("brief", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
+
+# Optional extra fields of an observed item; kept only when context.capture lists them (packets.observe).
+EVENT = obj(["id", "start", "end"], id=text(200, "stable event id, without revision"), start={"type": "number", "description": "epoch seconds"},
+            end={"type": "number", "description": "epoch seconds"}, attendees=count(0, 500),
+            external=count(0, 500), response=enum(*packets.EVENT_RESPONSES))
+EVENT["description"] = "a calendar event: external counts attendees outside the user's own domain or organisation, as you judge"
+REPLY = obj(["thread", "owed_by", "last_at"], thread=text(200, "stable thread id"), owed_by=enum(*packets.REPLY_OWED),
+            last_at={"type": "number", "description": "epoch seconds of the last message"}, name=text(80, "the other party's display name"),
+            **{"with": {"type": "array", "maxItems": packets.REPLY_WITH_MAX, "items": text(packets.ADDRESS_MAX, "an address a reply would go to, no spaces")}})
+REPLY["description"] = "a mail or chat thread: owed_by says who owes the next message"
 
 JOB_ACTIONS = {
     "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",
@@ -188,7 +203,8 @@ JOB_ACTIONS = {
                     source_id=text(64, "<kind>:<account>, e.g. mail:work, calendar:home"),
                     items={"type": "array", "maxItems": packets.OBSERVE_MAX, "items": obj(
                         ["title"], upstream_id=text(500, "message-id, event id+revision, reminder id or URL"),
-                        title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000))},
+                        title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000),
+                        event=EVENT, reply=REPLY)},
                     limitation_code=text(64, "a stable code when the source could only be read partly"),
                     error=text(300, "the source could not be read; start with rate_limit: when the provider throttles you"))),
     "submit": ("write", "Results for packet items, one per item; the packet's schema lists the shapes. Idempotent per item.",

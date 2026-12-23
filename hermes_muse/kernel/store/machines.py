@@ -96,6 +96,15 @@ MACHINES = {
     # One quiet episode of a private conversation (kernel.lookback): armed until the debounce passed, then ready.
     "lookback": Machine("armed", {"armed": (None, "expired"), "ready": (None, "expired")},
                         edges({"armed": "ready superseded expired", "ready": "done silent superseded expired"})),
+    # A calendar event the patrol saw (kernel.meetings): deadline = end + 12h (code-set, moved on every upsert); a declined
+    # one is `cancelled` until the same deadline, then `done` too, so only `done` (an end state) is ever purged.
+    "meeting": Machine("upcoming", {"upcoming": (None, "done"), "cancelled": (None, "done")},
+                       edges({"upcoming": "done cancelled", "cancelled": "upcoming done"})),
+    # A mail thread someone owes a reply on (kernel.replies): `open` is code-set to last seen + 7d (a thread the patrol stops seeing
+    # expires), `closed` (answered) to closed + 30d. `expired` is an end state: a thread seen again after it is a new row.
+    "reply_debt": Machine("open", {"open": (None, "expired"), "closed": (None, "expired")},
+                          edges({"open": "closed expired", "closed": "open expired"}),
+                          dedupe=(frozenset({"open", "closed"}), ANY)),
     # A code-checked condition over Store rows, or pushed events (kernel.detectors); deadline = next check or expiry.
     "detector": Machine("active", {"active": (None, None)},
                         edges({"active": "stopped expired", "stopped": "active", "expired": "active"})),
