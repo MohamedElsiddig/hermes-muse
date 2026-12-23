@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import candidates, notifier
-from .common import D, local_day, one, patch, preferences
+from .common import D, H, local_day, one, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "reminder")
@@ -39,6 +39,7 @@ PREPARE_MAX = 500
 REPEATS = ("day", "weekdays", "week", "month", "days")
 OUTPUTS = ("answer", "file", "draft")
 EVERY_DAYS = (2, 30)
+GRACE = 12 * H  # a due occurrence still fires this late (min(half the period, 12h): every period is a day or more)
 EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 # The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
 PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
@@ -93,7 +94,7 @@ def next_due(occurrence, repeat, after, tz):
     day; a time in a DST gap moves forward and an ambiguous one takes its first occurrence (calendar.local_boundary)."""
     day = datetime.fromtimestamp(occurrence, tz).date()
     clock = time.fromisoformat(repeat["at"]) if repeat.get("at") else datetime.fromtimestamp(occurrence, tz).time()
-    for _ in range(400):  # a guard: any valid rule passes `after` within a year of steps
+    for _ in range(5000):  # a guard only: a daily rule 13 years behind still lands
         day = _step(day, repeat)
         at = local_boundary(datetime.combine(day, clock), tz).timestamp()
         if at > after:
@@ -243,11 +244,11 @@ def extras_update(k, p, due, prepare, repeat, every_days, output):
     return {f: v for f, v in fields.items() if p.get(f) != v}
 
 
-def advance(k, e, after, reason, now):
-    """Move a repeating commitment to its next occurrence after `after` (inside the caller's transaction): the
-    reminder and prepared run are re-armed, the old occurrence's unsent notices are withdrawn."""
+def advance(k, e, after, reason, now, at=None):
+    """Move a repeating commitment to `at`, else its next occurrence after `after` (inside the caller's transaction):
+    the reminder and prepared run are re-armed, the old occurrence's unsent notices are withdrawn."""
     p, tz = e["payload"], k.tz()
-    at = next_due(p["occurrence"], p["repeat"], max(after, p["occurrence"]), tz)
+    at = at or next_due(p["occurrence"], p["repeat"], max(after, p["occurrence"]), tz)
     moved = patch(k.store, e["id"], reason=reason, now=now, deadline=_deadline(at, p["created"], p["repeat"], at, tz),
                   payload={"occurrence": at, "due_at": at, "reminded_at": None, "prep": None,
                            "occurrences": p.get("occurrences", 0) + 1})
@@ -256,17 +257,34 @@ def advance(k, e, after, reason, now):
 
 
 def rollover(k, now):
-    """Tick: a repeating commitment whose current occurrence was reminded moves on once its next occurrence is due, so
-    an unanswered daily reminder still fires every day; never late or twice (a profile that was off gets the current one)."""
+    """Tick: a repeating commitment whose current occurrence was reminded moves on once the next one is due: to the latest
+    occurrence due by now when it is within GRACE (so an unanswered daily reminder still fires every day and `due` fires
+    it), else, the series having lapsed, to the next future one without firing; a series never reminded and lapsed past
+    GRACE moves on the same way. One bad row cannot stop the step."""
     moved = 0
     for e in k.store.query("commitment", state="open"):
-        p = e["payload"]
-        if not p.get("repeat") or p.get("reminded_at") is None or next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz()) > now:
+        p, at = e["payload"], None
+        if not p.get("repeat"):
+            continue
+        try:
+            if p.get("reminded_at") is None:  # never reminded and lapsed past GRACE: move on without a late fire
+                if p.get("due_at") is None or now - p["due_at"] <= GRACE:
+                    continue
+            else:
+                at = next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz())
+                if at > now:
+                    continue
+                while (later := next_due(at, p["repeat"], at, k.tz())) <= now:
+                    at = later
+                if now - at > GRACE:
+                    at = later  # missed: the first occurrence after now, never a late fire
+        except ValueError:
             continue
         with k.store.atomic():
             cur = k.store.get(e["id"])
-            if cur["state"] == "open" and cur["payload"].get("reminded_at") is not None and cur["payload"].get("occurrence") == p["occurrence"]:
-                moved += bool(advance(k, cur, now, "commitment:next", now))
+            q = cur["payload"]
+            if cur["state"] == "open" and q.get("occurrence") == p["occurrence"] and (q.get("reminded_at") is None) == (p.get("reminded_at") is None):
+                moved += bool(advance(k, cur, now, "commitment:next", now, at))
     return moved
 
 

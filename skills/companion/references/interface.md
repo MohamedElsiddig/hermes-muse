@@ -167,6 +167,7 @@ Change an open commitment for the user: done or dropped, or move its due time or
 | `repeat` |  | day / weekdays / week / month / days / none |
 | `every_days` |  | integer; 2–30 |
 | `output` |  | answer / file / draft |
+| `quote` |  | string; ≤500 chars — with repeat: the user's own words from their current message |
 
 ### `commitment_create` (write)
 

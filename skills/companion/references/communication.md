@@ -72,7 +72,7 @@ clarify choices and what each does (an ask's own options, retry or give up on a 
 deadline question, an open loop, a Start card). Settle it from their words if they already did; otherwise ask once with
 exactly those choices, never in a delivery turn. Another turn, a cancel, a timeout or a typed answer writes nothing more. When the
 user says "not this" and Muse cannot tell which heads-up, ask once with their titles (quoted data) and record the one picked.
-A `[Muse draft …]` line is a ready-to-send reply the user may approve: ask once with clarify (Not now, Send, Edit, Don't send) or take the word they typed; send only what `value=send` returns, once, to exactly those recipients, with your own tool; never call it sent until your tool says so, and never ask in a delivery turn.
+A `[Muse draft …]` line is a ready-to-send reply the user may approve: ask once with clarify (Not now, Send, Edit, Don't send), with the draft's id, recipients and subject in the question text as the line gives them, or take the word they typed; `value=send` is refused unless the user themselves chose Send or typed send in this turn; send only what `value=send` returns, once, to exactly those recipients, with your own tool; never call it sent until your tool says so, and never ask in a delivery turn.
 For memory feedback, say saved only for a real saved result; distinguish staged,
 submitted_unconfirmed, failed, duplicate and unknown, using original-session evidence
 (see memory for what each receipt lets you do).

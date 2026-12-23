@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, companion, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -151,7 +151,8 @@ MAIN = {  # action: (kind, summary, data schema)
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat.",
                           obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX),
                               prepare=text(commitments.PREPARE_MAX), repeat=enum(*commitments.REPEATS, "none"),
-                              every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
+                              every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS),
+                              quote=text(commitments.QUOTE_MAX, "with repeat: the user's own words from their current message"))),
     "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message; the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
@@ -500,7 +501,8 @@ class Surface:
                 **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
-        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
+        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
+                                session_id=(call or {}).get("session_id"))
 
     def own_turn(self, call, quote, field):
         """Refuse unless `quote` is the user's own words in their live message (never pasted or injected text)."""
@@ -509,9 +511,13 @@ class Surface:
             raise DomainError("host_unavailable", "Muse could not read this conversation's latest message; try again")
         if not turn or turn["machinery"]:
             raise PermissionError("this turn is not the user's own message")
-        if not intake.own_words(turn["text"], commitments.text(quote, field, commitments.QUOTE_MAX, required=True)):
-            raise bad(f"data.{field}", "must be the user's own words from their current message")
-        return turn
+        said = commitments.text(quote, field, commitments.QUOTE_MAX, required=True)
+        if intake.own_words(turn["text"], said):
+            return turn
+        before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
+        if before and intake.own_words(before["text"], said):
+            return before
+        raise bad(f"data.{field}", "must be the user's own words from their current message")
 
     def muse_manage_commitment_create(self, d, call):
         turn = self.own_turn(call, d["quote"], "quote")
@@ -524,7 +530,9 @@ class Surface:
                             timed=commitments.has_time(d.get("due_at")), extra=commitments.extras(d, due, self.k.tz()),
                             origin="chat", now=self.now())
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
-                "repeat": (e["payload"].get("repeat") or {}).get("every")}
+                "repeat": (e["payload"].get("repeat") or {}).get("every"),
+                **({"what": e["payload"].get("what"), "note": "this message already has this reminder; one reminder per message, "
+                    "so nothing new was created (change it with commitment_update)"} if before else {})}
 
     def iso(self, at):
         return datetime.fromtimestamp(at, self.k.tz()).isoformat() if type(at) in (int, float) else None
@@ -533,12 +541,17 @@ class Surface:
         fields = {"state", "due_at", "what", *commitments.EXTRA_FIELDS}
         if not (fields & set(d)):
             raise bad("data.state", "give at least one of state, due_at, what, prepare, repeat, every_days or output")
-        if "state" in d and (fields - {"state"}) & set(d):
+        if "state" in d and ((fields - {"state"}) | {"quote"}) & set(d):
             raise bad("data.state", "state cannot be combined with the other fields")
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         e = self.entity("commitment", d["id"])
+        if d.get("quote"):
+            self.own_turn(call, d["quote"], "quote")
+        elif d.get("repeat") not in (None, "none") and not e["payload"].get("repeat"):
+            raise bad("data.quote", "a new repeat needs quote: the user's own words from their current message asking for it")
         now = self.now()
+        before = e["payload"].get("occurrence")
         if e["state"] != "open":
             if d.get("state") != e["state"]:
                 raise ValueError(f"commitment is {e['state']}, not open")
@@ -554,11 +567,16 @@ class Surface:
             result = "updated"
         row = self.k.store.get(e["id"])
         p = row["payload"]
-        if row["state"] == "open" and d.get("state") == "done":
-            result = "next"  # a repeating commitment stays open at its next occurrence
+        note = {}
+        if row["state"] == "open" and d.get("state") == "done" and p.get("repeat"):
+            if p.get("occurrence") != before:
+                result = "next"  # the series advanced to its next occurrence
+            else:
+                result = "unchanged"
+                note = {"note": "the current occurrence is not due yet, so nothing moved; it will remind at its time"}
         due_at = self.iso(p.get("due_at"))
         return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
-                "what": p.get("what") or ""}
+                "what": p.get("what") or "", **note}
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]
@@ -633,13 +651,16 @@ class Surface:
             out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view)
             return out if user else {f: v for f, v in out.items() if f != "decisions"}
         if kind in CONTENT:
-            return self.read_content(kind, d)
+            return self.read_content(kind, d, user)
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
-        if kind == "meeting" and call.get("kind") != "user":  # a title that names a hidden person, or is Sensitive, is not for a job run
-            shown = (lambda ok: lambda e: ok({"payload": {"subject": e["payload"]["title"], "private": None}}) is True
-                     and not claims.sensitive(e["payload"]["title"]))(claims.offerable(self.k))
+        if kind in ("meeting", "reply_debt") and call.get("kind") != "user":  # words that name a hidden person, or are Sensitive, are not for a job run
+            fields, ok = ("title", "name") if kind == "reply_debt" else ("title",), claims.offerable(self.k)
+
+            def shown(e):
+                words = " ".join(str(e["payload"].get(f) or "") for f in fields)
+                return ok({"payload": {"subject": words, "private": None}}) is True and not claims.sensitive(words)
         if d.get("id"):
             e = self.entity(kind, d["id"])
             if not shown(e):
@@ -680,11 +701,15 @@ class Surface:
             raise KeyError(f"unknown {kind} {entity_id!r}; list them with read(kind={kind})")
         return e
 
-    def read_content(self, kind, d):
+    def read_content(self, kind, d, user=True):
         if not d.get("id") and kind in ("note", "dream", "goal_file", "artifact"):
             base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT, "artifact": "artifacts"}[kind]
             return {"kind": kind, "names": self.files.names(base)[-(d.get("limit", 25)):]}
         rel = content_path(kind, d.get("id") or "current")
+        if kind == "artifact" and not user and any(  # a draft's body and recipients are for the user alone
+                "draft" in ((e["payload"].get("card")) or {}) and (e["payload"].get("artifact") or {}).get("path") == rel
+                for e in self.k.store.query("notice", contains=rel)):
+            raise PermissionError("this file is a draft for the user to approve; a job run cannot read it")
         try:
             raw = self.files.read(rel)
         except FileNotFoundError:

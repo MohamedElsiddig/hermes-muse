@@ -457,9 +457,10 @@ def ask(k, slug, flag, evidence, goal, now):
     base = keys.goal_maintenance_notice_key(slug, event, stretch)
     past = goals.notices(k.store, slug)
     if not complete:  # the deadline detector (K13-T18) speaks first: never a second voice for one deadline
-        if any(e["payload"].get("deadline_fire") == goal["deadline"] and e["state"] in notifier.COUNTED for e in past):
+        if any(e["payload"].get("deadline_fire") == goal["deadline"] and not e["payload"].get("runway")  # a runway nudge is not the deadline voice
+               and e["state"] in notifier.COUNTED for e in past):
             return True
-        if any(f.get("due") == goal["deadline"] and d["payload"]["spec"].get("goal_id") == slug
+        if any(f.get("due") == goal["deadline"] and not f.get("runway") and d["payload"]["spec"].get("goal_id") == slug
                for d in k.store.query("detector", state="active") for f in d["payload"]["fires"]):
             return False  # its fire waits for the patrol; look again another night
     # a question counts as asked only once it has reached, or is on its way to, the user

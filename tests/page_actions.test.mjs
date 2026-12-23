@@ -3683,3 +3683,124 @@ test('Proactive features card lists only the switches the server lets the page w
     page.unmount();
   }
 });
+
+test('Commitments show the repeat rule and a short prepare line; a plain row is unchanged; Edit opens a labelled form that POSTs only the changed fields', async () => {
+  const due = 1700003600;
+  const plain = {id: 'commit-1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: due, created: 1699900000, reminded_at: null};
+  const series = {id: 'commit-s', what: 'Start the Python plan', kind: 'reminder', state: 'open', due_at: due, created: 1699900000, reminded_at: null,
+    prepare: 'Send the first unchecked task with its video link. ' + 'x'.repeat(120), output: 'file', occurrences: 2,
+    repeat: {every: 'week', weekday: 0, day: 13, at: '09:00'}};
+  const rules = [['day', {}, 'every day 7:30'], ['weekdays', {}, 'every weekday 7:30'], ['month', {day: 31}, 'every month on day 31 7:30'],
+    ['days', {n: 3}, 'every 3 days 7:30']].map(([every, extra, words], i) =>
+    ({row: {id: 'commit-r' + i, what: 'Rule ' + every, kind: 'reminder', state: 'open', due_at: due, created: 1, reminded_at: null,
+      repeat: {every, weekday: 2, day: 13, at: '07:30', ...extra}}, words}));
+  const calls = [];
+  let fail = null;
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments') && options) {
+      if (fail) { const e = fail; fail = null; throw e; }
+      return {result: 'updated', id: decodeURIComponent(path.split('/')[2]), state: 'open'};
+    }
+    if (path.startsWith('/commitments')) return {items: [plain, series, ...rules.map(r => r.row)], total: 6, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const row = needle => rowWith(tree, 'Commitments', needle);
+  const plainText = text(row('Pay the rent'));
+  assert.equal(/every|Prepare:/.test(plainText), false, 'a plain row shows no repeat or prepare text');
+  assert.deepEqual(buttons(row('Pay the rent')).map(text), ['Done', 'Drop', 'Forget'], 'a plain row keeps its v0.7 buttons');
+  const seriesText = text(row('Start the Python plan'));
+  assert.ok(seriesText.includes('every Monday 9:00'), seriesText);
+  assert.match(seriesText, /Prepare: Send the first unchecked task with its video link\. x+…/);
+  assert.equal(seriesText.match(/Prepare: [^…]*…/)[0].length, 'Prepare: '.length + 120, 'the prepare line is clipped to 120 characters');
+  for (const r of rules) assert.ok(text(row('Rule ' + r.row.repeat.every)).includes(r.words), r.words);
+
+  const details = () => nodes(row('Start the Python plan')).find(n => n.tag === 'details');
+  const summary = nodes(details()).find(n => n.tag === 'summary');
+  assert.equal(summary.props['aria-label'], 'Edit: Start the Python plan');
+  assert.equal(text(summary), 'Edit');
+  assert.equal(details().props.open, false);
+  details().props.onToggle({target: {open: true}});
+  tree = await page.settle();
+  assert.equal(details().props.open, true);
+  const form = () => nodes(row('Start the Python plan')).find(n => n.props.role === 'group' && n.props['aria-label'] === 'Edit Start the Python plan');
+  assert.ok(form());
+  const control = f => nodes(form()).find(n => n.props.id === 'muse-commit-commit-s-' + f);
+  const labelFor = f => nodes(form()).find(n => n.tag === 'label' && n.props.htmlFor === 'muse-commit-commit-s-' + f);
+  for (const [f, label] of [['what', 'What'], ['due', 'Due'], ['repeat', 'Repeat'], ['prepare', 'Prepare'], ['output', 'Output']])
+    assert.equal(text(labelFor(f)), label, 'labelled ' + f);
+  assert.equal(control('due').props.type, 'datetime-local');
+  assert.equal(control('repeat').props.value, 'week');
+  assert.deepEqual(nodes(control('repeat')).filter(n => n.tag === 'option').map(n => n.props.value), ['none', 'day', 'weekdays', 'week', 'month', 'days']);
+  assert.equal(control('prepare').props.value, series.prepare);
+  assert.equal(control('prepare').props.maxLength, 500);
+  assert.equal(control('output').props.value, 'file');
+  assert.equal(control('every_days'), undefined, 'every_days shows only for Every N days');
+  let focused = false;
+  control('what').props.ref({focus: () => { focused = true; }});
+  assert.equal(focused, true, 'focus moves into the form');
+  const save = () => buttonIn(form(), 'Save changes to Start the Python plan');
+  assert.equal(save().props.disabled, true, 'nothing changed: Save is disabled');
+
+  changeInput(control('repeat'), 'days');
+  tree = await page.settle();
+  assert.ok(control('every_days'));
+  changeInput(control('every_days'), '1');
+  tree = await page.settle();
+  assert.equal(save().props.disabled, true, 'every_days outside 2-30 cannot be saved');
+  changeInput(control('every_days'), '3');
+  changeInput(control('prepare'), '  Send the first task  ');
+  tree = await page.settle();
+  fail = Object.assign(new Error('Bad'), {status: 400, detail: {code: 'invalid_argument', message: 'prepare needs a due time', field: 'prepare'}});
+  await click(form(), 'Save changes to Start the Python plan');
+  tree = await page.settle();
+  let posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, '/commitments/commit-s/update');
+  assert.deepEqual(posts[0].options.body, {repeat: 'days', every_days: 3, prepare: 'Send the first task'}, 'only the changed fields; due and output untouched');
+  assert.match(text(alerts(manageCardByLabel(tree, 'Commitments'))[0]), /Could not update the commitment\..*prepare needs a due time/);
+  assert.ok(form(), 'the form stays open with the values after an error');
+  await click(alerts(manageCardByLabel(tree, 'Commitments'))[0], 'Retry');
+  tree = await page.settle();
+  posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.equal(posts.length, 2, 'Retry resends the same change');
+  assert.deepEqual(posts[1].options.body, posts[0].options.body);
+  assert.equal(details().props.open, false, 'a saved edit closes the form and reloads the list');
+  assert.ok(calls.filter(c => c.path.startsWith('/commitments') && !c.options).length >= 2);
+
+  // A due change alone is a snooze of this occurrence; clearing prepare disables output and never sends it.
+  details().props.onToggle({target: {open: true}});
+  tree = await page.settle();
+  assert.match(text(form()), /moves only this occurrence/);
+  changeInput(control('due'), '2030-01-02T08:15');
+  changeInput(control('prepare'), '');
+  tree = await page.settle();
+  assert.equal(control('output').props.disabled, true);
+  await click(form(), 'Save changes to Start the Python plan');
+  tree = await page.settle();
+  posts = calls.filter(c => c.options && c.options.method === 'POST');
+  assert.deepEqual(posts[2].options.body, {due_at: Math.floor(new Date('2030-01-02T08:15').getTime() / 1000), prepare: ''});
+
+  // Cancel closes without a POST; a plain row's form offers Repeat none and Output disabled until prepare is typed.
+  const plainDetails = () => nodes(row('Pay the rent')).find(n => n.tag === 'details');
+  plainDetails().props.onToggle({target: {open: true}});
+  tree = await page.settle();
+  const plainForm = () => nodes(row('Pay the rent')).find(n => n.props.role === 'group' && n.props['aria-label'] === 'Edit Pay the rent');
+  const plainControl = f => nodes(plainForm()).find(n => n.props.id === 'muse-commit-commit-1-' + f);
+  assert.equal(plainControl('repeat').props.value, 'none');
+  assert.equal(plainControl('output').props.disabled, true);
+  changeInput(plainControl('prepare'), 'Check the balance first');
+  tree = await page.settle();
+  assert.equal(plainControl('output').props.disabled, false);
+  await click(plainForm(), 'Cancel editing Pay the rent');
+  tree = await page.settle();
+  assert.equal(plainDetails().props.open, false);
+  assert.equal(calls.filter(c => c.options && c.options.method === 'POST').length, 3, 'Cancel sends nothing');
+  page.unmount();
+});

@@ -71,7 +71,7 @@ PREPARED = {**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artif
                 options={"type": "array", "minItems": artifacts.OPTIONS_MIN, "maxItems": artifacts.OPTIONS_MAX,
                          "items": obj(["label", "verification"], label={"type": "string", "maxLength": artifacts.LABEL_MAX},
                                       verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})},
-                send=obj(["channel", "to"], channel={"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z][a-z0-9_.-]*$",
+                send=obj(["channel", "to"], channel={"type": "string", "enum": sorted(deck.CHANNELS),
                                                      "description": "the tool the user's agent will send with, for example email"},
                          to={"type": "array", "minItems": 1, "maxItems": REPLY_WITH_MAX, "items": {"type": "string", "maxLength": ADDRESS_MAX},
                              "description": "recipients: only addresses from this item's reply.with"},

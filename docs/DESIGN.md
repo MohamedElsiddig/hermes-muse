@@ -872,13 +872,14 @@ existing `goal_deadline` detector (`kernel/detectors.py`): 7 days and 2 days bef
 days, so one lead at a time). They are ordinary detector fires (key `hash(["runway", lead, due])`, `runway` and `due` on the
 fire) and go through the patrol, the model notice gates and `told()` like the reached fire; a deadline that moves drops
 the old fire and withdraws its unsent notice, and so does reaching the deadline (the reached fire is then the only voice).
-A deadline written inside a lead window is known to the user, so that lead is absorbed (recorded as seen, decision
+A goal first watched with its deadline already inside a lead window starts with that lead marked seen (no nudge on arming); a later
+lead still speaks. A deadline written inside a lead window is known to the user, so that lead is absorbed (recorded as seen, decision
 `runway_absorbed`) and the next one still speaks. A dated commitment (`commitments.due`) gets a code reminder at 7 and at 2
 days (key `commitment:<id>:<due_at>:runway<lead>`, topic `muse-commitment`, text `Coming up in N days (<date>): <what>`),
 only when it was created at least lead+1 days ahead; quiet hours, budgets and `blocked_topics` apply, pacing does not, and a key
 that ever had a notice is never drafted again. A new `due_at` makes new keys and withdraws unsent ones. The reached
 fire, the due reminder, the daily brief, nightly maintenance asks, annual-date leads and check-in "soon" are unchanged and
-cover other moments. An invalid preference file means off. Detectors stay goal-only.
+cover other moments; a sent runway nudge does not stop the nightly deadline question. An invalid preference file means off. Detectors stay goal-only.
 
 ## Meetings: prep and the after-event note (v0.7, `meeting_prep`, `meeting_capture`, default off)
 
@@ -937,26 +938,31 @@ Addresses are not stored (they stay in the patrol item, blanked 30 days after th
 (a constant) appear as two daily-brief lines ("Replies you owe", "Waiting for replies": at most 3 titles each, then "+N
 more") and as the `replies` input of the weekly digest; nothing is ever notified per thread. A thread whose other party
 an open `waiting_on` loop already holds is not listed twice. Titles and names with a sensitive word or a Sensitive
-person are never stored, and a page that turns Sensitive later hides the row. `forget(kind=reply_debt)` blanks the words, closes the row and writes a tombstone so the
+person are never stored, and a page that turns Sensitive later hides the row. A job run's `read(kind=reply_debt)` applies the same hidden-person and sensitive-word filter as meetings (title and name), and a thread that closes blanks its title and name. `forget(kind=reply_debt)` blanks the words, closes the row and writes a tombstone so the
 patrol cannot rebuild it. With the switch off no row is created or shown, and the brief and weekly are byte-identical.
 
 ## Draft cards (F14, `drafts`)
 
 A draft card is a Start card with `card.draft = {channel, to, subject, body, hash}` instead of `prompt`. The patrol attaches it
 with `prepared.send {channel, to, subject}` on a `prepared.kind=draft` send of an observed item, and only while `drafts` is
-on. Recipients must be addresses of the source item's `reply.with` (never model-chosen); the draft may not claim it was sent
-or touch a sensitive topic. Otherwise the notice and its file still go, without a card (`card: refused: <why>`). The live-card
+on. Recipients must be addresses of the source item's `reply.with` (never model-chosen); the channel must be one of `deck.CHANNELS`
+(email, sms, whatsapp, telegram, slack, discord, signal, imessage, matrix, teams, chat), so no shell, terminal, code or delegate
+name can be the way to send; the draft may not claim it was sent or touch a sensitive topic. Otherwise the notice and its file still go, without a card (`card: refused: <why>`). The live-card
 limit (3), Hide, Undo and topic rest are shared with Start cards. Muse code never sends. In the user's own live turn the
-hook line tells the agent to ask once with native `clarify` (Not now, Send, Edit, Don't send, in that order, so the
-first choice, which Hermes marks "(Recommended)", writes nothing). Send is `feedback(value=send)`: one transition `ready`
+hook line shows the recipients, subject and channel (redacted, clipped) and the card id, and tells the agent to ask once with native `clarify`, putting them in the question, (Not now, Send, Edit, Don't send, in that order, so the
+first choice, which Hermes marks "(Recommended)", writes nothing). Send is `feedback(value=send)` and needs the user's own approval, checked by code in `deck.send`: either a clarify answer "Send" to a
+question naming this card's id in this session within 10 minutes (the `post_tool_call` hook on `clarify`, only when the question holds the card id, the channel and every stored recipient of that live draft, records only
+`{notice id, session hash, time, question hash}` in `meta.draft_approvals`; it is used once), or a latest user message that is only the approval ("send", "Send it.", "yes, send", "ok send the draft"; "send me the summary" or "should I send it?" do not count) while exactly one draft is live (with several, a typed send names no draft and is refused), read through `HostAdapter.sessions.latest_turn`. A tool call in a turn where the user approved
+nothing (an injected "summarize my inbox"), an unreadable session or a call without a session is refused. Then one transition `ready`
 to `started` inside a single transaction, bound to the hash of the exact text and recipients (and to the prepared file
 being unchanged), valid 72 hours, returning the text and recipients for the agent to send once with its own tool. A second
 send, a send after edit, hide, expiry or a changed draft is refused. Edit (`value=edit`) ends Muse's approval; Don't send is
 the existing hide. On timeout, cancel or typing instead, nothing is sent and the draft stays until it expires. Only a user turn
-can approve: cron, child, automation, group and other are refused, and `AUTOMATION` is unchanged. The Desktop card has
-Don't send and Undo only, no Send button. The tick step `cards` cuts an ended draft card (expired, sent, edited, hidden past
+can approve: cron, child, automation, group and other are refused, and `AUTOMATION` is unchanged. A job run never reads a draft: `read(kind=artifact)` of a draft notice's file is `permission_denied`, and `claims.veil` strips the recipients and body
+from a notice's card (read, trace, patrol context, recheck and edition packets). `not_useful` or `stop` on a draft notice, from any path, reduces
+and voids the draft. The Desktop card has Don't send and Undo only, no Send button. The tick step `cards` cuts an ended draft card (expired, sent, edited, hidden past
 the Undo window, or voided by forgetting its file) to `{channel, hash, recipients}` and logs `draft_expired` once; the decision log
-(stage `draft`: approved, declined, edited, expired) holds ids and enums only.
+(stage `draft`: approved (with `audit {via: clarify|typed, msg: sha256 prefix}`), declined, edited, expired) holds ids and enums only.
 
 ## Reply buttons (v0.7, WP-4)
 
@@ -1010,8 +1016,8 @@ The in-turn offer: `Hooks.offer_hint` calls `companion.reminder_offer`, which ad
 Yes <time>, Change time, optionally Repeat) to the user's live turn when the message matches `companion.TIME_HINT` (English wording
 only), `proactive` is on, `muse-commitment` is not blocked, preferences are readable, the message is no commitment yet, has not been
 offered and is not an answer to a delivery. It marks the message in meta `reminder_offers` (ids and times, 7 days, 200 entries), so
-the first path to handle a message wins: intake then drops a hedge for an offered message (`commitment: skipped`,
-`offered_in_turn`) and treats an offered `add` with no chat-made row as the user's "Not now". Shortcut: an offered message the agent
+intake then drops only a hedge (`suggest`) for an offered message (`commitment: skipped`, `offered_in_turn`); an explicit `add`
+is kept, and returns the chat-made row when there is one, so nothing is lost or doubled. Shortcut: an offered message the agent
 never asked about is not captured later.
 
 ## Smart reminders: fire time (v0.8.1, WP-B)
@@ -1174,7 +1180,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
+`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
@@ -1225,14 +1231,21 @@ commitment reminder's body includes its quote, which the user already received; 
 model-category notices). `GET
 /commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
 terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
-with no `quote` or `signal_ref`, and forgotten rows are omitted. Five host-token POST routes share a write prelude
+with no `quote` or `signal_ref`, plus, only when set (so a plain row keeps exactly these fields), `prepare` (whole, redacted at write),
+`output`, `repeat` (`{every, n?, weekday, day, at}`, profile time), `occurrences` and `prep_state`; forgotten rows are omitted. Five host-token POST routes share a write prelude
 (401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
 migrating marker 503, `state-v2.db` absent 404 and never initialized, `Cache-Control: no-store` on every response and
 error): `POST /notices/{id}/feedback` accepts `{"value": useful|not_useful|stop}` only for sent model-category
 notices (404 missing or non-notice, 409 unsent or code category, same value returns `unchanged` without a write);
 `POST /commitments/{id}/close` accepts `{"state": done|dropped}` (404 missing, non-commitment or forgotten, same
-terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST
-/commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
+terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST /commitments/{id}/update`
+accepts any of `what`, `due_at` (epoch seconds; it cannot be cleared here), `prepare` (as typed: a host-token Dashboard
+is the user, as with `PUT /preferences`; `""` clears it and its output), `repeat` (`day|weekdays|week|month|days|none`),
+`every_days` and `output`, and calls kernel `commitments.update` only, so its rules are the chat's (a due time alone moves
+only this occurrence of a series; a repeat re-anchors it at the due time). Shape errors and the kernel's validation errors
+are 400 with the field, a finished commitment 409, missing, forgotten or non-commitment ids 404. The Commitments card shows
+the repeat in words and a 120-character prepare line, and its Edit disclosure sends only the fields the user changed (a
+resent due time would re-arm the reminder); there is no create here. `POST /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
 after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`; `POST /checkin` takes an empty body and calls kernel `checkins.request` (Check In Now: 409 with
