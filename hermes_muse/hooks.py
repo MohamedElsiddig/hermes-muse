@@ -110,8 +110,17 @@ def commitments_line(rows, now, tz):
         if reminded_recent:
             parts.append(f"reminded {_stamp(reminded, tz)} profile time")
         what = one_line(p.get("what"), commitments.WHAT_MAX)
+        series = ""
+        if p.get("repeat"):  # a plain row keeps the v0.7 text byte for byte
+            r = p["repeat"]
+            week = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+            rule = {"day": "every day", "weekdays": "every weekday", "month": f"every month on day {r.get('day')}",
+                    "days": f"every {r.get('n')} days"}.get(r["every"]) or f"every {week[r['weekday']]}"
+            after = commitments.next_due(p["occurrence"], r, max(now, p["occurrence"]), tz)
+            series = (f" (repeats {rule} {r.get('at')}: Done means done for this one, next is {_stamp(after, tz)} "
+                      f"profile time; Drop ends the series)")
         picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
-                       f'{e["id"]} "{what}" {", ".join(parts)}'))
+                       f'{e["id"]} "{what}" {", ".join(parts)}{series}'))
     if not picked:
         return None
     picked.sort(key=lambda item: item[:3])
