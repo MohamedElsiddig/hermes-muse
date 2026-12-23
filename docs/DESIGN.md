@@ -157,7 +157,7 @@ must resolve to a private user producer, and without a row only an explicit non-
 (never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user
 row allows the literal transport `local` for local gateway sessions.
 
-- `user` (the private main session) may use all 17 `muse_manage` actions; only it changes goal status or settings. A
+- `user` (the private main session) may use all 18 `muse_manage` actions; only it changes goal status or settings. A
   rule in `muse/RULES.md` is the user's own authority: a matching event may make a goal, and that goal closes by code when
   its assignment comes back done with evidence. Done always needs evidence, checked by code.
 - `cron` may use `muse_job` read/observe/submit against its own packet, and from `muse_manage` only `read`,
@@ -977,6 +977,42 @@ skipped on a Desktop card, which has Done and Drop), a goal's runway nudge (On t
 read-only check or draft; nothing else is mapped, so it writes nothing) and a meeting prep note (Not now, Keep prepping these,
 Not important: `feedback kind=meeting` useful or stop). `_runway` sits before `_goal` because a goal runway notice also carries
 `deadline_fire`. To add a kind, append one function to `REPLY`.
+
+## Smart reminders: data and chat (v0.8, WP-A)
+
+A commitment may carry optional extras; a plain row has none of them and behaves exactly as in v0.7 (same payload keys, keys, text,
+buttons and forget). `prepare` is the user's own instruction (redacted, at most 500 characters, needs a due time), `output` is
+`answer`, `file` or `draft` (needs `prepare`), and `repeat` is `day`, `weekdays`, `week`, `month` or `days` (with `every_days` 2-30).
+Code derives the repeat's `weekday`, `day` and time of day `at` from the first due time, plus `occurrence` (the scheduled time, apart
+from a snoozed `due_at`) and `occurrences`. `commitments.extras` validates all of it for intake, the surface and later the Dashboard.
+There is no Store migration and no new kind.
+
+One row is one series. `commitments.next_due` steps by local date and resolves the time through `calendar.local_boundary` (a DST gap
+moves forward, an ambiguous time takes its first occurrence; a 31st goes to Feb 28 and back to Mar 31). Done on a series calls
+`advance`: the row stays `open` at its next occurrence, `reminded_at` and the prepared-run state are cleared and the old
+occurrence's unsent notices are withdrawn. Done before the occurrence is due changes nothing, so a second tap or a replayed
+disposal never skips a reminder. Dropped ends the series. A `due_at` change alone is a snooze of this occurrence. `due_at` plus
+`repeat` starts a new series, `repeat=none` ends one. The tick step `commitments` moves a series whose current occurrence was
+reminded on once its next one is due (reason `commitment:next`), so an unanswered daily reminder fires every day, never late and
+never twice. A series' deadline is its next occurrence plus 7 days. Forgetting a commitment also clears its `prepare`.
+
+Chat creates reminders. `commitment_create` (the 18th `muse_manage` action, `user` only like every write outside `AUTOMATION`)
+takes `what`, the user's own `quote` and optional due, kind and extras. Code takes the signal from the host's latest live user row
+(`sessions.live_turn`: `{ref, text, machinery}`; a machinery row is refused, a host read failure is `host_unavailable`) and requires
+`quote` and `prepare` to be the user's own contiguous words there, by the same own-words test as claim quotes
+(`intake.own_words`: `>` lines, cut spans and anything after a forwarded or original message marker do not count). The row is
+marked `origin: chat`; a later intake `add` for the same message returns it (`commitment: existing`) instead of failing. Intake
+accepts the extras only on `add` and `update`; a `prepare` that is not the user's own words is dropped, the commitment is kept and the
+result carries `prepare: refused`. `commitment_update` gains the same four fields (a non-empty `prepare` must also be in the
+user's current message).
+
+The in-turn offer: `Hooks.offer_hint` calls `companion.reminder_offer`, which adds one `[Muse reminder offer]` line (choices Not now,
+Yes <time>, Change time, optionally Repeat) to the user's live turn when the message matches `companion.TIME_HINT` (English wording
+only), `proactive` is on, `muse-commitment` is not blocked, preferences are readable, the message is no commitment yet, has not been
+offered and is not an answer to a delivery. It marks the message in meta `reminder_offers` (ids and times, 7 days, 200 entries), so
+the first path to handle a message wins: intake then drops a hedge for an offered message (`commitment: skipped`,
+`offered_in_turn`) and treats an offered `add` with no chat-made row as the user's "Not now". Shortcut: an offered message the agent
+never asked about is not captured later.
 
 ## In-turn companion
 

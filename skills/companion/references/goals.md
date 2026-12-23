@@ -10,7 +10,11 @@
   ("snooze 30m", "snooze 1 hour", "tomorrow 9", "make it 10am", "remind me Friday instead") changes `due_at`
   computed from profile-local now. `state` cannot be combined with `due_at` or `what`, and a terminal replay
   returns unchanged. "Stop", notice ratings and answers keep their `feedback` paths, and `forget` scrubs it.
-  There is no command syntax.
+  There is no command syntax. A reminder may repeat (done schedules the next occurrence, dropped ends the series, a new
+  `due_at` alone moves only this one) and may carry a `prepare` instruction. In the user's own turn, create one with
+  `commitment_create` (their own words as `quote`/`prepare`, never pasted or quoted text): at once when they say "remind
+  me …", and for a mention of something to remember or do at a time ask once with clarify "Want a reminder?" (Not now
+  first) when a `[Muse reminder offer]` line asks for it; never ask twice and never nag.
 - **Soft intention or project**: a hedged intention ("I should…", "maybe…") or a venture/business/product the user
   runs or is building is not a commitment or goal yet. Muse stores it as a suggestion and asks once; record the
   user's yes or no with `feedback(kind=suggestion)`.
