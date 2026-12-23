@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.9.3 — Exact-time reminders on time, reminder offer on busy days (2026-12-24)
 - Exact-time reminders go out at their time (fix): a timed reminder is drafted 15 minutes ahead and held until it is due, so its interactive prep starts before the due time, and the first tick after it wakes `muse-deliver` once instead of waiting for the next 10-minute run. Editing, finishing or dropping it before then withdraws it as before. Date-only reminders and the `prepare` path are unchanged.
 - The in-turn "Want a reminder?" offer works on a busy day (fix): it was dropped whenever any commitment was due today. Now only a message about an open commitment (a reply such as snooze/done, or a word shared with one) gets no offer, and beside an offer the open-commitments line is shortened to its rows (at most 3, then `+N more`) so both fit the context budget.
 
