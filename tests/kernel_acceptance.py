@@ -15946,6 +15946,160 @@ def part_ops(base):
     return k
 
 
+def part_privacy(base):
+    """R5-R9: observed text redacted at rest and blanked after 30 days, wider secret patterns, fence URL hosts,
+    Health for exposure, skipped messages and broken preferences, short waits in hooks."""
+    import sqlite3
+    import time
+    from hermes_muse.kernel import fence, intake, journal, packets, receipts
+    from hermes_muse.kernel.common import check_preferences, DEFAULT_PREFERENCES
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    home = make_home(base, {"ordinary_per_day": None, "time_sensitive_per_day": None, "urgent_per_day": 50})
+    host.tool_info = SimpleNamespace(read_only=lambda name: False)
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+
+    # regression: an item with no secret is stored verbatim and hashes exactly as before
+    plain = {"upstream_id": "gmail:message:plain-1", "title": "Invoice due today", "url": "https://example.invalid/plain?x=1&y=2", "ts": T0 - 3}
+    pk = seen(k.build_packet("patrol", T0 - 60))
+    k.observe(pk["id"], "mail:work", [plain], now=T0 - 60)
+    kept = k.store.get(pk["id"])["payload"]["observed"][0]
+    check("R5 regression: an item without a secret is stored unchanged and its patrol_seen hash is the raw-value hash",
+          all(kept[f] == plain[f] for f in ("upstream_id", "title", "url", "ts"))
+          and packets.seen_hash(kept) == packets.seen_hash({"source_id": "mail:work", **plain}), kept)
+
+    # R5: stored redacted, hash stable across runs, text blanked after 30 days
+    token = "ghp_" + "a1" * 15
+    packet = seen(k.build_packet("patrol", T0))
+    items = [{"upstream_id": "gmail:message:r5-1", "title": f"Key {token} rotated", "url": "https://example.invalid/r5?x=1", "ts": T0 - 5}]
+    first = k.observe(packet["id"], "mail:work", items, now=T0)
+    stored = k.store.get(packet["id"])["payload"]["observed"][0]
+    check("R5 observed title is redacted when stored, not only at the model exit",
+          token not in json.dumps(stored) and "[REDACTED]" in stored["title"], stored["title"])
+    k.submit(packet["id"], [{"candidate_ref": first["items"][0]["ref"], "verdict": "skip"}], now=T0)
+    again = k.observe(seen(k.build_packet("patrol", T0 + 1))["id"], "mail:work", items, now=T0 + 1)
+    check("R5 the duplicate prefilter still matches the same item on the next run (hash over stored values)",
+          again["items"] == [], again)
+    check("R5 blanking waits for 30 days", journal.scrub_observed(k, T0 + 10 * D) == 0
+          and k.store.get(packet["id"])["payload"]["observed"][0]["title"], None)
+    n = journal.scrub_observed(k, T0 + 31 * D + 86400 * 2)
+    blank = k.store.get(packet["id"])["payload"]["observed"][0]
+    check("R5 after 30 days title, upstream_id and url of observed items are blanked; ref and source stay",
+          n >= 1 and blank["title"] is None and blank["upstream_id"] is None and blank["url"] is None
+          and blank["ref"] == "o1" and blank["source_id"] == "mail:work", blank)
+    check("R5 and it runs once a day, idempotent", journal.scrub_observed(k, T0 + 31 * D + 86400 * 2 + 60) == 0, None)
+
+    # R6: each pattern is redacted; prose, code and URLs stay
+    secrets = {"bearer": "Authorization: Bearer abcd1234efgh5678ijkl9012",
+               "jwt": "t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+               "google key": "k=AIza" + "Sy" + "A" * 33, "google oauth": "ya29.a0AfH6SMB" + "x" * 30,
+               "gitlab": "glpat-" + "x" * 20, "hugging face": "hf_" + "A" * 34, "npm": "npm_" + "B" * 36,
+               "password": "password: correcthorsebattery", "passphrase": "passphrase=purpleelephant"}
+    leaked = [n for n, t in secrets.items() if "[REDACTED]" not in redact(t)
+              or any(part in redact(t) for part in t.replace("=", " ").replace(":", " ").split()[1:] if len(part) > 12)]
+    check("R6 Bearer, JWT, AIza, ya29., glpat-, hf_, npm_ and password/passphrase values are redacted", not leaked, leaked)
+    prose = ["the bearer of news arrived", "Bearer authentication is used", "password reset link: https://example.com/reset",
+             "password: when", "password = get_password(user)", "password=request.form['x']", "def bearer(x): return x",
+             "see https://example.com/a/b?x=1&y=2#frag", "hf_short npm_short glpat-short ya29.short", "password: [REDACTED]",
+             "Set a password for the account", "token: when needed"]
+    check("R6 normal prose, code and URLs stay intact", [t for t in prose if redact(t) != t] == [], [t for t in prose if redact(t) != t])
+
+    # R7: the fence refuses non-public hosts for image and video analysis
+    public = ["https://example.com/a.png", "http://93.184.216.34/x", "http://[2606:4700::1111]/", "https://Example.COM./x"]
+    private = ["http://127.0.0.1/", "http://localhost:8080/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/",
+               "http://10.0.0.5/", "http://192.168.1.1", "http://172.16.0.1/", "http://169.254.169.254/latest", "http://100.64.0.1/",
+               "http://[fe80::1%25eth0]/", "http://[fd00::1]/", "http://0.0.0.0/", "http://2130706433/", "http://0x7f.1/",
+               "http://u@127.0.0.1:80/", "http://intranet/", "http://app.internal/", "http://printer.local/", "http://x.localhost/",
+               "ftp://example.com/", "file:///etc/passwd", "http://example.com:99999/"]
+    check("R7 public_url accepts public hosts and refuses private, loopback, link-local, mapped, legacy and local names",
+          all(fence.public_url(u) for u in public) and not [u for u in private if fence.public_url(u)],
+          [u for u in public if not fence.public_url(u)] + [u for u in private if fence.public_url(u)])
+    refused = [(t, u) for t, f in (("vision_analyze", "image_url"), ("video_analyze", "video_url")) for u in private[:8]
+               if fence.refuse(k, "patrol", t, "r7", T0, {f: u}) is None]
+    allowed = [t for t, f in (("vision_analyze", "image_url"), ("video_analyze", "video_url"))
+               if fence.refuse(k, "patrol", t, "r7b", T0, {f: public[0]}) is not None]
+    check("R7 vision_analyze and video_analyze in a job refuse a private host and still run a public one", not refused and not allowed, [refused, allowed])
+    exposed = [invariants.dashboard_exposed(w) for w in ({"enabled": True, "host": "10.0.0.2"}, {"enabled": True, "host": "0.0.0.0"},
+                                                         {"enabled": True, "host": "all"})]
+    quiet = [invariants.dashboard_exposed(w) for w in ({}, {"enabled": True, "host": "127.0.0.1"}, {"enabled": True, "host": "localhost"},
+                                                       {"enabled": True, "host": "::1"}, {"enabled": False, "host": "10.0.0.2"})]
+    check("R7 Health warns (medium) when Hermes serves beyond this machine and stays ok on loopback or off",
+          all(i["level"] == "medium" and i["fix"] for i in exposed) and all(i["level"] == "ok" for i in quiet),
+          [i["level"] for i in exposed + quiet])
+
+    # R8: hooks never wait 15 s for the Store; the job cache refreshes; a skipped message is counted
+    lock = sqlite3.connect(k.store.path, isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    started = time.monotonic()
+    try:
+        receipts.record(k, "call-r8", session_id="s-r8", tool="memory", state="failed", reason="capacity", now=T0)
+        waited = None
+    except Exception:
+        waited = time.monotonic() - started
+    lock.rollback()
+    lock.close()
+    check("R8 receipts.record gives up within the hook wait on a busy Store", waited is not None and waited < 2, waited)
+    rec = receipts.record(k, "call-r8", session_id="s-r8", tool="memory", state="failed", reason="capacity", now=T0)
+    lock = sqlite3.connect(k.store.path, isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    started = time.monotonic()
+    try:
+        receipts.due(k, "s-other", T0)
+        idle = time.monotonic() - started
+        receipts.due(k, "s-r8", T0)
+        busy = None
+    except Exception:
+        busy = time.monotonic() - started
+    lock.rollback()
+    lock.close()
+    check("R8 receipts.due takes no write lock when nothing is pending and fails fast, marking nothing, when busy",
+          idle < 0.5 and busy is not None and busy < 2 and k.store.get(rec["id"])["state"] == "pending_notice", [idle, busy])
+    check("R8 the receipts come back once the Store is free", len(receipts.due(k, "s-r8", T0)) == 1, None)
+
+    listed = [{"id": "j-1", "script": "hermes-muse/hermes-muse-proactive-watch.py"}]
+    host.cron.jobs = lambda: {j["id"]: j for j in listed}
+    hk = hooks.Hooks(k, clock=lambda: clock[0])
+    before = hk.job_named("j-1")
+    listed[0] = {"id": "j-1", "script": "hermes-muse/hermes-muse-feed-pulse.py"}
+    cached = hk.job_named("j-1")
+    old_ttl, hooks.JOBS_TTL = hooks.JOBS_TTL, -1
+    try:
+        refreshed = hk.job_named("j-1")
+    finally:
+        hooks.JOBS_TTL = old_ttl
+    check("R8 job_named keeps the answer within its TTL and refreshes it after", (before, cached, refreshed) == ("patrol", "patrol", "feed"),
+          (before, cached, refreshed))
+
+    host.sessions.skipped = 2
+    intake.capture(k, T0 + 5)
+    host.sessions.skipped = 0
+    check("R8 a message that fails to parse is counted and Health capture_skipped (low) reports it",
+          invariants.capture_skipped(k.store, T0 + 6)["level"] == "low" and invariants.capture_skipped(k.store, T0 + 6)["value"] == 2
+          and invariants.capture_skipped(k.store, T0 + 2 * D)["level"] == "ok", None)
+
+    # R9: invalid preferences are a high Health item that names the field and how to fix it
+    path = home / "muse" / "PROACTIVE_PREFERENCES.md"
+    ok_item = invariants.preferences_file(home)
+    path.write_text('<!-- hermes-muse {"start_hour": 99, "brief": "yes"} -->\n# P\n', encoding="utf-8")
+    bad_item = invariants.preferences_file(home)
+    path.write_text("no header\n", encoding="utf-8")
+    unreadable = invariants.preferences_file(home)
+    path.write_text('<!-- hermes-muse {"start_hour": 8} -->\n# P\n', encoding="utf-8")
+    fixed = invariants.preferences_file(home)
+    check("R9 invalid PROACTIVE_PREFERENCES.md is a high item naming the fields and the fix; valid, absent or repaired is ok",
+          bad_item["level"] == "high" and "start_hour" in bad_item["detail"] and "brief" in bad_item["detail"] and "first line" in bad_item["fix"]
+          and unreadable["level"] == "high" and ok_item["level"] == "ok" and fixed["level"] == "ok",
+          [bad_item["detail"], unreadable["level"], ok_item["level"], fixed["level"]])
+    try:
+        check_preferences({**DEFAULT_PREFERENCES, "midday_time": "25:00"})
+        message = ""
+    except ValueError as exc:
+        message = str(exc)
+    check("R9 the delivery error names the field", "(midday_time)" in message and "notices wait until it is repaired" in message, message)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -15961,7 +16115,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("privacy", part_privacy)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

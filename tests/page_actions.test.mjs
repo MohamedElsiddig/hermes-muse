@@ -798,6 +798,9 @@ test('Manage refuses invalid or unparseable preferences without guessed controls
       ? /Fix PROACTIVE_PREFERENCES\.md in this profile or change preferences in chat\./
       : /Fix PROACTIVE_PREFERENCES\.md in this profile\./);
     assert.equal(/change preferences in chat/.test(shown[0]), chatHint, 'chat hint only for parseable preferences');
+    assert.match(shown[0], /No notice is sent until this is fixed\./);
+    assert.match(shown[0], /Set the field named below to a valid value, or delete it/);
+    assert.ok(shown[0].includes(prefs.error), 'the server error that names the field is shown');
     assert.equal(switchInput(tree), undefined);
     assert.equal(manageCard(tree), undefined);
     assert.ok(!text(tree).includes('Daily brief'));
