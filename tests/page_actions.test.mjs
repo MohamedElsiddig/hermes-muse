@@ -67,6 +67,7 @@ const settingsData = (values = {brief: false}, extra = {}, prefsExtra = {}) => (
 });
 const deliverySchemas = {
   brief: {type: 'boolean'},
+  timed_reminders_quiet_hours: {type: 'boolean'},
   start_hour: {type: 'integer', minimum: 0, maximum: 23},
   end_hour: {type: 'integer', minimum: 0, maximum: 24},
   ordinary_per_day: {type: ['integer', 'null'], minimum: 0, maximum: 50},
@@ -1341,6 +1342,32 @@ test('A 409 conflict on delivery Save shows Changed elsewhere, disables controls
   assert.equal(inputById(tree, 'muse-pref-start_hour').props.disabled, false);
   assert.equal(unsavedBadge(tree), undefined, 'Reload clears the draft');
   assert.equal(switchInput(tree).props.disabled, false);
+  page.unmount();
+});
+
+test('Exact-time reminders switch saves alone, defaults on and leaves delivery drafts alone', async () => {
+  const initial = settingsFull({values: {timed_reminders_quiet_hours: false}}).preferences;
+  const puts = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(deliverySchemas)}, preferences: initial};
+    if (path === '/preferences') { puts.push(opts); return {preferences: savedPrefs(initial, opts.body, 'r2')}; }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-timed_reminders_quiet_hours'), undefined, 'not a number field');
+  const box = inputById(tree, 'muse-timed-reminders');
+  assert.equal(box.props.checked, false);
+  assert.ok(nodes(tree).some(n => text(n) === 'When off, reminders wait until your waking hours start.'));
+  changeInput(inputById(tree, 'muse-pref-end_hour'), '21');
+  tree = await page.settle();
+  inputById(tree, 'muse-timed-reminders').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.deepEqual(puts[0].body, {expected_revision: 'r1', timed_reminders_quiet_hours: true});
+  assert.equal(inputById(tree, 'muse-timed-reminders').props.checked, true);
+  assert.equal(inputById(tree, 'muse-pref-end_hour').props.value, '21', 'an unsaved delivery draft survives');
   page.unmount();
 });
 

@@ -15760,6 +15760,28 @@ def part_timed_reminders(base):
     on = k.store.get(c5["id"])["payload"]["timed"]
     commitments.update(k, c5["id"], due_at=night + D + 2 * H, now=T0)
     check("R19 updating the due flips timed with it", on is True and k.store.get(c5["id"])["payload"]["timed"] is False, on)
+    # timed_reminders_quiet_hours: off holds a timed reminder like a date-only one, decided at schedule and at claim
+    def prefs_file(h, **changes):
+        (h / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"ordinary_per_day": 5, **changes}) + " -->\n# Preferences\n", encoding="utf-8")
+    ko = Kernel(make_home(base / "home7", {"ordinary_per_day": 5, "timed_reminders_quiet_hours": False}), adapter=host, clock=lambda: clock[0])
+    commitments.add(ko, "off", kind="reminder", what="Call off", due_at=night, now=T0, timed=True)
+    commitments.due(ko, night)
+    n7 = next(iter(ko.store.query("notice")))
+    check("R19 preference off: a timed reminder waits for the waking window at schedule time",
+          n7["payload"]["on_time"] and n7["payload"]["next_eligible"] == morning, n7["payload"].get("next_eligible"))
+    prefs_file(ko.home)  # key missing -> default true: it goes at the next claim
+    got = notifier.claim(ko, host.cron.job("deliver"), "exec-on", night)
+    check("R19 turning it on lets an already-held timed reminder go at the next claim", [e["id"] for e in got] == [n7["id"]], [e["state"] for e in got])
+    kf = Kernel(make_home(base / "home8", {"ordinary_per_day": 5}), adapter=host, clock=lambda: clock[0])
+    commitments.add(kf, "flip2", kind="reminder", what="Call flip2", due_at=night, now=T0, timed=True)
+    commitments.due(kf, night)
+    check("R19 a missing key reads as on (scheduled at its due time)",
+          next(iter(kf.store.query("notice")))["payload"]["next_eligible"] <= night, None)
+    prefs_file(kf.home, timed_reminders_quiet_hours=False)
+    held = notifier.claim(kf, host.cron.job("deliver"), "exec-off", night)
+    check("R19 turning it off holds an already-scheduled timed reminder at claim time",
+          held == [] and next(iter(kf.store.query("notice")))["state"] == "scheduled", [e["state"] for e in held])
     return k
 
 

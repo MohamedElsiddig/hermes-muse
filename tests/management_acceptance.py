@@ -332,14 +332,15 @@ def main(base):
                        body="# Preferences\nkeep this body\n")
     with patched(home=lambda selected_profile=None: home_w, write_home=lambda: home_w, authorize=lambda request: None):
         rev0 = client.get("/settings").json()["preferences"]["revision"]
-        saved = client.put("/preferences", json={"expected_revision": rev0, "brief": True})
+        saved = client.put("/preferences", json={"expected_revision": rev0, "brief": True, "timed_reminders_quiet_hours": False})
         saved_body = saved.json() if saved.status_code == 200 else {}
         check("M5 PUT /preferences saves brief True through kernel update preserving unknown keys and body, JSONResponse no-store, no db",
               saved.status_code == 200 and saved.headers.get("cache-control") == "no-store"
               and saved_body.get("preferences", {}).get("values", {}).get("brief") is True
               and saved_body.get("preferences", {}).get("revision") != rev0
               and set(saved_body.get("preferences", {}).get("values", {})) == set(ui)
-              and header_of(home_w) == {"start_hour": 9, "feed_brief": "keep me", "deliver": "telegram", "brief": True}
+              and header_of(home_w) == {"start_hour": 9, "feed_brief": "keep me", "deliver": "telegram", "brief": True,
+                                           "timed_reminders_quiet_hours": False}
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8").partition("\n")[2] == "# Preferences\nkeep this body\n"
               and not (home_w / "muse" / "state-v2.db").exists(),
               {"status": saved.status_code, "header": header_of(home_w), "response": saved_body})
@@ -362,12 +363,15 @@ def main(base):
         empty = client.put("/preferences", json={"expected_revision": rev1})
         wrong_type = client.put("/preferences", json={"expected_revision": rev1, "brief": "yes"})
         bad_hour = client.put("/preferences", json={"expected_revision": rev1, "start_hour": 25})
+        bad_timed = client.put("/preferences", json={"expected_revision": rev1, "timed_reminders_quiet_hours": "no"})
         check("M8 unknown field, empty changes and wrong-typed values are 400 with field-specific messages and no-store",
               unknown.status_code == 400 and detail(unknown).get("field") == "nope"
               and "is not a field" in detail(unknown).get("message", "") and unknown.headers.get("cache-control") == "no-store"
               and empty.status_code == 400 and detail(empty).get("field") == "body"
               and wrong_type.status_code == 400 and detail(wrong_type).get("field") == "brief"
               and bad_hour.status_code == 400 and detail(bad_hour).get("field") == "start_hour"
+              and bad_timed.status_code == 400 and detail(bad_timed).get("field") == "timed_reminders_quiet_hours"
+              and "timed_reminders_quiet_hours" in ui
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == raw_before,
               {"unknown": detail(unknown), "empty": detail(empty), "wrong_type": detail(wrong_type), "bad_hour": detail(bad_hour)})
         chat_only = {key: value for key, value in {
