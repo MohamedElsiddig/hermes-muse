@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const source = read('../ui/page.js');
-const {makeMusePage, museDraftText, museComposerDraft} =
-  new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft};')();
+const {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode} =
+  new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode};')();
 
 // Just enough React to render MusePage, run its effects and click its buttons.
 function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}, profileAdmin = null, component = null) {
@@ -54,6 +54,17 @@ const click = (tree, label) => {
   assert.ok(b, 'button ' + label + ' among ' + buttons(tree).map(text).join(' | '));
   return b.props.onClick({preventDefault() {}});
 };
+// v0.9 R14: commitments, open loops and annual dates are Goals sub-tabs; notices stay in Manage. Their lists keep state across the switch.
+async function goTo(page, view) {
+  let tree = await page.settle();
+  if (view === 'Manage') { await click(tree, 'Manage'); return page.settle(); }
+  await click(tree, 'Goals');
+  tree = await page.settle();
+  const tab = nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\d+$/, '') === view);
+  assert.ok(tab, 'Goals sub-tab ' + view);
+  tab.props.onClick();
+  return page.settle();
+}
 const panel = tree => nodes(tree).find(n => n.props.className === 'muse-compose');
 const switchInput = tree => nodes(tree).find(n => n.tag === 'input' && n.props.role === 'switch');
 const alerts = tree => nodes(tree).filter(n => n.props.role === 'alert');
@@ -1137,7 +1148,7 @@ test('Pacing fields show their labels, save as integers, and reject a bundle of 
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  for (const label of ['Muse notices per day', 'Minutes between messages', 'Notices per message']) assert.ok(text(tree).includes(label), label);
+  for (const label of ["Muse's own messages a day", 'Time between messages', 'Notices in one message']) assert.ok(text(tree).includes(label), label);
   changeInput(inputById(tree, 'muse-pref-bundle_max'), '0');
   tree = await page.settle();
   assert.equal(inputById(tree, 'muse-pref-bundle_max').props['aria-invalid'], true);
@@ -1159,7 +1170,7 @@ test('Topic pause fields show their labels, save as integers, and reject 0 days'
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  for (const label of ['Pause a topic after ignored notices', '0 = never pause for this.', 'Days a paused topic rests']) assert.ok(text(tree).includes(label), label);
+  for (const label of ['Rest a topic I keep ignoring', '0 = never pause for this.', 'Days a topic rests']) assert.ok(text(tree).includes(label), label);
   changeInput(inputById(tree, 'muse-pref-topic_pause_days'), '7');
   tree = await page.settle();
   assert.equal(inputById(tree, 'muse-pref-topic_pause_days').props['aria-invalid'], true);
@@ -1213,7 +1224,7 @@ test('Blank nullable caps serialize as null, 0 stays 0, and urgent blank is inva
   tree = await page.settle();
   const local = alerts(tree).map(text);
   assert.equal(local.length, 1);
-  assert.match(local[0], /Urgent per day must be a whole number between 0 and 50/);
+  assert.match(local[0], /Urgent notices a day must be a whole number between 0 and 50/);
   assert.equal(inputById(tree, 'muse-pref-urgent_per_day').props['aria-invalid'], true);
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true, 'blank non-nullable field cannot be saved');
   const before = calls.filter(c => c.path === '/preferences').length;
@@ -1745,8 +1756,7 @@ test('Commitments show what/kind/due/state; Done and Drop POST close with pendin
   };
   const page = mount(request, null);
   let tree = await page.settle();
-  await click(tree, 'Manage');
-  tree = await page.settle();
+  tree = await goTo(page, 'Commitments');
   const card = () => manageCardByLabel(tree, 'Commitments');
   assert.ok(card());
   const firstText = text(rowWith(tree, 'Commitments', 'Pay the rent'));
@@ -1821,8 +1831,7 @@ test('Commitment Forget is an inline two-step confirm with focus/cancel and POST
   };
   const page = mount(request, null);
   let tree = await page.settle();
-  await click(tree, 'Manage');
-  tree = await page.settle();
+  tree = await goTo(page, 'Commitments');
   const card = () => manageCardByLabel(tree, 'Commitments');
   const confirmOf = () => nodes(card()).find(n => n.props['aria-label'] === 'Confirm forgetting this commitment');
   await click(rowWith(tree, 'Commitments', 'Pay the rent'), 'Forget');
@@ -2077,6 +2086,7 @@ test('Notices and commitments Load more append by cursor; finished commitments l
   assert.ok(rowWith(tree, 'Recent notices', 'First notice'));
   assert.ok(rowWith(tree, 'Recent notices', 'Second notice'), 'Load more appends');
   assert.equal(buttonIn(manageCardByLabel(tree, 'Recent notices'), 'Load more notices'), undefined);
+  tree = await goTo(page, 'Commitments');
   assert.ok(rowWith(tree, 'Commitments', 'First commitment'));
   await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
   tree = await page.settle();
@@ -2108,17 +2118,19 @@ test('Notices and commitments cards show their own loading status while requests
   await click(tree, 'Manage');
   tree = await page.settle();
   assert.ok(nodes(manageCardByLabel(tree, 'Recent notices')).some(n => n.props.role === 'status' && text(n) === 'Loading recent notices…'));
-  assert.ok(nodes(manageCardByLabel(tree, 'Commitments')).some(n => n.props.role === 'status' && text(n) === 'Loading commitments…'));
   assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], true);
+  tree = await goTo(page, 'Commitments');
+  assert.ok(nodes(manageCardByLabel(tree, 'Commitments')).some(n => n.props.role === 'status' && text(n) === 'Loading commitments…'));
   assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], true);
   nGet.resolve({items: [], total: 0, next_cursor: null, complete: true});
   cGet.resolve({items: [], total: 0, next_cursor: null, complete: true});
   await flush();
   tree = await page.settle();
-  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], undefined);
   assert.equal(manageCardByLabel(tree, 'Commitments').props['aria-busy'], undefined);
-  assert.match(text(manageCardByLabel(tree, 'Recent notices')), /No recent notices/);
   assert.match(text(manageCardByLabel(tree, 'Commitments')), /No open commitments/);
+  tree = await goTo(page, 'Manage');
+  assert.equal(manageCardByLabel(tree, 'Recent notices').props['aria-busy'], undefined);
+  assert.match(text(manageCardByLabel(tree, 'Recent notices')), /No recent notices/);
   page.unmount();
 });
 
@@ -2155,17 +2167,21 @@ test('Per-card load and action errors show role=alert with Retry that retries th
   const commitCard = () => manageCardByLabel(tree, 'Commitments');
   const learningCard = () => manageCardByLabel(tree, 'Learned quieting');
   assert.match(text(alerts(noticeCard()).at(-1) || ''), /Could not load recent notices\..*notice data unavailable/);
+  tree = await goTo(page, 'Commitments');
   assert.match(text(alerts(commitCard()).at(-1) || ''), /Could not load commitments\..*commitments unavailable now/);
+  tree = await goTo(page, 'Manage');
   await click(noticeCard(), 'Retry');
   tree = await page.settle();
   assert.ok(rowWith(tree, 'Recent notices', 'Server disk is almost full'));
   assert.equal(alerts(noticeCard()).length, 0);
+  tree = await goTo(page, 'Commitments');
   assert.match(text(alerts(commitCard())[0] || ''), /commitments unavailable now/, 'the other card keeps its own error');
   await click(commitCard(), 'Retry');
   tree = await page.settle();
   assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
   assert.equal(alerts(commitCard()).length, 0);
 
+  tree = await goTo(page, 'Manage');
   await click(rowWith(tree, 'Recent notices', 'Server disk is almost full'), 'Useful');
   tree = await page.settle();
   let alert = alerts(noticeCard()).at(-1);
@@ -2216,14 +2232,17 @@ test('Capability gating shows write controls for the card token or preferences, 
     await click(tree, 'Manage');
     tree = await page.settle();
     const noticeCard = manageCardByLabel(tree, 'Recent notices');
-    const commitCard = manageCardByLabel(tree, 'Commitments');
-    assert.ok(noticeCard && commitCard, 'read-only cards render for ' + JSON.stringify(c.writes));
+    assert.ok(noticeCard, 'read-only notices card renders for ' + JSON.stringify(c.writes));
     assert.ok(text(noticeCard).includes('Server disk is almost full'));
-    assert.ok(text(commitCard).includes('Pay the rent'));
     assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text),
       c.notices ? ['Useful', 'Not useful', 'Stop'] : [], 'notice write controls for ' + JSON.stringify(c.writes));
+    tree = await goTo(page, 'Commitments');
+    const commitCard = manageCardByLabel(tree, 'Commitments');
+    assert.ok(commitCard, 'read-only commitments card renders for ' + JSON.stringify(c.writes));
+    assert.ok(text(commitCard).includes('Pay the rent'));
     assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text),
       c.commits ? ['Done', 'Drop', 'Forget'] : [], 'commitment write controls for ' + JSON.stringify(c.writes));
+    tree = await goTo(page, 'Manage');
     assert.equal(Boolean(manageCardByLabel(tree, 'Learned quieting')), c.reset, 'reset card for ' + JSON.stringify(c.writes));
     page.unmount();
   }
@@ -2240,6 +2259,7 @@ test('Empty notices and commitments cards explain themselves in both open and fi
   await click(tree, 'Manage');
   tree = await page.settle();
   assert.match(text(manageCardByLabel(tree, 'Recent notices')), /No recent notices/);
+  tree = await goTo(page, 'Commitments');
   assert.match(text(manageCardByLabel(tree, 'Commitments')), /No open commitments/);
   await click(manageCardByLabel(tree, 'Commitments'), 'Show finished');
   tree = await page.settle();
@@ -2338,7 +2358,9 @@ test('Manage merges GET /capabilities writes with settings so live field-name se
   await flush();
   tree = await page.settle();
   assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), ['Useful', 'Not useful', 'Stop']);
+  tree = await goTo(page, 'Commitments');
   assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text), ['Done', 'Drop', 'Forget']);
+  tree = await goTo(page, 'Manage');
   assert.ok(manageCardByLabel(tree, 'Learned quieting'));
   page.unmount();
 
@@ -2369,7 +2391,9 @@ test('Manage merges GET /capabilities writes with settings so live field-name se
   tree = await page2.settle();
   assert.ok(calls.slice(before).filter(c => c.path === '/capabilities').length >= 2, 'settings Retry re-attempts capabilities');
   assert.deepEqual(buttons(rowWith(tree, 'Recent notices', 'Server disk is almost full')).map(text), ['Useful', 'Not useful', 'Stop']);
+  tree = await goTo(page2, 'Commitments');
   assert.deepEqual(buttons(rowWith(tree, 'Commitments', 'Pay the rent')).map(text), ['Done', 'Drop', 'Forget']);
+  tree = await goTo(page2, 'Manage');
   assert.ok(manageCardByLabel(tree, 'Learned quieting'));
   page2.unmount();
 });
@@ -2465,8 +2489,7 @@ test('Starting a commitment action clears a stale load-more error; commitments a
   };
   const page = mount(request, null);
   let tree = await page.settle();
-  await click(tree, 'Manage');
-  tree = await page.settle();
+  tree = await goTo(page, 'Commitments');
   await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
   tree = await page.settle();
   let alert = alerts(manageCardByLabel(tree, 'Commitments')).at(-1);
@@ -2518,8 +2541,7 @@ test('Close and forget resync commitments from the first page when next_cursor i
   };
   const page = mount(request, null);
   let tree = await page.settle();
-  await click(tree, 'Manage');
-  tree = await page.settle();
+  tree = await goTo(page, 'Commitments');
   const commitCard = () => manageCardByLabel(tree, 'Commitments');
   const commitGets = () => calls.filter(c => c.path.startsWith('/commitments?') && !c.options).map(c => c.path);
   assert.deepEqual(commitGets(), ['/commitments?limit=25&state=open']);
@@ -2599,6 +2621,7 @@ test('Load more dedupes appended rows by id for notices and commitments', async 
   const noticeRows = rowsIn(tree, 'Recent notices');
   assert.equal(noticeRows.length, 2, 'duplicate notice id is not rendered twice');
   assert.deepEqual(noticeRows.map(n => n.props.key), ['n1', 'n2']);
+  tree = await goTo(page, 'Commitments');
   await click(manageCardByLabel(tree, 'Commitments'), 'Load more');
   tree = await page.settle();
   const commitRows = rowsIn(tree, 'Commitments');
@@ -2908,7 +2931,7 @@ test('Manage renders an expanded static help card "What can Muse do?" without ca
   assert.ok(alerts(tree).some(n => text(n).includes('Could not load settings')), 'settings card keeps its own error state');
   const details = nodes(card).find(n => n.tag === 'details');
   assert.ok(details);
-  assert.equal(details.props.open, true, 'help details is open without a click');
+  assert.notEqual(details.props.open, true, 'v0.9 R13: the help fold starts closed under Tools & help');
   const summary = nodes(details).find(n => n.tag === 'summary');
   assert.ok(summary);
   assert.equal(text(summary), 'What can Muse do?');
@@ -3072,6 +3095,7 @@ test('Rows without a title or what render (untitled), never the raw internal id,
   assert.equal(buttonIn(noticeRow, 'Stop').props['aria-label'], 'Stop notices like (untitled)');
   for (const b of buttons(noticeRow))
     assert.ok(!String(b.props['aria-label'] || '').includes('notice-raw-9'), 'notice id leaked in ' + b.props['aria-label']);
+  tree = await goTo(page, 'Commitments');
   const commitRow = rowWith(tree, 'Commitments', '(untitled)');
   assert.ok(commitRow);
   assert.ok(!text(commitRow).includes('commit-raw-7'));
@@ -3222,8 +3246,7 @@ test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confi
   };
   const page = mount(request, null);
   await page.settle();
-  await click(await page.settle(), 'Manage');
-  let tree = await page.settle();
+  let tree = await goTo(page, 'Open loops');
   const item = () => rowWith(tree, 'Open loops', row.what);
   assert.match(text(item()), /waiting on · Bob/);
   await click(item(), 'Done');
@@ -3709,8 +3732,7 @@ test('Commitments show the repeat rule and a short prepare line; a plain row is 
   };
   const page = mount(request, null);
   let tree = await page.settle();
-  await click(tree, 'Manage');
-  tree = await page.settle();
+  tree = await goTo(page, 'Commitments');
   const row = needle => rowWith(tree, 'Commitments', needle);
   const plainText = text(row('Pay the rent'));
   assert.equal(/every|Prepare:/.test(plainText), false, 'a plain row shows no repeat or prepare text');
@@ -3802,5 +3824,328 @@ test('Commitments show the repeat rule and a short prepare line; a plain row is 
   tree = await page.settle();
   assert.equal(plainDetails().props.open, false);
   assert.equal(calls.filter(c => c.options && c.options.method === 'POST').length, 3, 'Cancel sends nothing');
+  page.unmount();
+});
+
+// -- v0.9 Manage redesign ---------------------------------------------------------------------
+const tab = (tree, label) => nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\d+$/, '') === label);
+const radio = (tree, group, label) => {
+  const g = nodes(tree).find(n => n.props.role === 'radiogroup' && n.props['aria-label'] === group);
+  assert.ok(g, 'radiogroup ' + group);
+  return nodes(g).find(n => n.props.role === 'radio' && text(n) === label);
+};
+async function manageWith(request) {
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  return {page, tree: await page.settle()};
+}
+
+test('museSummaryText, museRangeNote and musePaceOf read hours, limits, features and presets', () => {
+  const writes = ['brief', 'meeting_prep', 'drafts'];
+  assert.deepEqual(museSummaryText({start_hour: 7, end_hour: 22, daily_max: 3, brief: true, drafts: true}, writes),
+    {hours: '07:00–22:00', perDay: 'up to 3 of its own a day', featuresOn: 2, featuresTotal: 3});
+  assert.equal(museSummaryText({start_hour: 22, end_hour: 6}, []).hours, '22:00–06:00 overnight');
+  assert.equal(museSummaryText({start_hour: 7, end_hour: 7}, []).hours, 'at any hour');
+  for (const v of [null, 0]) assert.equal(museSummaryText({daily_max: v}, []).perDay, 'no limit on its own messages');
+  assert.equal(museRangeNote(7, 22), '');
+  assert.equal(museRangeNote(20, 4), 'Overnight: 20:00 tonight to 04:00 tomorrow.');
+  assert.match(museRangeNote(9, 9), /any hour/);
+  assert.equal(museRangeNote(23, 24), '');
+  assert.equal(museSummaryText({start_hour: 9, end_hour: 24}, []).hours, '09:00–24:00');
+  for (const name of ['quiet', 'normal', 'chatty']) assert.equal(musePaceOf(MUSE_PACE[name]), name);
+  assert.equal(musePaceOf({...MUSE_PACE.normal, daily_max: 0}), 'custom', 'normal caps Muse at 3');
+  assert.equal(musePaceOf({...MUSE_PACE.chatty, bundle_max: 5}), 'custom');
+  assert.equal(musePaceOf({...MUSE_PACE.quiet, ordinary_per_day: undefined}), 'custom');
+  assert.equal(musePaceOf({...MUSE_PACE.normal, ordinary_per_day: undefined}), 'normal', 'missing equals no limit');
+  assert.deepEqual(museLimitChoices('daily_max', {type: ['integer', 'null'], minimum: 0}), ['none', 'upto'], '0 already means no limit');
+  assert.deepEqual(museLimitChoices('urgent_per_day', {type: 'integer', minimum: 0}), ['upto', 'off'], 'urgent has no No limit');
+  assert.deepEqual(museLimitChoices('ordinary_per_day', {type: ['integer', 'null'], minimum: 0}), ['none', 'upto', 'off']);
+  assert.equal(museLimitMode('daily_max', '0'), 'none');
+  assert.equal(museLimitMode('urgent_per_day', '0'), 'off');
+  assert.equal(museLimitMode('ordinary_per_day', ''), 'none');
+  assert.equal(museLimitMode('ordinary_per_day', '4'), 'upto');
+});
+
+test('museFenceSummary counts reads on, added entries, web jobs and only refused tools not added yet', () => {
+  const cat = {builtins: [{name: 'a'}, {name: 'b'}, {name: 'hq1', switch: 'fence_hq'}]};
+  const fd = {on: true, hq: false, allow: ['a', 'b', 'hq1'], commands: [], tools: [{name: 'x'}], web: ['feed']};
+  assert.deepEqual(museFenceSummary(fd, cat, [{name: 'x'}, {name: 'y'}]), {text: '2 built-in reads · 1 tool added · web for 1 job', refused: 1});
+  assert.equal(museFenceSummary({...fd, hq: true}, cat, []).text.split(' · ')[0], '3 built-in reads');
+  assert.equal(museFenceSummary({...fd, allow: ['a'], tools: [], web: []}, cat).text, '1 built-in read · no web');
+  assert.equal(museFenceSummary({...fd, allow: []}, cat).text.split(' · ')[0], '0 built-in reads');
+  assert.equal(museFenceSummary({...fd, on: false}, cat, []).text, 'Read-only is OFF');
+});
+
+test('museDueToday and museSentToday split at local midnight and skip rows without a time', () => {
+  const now = new Date(2026, 5, 10, 15, 0).getTime() / 1000;
+  const at = (d, h) => new Date(2026, 5, d, h, 0).getTime() / 1000;
+  const items = [{id: 'late', state: 'open', due_at: at(10, 23)}, {id: 'old', state: 'open', due_at: at(8, 9)},
+    {id: 'tomorrow', state: 'open', due_at: at(11, 0)}, {id: 'none', state: 'open', due_at: null}, {id: 'done', state: 'done', due_at: at(10, 9)}];
+  assert.deepEqual(museDueToday(items, now).map(c => c.id), ['old', 'late']);
+  assert.deepEqual(museSentToday([{id: 'y', sent_at: at(9, 23)}, {id: 't', sent_at: at(10, 0)}, {id: 'n', sent_at: null}], now).map(n => n.id), ['t']);
+});
+
+test('Manage opens on Today; Settings is a keyboard tab and its controls stay in the tree while hidden', async () => {
+  const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
+  const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Manage views');
+  assert.ok(list);
+  assert.equal(tab(tree, 'Today').props['aria-selected'], true);
+  assert.equal(tab(tree, 'Today').props.tabIndex, 0);
+  assert.equal(tab(tree, 'Settings').props.tabIndex, -1);
+  const settingsPanel = () => nodes(page.settle && tree).find(n => n.props.id === 'muse-panel-settings');
+  assert.equal(settingsPanel().props.hidden, true);
+  assert.ok(inputById(tree, 'muse-pref-start_hour'), 'settings controls render while hidden');
+  list.props.onKeyDown({key: 'ArrowRight', preventDefault() {}});
+  const next = await page.settle();
+  assert.equal(tab(next, 'Settings').props['aria-selected'], true);
+  assert.equal(nodes(next).find(n => n.props.id === 'muse-panel-settings').props.hidden, false);
+  assert.equal(nodes(next).find(n => n.props.id === 'muse-panel-today').props.hidden, true);
+  for (const id of ['muse-g-when', 'muse-g-much', 'muse-g-tools']) assert.ok(nodes(next).some(n => n.props.id === id), id);
+  page.unmount();
+});
+
+test('A pace preset stages its six fields, nothing is sent before Save, Save sends one PUT and Discard restores', async () => {
+  const puts = [];
+  const base = settingsFull();
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  });
+  assert.equal(radio(tree, 'Pace', 'Normal').props['aria-checked'], true, 'the shipped defaults are Normal');
+  await radio(tree, 'Pace', 'Quiet').props.onClick();
+  let t = await page.settle();
+  assert.equal(puts.length, 0);
+  assert.equal(radio(t, 'Pace', 'Quiet').props['aria-checked'], true);
+  assert.equal(inputById(t, 'muse-pref-min_gap_minutes').props.value, '240');
+  assert.ok(unsavedBadge(t));
+  assert.ok(text(t).includes('6 unsaved changes'), 'all six pace fields differ from Normal');
+  await click(t, 'Discard');
+  t = await page.settle();
+  assert.equal(radio(t, 'Pace', 'Normal').props['aria-checked'], true);
+  await radio(t, 'Pace', 'Chatty').props.onClick();
+  t = await page.settle();
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', daily_max: 6, min_gap_minutes: 60, bundle_max: 4, time_sensitive_per_day: 6, urgent_per_day: 3}]);
+  page.unmount();
+});
+
+test('Limit choices map No limit to null and Off to 0, and the stepper clamps at the schema ends', async () => {
+  const puts = [];
+  const base = settingsFull({values: {bundle_max: 5, topic_pause_days: 8}});
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  });
+  assert.equal(radio(tree, "Muse's own messages a day", 'Off'), undefined, 'daily_max has no Off');
+  assert.equal(radio(tree, 'Urgent notices a day', 'No limit'), undefined);
+  await radio(tree, "Muse's own messages a day", 'No limit').props.onClick();
+  let t = await page.settle();
+  await radio(t, 'Time-sensitive notices a day', 'Off').props.onClick();
+  t = await page.settle();
+  assert.equal(buttons(t).find(b => b.props['aria-label'] === 'Increase Notices in one message').props.disabled, true);
+  assert.equal(buttons(t).find(b => b.props['aria-label'] === 'Decrease Days a topic rests').props.disabled, true);
+  await buttons(t).find(b => b.props['aria-label'] === 'Decrease Notices in one message').props.onClick();
+  t = await page.settle();
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', daily_max: null, time_sensitive_per_day: 0, bundle_max: 4}]);
+  page.unmount();
+});
+
+test('Switch rows save only their field and show Saving… then Saved', async () => {
+  const hold = deferred(), puts = [];
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); await hold.promise; return {preferences: featureData({drafts: true}, undefined, 'r2').preferences}; }
+    return path === '/settings' ? featureData() : api()(path);
+  });
+  inputById(tree, 'muse-feature-drafts').props.onChange({target: {checked: true}});
+  let t = await page.settle();
+  const state = () => text(nodes(t).find(n => n.tag === 'label' && nodes(n).includes(inputById(t, 'muse-feature-drafts'))));
+  assert.match(state(), /Saving…/);
+  hold.resolve();
+  await flush();
+  t = await page.settle();
+  assert.match(state(), /Saved · On/);
+  assert.deepEqual(puts, [{expected_revision: 'r1', drafts: true}]);
+  page.unmount();
+});
+
+test('Interactive assistant is one more feature switch, shown only when /settings lists the field', async () => {
+  for (const listed of [true, false]) {
+    const data = featureData({}, ['brief', ...FEATURES, ...(listed ? ['interactive'] : [])]);
+    if (listed) { data.preferences.fields.interactive = {type: 'boolean'}; data.preferences.defaults.interactive = true; delete data.preferences.values.interactive; }
+    const {page, tree} = await manageWith(async path => path === '/settings' ? data : api()(path));
+    const box = inputById(tree, 'muse-feature-interactive');
+    assert.equal(Boolean(box), listed);
+    if (listed) {
+      assert.equal(box.props.role, 'switch');
+      assert.equal(box.props.checked, true, 'defaults to on');
+      assert.match(text(nodes(tree).find(n => n.props.id === box.props['aria-describedby'])), /Prepares reminders and follow-ups in the background/);
+      assert.match(text(nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(box))), /Interactive assistant/);
+    }
+    assert.equal(nodes(tree).some(n => n.props.id === 'muse-pref-interactive'), false, 'never a number field');
+    page.unmount();
+  }
+});
+
+test('Fence folds are catalog-driven, with an HQ family switch only when /settings returns fence_hq', async () => {
+  const hq = [{name: 'device_location', kind: 'tool', command: 'device_location', off_by_default: true, switch: 'fence_hq'},
+    {name: 'device_alarms', kind: 'tool', command: 'device_alarms', off_by_default: true, switch: 'fence_hq'}];
+  const catalog = {...fenceCatalog, builtins: [...fenceCatalog.builtins, ...hq]};
+  // without the preference: the family still lists, no extra switch
+  let {page, tree} = await fenceManage(async () => { throw new Error('no save'); }, {fence_allow: ['himalaya.account.list']}, catalog);
+  const folds = nodes(tree).filter(n => n.tag === 'details' && n.props.className === 'muse-disclose');
+  const fold = title => folds.find(f => nodes(f).some(n => n.tag === 'h4' && text(n) === title));
+  assert.match(text(fold('Built-in read commands').children[0]), /1 of 2 on/);
+  assert.match(text(fold('Built-in read tools (phone)').children[0]), /0 of 1 on/);
+  assert.ok(fold('Hermes HQ app device reads'));
+  assert.equal(inputById(tree, 'muse-fence-hq'), undefined);
+  assert.equal(nodes(tree).some(n => n.props.id === 'muse-pref-fence_hq'), false);
+  page.unmount();
+  // with it: a switch at the top of the HQ fold that saves with the permissions
+  const puts = [];
+  const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}};
+  const base = settingsFull({values: {...fenceValues, fence_hq: false}, fields: schemas, writes: Object.keys(schemas)});
+  page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? {...base, fence: catalog} : api()(path);
+  }, null);
+  tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const box = inputById(tree, 'muse-fence-hq');
+  assert.ok(box);
+  assert.equal(box.props.role, 'switch');
+  assert.equal(box.props.checked, false, 'off by default');
+  const hqFold = nodes(tree).filter(n => n.tag === 'details' && nodes(n).includes(box)).at(-1);
+  assert.match(text(hqFold.children[0]), /Hermes HQ app device reads.*Off/);
+  assert.equal(nodes(hqFold.children[1]).find(n => n.tag === 'input'), box, 'the switch sits at the top of the fold');
+  box.props.onChange();
+  tree = await page.settle();
+  assert.equal(puts.length, 0, 'it saves with Save permissions');
+  await click(tree, 'Save permissions');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', fence_hq: true}]);
+  page.unmount();
+});
+
+test('The permissions fold is closed by default with its summary, and open when the fence is off', async () => {
+  for (const on of [true, false]) {
+    const {page, tree} = await fenceManage(async () => { throw new Error('no save'); }, {fence: on});
+    const fold = nodes(tree).find(n => n.tag === 'details' && nodes(n).some(m => m.props['aria-label'] === 'Background job permissions'));
+    assert.equal(Boolean(fold.props.open), !on);
+    assert.match(text(fold.children[0]), on ? /3 built-in reads · web for 4 jobs/ : /Read-only is OFF/);
+    page.unmount();
+  }
+});
+
+test('Summary: one line on reach and features, Check in now posts /checkin, and medium health shows its fix once', async () => {
+  const calls = [];
+  const health = {available: true, level: 'medium', generated_at: '2026-06-10T10:00:00Z',
+    invariants: [{id: 'fence_off', level: 'medium', detail: 'Read-only is off.', fix: 'Turn it back on in Settings.'}]};
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    calls.push({path, opts});
+    if (path === '/health') return health;
+    if (path === '/settings') return {...settingsFull({writes: [...Object.keys(deliverySchemas), 'checkin']})};
+    if (path === '/checkin') return {status: {state: 'requested'}};
+    return api()(path);
+  });
+  const summary = manageCardByLabel(tree, 'Muse at a glance');
+  assert.match(text(summary), /Muse reaches you 09:00–22:00, up to 3 of its own a day · 0 of 1 features on\./);
+  assert.match(text(summary), /Fix: Turn it back on in Settings\./);
+  assert.equal(manageCardByLabel(tree, 'Muse health'), undefined, 'no second health panel on Manage');
+  await click(manageCardByLabel(tree, 'Check in now'), 'Check in now');
+  await page.settle();
+  assert.ok(calls.some(c => c.path === '/checkin' && c.opts && c.opts.method === 'POST'));
+  page.unmount();
+  const second = await manageWith(async path => path === '/health' ? {available: false} : path === '/settings' ? settingsFull() : api()(path));
+  assert.match(text(manageCardByLabel(second.tree, 'Muse at a glance')), /No health check has run yet/);
+  second.page.unmount();
+});
+
+test('Today: a due commitment is in Needs you with Done wired to the close route; empty Needs you explains itself', async () => {
+  const now = Date.now() / 1000;
+  const posts = [];
+  let items = [{id: 'c1', what: 'Pay the rent', kind: 'reminder', state: 'open', due_at: now - 60, created: now - 9000}];
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (opts) { posts.push({path, body: opts.body}); items = []; return {result: 'closed'}; }
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/commitments')) return {items, total: items.length, next_cursor: null, complete: true};
+    if (path.startsWith('/notices')) return {items: [{id: 'n-old', state: 'sent', kind: 'tell', title: 'Old', sent_at: now - 3 * 86400}], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  });
+  const needs = manageCardByLabel(tree, 'Needs you');
+  assert.match(text(needs), /Pay the rent.*Overdue/);
+  await click(needs, 'Done: Pay the rent');
+  const t = await page.settle();
+  assert.deepEqual(posts, [{path: '/commitments/c1/close', body: {state: 'done'}}]);
+  assert.match(text(manageCardByLabel(t, 'Needs you')), /Nothing needs you right now/);
+  assert.match(text(manageCardByLabel(t, 'Coming up')), /Nothing sent today/, 'yesterday is not today');
+  page.unmount();
+});
+
+test('R14: Goals shows four sub-tabs with counts, Dates offers Stop in chat, and Manage links to Commitments', async () => {
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/commitments')) return {items: [{id: 'c1', what: 'Pay the rent', state: 'open', due_at: null}], total: 1, next_cursor: null, complete: true};
+    if (path.startsWith('/loops')) return {items: [], total: 0, next_cursor: null, complete: true};
+    if (path.startsWith('/annual-dates')) return {items: [{id: 'd1', label: 'Sam birthday', kind: 'birthday', month: 4, day: 2, state: 'active'}], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.equal(manageCardByLabel(tree, 'Commitments'), undefined, 'Manage no longer has the commitments card');
+  await click(tree, 'Goals tab');
+  tree = await page.settle();
+  const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
+  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Goals0', 'Commitments1', 'Open loops0', 'Dates1']);
+  assert.equal(tab(tree, 'Commitments').props['aria-selected'], true, 'the link opens Commitments');
+  assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
+  tree = await goTo(page, 'Dates');
+  assert.ok(rowWith(tree, 'Annual dates', 'Sam birthday'));
+  await click(tree, 'Stop reminders in chat: Sam birthday');
+  tree = await page.settle();
+  assert.match(panel(tree).children.map(c => c && c.props && c.props.value).filter(Boolean).join(''), /Please stop the reminders for Muse annual date d1/);
+  page.unmount();
+});
+
+test('Accessibility smoke: inputs and selects are labelled, radios sit in labelled groups, and ids are unique', async () => {
+  const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}};
+  const base = settingsFull({values: {...fenceValues}, fields: schemas, writes: [...Object.keys(schemas), 'checkin', 'learning', 'ops']});
+  const {page, tree} = await manageWith(async path => path === '/settings' ? {...base, fence: fenceCatalog} : api()(path));
+  const all = nodes(tree);
+  const labelled = n => n.props['aria-label'] || n.props['aria-labelledby'] || all.some(l => l.tag === 'label' && (l.props.htmlFor === n.props.id || nodes(l).includes(n)));
+  for (const n of all.filter(n => n.tag === 'input' || n.tag === 'select' || n.tag === 'textarea')) assert.ok(labelled(n), 'unlabelled ' + n.tag + ' ' + n.props.id);
+  for (const g of all.filter(n => nodes(n).some(m => m !== n && m.props.role === 'radio') && n.props.role === 'radiogroup')) assert.ok(g.props['aria-label']);
+  for (const r of all.filter(n => n.props.role === 'radio')) assert.ok(all.some(g => g.props.role === 'radiogroup' && g.props['aria-label'] && nodes(g).includes(r)));
+  const ids = all.map(n => n.props.id).filter(Boolean);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'duplicate ids');
+  page.unmount();
+});
+
+test('Nothing removed: every writable preference field renders exactly one primary control', async () => {
+  const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
+  const ids = {brief: 'muse-brief', timed_reminders_quiet_hours: 'muse-timed-reminders', blocked_topics: 'muse-pref-blocked_topics-input'};
+  for (const name of Object.keys(deliverySchemas)) {
+    const id = ids[name] || 'muse-pref-' + name;
+    assert.equal(nodes(tree).filter(n => n.props.id === id).length, 1, name);
+  }
+  page.unmount();
+});
+
+test('Unsaved limit drafts survive a trip to another tab and back while the revision is unchanged', async () => {
+  const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
+  changeInput(inputById(tree, 'muse-pref-end_hour'), '20');
+  let t = await page.settle();
+  await click(t, 'Feed');
+  t = await page.settle();
+  await click(t, 'Manage');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-end_hour').props.value, '20');
+  assert.ok(unsavedBadge(t));
   page.unmount();
 });
