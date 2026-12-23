@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 from contextlib import closing
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -1337,6 +1338,112 @@ def part_v08_offer(base):
         os.environ.update(saved)
 
 
+def part_setup(base):
+    """v0.9 WP-E (R10): the first-run setup line on the real HostAdapter. A fresh profile's first user turn gets it once; nothing
+    else does; the one follow-up and "set me up again" follow the state in meta.setup."""
+    from hermes_state import SessionDB
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, companion, intake, notifier, preferences as preference_file
+
+    root = Path(__file__).resolve().parent.parent
+    clock = [time.time()]
+
+    def fresh(name, template=False, prefs=None):
+        home = base / name
+        (home / "muse").mkdir(parents=True)
+        (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+        SessionDB(db_path=home / "state.db").close()
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.executemany("INSERT INTO sessions (id, source, chat_type, chat_id, title, started_at) VALUES (?,?,?,?,?,0)",
+                           [("owner", "cli", "dm", None, "Chat"), ("cron-s", "cron", "dm", None, "Cron"), ("group-s", "telegram", "group", "-9", "Group"),
+                            ("tg", "telegram", "dm", "555", "TG")])
+        if template:
+            (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text((root / "templates" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8"), encoding="utf-8")
+        elif prefs is not None:
+            (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse " + json.dumps(prefs) + " -->\n# Preferences\n", encoding="utf-8")
+        adapter = HostAdapter(home)
+        k = Kernel(home, adapter=adapter, clock=lambda: clock[0])
+        hk = Hooks(k, clock=lambda: clock[0])
+        hk.tick_soon = lambda: None
+        hk.quiet_wake = lambda *a: None
+
+        def ctx(session, message, history=(), **kw):
+            with closing(sqlite3.connect(home / "state.db")) as db, db:
+                db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                           (session, "user", message, clock[0], f"uid-{time.time_ns()}"))
+            out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}], **kw)
+            return (out or {}).get("context", "")
+        return k, hk, ctx, home
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        k, hk, ctx, home = fresh("fresh")
+        first = ctx("owner", "hi there")
+        line = next((l for l in first.splitlines() if l.startswith("[Muse setup]")), "")
+        meta = k.store.meta("setup")
+        check("v09 setup: a fresh profile's first user turn gets the one line (under 1000 chars) with the code's values, and meta.setup records it",
+              line and len(line) < 1000 and "Quiet 1/240/2/5/2/1; Normal 3/180/3/-/3/2; Chatty 6/60/4/-/6/3" in line and "ONE muse_manage preferences call" in line
+              and "native clarify" in line and "bot-chat" in line and "This chat" not in line
+              and meta["state"] == "offered" and meta["session"] == "owner" and meta["revision"] == "absent", [line, meta])
+        second = ctx("owner", "and one more thing")
+        third = ctx("owner", "and another")
+        check("v09 setup: the next turn in the same session gets the short follow-up once, then the state is closed and nothing more comes",
+              companion.SETUP_FOLLOW_TEXT in second and "[Muse setup]" not in third and k.store.meta("setup")["state"] == "closed", [second[-200:], third[-100:]])
+        check("v09 setup: it is never offered again by a plain turn", "[Muse setup]" not in ctx("owner", "hello again"), None)
+        again = ctx("owner", "please set me up again")
+        check("v09 setup: \"set me up again\" offers it once more (state offered), even though it was closed",
+              "[Muse setup]" in again and k.store.meta("setup")["state"] == "offered", again[-150:])
+
+        # a write moves the state to done; the follow-up is then not needed
+        k, hk, ctx, home = fresh("write", template=True)
+        check("v09 setup: a profile whose preferences file is still the template counts as fresh", "[Muse setup]" in ctx("owner", "hi"), None)
+        preference_file.update(home, {"daily_max": 1}, expected_revision=preference_file.snapshot(home)["revision"])
+        after = ctx("owner", "thanks")
+        check("v09 setup: a preferences write moves it to done and no follow-up line comes",
+              "[Muse setup]" not in after and k.store.meta("setup")["state"] == "done", k.store.meta("setup"))
+
+        # who never gets it
+        k, hk, ctx, home = fresh("others")
+        cron = hk.pre_turn(session_id="cron-s", platform="cron", user_message="hi", conversation_history=[{"role": "user", "content": "hi"}])
+        child = hk.pre_turn(session_id="owner", platform="cli", parent_session_id="p", user_message="hi", conversation_history=[{"role": "user", "content": "hi"}])
+        grp = ctx("group-s", "hi")
+        auto = ctx("owner", "hi", [{"role": "user", "display_kind": "internal_notification",
+                                     "content": '[Cronjob "muse-deliver" output \u2014 scheduled job, not the user.]\n\nsomething'}, {"role": "assistant", "content": "ok"}])
+        check("v09 setup: a cron, child, group or reply-to-a-delivery turn never gets it and writes no state",
+              "[Muse setup]" not in str(cron) + str(child) + grp + auto and k.store.meta("setup") is None, [cron, child, grp, auto[-150:]])
+        for name, kw in (("edited", {"prefs": {"start_hour": 8, "end_hour": 22}}), ("invalid", {"prefs": {"daily_max": "many"}})):
+            k, hk, ctx, home = fresh("x_" + name, **kw)
+            check(f"v09 setup: a profile with {name} preferences never gets it", "[Muse setup]" not in ctx("owner", "hi") and k.store.meta("setup") is None, None)
+        k, hk, ctx, home = fresh("used")
+        with k.store.atomic():
+            k.store.create("signal", "owner:1", {"excerpt": "an old message"}, now=clock[0])
+        check("v09 setup: a profile that already has Muse state (a signal, notice or goal) never gets it", "[Muse setup]" not in ctx("owner", "hi"), None)
+        rerun = ctx("owner", "set me up again")
+        check("v09 setup: ...but asks for it by name and gets it", "[Muse setup]" in rerun, None)
+
+        # the route choice is derived from the session row
+        k, hk, ctx, home = fresh("route")
+        tg = ctx("tg", "hi", platform="telegram")
+        check("v09 setup: in a private messaging chat the line offers This chat with the exact deliver value from the session row; Bot Chat and the CLI do not",
+              "deliver=telegram:555" in tg and "This chat" in tg and "deliver=telegram" not in first, tg[-300:])
+
+        # it yields to a full budget and leaves no mark
+        k, hk, ctx, home = fresh("budget")
+        big = ["x" * (companion.BUDGET - 100)]
+        none = companion.setup_line(k, "owner", "hi", [], clock[0], big)
+        check("v09 setup: with no room in the turn's context budget there is no line and no state", none is None and k.store.meta("setup") is None, None)
+        small = companion.setup_line(k, "owner", "hi", [], clock[0], ["y" * 400])
+        check("v09 setup: it fits beside other lines (the companion lines yield to it)", small and len(small) + 400 < companion.BUDGET, None)
+        # long values still fit under 900 characters
+        long = companion._setup_text(SimpleNamespace(tz=lambda: __import__("zoneinfo").ZoneInfo("America/Argentina/Buenos_Aires")),
+                                     {"start_hour": 10, "end_hour": 24}, "telegram:123456789012")
+        check("v09 setup: the longest plausible line stays under 1000 characters", len(long) < 1000, len(long))
+    finally:
+        os.environ.update(saved)
+
+
 def part_command(base):
     """K6/T8: the `/muse` slash command registers only when the host has ask_choice, rates a recent sent
     model-category notice through the kernel feedback writer, and refuses non-user callers."""
@@ -1587,6 +1694,7 @@ def main():
         part_v07_drafts(base)
         part_v07_buttons(base)
         part_v08_offer(base)
+        part_setup(base)
         part_command(base)
         part_hooks(home, ids)
         part_marker(home, ids)

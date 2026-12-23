@@ -1945,6 +1945,45 @@ def part_v081_schema():
           and packets.TYPE_SCHEMAS["checkin"] == ("checkin",) and "text" not in packets.SCHEMAS["patrol"]["properties"]["prepared"]["properties"], None)
 
 
+def part_v09_prefs(base):
+    """v0.9 WP-E: `interactive` and `fence_hq` in the schema and the Dashboard list, the setup presets pass the preference check, and
+    chat can turn the HQ fence family off but not on."""
+    from hermes_muse.kernel import companion, preferences as preference_file
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES, check_preferences
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    props = s.MAIN["preferences"][2]["properties"]
+    check("v09 interactive (default true) and fence_hq (default false) are boolean preference fields, both editable from the Dashboard, S1 counts unchanged",
+          all(props[n]["type"] == "boolean" and n in s.PREFERENCES_UI and s.preferences_fields()[n] == props[n] for n in ("interactive", "fence_hq"))
+          and DEFAULT_PREFERENCES["interactive"] is True and DEFAULT_PREFERENCES["fence_hq"] is False
+          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"], None)
+    base_prefs = {**DEFAULT_PREFERENCES}
+    ok = []
+    from hermes_muse.kernel.common import PACE
+    check("v09 the How-chatty presets are the approved table (D39), shared by setup and the Dashboard, and Normal is the shipped defaults",
+          PACE == {"Quiet": dict(daily_max=1, min_gap_minutes=240, bundle_max=2, ordinary_per_day=5, time_sensitive_per_day=2, urgent_per_day=1),
+                   "Normal": {n: DEFAULT_PREFERENCES[n] for n in ("daily_max", "min_gap_minutes", "bundle_max", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day")},
+                   "Chatty": dict(daily_max=6, min_gap_minutes=60, bundle_max=4, ordinary_per_day=None, time_sensitive_per_day=6, urgent_per_day=3)}
+          and companion.SETUP["chatty"] is PACE, PACE)
+    for name, changes in {**companion.SETUP["hours"], **companion.SETUP["chatty"]}.items():
+        ok.append(bool(check_preferences({**base_prefs, **changes})))
+    ok.append(bool(check_preferences({**base_prefs, **{n: True for n in companion.SETUP["helpers"]}, "deliver": "bot-chat"})))
+    check("v09 every setup preset and mapped field passes check_preferences (hours, the three chatty presets, the helper switches, deliver)", all(ok), ok)
+    wrote = ui.handle("muse_manage", {"action": "preferences", "data": {**companion.SETUP["chatty"]["Quiet"], **companion.SETUP["hours"]["7-22"], "deliver": "bot-chat"}}, MAIN_CALL)
+    snap = preference_file.snapshot(k.home)["values"]
+    check("v09 one preferences call applies a whole setup answer set", wrote["ok"] and (snap["daily_max"], snap["min_gap_minutes"], snap["start_hour"], snap["end_hour"]) == (1, 240, 7, 22), wrote)
+    on = ui.handle("muse_manage", {"action": "preferences", "data": {"fence_hq": True}}, MAIN_CALL)
+    check("v09 chat cannot turn the HQ device reads on (permission_denied, naming the field)", not on["ok"] and on["code"] == "permission_denied" and "fence_hq" in on["error"], on)
+    preference_file.update(k.home, {"fence_hq": True}, expected_revision=preference_file.snapshot(k.home)["revision"])
+    off = ui.handle("muse_manage", {"action": "preferences", "data": {"fence_hq": False}}, MAIN_CALL)
+    check("v09 chat can turn them off", off["ok"] and preference_file.snapshot(k.home)["values"]["fence_hq"] is False, off)
+    bad = ui.handle("muse_manage", {"action": "preferences", "data": {"fence_hq": "yes", "interactive": "no"}}, MAIN_CALL)
+    check("v09 non-boolean values are refused naming the field", not bad["ok"] and bad["code"] == "invalid_argument", bad)
+    changes = s.check_preferences_changes({"interactive": False, "fence_hq": True})
+    check("v09 the Dashboard check accepts both", changes == {"interactive": False, "fence_hq": True}, changes)
+
+
 def main():
     static()
     why_surface()
@@ -1957,6 +1996,7 @@ def main():
         part_v07_drafts(Path(tmp) / "e")
         part_v08_create(Path(tmp) / "f")
         part_v081_schema()
+        part_v09_prefs(Path(tmp) / "g")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

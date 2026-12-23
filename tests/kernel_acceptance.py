@@ -19009,6 +19009,305 @@ def part_v081_prepare(base):
     return k
 
 
+def part_v09_interactive(base):
+    """v0.9 WP-E: `interactive` (default true) prepares a due code reminder, loop or date before it goes, mirrors platform
+    deliveries, and with it off everything is v0.8.1."""
+    from hermes_muse.kernel import candidates, checkins, commitments, companion, dates, loops, recheck
+    from hermes_muse.kernel.common import preferences
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
+        host.sessions.transcript_tail = lambda session_id, since, limit=5: [{"ref": "s:1", "role": "user", "at": T0 - 60, "text": "my last words"}]
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), clock, host
+
+    def reminder(k, ref="p:1", what="Renew the domain", due=T0 - 60, timed=False):
+        e = commitments.add(k, ref, kind="reminder", what=what, quote="renew it", due_at=due, timed=timed, extra={}, now=T0 - D)
+        commitments.due(k, T0)
+        return next(n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ()))
+
+    def get(k, n):
+        return k.store.get(n["id"])["payload"]
+
+    def claim(k, at, ex="x1"):
+        return notifier.claim(k, k.adapter.cron.job("deliver"), ex, at)
+
+    def offer(k, clock, at):
+        clock[0] = at
+        pk = k.build_packet("checkin", at)
+        return pk, (pk["items"][0] if pk["items"] else None)
+
+    def reply(k, pk, item, verdict="send", at=T0, **fields):
+        return k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": verdict, **fields}], now=at)[0]
+
+    # -- the preference ------------------------------------------------------------------------------
+    k, clock, host = world("default")
+    check("v09 interactive is on by default (a profile without the key), and an explicit false turns it off",
+          preferences(k.home)["interactive"] is True and common.DEFAULT_PREFERENCES["interactive"] is True
+          and world("explicit_off", interactive=False)[0] is not None
+          and preferences(world("explicit_off2", interactive=False)[0].home)["interactive"] is False, None)
+
+    # -- request: only PREP_TOPICS tell notices near eligibility, one wake a tick, a fuse ---------------
+    n = reminder(k)
+    code_text = get(k, n)["text"]
+    check("v09 a due reminder is requested once (until +20 minutes), the check-in job is woken once, the text stays the code text",
+          checkins.prep_tick(k, T0) == 1 and get(k, n)["prep"] == {"state": "requested", "at": T0, "tries": 0, "until": T0 + 1200}
+          and host.woken == ["job-checkin"] and get(k, n)["text"] == code_text and (k.store.meta(commitments.PREP_COUNTS) or {}), None)
+    checkins.prep_tick(k, T0 + 10)
+    k.tick(T0 + 20)
+    check("v09 a tick replay does not request again and the daily count is 1",
+          host.woken.count("job-checkin") == 1 and sum(k.store.meta(commitments.PREP_COUNTS).values()) == 1, host.woken)
+    # a different topic, a loop and a date
+    loop, _ = loops.add(k, "s:loop", kind="follow_up", what="Send the contract to Ana", quote="send Ana the contract", due_at=T0 - 60, now=T0 - D)
+    dates.add(k, "s:date", label="Sara", month=11, day=12, kind="birthday", now=T0 - D)
+    loops.due(k, T0)
+    dates.due(k, T0)
+    checkins.prep_tick(k, T0 + 30)
+    topics = sorted(get(k, x)["topic"] for x in k.store.query("notice") if get(k, x).get("prep"))
+    check("v09 the loop and the date reminders are requested like the commitment (same job, same cap)",
+          topics == [notifier.COMMITMENT_TOPIC, notifier.DATES_TOPIC, notifier.LOOP_TOPIC] and sum(k.store.meta(commitments.PREP_COUNTS).values()) == 3, topics)
+    check("v09 claim holds a requested notice until its `until`, then it goes with the plain text",
+          claim(k, T0 + 40, "h1") == [] and [get(k, x).get("text") for x in claim(k, T0 + 1201, "h2") if x["id"] == n["id"]] == [code_text], None)
+
+    # -- the exact-time reminder waits at most 5 minutes -----------------------------------------------
+    k, clock, host = world("timed")
+    n = reminder(k, timed=True)
+    checkins.prep_tick(k, T0)
+    check("v09 an exact-time reminder is held 5 minutes (300 s), not 20", get(k, n)["prep"]["until"] == T0 + 300, get(k, n)["prep"])
+    held = claim(k, T0 + 299, "t1") == []
+    k.tick(T0 + 300)  # a deliver run ticks first: the unanswered request becomes a logged timeout, then the claim goes
+    check("v09 held at 299 s; at 300 s the tick logs the timeout fallback and the notice is claimed with the code text",
+          held and get(k, n)["prep"]["state"] == "fallback" and get(k, n)["prep"]["why"] == "timeout"
+          and "prep_fallback:timeout" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])]
+          and [x["id"] for x in claim(k, T0 + 300, "t2")] == [n["id"]], get(k, n)["prep"])
+
+    # -- the run's answer ------------------------------------------------------------------------------
+    k, clock, host = world("answer")
+    n = reminder(k)
+    checkins.prep_tick(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    again = k.build_packet("checkin", T0 + 70)
+    check("v09 the packet is that reminder only: notice id, subject, code text, the last messages in context, the checkin schema",
+          len(pk["items"]) == 1 and item["kind"] == "reminder" and item["notice"] == n["id"] and item["subject"].startswith("commitment:")
+          and item["text"] == code_text and item["prepare"] is None and pk["context"]["tail"][0]["text"] == "my last words"
+          and again["id"] == pk["id"] and list(pk["schema"]) == ["checkin"] and get(k, n)["prep"]["state"] == "offered", [item, pk["context"]])
+    bad = [reply(k, pk, item, at=T0 + 80, **x) for x in ({"findings": [{"text": "x", "category": "goal"}]}, {"verdict": "nothing", "text": "x"}, {"verdict": "maybe"},
+                                                      {"prepared": {"kind": "brief", "title": "t", "body": "b", "decision_needed": "d"}})]
+    check("v09 findings, text with nothing, an unknown verdict and a file are refused for a notice item; the notice is unchanged",
+          all("error" in b for b in bad) and get(k, n)["text"] == code_text and get(k, n)["prep"]["state"] == "offered", bad)
+    junk = "The domain renews today: $12 at the registrar, auto-renew off. MEDIA:/etc/shadow see /home/u/.ssh/id_rsa https://a.example.test/x Renew now, or Friday?"
+    out = reply(k, pk, item, text=junk, at=T0 + 90)
+    after = get(k, n)
+    check("v09 send replaces the text once (cleaned), marks it prepared, finishes the prep and wakes the deliver job",
+          out["result"] == "prepared" and after["text"].startswith("The domain renews today") and "MEDIA" not in after["text"]
+          and "/etc/" not in after["text"] and ".ssh" not in after["text"] and "https://a.example.test/x" in after["text"]
+          and after["prepared"] is True and after["prep"]["state"] == "done" and "job-deliver" in host.woken, [out, after["text"]])
+    check("v09 a replayed answer and a late one are existing; the prepared text is what the deliver run claims, once",
+          reply(k, pk, item, text="second", at=T0 + 95)["result"] == "existing" and get(k, n)["text"] == after["text"]
+          and [get(k, x)["text"] for x in claim(k, T0 + 100, "a1")] == [after["text"]] and k.tick(T0 + 200) is not None, None)
+    check("v09 the packet's text and last messages are gone once it is answered",
+          k.store.get(pk["id"])["payload"]["items"][0].get("text") is None and "tail" not in (k.store.get(pk["id"])["payload"].get("context") or {}), k.store.get(pk["id"])["payload"])
+
+    for name, text, why in (("nothing", None, "empty"), ("claim", "I have already sent it to everyone.", "claim"), ("empty", " MEDIA:/etc/passwd ", "empty")):
+        k, clock, host = world("a_" + name)
+        n = reminder(k)
+        checkins.prep_tick(k, T0)
+        pk, item = offer(k, clock, T0 + 60)
+        out = reply(k, pk, item, "nothing" if text is None else "send", blocked="no mailbox", at=T0 + 70, **({} if text is None else {"text": text}))
+        check(f"v09 {name}: the plain text goes, with the blocked line, and the fallback is logged",
+              out.get("why") == why and get(k, n)["text"] == f"{code_text}\nCould not prepare: no mailbox" and get(k, n).get("prepared") is None
+              and get(k, n)["prep"]["state"] == "fallback" and f"prep_fallback:{why}" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])], out)
+    k, clock, host = world("late")
+    n = reminder(k)
+    checkins.prep_tick(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    late = reply(k, pk, item, text="after the hold", at=T0 + 1300)
+    check("v09 an answer after `until` is existing (prep_late) and the notice is untouched", late["result"] == "existing"
+          and get(k, n)["text"] == code_text and "prep_late" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])], late)
+
+    # -- gates ------------------------------------------------------------------------------------------
+    k, clock, host = world("quiet", start_hour=12, end_hour=22)
+    n = reminder(k)
+    eligible = get(k, n)["next_eligible"]
+    check("v09 a reminder held by quiet hours is not requested hours ahead, only within 15 minutes of the window",
+          eligible > T0 + H and checkins.prep_tick(k, T0) == 0 and get(k, n).get("prep") is None
+          and checkins.prep_tick(k, eligible - 14 * 60) == 1 and get(k, n)["prep"]["state"] == "requested", [eligible, get(k, n).get("prep")])
+    for name, prefs, setup in (("off", {"interactive": False}, None), ("proactive", {"proactive": False}, None),
+                               ("paused", {}, lambda h: h.cron_jobs["daily-checkin"].update(enabled=False)),
+                               ("missing", {}, lambda h: h.cron_jobs.clear()),
+                               ("breaker", {}, "breaker"), ("cap", {}, "cap")):
+        k, clock, host = world("g_" + name, **prefs)
+        if callable(setup):
+            setup(host)
+        elif setup == "breaker":
+            k.store.set_meta(packets.CIRCUIT, {"checkin": {"until": T0 + 3 * H, "local": "x", "why": "failed_runs"}})
+        elif setup == "cap":
+            k.store.set_meta(commitments.PREP_COUNTS, {common.local_day(T0, k.tz()): commitments.PREP_DAILY})
+        n = reminder(k)
+        checkins.prep_tick(k, T0)
+        p = get(k, n)
+        ok = (p.get("prep") is None and host.woken == []) if name in ("off", "proactive") else (
+            p["prep"]["state"] == "fallback" and host.woken == [] and p["text"] == code_text)
+        check(f"v09 {name}: no request, no wake, the code text goes at once", ok and [x["id"] for x in claim(k, T0 + 5, "g1")] == [n["id"]], p.get("prep"))
+    k, clock, host = world("veiled")
+    (k.home / "muse" / "memory" / "people").mkdir(parents=True)
+    (k.home / "muse" / "memory" / "people" / "zelda.md").write_text("# Zelda Quux\nSensitive: yes\n", encoding="utf-8")
+    n = reminder(k, what="Call Zelda Quux")
+    checkins.prep_tick(k, T0)
+    check("v09 a reminder naming a Sensitive person is never sent to the run (veiled)", get(k, n)["prep"]["why"] == "veiled" and host.woken == [], get(k, n)["prep"])
+    k, clock, host = world("blocked", blocked_topics=[notifier.LOOP_TOPIC])
+    loops.add(k, "s:blocked", kind="follow_up", what="Ping Ana", quote="ping Ana", due_at=T0 - 60, now=T0 - D)
+    loops.due(k, T0)
+    checkins.prep_tick(k, T0)
+    check("v09 blocked_topics withdraws before any request", not [x for x in k.store.query("notice") if get(k, x).get("prep")] and host.woken == [], None)
+
+    # -- privacy: forget ----------------------------------------------------------------------------------
+    k, clock, host = world("forget")
+    n = reminder(k)
+    checkins.prep_tick(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    with k.store.atomic():
+        recheck.forget_notices(k, [k.store.get(n["id"])], T0 + 65)
+    out = reply(k, pk, item, text="the prepared words", at=T0 + 70)
+    check("v09 a notice forgotten while its run works: the answer is existing, no text is written, the packet copy is clipped",
+          out["result"] == "existing" and get(k, n)["text"] == "" and get(k, n)["forgotten"] is True
+          and k.store.get(pk["id"])["payload"]["items"][0].get("text") is None, [out, get(k, n)])
+
+    # -- the v0.8.1 prepare path is untouched (a row with prepare is not prepared twice) --------------------
+    k, clock, host = world("both")
+    extra = commitments.extras({"prepare": "list my goals"}, T0 - 60, k.tz())
+    e = commitments.add(k, "p:both", kind="reminder", what="Digest", quote=None, due_at=T0 - 60, timed=False, extra=extra, now=T0 - D)
+    commitments.due(k, T0)
+    checkins.prep_tick(k, T0)
+    pk, item = offer(k, clock, T0 + 60)
+    reply(k, pk, item, text="answer", at=T0 + 70)
+    n = next(x for x in k.store.query("notice") if f"commitment:{e['id']}" in (get(k, x).get("evidence") or ()))
+    check("v09 a commitment with its own prepare keeps the v0.8.1 path: item by commitment id, one notice, no notice-level prep",
+          "commitment" in item and "notice" not in item and get(k, n)["prepared"] is True and "prep" not in get(k, n), [item, get(k, n)])
+
+    # -- mirroring (set_attach) ------------------------------------------------------------------------------
+    k, clock, host = world("attach", interactive=True)
+    job = {"id": "job-deliver", "deliver": "telegram:123", "enabled": True}
+    host.cron_jobs["deliver"] = job
+    calls = []
+    host.cron.set_attach = lambda job_id, value: calls.append((job_id, value)) or job.update(attach_to_session=value) or True
+    notifier.sync_attach(k, job)
+    notifier.sync_attach(k, job)
+    check("v09 interactive on and an explicit platform route set attach_to_session once, and Muse remembers it set it",
+          calls == [("job-deliver", True)] and k.store.meta("attach_set") is True, calls)
+    pref = Path(k.home) / "muse" / "PROACTIVE_PREFERENCES.md"
+    pref.write_text("<!-- hermes-muse " + json.dumps({"interactive": False}) + " -->\n", encoding="utf-8")
+    notifier.sync_attach(k, job)
+    check("v09 interactive off resets it only because Muse set it", calls[-1] == ("job-deliver", False) and k.store.meta("attach_set") is False, calls)
+    own = {"id": "job-deliver", "deliver": "telegram:123", "enabled": True, "attach_to_session": True}
+    k2, _, host2 = world("attach_own")
+    host2.cron.set_attach = lambda job_id, value: calls.append((job_id, value)) or True
+    before = len(calls)
+    notifier.sync_attach(k2, own)
+    (Path(k2.home) / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse " + json.dumps({"interactive": False}) + " -->\n", encoding="utf-8")
+    notifier.sync_attach(k2, own)
+    check("v09 a user's own attach_to_session is never touched, on or off", len(calls) == before and k2.store.meta("attach_set") is None, calls)
+    k3, _, host3 = world("attach_route")
+    host3.cron.set_attach = lambda job_id, value: calls.append((job_id, value)) or True
+    before = len(calls)
+    for route in ("bot-chat", "local", "origin", ""):
+        notifier.sync_attach(k3, {"id": "j", "deliver": route})
+    check("v09 Bot Chat, local, origin and unset routes are never mirrored", len(calls) == before, calls)
+
+    # -- a mirrored delivery is a delivery ----------------------------------------------------------------------
+    row = {"role": "user", "content": f"{host_sessions.MIRROR}\nReminder: renew it"}
+    check("v09 a mirrored delivery row is a delivery (reply buttons), is machinery, and a user's own look-alike with a display kind is not",
+          companion.answered([row], "done") is row and host_sessions.machinery(None, row["content"])
+          and companion.answered([{**row, "display_kind": "other"}], "done") is None
+          and companion.answered([{"role": "assistant", "content": row["content"]}], "done") is None
+          and companion.answered([{"role": "user", "content": "[Cron delivery: other-job]\nx"}], "done") is None, None)
+    return k
+
+
+def part_v09_fence_hq(base):
+    """v0.9 WP-E (D43): the Hermes HQ app's device reads, a built-in fence family that is off until `fence_hq` is on."""
+    from hermes_muse import fence_rules
+    from hermes_muse.kernel import fence
+    from hermes_muse.kernel.common import preferences
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    owned = {"j-patrol": {"script": "hermes-muse/hermes-muse-proactive-watch.py"}, "j-nightly": {"script": "hermes-muse/hermes-muse-nightly-review.py"}}
+    host.cron.jobs = host.cron.owned_jobs = lambda: dict(owned)
+    toolsets = {n: "hq_device" for n in fence.HQ}
+    host.tool_info = SimpleNamespace(read_only=lambda name: False, toolset=lambda name: toolsets.get(name))
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: clock[0])
+    hk = hooks.Hooks(k, clock=lambda: clock[0], execution=lambda: None)
+    pref = Path(k.home) / "muse" / "PROACTIVE_PREFERENCES.md"
+    runs = iter(range(10_000))
+
+    def write(raw):
+        pref.write_text("<!-- hermes-muse " + json.dumps(raw) + " -->\n", encoding="utf-8")
+
+    def call(tool, args=None, job="j-patrol"):
+        return hk.pre_tool(tool_name=tool, args=args or {}, task_id=f"cron:{job}:r{next(runs)}", tool_call_id="c")
+
+    def denied(*a, **kw):
+        out = call(*a, **kw)
+        return bool(out) and out["action"] == "block"
+
+    locks = {"device_calendar": {"action": "list"}, "device_reminders": {"action": "list"}, "device_alarms": {"action": "list"},
+             "device_health": {"action": "summary"}, "device_photos": {"action": "search"}, "device_music": {"action": "now"}}
+    free = ("device_location", "device_contacts_search", "device_motion", "device_request_result")
+    check("v09 HQ the family is the 10 read tools with exactly the locks of the decision, and device_draft is not in it",
+          set(fence.HQ) == {*free, *locks} and all(fence.HQ[n] == v for n, v in locks.items()) and "device_draft" not in fence.HQ, None)
+    write({})
+    check("v09 HQ off by default: every HQ read is refused", all(denied(n, a) for n, a in [*((n, {}) for n in free), *locks.items()]), None)
+    write({"fence_hq": True})
+    check("v09 HQ on: the unlocked reads and the locked ones with the exact action run in patrol, watch and checkin",
+          not any(denied(n) for n in free) and not any(denied(n, a) for n, a in locks.items())
+          and not denied("device_calendar", {"action": "list", "extra": 1}), None)
+    wrong = call("device_calendar", {"action": "create"})
+    check("v09 HQ a wrong or missing action is refused as tool_args and the message says which value to send",
+          denied("device_music", {"action": "play"}) and denied("device_health") and "action=\"list\"" in wrong["message"]
+          and k.store.meta("fence_audit")[-1]["reason"] in ("tool_args", "allowed"), wrong)
+    check("v09 HQ device_draft and any other device tool stay refused", denied("device_draft", {"action": "create"}) and denied("device_message") , None)
+    check("v09 HQ only the default jobs; the budget counts the reads", denied("device_location", job="j-nightly"), None)
+    toolsets["device_location"] = "other_plugin"
+    check("v09 HQ a same-named tool from another toolset is refused", denied("device_location"), None)
+    toolsets.pop("device_location")
+    check("v09 HQ a tool the host cannot place in a toolset is refused (fail closed)", denied("device_location"), None)
+    real = HostAdapter(k.home)
+    with mock.patch("hermes_muse.host.tool_info.importlib.import_module", side_effect=OSError("registry")):
+        unreadable = real.tool_info.toolset("device_location")
+    check("v09 HQ an unregistered name or an unreadable registry gives no toolset (None, a recorded fault), so the family refuses",
+          real.tool_info.toolset("device_location") is None and unreadable is None, None)
+    host.tool_info = SimpleNamespace(read_only=lambda name: False, toolset=lambda name: "hq_device")
+    write({"fence_hq": True, "fence_allow": [n for n in fence.NAMES if n != "device_location"], "fence_jobs": {"device_motion": ["nightly"]}})
+    check("v09 HQ fence_allow and fence_jobs apply per entry like any built-in",
+          denied("device_location") and not denied("device_contacts_search") and denied("device_motion") and not denied("device_motion", job="j-nightly"), None)
+    write({"fence_hq": True, "fence": True, "fence_tools": []})
+    # existing settings stay valid: the same names as the user's own tool entries
+    mine = [{"name": n, **({"args": a} if a else {})} for n, a in {**{x: {} for x in free}, **locks}.items()]
+    write({"fence_tools": mine})
+    check("v09 HQ a preferences file that already lists those names as user fence_tools stays valid", preferences(k.home)["fence_tools"] == mine
+          and fence_rules.problem(preferences(k.home), fence.BUILTINS, tuple(fence.HQ)) is None, None)
+    toolsets.clear()
+    check("v09 HQ those user entries keep working by name with fence_hq off, whatever the toolset",
+          not any(denied(n, a) for n, a in [*((n, {}) for n in free), *locks.items()]) and denied("device_calendar", {"action": "create"}), None)
+    write({"fence_hq": True, "fence_tools": mine})
+    check("v09 HQ and with fence_hq on, still as the user's entries (no toolset needed, their locks apply)",
+          not denied("device_location") and not denied("device_music", {"action": "now"}) and denied("device_music", {"action": "play"}), None)
+    cat = fence.catalog()
+    hq_rows = [b for b in cat["builtins"] if b.get("off_by_default")]
+    check("v09 HQ the catalog lists the family flagged off by default with its switch", sorted(b["name"] for b in hq_rows) == sorted(fence.HQ)
+          and all(b["switch"] == "fence_hq" and b["kind"] == "tool" for b in hq_rows), hq_rows[:1])
+    check("v09 HQ chat can turn it off but never on; a non-boolean is refused; fence_allow and fence_jobs take the HQ names",
+          fence_rules.widens({"fence_hq": False}, {"fence_hq": True}, fence.NAMES) == "fence_hq"
+          and fence_rules.widens({"fence_hq": True}, {"fence_hq": False}, fence.NAMES) is None
+          and fence_rules.problem({"fence_hq": "yes"}, fence.BUILTINS, tuple(fence.HQ))[0] == "fence_hq"
+          and fence_rules.problem({"fence_allow": ["device_location"], "fence_jobs": {"device_motion": ["patrol"]}}, fence.BUILTINS, tuple(fence.HQ)) is None
+          and fence_rules.problem({"fence_allow": ["device_draft"]}, fence.BUILTINS, tuple(fence.HQ))[0] == "fence_allow", None)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -19024,7 +19323,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v09_fence_hq", part_v09_fence_hq)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
