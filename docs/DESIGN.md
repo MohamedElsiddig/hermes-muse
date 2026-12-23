@@ -1144,7 +1144,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
+`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
@@ -1195,14 +1195,21 @@ commitment reminder's body includes its quote, which the user already received; 
 model-category notices). `GET
 /commitments` takes `state=open` (default) or `state=all`: open rows first ordered by due then created, `all` appends
 terminal rows newest first; each row is `id`, `what` (clipped), `kind`, `state`, `due_at`, `created`, `reminded_at`
-with no `quote` or `signal_ref`, and forgotten rows are omitted. Five host-token POST routes share a write prelude
+with no `quote` or `signal_ref`, plus, only when set (so a plain row keeps exactly these fields), `prepare` (whole, redacted at write),
+`output`, `repeat` (`{every, n?, weekday, day, at}`, profile time), `occurrences` and `prep_state`; forgotten rows are omitted. Five host-token POST routes share a write prelude
 (401 without token, `?profile=` via `home_for(None)`, `selected_profile` rejected with 400, 32 KiB body cap,
 migrating marker 503, `state-v2.db` absent 404 and never initialized, `Cache-Control: no-store` on every response and
 error): `POST /notices/{id}/feedback` accepts `{"value": useful|not_useful|stop}` only for sent model-category
 notices (404 missing or non-notice, 409 unsent or code category, same value returns `unchanged` without a write);
 `POST /commitments/{id}/close` accepts `{"state": done|dropped}` (404 missing, non-commitment or forgotten, same
-terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST
-/commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
+terminal returns `unchanged`, other terminal or expired 409, re-reads after a close race); `POST /commitments/{id}/update`
+accepts any of `what`, `due_at` (epoch seconds; it cannot be cleared here), `prepare` (as typed: a host-token Dashboard
+is the user, as with `PUT /preferences`; `""` clears it and its output), `repeat` (`day|weekdays|week|month|days|none`),
+`every_days` and `output`, and calls kernel `commitments.update` only, so its rules are the chat's (a due time alone moves
+only this occurrence of a series; a repeat re-anchors it at the due time). Shape errors and the kernel's validation errors
+are 400 with the field, a finished commitment 409, missing, forgotten or non-commitment ids 404. The Commitments card shows
+the repeat in words and a 120-character prepare line, and its Edit disclosure sends only the fields the user changed (a
+resent due time would re-arm the reminder); there is no create here. `POST /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
 after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`; `POST /checkin` takes an empty body and calls kernel `checkins.request` (Check In Now: 409 with
