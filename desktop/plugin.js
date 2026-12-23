@@ -474,7 +474,7 @@ function museInitialDrafts(prefs) {
   const fields = prefs && prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
   const values = {};
   for (const name of Object.keys(fields)) {
-    if (name === 'brief' || MUSE_FENCE_FIELDS.includes(name) || museIsTopicField(fields[name])) continue;
+    if (MUSE_SWITCH_FIELDS.includes(name) || MUSE_FENCE_FIELDS.includes(name) || museIsTopicField(fields[name])) continue;
     values[name] = museSavedText(prefs, name);
   }
   return {values, topics: museSavedTopics(prefs), topicInput: ''};
@@ -503,7 +503,7 @@ function museParseNumber(name, schema, raw) {
   return {ok: true, value};
 }
 function museDeliveryDesired(desired) {
-  return Boolean(desired && typeof desired === 'object' && Object.keys(desired).some(key => key !== 'brief'));
+  return Boolean(desired && typeof desired === 'object' && Object.keys(desired).some(key => !MUSE_SWITCH_FIELDS.includes(key)));
 }
 function museSameTopics(a, b) {
   const left = Array.isArray(a) ? a : [], right = Array.isArray(b) ? b : [];
@@ -527,6 +527,7 @@ function museFieldHint(name, schema) {
 
 // -- Background job permissions (the fence): the entry rules come from the server (GET /settings `fence.rules`), so the
 // page checks a command with the patterns the server uses; the server still validates every write.
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours'];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 function museFenceOrder(catalog, jobs) { return catalog.jobs.filter(j => (jobs || []).includes(j)); }
 function museFenceInitial(prefs, catalog) {
@@ -792,7 +793,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         const next = value && typeof value === 'object' ? value.preferences : null;
         if (!next || typeof next !== 'object') throw new Error('The server did not return the saved preferences.');
         const hasNextBrief = Object.prototype.hasOwnProperty.call(value, 'next_brief');
-        const deliverySave = Object.keys(desired).some(key => key !== 'brief');
+        const deliverySave = Object.keys(desired).some(key => !MUSE_SWITCH_FIELDS.includes(key));
         setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null, fenceSaved: Object.keys(desired).some(key => MUSE_FENCE_FIELDS.includes(key)),
           drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
       } catch (e) {
@@ -1672,11 +1673,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         } else {
           const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
           const showBrief = writes.includes('brief');
-          const deliveryFields = Object.keys(fieldSchemas).filter(name => name !== 'brief' && !MUSE_FENCE_FIELDS.includes(name) && writes.includes(name));
+          const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !MUSE_FENCE_FIELDS.includes(name) && writes.includes(name));
+          const showTimed = writes.includes('timed_reminders_quiet_hours');
           const showDelivery = deliveryFields.length > 0;
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
           const showFence = Boolean(fenceCatalog) && MUSE_FENCE_FIELDS.every(name => writes.includes(name) && fieldSchemas[name]);
-          if (showBrief || showDelivery || showFence) {
+          if (showBrief || showTimed || showDelivery || showFence) {
             const brief = !!(prefs.values && prefs.values.brief === true);
             const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
             const descId = 'muse-brief-desc';
@@ -1765,6 +1767,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
               h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'),
               brief && museNextBriefText(data.next_brief) && h('p', {key:'next', className:'muse-sub'}, 'Next brief: ' + museNextBriefText(data.next_brief)));
+            const timedOn = !(prefs.values && prefs.values.timed_reminders_quiet_hours === false);
+            const timedCard = showTimed && h('div', {className:'muse-switch'},
+              h('label', null,
+                h('input', {id:'muse-timed-reminders', type:'checkbox', role:'switch', checked: timedOn, disabled,
+                  'aria-describedby':'muse-timed-reminders-desc', onChange: e => saveSettings({timed_reminders_quiet_hours: Boolean(e.target.checked)})}),
+                h('span', null, 'Exact-time reminders come through during quiet hours'),
+                h('span', {className:'muse-switch-state'}, timedOn ? 'On' : 'Off')),
+              h('p', {id:'muse-timed-reminders-desc', className:'muse-sub'}, 'When off, reminders wait until your waking hours start.'));
             const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
               h('h3', {className:'muse-card-head'}, 'Proactive delivery'),
               ...deliveryFields.map(renderDeliveryField),
@@ -1877,7 +1887,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   fenceDirty && h('span', {className:'muse-badge warn', role:'status'}, 'Unsaved permission changes')));
             }
             settingsNode = h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settingsCurrent.saving ? true : undefined},
-              briefCard, deliveryCard, fenceCard, ...alerts);
+              briefCard, deliveryCard, timedCard, fenceCard, ...alerts);
           }
         }
       }
