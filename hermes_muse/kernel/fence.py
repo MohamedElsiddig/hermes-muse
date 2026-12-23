@@ -230,10 +230,9 @@ def message(tool, reason, home=None, job=None, need=None):
                 "notify_when_ready set to false; if the phone has not answered yet, collect the result later in this run "
                 "with mobile_request_result.")
     if tool == "tool_call" and reason == "not_read_only":  # the wrapper never reaches the inner tool: say how to recover
-        return ("Muse refused tool_call: the wrapper is not a read-only tool, so the tool inside it was never reached and "
-                "nothing was submitted. Call muse_job (or muse_manage) directly with its own arguments; if you do send "
-                'tool_call, `calls` must be valid JSON, resent as {"calls":[{"name":"muse_job","arguments":{"action":'
-                '"submit",...}}]}. Fix the JSON and retry once.')
+        return ("Muse refused tool_call: Hermes could not read this tool_call (`calls` is not valid JSON), so the inner tool was never "
+                "reached and nothing was submitted. Resend once with valid JSON, "
+                '{"calls":[{"name":"muse_job","arguments":{"action":"submit",...}}]}, or call muse_job directly.')
     text = (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
             "no shell, code, file writes, memory, messages, scheduling or connectors. Do not retry or work around it; "
             "report a source you cannot read as an error and submit your results with the Muse tools.")

@@ -9,6 +9,6 @@ Script Output is one check-in packet: the slot (`morning`, `midday`, `evening` f
 - A `reminder` item: do what its `prepare` says, or, without one, at most one read-only check that helps the user act on it (your read-only tools, `muse_manage read`); answer `send` with `text` in your own voice and the user's language (see the packet's `tail`): the result first, then the one question that settles it (`prepared` only when `output` asks for a file or draft). Say in `blocked` what you may not read. Nothing useful: `nothing`; the user still gets the plain text.
 - For `evening`, look at tomorrow: early starts, travel, weather for a known plan, what to prepare.
 - Nothing needs the user: answer `nothing`. Silence is a good check-in.
-- Submit by calling `muse_job` directly with valid JSON arguments (`action` `submit`); if a call is refused, fix the JSON and retry once.
+- Submit by calling `muse_job` directly with valid JSON arguments (`action` `submit`); if a call is refused as unreadable JSON, fix it and resend once.
 
 Then answer exactly `[SILENT]`.

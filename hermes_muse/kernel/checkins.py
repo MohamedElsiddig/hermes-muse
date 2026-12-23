@@ -459,14 +459,14 @@ _wake_deliver = commitments.wake_deliver  # a notice that fell back to the plain
 
 
 def _until(k, q, now):
-    """End of the wait for a prepared run: an exact-time reminder is never more than PREP_ON_TIME past its due time, however late
-    it was drafted; any other notice waits PREP_TIMEOUT from the request."""
+    """End of the wait for a prepared run: an exact-time reminder waits until PREP_ON_TIME past its due time, however early it was
+    requested or late it was drafted; any other notice waits PREP_TIMEOUT from the request."""
     if not q.get("on_time"):
         return now + commitments.PREP_TIMEOUT
     ref = next((r.split(":", 1)[1] for r in q.get("evidence") or [] if r.startswith("commitment:")), None)
     c = k.store.get(ref) if ref else None
     due = (c["payload"].get("due_at") if c else None) or q.get("next_eligible") or now
-    return min(now, due) + PREP_ON_TIME
+    return due + PREP_ON_TIME
 
 
 def prep_tick(k, now):

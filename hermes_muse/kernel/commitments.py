@@ -434,6 +434,7 @@ def _record(k, e, now):
 
 
 def reoffer(k, prep, now):
+    # a submitted-but-rejected item (its prep still `offered`) can be offered again, bounded by PREP_TRIES
     """Whether an offered, unanswered reminder may be offered again: its packet's lease ran out, or the packet is no longer issued
     (its run ended: a failed run frees it at once, so a short exact-time window still gets its second try)."""
     return now >= prep.get("offered_at", 0) + PREP_LEASE or not any(
