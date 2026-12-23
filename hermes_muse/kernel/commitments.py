@@ -318,7 +318,13 @@ def listed(p, now, tz):
     """Whether a commitment payload belongs on the open-commitments line: due today or reminded in the last 24 hours."""
     due, reminded = p.get("due_at"), p.get("reminded_at")
     return (type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == datetime.fromtimestamp(now, tz).date()
-            or type(reminded) in (int, float) and now - D <= reminded <= now)
+            or reminded_lately(p, now))
+
+
+def reminded_lately(p, now):
+    """Reminded in the last 24 hours and the notice is out (an exact-time one drafted ahead is held until it is due)."""
+    reminded, due = p.get("reminded_at"), p.get("due_at")
+    return type(reminded) in (int, float) and now - D <= reminded <= now and not (type(due) in (int, float) and due > now and due - reminded <= NOTICE_LEAD)
 
 
 def _notice_text(what, quote):
@@ -370,7 +376,7 @@ def due(k, now):
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
                            extra={"on_time": True, "not_before": p["due_at"]} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
-            handled, sent = handled + 1, sent + bool(p.get("timed") and not ahead)  # an exact-time one drafted at its time, no earlier, goes out now
+            handled += 1
     if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout
         k.adapter.cron.wake(woke["id"])
     if sent:  # a fallback or ready answer drafted now goes out now, not at the next 10-minute delivery cycle

@@ -103,13 +103,13 @@ def commitments_line(rows, now, tz, short=False):
         if not commitments.listed(p, now, tz):
             continue
         due_today = type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == datetime.fromtimestamp(now, tz).date()
-        reminded_recent = type(reminded) in (int, float) and now - D <= reminded <= now
+        reminded_recent = commitments.reminded_lately(p, now)
         parts = []
         if due_today:
             parts.append(f"due {_stamp(due, tz)} profile time")
         if reminded_recent:
             parts.append(f"reminded {_stamp(reminded, tz)} profile time")
-        what = one_line(p.get("what"), commitments.WHAT_MAX)
+        what = one_line(p.get("what"), 80 if short else commitments.WHAT_MAX)
         series = ""
         if p.get("repeat"):  # a plain row keeps the v0.7 text byte for byte
             r = p["repeat"]
@@ -347,9 +347,10 @@ class Hooks:
         lines += self.reply_hint(kwargs, now, lines)
         lines += self.setup_hint(session_id, kwargs, now, lines)
         # the reminder offer has the room before the open-commitments line: with an offer that line shrinks to its rows
-        offer = self.offer_hint(session_id, kwargs, now, [line for line in lines if line is not commit])
+        short = self.commitment_hint(now, short=True)
+        offer = self.offer_hint(session_id, kwargs, now, [line for line in lines if line is not commit] + ([short] if short else []))
         if offer and commit:
-            lines[lines.index(commit)] = self.commitment_hint(now, short=True)
+            lines[lines.index(commit)] = short
         lines += offer
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None

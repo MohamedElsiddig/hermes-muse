@@ -214,8 +214,9 @@ def about_open(k, message, now):
     """Whether a message is about a commitment on the open-commitments line (due today or reminded lately): it answers a
     reminder (snooze, done...) or shares words with one."""
     said, tz = _words(message), k.tz()
-    return bool(REPLYING.search(message) or any(said & _words(c["payload"].get("what") or "") for c in k.store.query("commitment", state="open")
-                                                if commitments.listed(c["payload"], now, tz)))
+    rows = [c["payload"].get("what") or "" for c in k.store.query("commitment", state="open")
+            if commitments.listed(c["payload"], now, tz)]
+    return bool(rows and (REPLYING.search(message) or any(said & _words(w) for w in rows)))
 
 
 def reminder_offer(k, session_id, message, history, now, taken=()):

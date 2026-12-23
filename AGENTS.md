@@ -731,6 +731,7 @@ Hermes 宿主
 - 复盘规则用正则匹配中英文关键词，属于启发式。
 - `recent_outcomes` 的标识符提取用正则，属于启发式，只作 look-first 的参考证据、不是状态账本：只扫描每个结果头尾各 8k，可能漏掉标识符或带进无关路径；窗口 24 小时、最多 10 行，cron 会话只覆盖 `cron_sessions` 找到的（`since` 之后启动的），可能漏掉更早的工作；宿主读取失败返回 `[]`（没有任何写入依赖它）。
 - 已标注的 shortcut：
+  - 提前起草的准点提醒（`not_before`）按起草当天计每日预算（`spent_today`），不按到点那天，跨午夜的边界上可能多放或少放一条（`notifier.schedule`）；
   - 迁移来的 watch 如果没有 expires，给 30 天（`migrate._watches`）；
   - `install.current` 不检查 launcher 文件和 watch job：它们被手动删除后，要到下次代码变化或 `cutover.py apply` 才恢复；
   - 安装时解析不了 prompt 的旧 watch 保留原 prompt，需要用户重建（`install.jobs`）；
