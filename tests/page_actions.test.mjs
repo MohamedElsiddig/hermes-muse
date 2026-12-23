@@ -3957,6 +3957,61 @@ test('Limit choices map No limit to null and Off to 0, and the stepper clamps at
   page.unmount();
 });
 
+test('Every setting row has one control column; the stepper is off for No limit and Off and saving sends the same values', async () => {
+  const puts = [];
+  const base = settingsFull({values: {ordinary_per_day: null, urgent_per_day: 3}});
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  });
+  const rows = nodes(tree).filter(n => n.props.className === 'muse-set');
+  assert.ok(rows.length >= 10);
+  for (const row of rows) assert.equal(row.children.filter(c => c && c.props && /^muse-set-ctl\b/.test(c.props.className)).length, 1, 'one control column in ' + row.props['aria-labelledby']);
+  for (const name of ['ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'daily_max', 'topic_pause_after']) {
+    const row = rows.find(r => r.props['aria-labelledby'] === 'muse-set-' + name);
+    const ctl = row.children.find(c => c && c.props && c.props.className === 'muse-set-ctl');
+    assert.ok(nodes(ctl).some(n => n.props.role === 'radiogroup') && nodes(ctl).some(n => n.props.className === 'muse-stepper'), name + ' radios and stepper in the control column');
+  }
+  const stepper = (t, name) => nodes(nodes(t).find(n => n.props.className === 'muse-set' && n.props['aria-labelledby'] === 'muse-set-' + name)).find(n => n.props.className === 'muse-stepper');
+  const off = (t, name) => nodes(stepper(t, name)).filter(n => n.tag === 'button' || n.tag === 'input').map(n => n.props.disabled);
+  assert.deepEqual(off(tree, 'ordinary_per_day'), [true, true, true], 'No limit disables the stepper');
+  assert.equal(inputById(tree, 'muse-pref-ordinary_per_day').props.value, '', 'the value is kept');
+  assert.deepEqual(off(tree, 'time_sensitive_per_day'), [false, false, false], 'Up to keeps it live');
+  await radio(tree, 'Time-sensitive notices a day', 'Off').props.onClick();
+  let t = await page.settle();
+  assert.deepEqual(off(t, 'time_sensitive_per_day'), [true, true, true], 'Off disables the stepper');
+  assert.equal(inputById(t, 'muse-pref-time_sensitive_per_day').props.value, '0');
+  await radio(t, 'Everyday notices a day', 'Up to').props.onClick();
+  t = await page.settle();
+  assert.equal(off(t, 'ordinary_per_day').some(Boolean), false, 'Up to enables it again');
+  await radio(t, 'Everyday notices a day', 'No limit').props.onClick();
+  await radio(t, "Muse's own messages a day", 'No limit').props.onClick();
+  t = await page.settle();
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', time_sensitive_per_day: 0, daily_max: null}]);
+  page.unmount();
+});
+
+test('A nested fold toggling does not open or close the fold around it', async () => {
+  const {page, tree} = await fenceManage(async () => ({}));
+  const outer = t => nodes(t).find(n => n.tag === 'details' && n.props.className === 'muse-disclose muse-card');
+  const el = open => ({open});
+  let t = tree, own = el(true);
+  outer(t).props.onToggle({target: own, currentTarget: own});
+  t = await page.settle();
+  assert.equal(outer(t).props.open, true, 'the outer fold opens');
+  // React bubbles an inner <details> toggle to the outer onToggle; its target is the closed inner fold
+  outer(t).props.onToggle({target: el(false), currentTarget: el(true)});
+  t = await page.settle();
+  assert.equal(outer(t).props.open, true, 'closing an inner fold leaves the outer one open');
+  own = el(false);
+  outer(t).props.onToggle({target: own, currentTarget: own});
+  t = await page.settle();
+  assert.equal(outer(t).props.open, false, 'the outer fold still closes');
+  page.unmount();
+});
+
 test('Switch rows save only their field and show Saving… then Saved', async () => {
   const hold = deferred(), puts = [];
   const {page, tree} = await manageWith(async (path, scope, opts) => {
