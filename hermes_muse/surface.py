@@ -594,7 +594,7 @@ class Surface:
             out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view)
             return out if user else {f: v for f, v in out.items() if f != "decisions"}
         if kind in CONTENT:
-            return self.read_content(kind, d)
+            return self.read_content(kind, d, user)
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
@@ -644,11 +644,15 @@ class Surface:
             raise KeyError(f"unknown {kind} {entity_id!r}; list them with read(kind={kind})")
         return e
 
-    def read_content(self, kind, d):
+    def read_content(self, kind, d, user=True):
         if not d.get("id") and kind in ("note", "dream", "goal_file", "artifact"):
             base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT, "artifact": "artifacts"}[kind]
             return {"kind": kind, "names": self.files.names(base)[-(d.get("limit", 25)):]}
         rel = content_path(kind, d.get("id") or "current")
+        if kind == "artifact" and not user and any(  # a draft's body and recipients are for the user alone
+                "draft" in ((e["payload"].get("card")) or {}) and (e["payload"].get("artifact") or {}).get("path") == rel
+                for e in self.k.store.query("notice", contains=rel)):
+            raise PermissionError("this file is a draft for the user to approve; a job run cannot read it")
         try:
             raw = self.files.read(rel)
         except FileNotFoundError:

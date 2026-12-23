@@ -216,7 +216,7 @@ def grant(k, session_id, notice_id, now):
 
 
 def _approved(k, notice_id, session_id, now):
-    """Raise unless the user themselves said send: a recorded clarify "Send" (consumed here), else "send" in their latest message."""
+    """Raise unless the user themselves said send: a recorded clarify "Send" (consumed here), else "send" in their latest message when exactly one draft is live."""
     if not session_id:
         raise ValueError("send needs the user's approval in their own turn: ask them with clarify, or have them type send")
     from .recheck import live_key
@@ -231,6 +231,8 @@ def _approved(k, notice_id, session_id, now):
     said = str((turn or {}).get("content") or "")
     if not SEND_WORD.search(said) or NOT_SEND.search(said):
         raise ValueError("the user has not approved sending: ask them with clarify (Send) or have them type send, then call send again")
+    if sum("draft" in e["payload"]["card"] for e in live(k.store, now)) > 1:  # a bare "send" does not say which draft
+        raise ValueError("several drafts are waiting, so a typed send is not enough: ask the user with clarify for this draft (its Send choice), or have them name it")
 
 
 def send(k, notice_id, now, session_id=None):
