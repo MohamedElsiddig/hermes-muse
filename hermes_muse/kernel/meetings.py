@@ -59,10 +59,13 @@ def observed(k, item, now):
         return None if p["response"] == "declined" else k.store.create(
             "meeting", key, {**p, "override": None, "prep_notice": None, "prep_offers": 0, "capture_notice": None},
             deadline=deadline, now=now, reason="meeting:seen")
-    if p["response"] == "declined" and row["state"] == "upcoming":
+    moved = row["state"] == "upcoming" and row["payload"]["start"] != p["start"]
+    if (p["response"] == "declined" or moved) and row["state"] == "upcoming":
         n = k.store.get(row["payload"].get("prep_notice") or "")
         if n and n["state"] in notifier.UNSENT:
-            notifier.withdraw(k, n["id"], reason="meeting_declined", now=now, by_code=True)
+            notifier.withdraw(k, n["id"], reason="meeting_declined" if p["response"] == "declined" else "meeting_moved", now=now, by_code=True)
+            if moved:  # the new window offers a prep again
+                p = {**p, "prep_notice": None, "prep_offers": 0}
     to = {"upcoming": "cancelled" if p["response"] == "declined" else None,
           "cancelled": None if p["response"] == "declined" else "upcoming"}[row["state"]]
     return patch(k.store, row["id"], to, reason="meeting:" + (to or "seen"), payload=p, deadline=deadline, now=now)

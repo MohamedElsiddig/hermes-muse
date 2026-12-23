@@ -26,7 +26,7 @@ def remember(k, kind, title, *, rationale="", expires=None, extra=None, now):
     return {"result": "renewed" if e["version"] > 1 else "recorded", "id": e["id"], "expires": e["deadline"]}
 
 
-def feedback(k, e, value, note="", *, now, choice=None):
+def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
     """The user's reaction; a finding resolves or is dismissed, stop ends an interest/idea, drops a commitment or
     removes an annual date and withdraws an unsent notice, useful accepts and not_useful/stop dismiss an opportunity
     or suggestion, `answered` records the user's answer to a sent question notice (choice and/or note) without
@@ -51,7 +51,7 @@ def feedback(k, e, value, note="", *, now, choice=None):
     if value in deck.ACTIONS:
         if e["kind"] != "notice":
             raise ValueError(f"value={value} applies only to a notice with a card")
-        return deck.ACTIONS[value](k, e["id"], now)
+        return deck.send(k, e["id"], now, session_id) if value == "send" else deck.ACTIONS[value](k, e["id"], now)
     mark = {"feedback": {"value": value, "note": note, "at": now}}
     if e["kind"] == "suggestion":
         if value not in ("useful", "not_useful", "stop"):
@@ -86,6 +86,8 @@ def feedback(k, e, value, note="", *, now, choice=None):
             moved = patch(k.store, e["id"], reason=f"feedback:{value}", now=now,
                           payload={**mark, **(artifacts.acted(current["payload"]) if value == "useful" else {})})
             notifier.record_feedback(k.store, current["payload"], value, now)
+            if value != "useful":  # a draft the user rated down is never sent
+                deck.void_card(k, e["id"], now)
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if e["kind"] == "commitment" and value == "stop":
         with k.store.atomic():

@@ -492,7 +492,8 @@ class Surface:
                 **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
-        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
+        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
+                                session_id=(call or {}).get("session_id"))
 
     def muse_manage_commitment_update(self, d, call):
         if not ({"state", "due_at", "what"} & set(d)):
@@ -597,9 +598,12 @@ class Surface:
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
-        if kind == "meeting" and call.get("kind") != "user":  # a title that names a hidden person, or is Sensitive, is not for a job run
-            shown = (lambda ok: lambda e: ok({"payload": {"subject": e["payload"]["title"], "private": None}}) is True
-                     and not claims.sensitive(e["payload"]["title"]))(claims.offerable(self.k))
+        if kind in ("meeting", "reply_debt") and call.get("kind") != "user":  # words that name a hidden person, or are Sensitive, are not for a job run
+            fields, ok = ("title", "name") if kind == "reply_debt" else ("title",), claims.offerable(self.k)
+
+            def shown(e):
+                words = " ".join(str(e["payload"].get(f) or "") for f in fields)
+                return ok({"payload": {"subject": words, "private": None}}) is True and not claims.sensitive(words)
         if d.get("id"):
             e = self.entity(kind, d["id"])
             if not shown(e):

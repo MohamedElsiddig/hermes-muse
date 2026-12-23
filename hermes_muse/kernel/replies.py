@@ -25,7 +25,7 @@ def observed(k, item, now):
         found = next(iter(k.store.query("reply_debt", natural_key=key, state=("open", "closed"), limit=1)), None)
         if r["owed_by"] == "none":
             return found and found["state"] == "open" and patch(
-                k.store, found["id"], "closed", reason="reply:answered", deadline=now + KEEP, now=now, payload={"seen_at": now})
+                k.store, found["id"], "closed", reason="reply:answered", deadline=now + KEEP, now=now, payload={"seen_at": now, "title": "", "name": ""})  # a closed thread keeps no words
         payload = {"source_id": item["source_id"], "title": item["title"], "name": r["name"], "owed_by": r["owed_by"],
                    "since": r["last_at"], "seen_at": now}
         if found is None:

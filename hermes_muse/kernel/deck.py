@@ -4,7 +4,10 @@ State is `payload.card = {prompt[, started][, hidden]}` on the notice, so there 
 title, pitch, sources, topic and id. Start only hands the instruction to the user's own turn, once, to prepare or draft;
 Muse executes nothing. A draft card (F14) is the same card with `draft = {channel, to, subject, body, hash}` instead of
 `prompt`: the user's own agent may send exactly that text to exactly those recipients, once, after the user says send.
-Muse executes nothing there either; send/edit only return the text, and the card state makes the approval single use. Hide rests the topic 7, 30, then 30 days (candidates.cooling reads the hidden cards) and the same
+Muse executes nothing there either; send/edit only return the text, and the card state makes the approval single use.
+`send` also needs the user's own approval, checked by code: a clarify answer "Send" for this notice in this session in the
+last APPROVAL_LIFE seconds (recorded by the clarify hook, used once), or the word "send" in the session's latest user
+message; a host that cannot be read refuses. Hide rests the topic 7, 30, then 30 days (candidates.cooling reads the hidden cards) and the same
 development never gets a card again; Undo within UNDO removes exactly what Hide wrote.
 shortcut: Start stays advisory: the instruction passes a strict English shape and a word deny-list and the user reads it
 before starting, but the user's own turn has no tool fence, so PREPARE_ONLY is an instruction, not enforcement; upgrade
@@ -31,7 +34,11 @@ _DONE = (r"(?:sent|emailed|mailed|paid|booked|bought|ordered|deleted|cancell?ed|
 DONE_CLAIM = re.compile(rf"\b(?:(?:I|we)(?:['’]ve| have)?|(?:was|were|been|is|got)|already|just|successfully)\s+(?:(?:already|just|successfully)\s+)?{_DONE}\b"
                         rf"|\b{_DONE}\s*[.!]", re.I)
 DRAFTED = '"draft": {'  # how a draft card reads in the stored JSON (Store.query contains)
-CHANNEL = re.compile(r"[a-z][a-z0-9_.-]{0,31}")
+# Messaging channels only: no shell, terminal, code, delegate, file or other tool family can be named as the way to send.
+CHANNELS = frozenset("email sms whatsapp telegram slack discord signal imessage matrix teams chat".split())
+APPROVAL_LIFE = 10 * 60
+SEND_WORD = re.compile(r"\bsend\b", re.I)
+NOT_SEND = re.compile(r"\b(?:not|no|never|don['’]?t)\s+(?:\w+\s+)?send\b", re.I)
 SUBJECT_MAX = 200
 SEND_ONCE = ("The user approved exactly this draft. Send exactly this text to exactly these recipients, once, with your own {channel} "
              "tool, now, in this turn. Do not change a word, add a recipient or send anything else; if the tool fails, say so "
@@ -62,8 +69,8 @@ def check_draft(send, body, item, text):
     """The draft a card may carry: {channel, to, subject, body, hash}. Recipients come only from the source item's
     `reply.with` (never from the model); ValueError when the card could not be offered safely. `body` is the artifact's
     redacted body, `text` the notice text."""
-    if not isinstance(send, dict) or not isinstance(send.get("channel"), str) or not CHANNEL.fullmatch(send["channel"]):
-        raise ValueError("send.channel must be a short lowercase name such as email")
+    if not isinstance(send, dict) or send.get("channel") not in CHANNELS:
+        raise ValueError(f"send.channel must be one of {', '.join(sorted(CHANNELS))}")
     asked = send.get("to")
     if not isinstance(asked, list) or not 0 < len(asked) <= 10 or not all(isinstance(a, str) for a in asked):
         raise ValueError("send.to must list 1-10 addresses")
@@ -200,10 +207,37 @@ def _fields(notice_id, draft, result, policy):
     return {"result": result, "id": notice_id, **{f: draft[f] for f in ("channel", "to", "subject", "body", "hash")}, "policy": policy}
 
 
-def send(k, notice_id, now):
+def grant(k, session_id, notice_id, now):
+    """The user picked "Send" in a clarify question about `notice_id` in this session: meta keeps {session hash, at}, no text."""
+    from .recheck import HOOK_WAIT, live_key  # recheck imports notifier, which imports this module
+    with k.store.atomic(wait=HOOK_WAIT, durable=False):
+        marks = {i: m for i, m in (k.store.meta("draft_approvals") or {}).items() if now - m["at"] <= APPROVAL_LIFE}
+        k.store.set_meta("draft_approvals", {**marks, notice_id: {"s": live_key(session_id), "at": now}})
+
+
+def _approved(k, notice_id, session_id, now):
+    """Raise unless the user themselves said send: a recorded clarify "Send" (consumed here), else "send" in their latest message."""
+    if not session_id:
+        raise ValueError("send needs the user's approval in their own turn: ask them with clarify, or have them type send")
+    from .recheck import live_key
+    marks = k.store.meta("draft_approvals") or {}
+    if (m := marks.get(notice_id)) and m["s"] == live_key(session_id) and now - m["at"] <= APPROVAL_LIFE:
+        k.store.set_meta("draft_approvals", {i: v for i, v in marks.items() if i != notice_id})
+        return
+    try:
+        turn = k.adapter.sessions.latest_turn(session_id)
+    except Exception as exc:  # fail closed: an unreadable session is not an approval
+        raise ValueError("could not read the session to confirm the user's approval; nothing was sent. Ask again or have them type send") from exc
+    said = str((turn or {}).get("content") or "")
+    if not SEND_WORD.search(said) or NOT_SEND.search(said):
+        raise ValueError("the user has not approved sending: ask them with clarify (Send) or have them type send, then call send again")
+
+
+def send(k, notice_id, now, session_id=None):
     """The approval: one ready draft card becomes started and its exact text and recipients are returned, once."""
     with k.store.atomic():
         e, card, draft = _ready_draft(k, notice_id, now)
+        _approved(k, notice_id, session_id, now)
         _write(k, e, {**card, "started": now, "used": "send"}, "card:send", now)
         _log(k, e, "draft_approved", now)
     return _fields(notice_id, draft, "approved", SEND_ONCE.format(channel=draft["channel"]))
@@ -246,12 +280,20 @@ def sweep(k, now):
     return n
 
 
+def void_card(k, notice_id, now):
+    """Reduce the draft of one card; the card is read again inside the transaction so a concurrent mark survives."""
+    with k.store.atomic():
+        e = k.store.get(notice_id)
+        card = e["payload"].get("card") or {}
+        if "to" in (card.get("draft") or {}):
+            _write(k, e, {**card, "draft": reduced(card["draft"])}, "card:voided", now)
+
+
 def void(k, rel, now):
     """The prepared file at `rel` was forgotten: no draft built on it may be approved, and its words go."""
     for e in k.store.query("notice", contains=DRAFTED):
-        card = e["payload"].get("card") or {}
-        if (e["payload"].get("artifact") or {}).get("path") == rel and "to" in (card.get("draft") or {}):
-            _write(k, e, {**card, "draft": reduced(card["draft"])}, "card:voided", now)
+        if (e["payload"].get("artifact") or {}).get("path") == rel:
+            void_card(k, e["id"], now)
 
 
 ACTIONS = {"start": start, "hide": hide, "undo": undo, "send": send, "edit": edit}
