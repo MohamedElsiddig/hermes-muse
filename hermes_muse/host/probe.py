@@ -75,6 +75,8 @@ def cron_sessions(adapter, now, **_):
     sessions = adapter.sessions.cron_sessions(now - DAY)
 
     def inside(s, e):
+        if "execution_id" in s:  # admitted by the scheduler: only its own run, a concurrent job's session is not ours
+            return s["execution_id"] == e["execution_id"]
         return e["start"] - 5 <= s["started_at"] <= e["end"] + 5
 
     woken = [e for e in runs if any(inside(s, e) for s in sessions)]

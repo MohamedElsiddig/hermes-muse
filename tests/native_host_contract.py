@@ -249,6 +249,27 @@ def main():
                                            host.cron.jobs(), []) is None
         mapped = {s["id"]: s["job_id"] for s in host.sessions.cron_sessions(0)}
         assert mapped["local-owned"] == job["id"] and mapped["local-foreign"] is None
+        by_id = {s["id"]: s for s in host.sessions.cron_sessions(0)}
+        assert by_id["local-owned"]["execution_id"] == run_id and by_id["local-intake"]["execution_id"] == intake_run
+        assert by_id["local-foreign"]["execution_id"] is None and by_id["local-spoof"]["execution_id"] is None  # not ours
+        for requests in ([f"cron:{job['id']}:{run_id}", f"cron:{job['id']}:other"], [f"cron:{job['id']}:"], ["invalid"], []):
+            assert host_sessions.execution_of({"cron_requests": requests}, job["id"]) is None, requests
+        # Probe: a concurrent session admitted for another job is not a woken Muse run; a legacy row still matches by window.
+        from types import SimpleNamespace
+        from hermes_muse.host import probe as host_probe
+        now = time.time()
+        def ratio(sessions):
+            fake = SimpleNamespace(
+                cron=SimpleNamespace(jobs=lambda: {"m": {}}, executions=lambda since: [
+                    {"job_id": "m", "execution_id": "e1", "start": now - 60, "end": now - 30}]),
+                sessions=SimpleNamespace(cron_sessions=lambda since: sessions))
+            return host_probe.cron_sessions(fake, now)["detail"]
+        mine = {"started_at": now - 50, "job_id": "m", "execution_id": "e1"}
+        foreign = {"started_at": now - 50, "job_id": None, "execution_id": "x9"}
+        assert ratio([foreign]).startswith("none") or "none woke" in ratio([foreign]), ratio([foreign])
+        assert ratio([mine, foreign]).startswith("1/1"), ratio([mine, foreign])
+        assert ratio([{"started_at": now - 50, "job_id": "m"}]).startswith("1/1")  # legacy host
+        assert ratio([{**mine, "execution_id": None, "job_id": None}]).startswith("none") or "none woke" in ratio([{**mine, "execution_id": None, "job_id": None}])
 
         # The canonical Bot Chat is born hidden and is the main session; any other hidden row stays excluded. The query
         # must reach messages through sessions(source), not by scanning them.
