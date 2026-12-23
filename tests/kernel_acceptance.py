@@ -19488,12 +19488,29 @@ def part_v093_timed(base):
     for name, create_off, pre, edit_at, change, label in (
             ("earlier_drafted", 600, (5,), 60, moved(300), "edit to an earlier time after the early draft"),
             ("earlier_undrafted", 1500, (60,), 61, moved(300), "edit to an earlier time before any draft"),
-            ("later_drafted", 600, (5,), 60, moved(1500), "edit to a later time after the early draft"),
             ("what_drafted", 600, (5,), 60, lambda k, i, at: commitments.update(k, i, what="New words", now=at), "edit of the wording after the early draft"),
             ("what_after_due", 600, (5,), 700, lambda k, i, at: commitments.update(k, i, what="New words", now=at), "edit of the wording after the due time")):
         sent_at, due_now, _ = run_edit(name, create_off, pre, edit_at, change, [t for t in ticks if t > edit_at])
         first_tick = next(t for t in ticks if T0 + t >= due_now and t > edit_at)
         check(f"v094 {label}: delivered at the first tick on or after the new due time", sent_at == T0 + first_tick, [sent_at - T0 if sent_at else None, due_now - T0])
+    # a far-ahead edit keeps its prep (requested before due); a last-minute edit sets no_prep, a later far-ahead edit clears it
+    k, clock, host = world("far")
+    e = row(k, "far:1", T0 + 600)
+    commitments.due(k, T0 + 5)
+    commitments.update(k, e["id"], due_at=T0 + 3 * H, timed=True, now=T0 + 60)
+    check("v094 a far-ahead edit does not set no_prep", not k.store.get(e["id"])["payload"].get("no_prep"), None)
+    t = T0 + 3 * H - 600
+    clock[0] = t
+    commitments.due(k, t)
+    checkins.prep_tick(k, t)
+    n = notice(k, e)
+    prep = k.store.get(n["id"])["payload"].get("prep") or {}
+    check("v094 a far-ahead edit still gets its prep requested before the due time", prep.get("state") == "requested"
+          and prep.get("until") == T0 + 3 * H + 300 and notifier.claim(k, host.cron.job("deliver"), "far-early", t) == [], prep)
+    commitments.update(k, e["id"], due_at=t + 300, timed=True, now=t + 60)
+    check("v094 a last-minute edit sets no_prep", k.store.get(e["id"])["payload"].get("no_prep") is True, None)
+    commitments.update(k, e["id"], due_at=t + 3 * H, timed=True, now=t + 120)
+    check("v094 a far-ahead edit after a last-minute one clears no_prep", k.store.get(e["id"])["payload"].get("no_prep") is None, None)
     sent_at, due_now, p = run_edit("series", 600, (5,), 60, moved(300), [t for t in ticks if t > 60], repeat=True)
     check("v094 a series edited to an earlier time delivers this occurrence at the new time", sent_at == T0 + 300 and due_now == T0 + 300 and p.get("repeat"), [sent_at, p.get("occurrence")])
     return k
