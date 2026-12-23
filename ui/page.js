@@ -193,16 +193,17 @@ const MUSE_CSS = `
 .muse-subnav{margin:16px 0 0}
 .muse-jump{display:flex;gap:8px;margin:16px 0 0;padding:0 0 4px;overflow-x:auto;scrollbar-width:none}
 .muse-jump a{flex:none;display:inline-flex;align-items:center;min-height:var(--muse-ctl);padding:0 14px;border:1px solid var(--muse-border);border-radius:999px;color:var(--muse-fg);text-decoration:none;font-size:.9rem}
-.muse-set{display:grid;grid-template-columns:minmax(0,1fr) 22rem;gap:8px 24px;align-items:start;padding:14px 0;border-top:1px solid var(--muse-border)}
+.muse-set{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,22rem);gap:8px 24px;align-items:start;padding:14px 0;border-top:1px solid var(--muse-border)}
 .muse-set:first-child{border-top:0}
 .muse-set-label{font-weight:600}
-.muse-set-ctl{display:grid;gap:8px;justify-items:start;align-content:start;min-width:0}
+.muse-set-ctl{display:grid;gap:8px;justify-items:start;align-content:start;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.muse-set-ctl>*{max-width:100%}
 .muse-set-ctl .muse-field{gap:8px;margin:0;max-width:100%}
 .muse-set-ctl .muse-topic-add{margin-top:0}
 .muse-set-ctl .muse-topic-add .muse-field-label{flex-basis:100%}
 .muse-set-ctl .muse-field-hint{font-size:.8125rem;color:var(--muse-soft)}
 .muse-set>.muse-field-error,.muse-set>.muse-wide{grid-column:1/-1}
-@media (max-width:640px){.muse-set{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.muse-set{grid-template-columns:minmax(0,1fr)}}
 .muse-dirty::after{content:"";display:inline-block;width:8px;height:8px;margin-left:8px;border-radius:50%;background:var(--muse-accent);box-shadow:0 0 0 1px var(--muse-fg);vertical-align:2px}
 .muse-range{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .muse-day{position:relative;grid-column:1/-1;height:24px;border-radius:6px;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--muse-fg) 10%,transparent) 0 1px,transparent 1px calc(100%/24)),color-mix(in srgb,var(--muse-fg) 6%,transparent);overflow:hidden}
@@ -2206,6 +2207,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const note = known ? museRangeNote(s, e) : '';
               return h('div', {key:'hours', className:'muse-set', role:'group', 'aria-labelledby':'muse-set-hours'},
                 h('div', null, h('div', {id:'muse-set-hours', className:'muse-set-label'}, 'Waking hours'), h('p', {className:'muse-help'}, MUSE_FIELD_HELP.start_hour)),
+                // not .map(numberControl): the index would arrive as numberControl's `off` and disable end_hour
                 h('div', {className:'muse-set-ctl muse-range'}, ['start_hour', 'end_hour'].filter(hasField).map(n => numberControl(n))),
                 known && h('div', {className:'muse-day', 'aria-hidden':'true'}, ...spans.map(([a, b], i) => h('span', {key: i, style: {left: a / 24 * 100 + '%', width: (b - a) / 24 * 100 + '%'}}))),
                 known && h('div', {className:'muse-day-axis', 'aria-hidden':'true'}, ...['00', '06', '12', '18', '24'].map(t => h('span', {key: t}, t))),
