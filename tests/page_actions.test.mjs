@@ -4089,6 +4089,32 @@ test('Fence folds are catalog-driven, with an HQ family switch only when /settin
   page.unmount();
 });
 
+test('fence_hq stays out of the generic settings list, booleans never get a number control, and Save still works', async () => {
+  for (const hqOn of [true, false]) {
+    const puts = [];
+    const schemas = {...fenceSchemas, fence_hq: {type: 'boolean'}, interactive: {type: 'boolean'}, some_new_switch: {type: 'boolean'}};
+    const base = settingsFull({values: {...fenceValues, fence_hq: hqOn, interactive: true, some_new_switch: false}, fields: schemas, writes: Object.keys(schemas)});
+    const page = mount(async (path, scope, opts) => {
+      if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+      return path === '/settings' ? {...base, fence: fenceCatalog} : api()(path);
+    }, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    for (const name of Object.keys(schemas).filter(n => schemas[n].type === 'boolean'))
+      assert.equal(nodes(tree).some(n => n.props.id === 'muse-pref-' + name), false, name + ' has no number control');
+    assert.ok(!text(tree).includes('Fence hq'), 'no generic Fence hq field');
+    assert.ok(!text(tree).includes('must be a whole number'), 'no stale error');
+    assert.equal(inputById(tree, 'muse-feature-interactive').props.checked, true, 'interactive stays a switch');
+    changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+    tree = await page.settle();
+    await click(tree, 'Save');
+    await page.settle();
+    assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8}]);
+    page.unmount();
+  }
+});
+
 test('The permissions fold is closed by default with its summary, and open when the fence is off', async () => {
   for (const on of [true, false]) {
     const {page, tree} = await fenceManage(async () => { throw new Error('no save'); }, {fence: on});
