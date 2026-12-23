@@ -1346,11 +1346,26 @@ def part_v08_offer(base):
         check("v093 with 12 open commitments due today the offer still fires, beside a short commitments line of 3 rows and +N more, within the budget",
               "[Muse reminder offer]" in busy and re.search(r"; \+\d+ more\.", c_busy)
               and c_busy.count("profile time") == 3 and len(busy) < 1500, [len(busy), c_busy])
+        long_what = "x" * 200
+        for n in range(3):  # long rows: the short line caps each row's text
+            commitments.add(k, f"owner:long-{n}", kind="reminder", what=f"Garage {long_what}{n}", due_at=now - 60 * (n + 1), origin="chat", now=now)
+        now += 700  # clear of the last offer's reply window
+        dentist2 = "I need to call the dentist on Friday at 3pm"
+        say("owner", dentist2)
+        crowded = ctx("owner", dentist2)
+        check("v093 with long rows and an offer the whole context stays within 1500 characters and no row exceeds 80 characters of text",
+              "[Muse reminder offer]" in crowded and len(crowded) < 1500 and "x" * 81 not in crowded, crowded)
         about = "I should check on the garage errand on Friday at 4pm"
         say("owner", about)
         touched = ctx("owner", about)
         check("v093 a message sharing words with an open commitment gets no offer", "[Muse reminder offer]" not in touched
               and "[Muse open commitments]" in touched, touched[-300:])
+        for c in k.store.query("commitment", state="open"):
+            commitments.close(k, c["id"], "dropped", now)
+        now += 700
+        quiet = "dinner on Friday at 7, I am done with work by then"
+        say("owner", quiet)
+        check("v093 on a quiet day a message with \"done\" and a time still gets the offer", "[Muse reminder offer]" in ctx("owner", quiet), None)
     finally:
         os.environ.update(saved)
 
