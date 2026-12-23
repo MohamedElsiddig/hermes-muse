@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.9.2 — Prepared reminders recover from a failed check and arrive on time (2026-12-23)
 - Prepared reminders recover from a run that cannot submit (fix): the fence's refusal of Hermes's `tool_call` wrapper now says the inner tool was never reached and how to resend valid `calls` JSON (the wrapper stays refused, no access widened), and the check-in prompt says to submit with `muse_job` directly and retry once. A check-in run that ends frees its packet; after a failed run the unanswered reminder is offered again at once (second try) instead of after the 15-minute lease. A fallback or prepared draft wakes `muse-deliver`, so an exact-time reminder no longer waits for the next 10-minute cycle. A notice prepared under `interactive` waits until its due time plus 5 minutes (not from the request), and is not requested when under 2 minutes of that remain. The fence's `tool_call` refusal text only concerns a malformed wrapper (Hermes unwraps valid ones).
 
 # 0.9.1 — Manage tab alignment and fold fix (2026-12-23)
