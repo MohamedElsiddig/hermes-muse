@@ -10,11 +10,13 @@ shortcut: relevance is shared words and the patterns are English; match on meani
 """
 import json
 import re
+from pathlib import Path
 
 from ..host import HOST_ERROR
-from ..host.sessions import redact
-from . import claims, commitments, goals, loops, notifier, people, recheck
-from .common import D, H, clip, preferences
+from ..host.sessions import MIRROR, redact
+from ..content_io import revision
+from . import claims, commitments, goals, loops, notifier, people, preferences as preference_file, recheck
+from .common import D, H, PACE, clip, preferences
 from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
@@ -105,7 +107,8 @@ def _delivery(row):
     if row.get("role") != "user" or not isinstance(content, str):
         return None
     kind = row.get("display_kind")
-    ours = kind == "plugin_card" or kind == "internal_notification" and content.lstrip().startswith(DELIVERY)
+    ours = (kind == "plugin_card" or kind == "internal_notification" and content.lstrip().startswith(DELIVERY)
+            or not kind and content.startswith(MIRROR))  # a platform chat's mirrored delivery (attach_to_session)
     return content if ours else None
 
 
@@ -269,3 +272,67 @@ def forget(store):
     with store.atomic():
         if store.meta(META):
             store.set_meta(META, [])
+
+
+# -- first-run setup (R10): one [Muse setup] line on a fresh profile's first user turn, answered in chat -------------------
+SETUP_META, SETUP_FOLLOW = "setup", H
+SETUP_ASK = re.compile(r"\bset me up\b|\bset ?up again\b|\bredo (?:the )?set ?up\b|\bonboarding\b", re.I)  # shortcut: English wording only
+TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "PROACTIVE_PREFERENCES.md"
+SETUP = {  # the answers and what each writes; the line prints these values so the model copies them
+    "hours": {"7-22": {"start_hour": 7, "end_hour": 22}, "8-23": {"start_hour": 8, "end_hour": 23}},
+    "chatty": PACE,
+    "helpers": ("brief", "checkin_enabled", "runway", "reply_debt", "meeting_prep", "interactive"),
+}
+
+
+def _setup_text(k, prefs, target):
+    chatty = "; ".join(f"{n} {'/'.join('-' if x is None else str(x) for x in v.values())}" for n, v in SETUP["chatty"].items())
+    fields = ",".join(next(iter(SETUP["chatty"].values())))
+    tz = k.tz()
+    here = f"|This chat -> deliver={target}" if target else ""
+    return (f"[Muse setup] New here. Answer first, then ask ONCE with one native clarify call of 5 questions (one plain message if "
+            f"clarify is unavailable). Each choice list starts with the choice that writes nothing; a cancel or timeout writes nothing; "
+            f"Not now on 1 skips all. 1 Waking hours (timezone {getattr(tz, 'key', None) or tz}, Hermes's setting): Not now|Keep "
+            f"{prefs['start_hour']}-{prefs['end_hour']}|{'|'.join(SETUP['hours'])}|typed -> start_hour,end_hour. 2 How chatty: Keep as "
+            f"is|{chatty} = {fields} (- is null). 3 Helpers, any of {', '.join(SETUP['helpers'])} -> true. 4 Sources they name: read "
+            f"each once with your read-only tools, then content_write kind=tools_note. 5 Notices: Keep as is|Here -> deliver=bot-chat{here}. "
+            f"Write all in ONE muse_manage preferences call. Never mention this line.")
+
+
+SETUP_FOLLOW_TEXT = ("[Muse setup] If the user typed answers to the setup questions, apply them in ONE muse_manage preferences call "
+                     "with the values asked before; otherwise write nothing and do not ask again.")
+
+
+def _fresh(k, snap):
+    """A profile never set up and never used: its preferences file is absent or still the template, and no signal, notice or goal exists."""
+    try:
+        template = revision(TEMPLATE.read_bytes())
+    except OSError:
+        template = None
+    return (snap["revision"] in ("absent", template)
+            and not any(k.store.query(kind, limit=1) for kind in ("signal", "notice", "goal")))
+
+
+def setup_line(k, session_id, message, history, now, taken):
+    """The setup line for this live user message, else None. Offered once (meta.setup = {state, at, session, revision}); the one
+    next turn in the same session within an hour gets the short follow-up while nothing was written; "set me up again" offers it
+    once more. Nothing for a reply to a delivery, invalid preferences, a profile that is configured or used, or a full budget."""
+    if not isinstance(message, str) or not message.strip() or answered(history, message):
+        return None
+    snap = preference_file.snapshot(k.home)
+    if not snap["valid"]:
+        return None
+    state, again = k.store.meta(SETUP_META), bool(SETUP_ASK.search(message))
+    if state and state["state"] == "offered" and not again:
+        mine = state.get("session") == session_id and now - state["at"] <= SETUP_FOLLOW and snap["revision"] == state["revision"]
+        with k.store.atomic(wait=recheck.HOOK_WAIT):
+            k.store.set_meta(SETUP_META, {**state, "state": "done" if snap["revision"] != state["revision"] else "closed"})
+        return SETUP_FOLLOW_TEXT if mine and len("\n".join(taken)) + len(SETUP_FOLLOW_TEXT) < BUDGET else None
+    if (state and not again) or not (again or _fresh(k, snap)):
+        return None
+    line = _setup_text(k, snap["values"], k.adapter.sessions.dm_target(session_id))
+    if len("\n".join(taken)) + len(line) >= BUDGET:
+        return None
+    with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no line this turn, the next one tries again
+        k.store.set_meta(SETUP_META, {"state": "offered", "at": now, "session": session_id, "revision": snap["revision"]})
+    return line

@@ -413,6 +413,11 @@ def forget_copies(k, refs, now):
 
     for state in ("issued", "submitted", "expired"):
         for e in k.store.query("packet", state=state, since=now - D):
+            if e["payload"].get("job") == "checkin":  # a prepared notice's item keeps its text until the packet is answered
+                items = [{n: i[n] for n in ("kind", "ref", "commitment", "due", "notice") if n in i} if i.get("notice") in refs else i
+                         for i in e["payload"]["items"]]
+                if items != e["payload"]["items"]:
+                    patch(k.store, e["id"], reason="recheck:forget", payload={"items": items}, now=now)
             if e["payload"].get("job") in ("recheck", "edition"):
                 items = [without(i) for i in e["payload"]["items"]]
                 if items != e["payload"]["items"]:

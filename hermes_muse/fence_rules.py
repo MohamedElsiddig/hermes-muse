@@ -168,20 +168,24 @@ def entry(e):
     return None
 
 
-def problem(prefs, builtins=()):
+def problem(prefs, builtins=(), hq=()):
     """(field, problem) of the first invalid fence preference among the keys of `prefs`, or None. `builtins`: the
-    built-in command and tool names a user name may not reuse."""
+    built-in command and tool names a user name may not reuse. `hq`: the HQ device tool names, which `fence_allow` and
+    `fence_jobs` take too but a user entry may still carry (it then stays a user entry)."""
     if type(prefs.get("fence", True)) is not bool:
         return "fence", "must be true or false"
+    if type(prefs.get("fence_hq", False)) is not bool:
+        return "fence_hq", "must be true or false"
+    named = (*builtins, *hq) if builtins else ()
     allow, jobs = prefs.get("fence_allow"), prefs.get("fence_jobs", {})
     if allow is not None and not (isinstance(allow, list) and all(isinstance(n, str) for n in allow)):
         return "fence_allow", "must be null or a list of built-in command and tool names"
-    if builtins and allow and (unknown := next((n for n in allow if n not in builtins), None)):
-        return "fence_allow", f"{unknown!r} is not a built-in command or tool; names: {', '.join(builtins)}"
+    if builtins and allow and (unknown := next((n for n in allow if n not in named), None)):
+        return "fence_allow", f"{unknown!r} is not a built-in command or tool; names: {', '.join(named)}"
     if not (isinstance(jobs, dict) and all(isinstance(n, str) and _jobs(j) for n, j in jobs.items())):
         return "fence_jobs", f"must map built-in command and tool names to lists of job names from: {', '.join(JOBS)}"
-    if builtins and (unknown := next((n for n in jobs if n not in builtins), None)):
-        return "fence_jobs", f"{unknown!r} is not a built-in command or tool; names: {', '.join(builtins)}"
+    if builtins and (unknown := next((n for n in jobs if n not in named), None)):
+        return "fence_jobs", f"{unknown!r} is not a built-in command or tool; names: {', '.join(named)}"
     if not _jobs(prefs.get("fence_web_jobs", [])):
         return "fence_web_jobs", f"must be a list of job names from: {', '.join(JOBS)}"
     entries = prefs.get("fence_commands", [])
@@ -217,6 +221,8 @@ def widens(current, changes, builtins):
         return set(prefs.get("fence_jobs", {}).get(name, COMMAND_JOBS))
     if changes.get("fence") is False and current.get("fence", True):
         return "fence"
+    if changes.get("fence_hq") is True and not current.get("fence_hq", False):
+        return "fence_hq"
     if "fence_allow" in changes:
         had = set(builtins) if current.get("fence_allow") is None else set(current["fence_allow"])
         if not (set(builtins) if changes["fence_allow"] is None else set(changes["fence_allow"])) <= had:

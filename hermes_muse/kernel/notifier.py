@@ -689,6 +689,8 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 continue
             if len(claimed) >= limit:
                 break
+            if (p.get("prep") or {}).get("state") in ("requested", "offered") and now < p["prep"]["until"]:
+                continue  # a prepared run is filling this notice (kernel.checkins.prep_tick); at `until` it goes as it is
             if p.get("private") and private is not True:
                 if private is False:
                     drop(k, e, "private_context_wrong_channel", now, stage="claim")
@@ -830,6 +832,22 @@ def health_followup(k, now):
                   title="Open health problems", topic=HEALTH_TOPIC, notice_key=keys.health_notice_key(pairs), now=now)
         patch(k.store, e["id"], reason="health_items", payload={"health_items": pairs}, now=now)
     return len(fresh)
+
+
+def sync_attach(k, job):
+    """Deliver run: with `interactive` on and a route of explicit platform targets, have Hermes mirror what this job delivers
+    into the chat's transcript, so the user's reply there is a conversation (kernel.companion). Muse resets the switch only
+    when it set it (`meta.attach_set`), never a user's own setting; a failed host call is tried again next run."""
+    mine = bool(k.store.meta("attach_set"))
+    want = bool(preferences(k.home)["interactive"] and media_route(job.get("deliver")))
+    have = bool(job.get("attach_to_session"))
+    attach = getattr(k.adapter.cron, "set_attach", None)  # an adapter without it simply never mirrors
+    if want and not have and attach and attach(job["id"], True):
+        with k.store.atomic():
+            k.store.set_meta("attach_set", True)
+    elif not want and mine and (not have or attach and attach(job["id"], False)):
+        with k.store.atomic():
+            k.store.set_meta("attach_set", False)
 
 
 def media_route(deliver):

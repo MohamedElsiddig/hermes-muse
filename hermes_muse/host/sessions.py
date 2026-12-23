@@ -27,6 +27,8 @@ BOT_CHAT = "Bot Chat"
 HIDDEN_KINDS = ("hidden", "process_complete", "async_delegation_complete")
 # Producer prefixes of injected user-role turns that Hermes stored before it stamped them with a machinery display kind.
 BACKGROUND = ('[Cronjob "', "[ASYNC DELEGATION ", "[IMPORTANT:", "[Hermes Muse ", "[Cron delivery: ")
+# How Hermes heads a delivery it mirrors into a platform chat (a job with attach_to_session), as a plain user-role row.
+MIRROR = "[Cron delivery: muse-deliver]"
 # A refused `other` caller; Health's main_session finds it among the main session's tool results.
 UNRECOGNIZED = "Muse could not confirm this turn as the user's own private conversation"
 LIVE_ROW = "(m.active = 1 OR m.compacted = 1) AND m.content IS NOT NULL AND m.content != ''"
@@ -634,6 +636,21 @@ class Sessions(Part):
         with reader(self.path) as db:
             row = db.execute("SELECT source FROM sessions WHERE id = ?", (str(session_id),)).fetchone()
         return (row["source"] or "") if row else ""
+
+    @tolerant(lambda: None)
+    def dm_target(self, session_id):
+        """`platform:chat_id` of a messaging platform's private, unshared direct chat this session is, else None (Bot Chat,
+        CLI, groups and threads included). The value is derived here from the stored row: a model never builds it."""
+        if not session_id or not self.path.exists():
+            return None
+        with reader(self.path) as db:
+            row = db.execute("SELECT source, chat_type, chat_id, origin_json FROM sessions WHERE id = ?", (str(session_id),)).fetchone()
+        platform, chat_id = str((row or {})["source"] or "").lower() if row else "", str(row["chat_id"] or "") if row else ""
+        if (not row or not chat_id or platform in ("local", "cli", "tui") or classify(platform) != "user"
+                or str(row["chat_type"] or "").lower() not in ("dm", "private") or shared(row["origin_json"])
+                or not self.private_chat(platform, chat_id)):
+            return None
+        return f"{platform}:{chat_id}"
 
     @tolerant(str)
     def user_source_of(self, session_id):

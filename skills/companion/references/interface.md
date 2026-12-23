@@ -106,6 +106,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `meeting_capture` |  | boolean — true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message |
 | `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |
 | `runway` |  | boolean — true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment |
+| `interactive` |  | boolean — true (default) prepares due reminders, open loops and dates with one read-only check before they go, and lets a reply to a delivery in a messaging chat continue as a conversation; false sends the plain text as before |
+| `fence_hq` |  | boolean — true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard |
 | `drafts` |  | boolean — true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn |
 | `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
@@ -116,7 +118,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `lookback` |  | boolean — true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled |
 | `ingest` |  | boolean — true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload |
 | `fence` |  | boolean — true (default) keeps Muse's own job runs read-only; false runs them unfenced (their own toolsets still apply). Chat may only turn it on; turning it off is done in the Dashboard |
-| `fence_allow` |  | array/null — the built-in read commands and phone read tools Muse job runs may use; a list keeps only those, [] none, null all |
+| `fence_allow` |  | array/null — the built-in read commands, phone and HQ device read tools Muse job runs may use; a list keeps only those, [] none, null all |
 | `fence_jobs` |  | object — built-in command or tool name -> the jobs that may run it (default patrol, watch and checkin) |
 | `fence_commands` |  | array; of {name*, program*, min_args, max_args, flags, required_flags, jobs, enabled} — read commands the user adds for job runs (they run unattended on mail and web content): one exact start of a command, positionals, declared flags; names unique; a shell, inline code or a write verb is refused |
 | `fence_tools` |  | array; of {name*, jobs, args} — read-only tools the user adds for job runs by exact name (they run unattended on mail and web content); names unique; a name with a write word or of a refused family (shell, code, files, memory, cron, delegation, browser, web, Muse) is refused; a name with message, todo, connection or connector in it must also contain a read word (list, get, search...) and no action word (invoke, respond, done, close...) |

@@ -9,6 +9,11 @@ or unreadable preferences fail closed: no command at all, web jobs at their defa
 the Store so it holds across processes; after BLOCKS refusals only Muse's tools still answer. The audit keeps day, job,
 tool name, reason and count: never arguments. A matched command is audited as `terminal:<entry name>`.
 
+Patrol, watch and check-in runs may also read through the Hermes HQ app's device tools (HQ), but only while the preference
+`fence_hq` is on (default off; the Dashboard turns it on, chat only off) and only when Hermes says the tool is registered in
+toolset `hq_device` (an unreadable registry refuses); each locked tool needs its exact `action` value (`tool_args`), and
+device_draft is never allowed. A user's own `fence_tools` entry of an HQ name stays a user entry.
+
 Patrol, watch and check-in runs may also read the paired phone with Hermes Mobile's read-only tools (PHONE); its
 write tools are refused. A phone read runs only with `notify_when_ready: false`: by default a pending device request
 schedules a follow-up agent run in the profile (when `cron.allow_agent_scheduling` is on), which this fence would not
@@ -42,6 +47,12 @@ READ = frozenset({"session_search"})
 # Hermes tools reference, "mobile_device toolset": the Hermes Mobile tools that only read; they run in COMMAND_JOBS
 PHONE = frozenset({"mobile_devices", "mobile_request_result", "mobile_calendar_events", "mobile_reminders_list",
                    "mobile_health_summary", "mobile_location", "mobile_contacts_search", "mobile_alarms_list"})
+# The Hermes HQ app's device reads (toolset hq_device), off until `fence_hq` is on: tool -> the argument values that make the
+# call a read. device_draft and every other device tool are not here and stay refused.
+HQ_TOOLSET = "hq_device"
+HQ = {"device_location": {}, "device_contacts_search": {}, "device_motion": {}, "device_request_result": {},
+      "device_calendar": {"action": "list"}, "device_reminders": {"action": "list"}, "device_alarms": {"action": "list"},
+      "device_health": {"action": "summary"}, "device_photos": {"action": "search"}, "device_music": {"action": "now"}}
 WEB = frozenset({"web_search", "web_extract", "vision_analyze", "video_analyze"})
 # phone tools that send no device request, so they take no notify_when_ready (Hermes tools reference)
 NO_REQUEST = frozenset({"mobile_devices", "mobile_request_result"})
@@ -100,7 +111,8 @@ COMMANDS = {
     "reminders.list": (("remindctl", "list"), (0, 1), JSON),
     "reminders.show": (("remindctl", "show"), (0, 1), {**JSON, "--list": ANY}),
 }
-BUILTINS = (*COMMANDS, *sorted(PHONE))  # the names `fence_allow` and `fence_jobs` take
+BUILTINS = (*COMMANDS, *sorted(PHONE))  # the built-in names a user entry may not reuse
+NAMES = (*BUILTINS, *HQ)  # the names `fence_allow` and `fence_jobs` take; a user tool entry may still carry an HQ name
 
 
 def _matches(words, home, spec):
@@ -159,6 +171,12 @@ def tools(prefs, job):
             *(e["name"] for e in prefs["fence_tools"] if job in e.get("jobs", COMMAND_JOBS))}
 
 
+def hq(prefs, job):
+    """The HQ device tool names a `job` run may call: none unless `fence_hq` is on; then `fence_allow` and `fence_jobs` as for any built-in."""
+    keep, jobs = prefs["fence_allow"], prefs["fence_jobs"]
+    return {n for n in HQ if prefs.get("fence_hq") and (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)}
+
+
 def command(args, home, job="patrol"):
     """The entry name this terminal call of `job` is, or None. A plain foreground call only: any other option refuses."""
     args = args if isinstance(args, dict) else {}
@@ -184,7 +202,8 @@ def catalog():
               "domain_writes": sorted(fence_rules.DOMAIN_WRITES), "max_tool_args": fence_rules.MAX_TOOL_ARGS}
     return {"builtins": [*({"name": n, "kind": "command", "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
                            for n, s in COMMANDS.items()),
-                         *({"name": n, "kind": "tool", "command": n} for n in sorted(PHONE))],
+                         *({"name": n, "kind": "tool", "command": n} for n in sorted(PHONE)),
+                         *({"name": n, "kind": "tool", "command": n, "off_by_default": True, "switch": "fence_hq"} for n in HQ)],
             "jobs": list(fence_rules.JOBS), "command_jobs": list(fence_rules.COMMAND_JOBS),
             "web_jobs": list(fence_rules.WEB_JOBS), "rules": rules_}
 
@@ -192,7 +211,7 @@ def catalog():
 def refused(rows, prefs, now):
     """Tool names the last AUDIT_DAYS days refused as not read-only that the user could still add (names only, most
     refused first): not a built-in or added tool, with no write word or hard family. Read-only: the page pre-fills a form."""
-    seen = {*BUILTINS, *(e["name"] for e in prefs.get("fence_tools", []))}
+    seen = {*NAMES, *(e["name"] for e in prefs.get("fence_tools", []))}  # the HQ family has its own switch
     count = Counter()
     for r in rows or []:
         if r.get("reason") == "not_read_only" and now - r.get("at", 0) < AUDIT_DAYS * D:
@@ -305,7 +324,10 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
         kind = "read" if entry or web or tool in tools(prefs, job) or tool in READ or k.adapter.tool_info.read_only(tool) else None
     # a phone request left to notify when ready would start an agent run outside this fence; an added tool may need more
     phone = {"notify_when_ready": False} if tool.startswith("mobile_") and tool not in NO_REQUEST else {}
-    want = next((e.get("args", {}) for e in prefs["fence_tools"] if e["name"] == tool), {})
+    mine = next((e for e in prefs["fence_tools"] if e["name"] == tool), None)  # a user entry of an HQ name stays that entry
+    ours = (kind is None and mine is None and tool in hq(prefs, job) and k.adapter.tool_info.toolset(tool) == HQ_TOOLSET)
+    kind = "read" if ours else kind
+    want = mine.get("args", {}) if mine else HQ[tool] if ours else {}
     lacks = (kind == "read" and fence_rules.missing(phone, args)) or {}
     lacks_args = {} if lacks else (kind == "read" and fence_rules.missing(want, args)) or {}
     short = "phone_follow_up" if lacks else "tool_args" if lacks_args else None

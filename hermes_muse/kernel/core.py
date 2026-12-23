@@ -110,6 +110,7 @@ class Kernel:
         step("meetings", lambda: meetings.tick(self, now))
         step("promises", lambda: companion.expire(self, now))
         step("brief", lambda: brief.due(self, now))
+        step("prep", lambda: checkins.prep_tick(self, now))
         step("checkins", lambda: checkins.tick(self, now))
         step("rechecks", lambda: recheck.timeouts(self, now))
         heavy("packet_clips", lambda: packets.clip_expired(self, now - D, now))

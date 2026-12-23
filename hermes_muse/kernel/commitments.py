@@ -411,11 +411,16 @@ def fire(k, e, now):
     return 0, job
 
 
-def _record(k, e, now):
-    """Count one prepared run for today and mark this occurrence's request."""
+def count(k, now):
+    """Count one prepared run for today (shared by every prepared reminder and notice)."""
     day = local_day(now, k.tz())
     counts = {d: n for d, n in (k.store.meta(PREP_COUNTS) or {}).items() if d >= local_day(now - 7 * D, k.tz())}
     k.store.set_meta(PREP_COUNTS, {**counts, day: counts.get(day, 0) + 1})
+
+
+def _record(k, e, now):
+    """Count one prepared run for today and mark this occurrence's request."""
+    count(k, now)
     patch(k.store, e["id"], reason="commitment:prepare", now=now,
           payload={"prep": {"due": e["payload"]["due_at"], "state": "requested", "at": now, "tries": 0}})
 
@@ -534,7 +539,11 @@ def _late(k, e, i, now):
 
 def prepared(k, i, r, now):
     """The check-in run's answer (send or nothing) to one reminder item. The answer replaces the reminder text; anything that
-    cannot be sent as written (nothing, empty, a done-claim, a closed row) still ends in exactly one reminder notice."""
+    cannot be sent as written (nothing, empty, a done-claim, a closed row) still ends in exactly one reminder notice.
+    An item that names a `notice` (a code reminder, loop or date prepared under `interactive`) is checkins.prepared's."""
+    if "notice" in i:
+        from . import checkins
+        return checkins.prepared(k, i, r, now)
     verdict = r.get("verdict")
     if verdict not in ("send", "nothing"):
         raise ValueError("a reminder item takes verdict send or nothing")

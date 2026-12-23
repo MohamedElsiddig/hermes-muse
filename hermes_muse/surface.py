@@ -104,6 +104,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         meeting_capture={**BOOL, "description": "true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message"},
                         reply_debt={**BOOL, "description": "true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread)"},
                         runway={**BOOL, "description": "true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment"},
+                        interactive={**BOOL, "description": "true (default) prepares due reminders, open loops and dates with one read-only check before they go, and lets a reply to a delivery in a messaging chat continue as a conversation; false sends the plain text as before"},
+                        fence_hq={**BOOL, "description": "true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard"},
                         drafts={**BOOL, "description": "true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn"},
                         timed_reminders_quiet_hours={**BOOL, "description": "true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window"},
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
@@ -114,7 +116,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         lookback={**BOOL, "description": "true lets the patrol review a private conversation 30 minutes after it goes quiet and raise something you have not handled"},
                         ingest={**BOOL, "description": "true lets the patrol take webhook deliveries instead of an agent turn each (every webhook route without skills that would start one); applies after a plugin or gateway reload"},
                         fence={**BOOL, "description": "true (default) keeps Muse's own job runs read-only; false runs them unfenced (their own toolsets still apply). Chat may only turn it on; turning it off is done in the Dashboard"},
-                        fence_allow=nullable({"type": "array", "items": enum(*fence.BUILTINS), "maxItems": len(fence.BUILTINS), "description": "the built-in read commands and phone read tools Muse job runs may use; a list keeps only those, [] none, null all"}),
+                        fence_allow=nullable({"type": "array", "items": enum(*fence.NAMES), "maxItems": len(fence.NAMES), "description": "the built-in read commands, phone and HQ device read tools Muse job runs may use; a list keeps only those, [] none, null all"}),
                         fence_jobs={"type": "object", "description": "built-in command or tool name -> the jobs that may run it (default patrol, watch and checkin)"},
                         fence_commands={"type": "array", "maxItems": fence_rules.MAX_ENTRIES, "description": "read commands the user adds for job runs (they run unattended on mail and web content): one exact start of a command, positionals, declared flags; names unique; a shell, inline code or a write verb is refused",
                                         "items": obj(["name", "program"], name=text(64, "a-z 0-9 _ . -"), program={"type": "array", "maxItems": fence_rules.MAX_WORDS, "items": text(200), "description": "the command's words, e.g. [\"himalaya\",\"envelope\",\"list\"]; first word a program name or absolute path"},
@@ -189,7 +191,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -317,7 +319,7 @@ def check_preferences_changes(changes):
         else:
             raise DomainError("invalid_argument", f"{key} is not a field here; fields: {', '.join(PREFERENCES_UI)}", field=key)
         valid[key] = value
-    wrong = fence_rules.problem(valid, fence.BUILTINS)
+    wrong = fence_rules.problem(valid, fence.BUILTINS, tuple(fence.HQ))
     if wrong:
         raise DomainError("invalid_argument", f"{wrong[0]} {wrong[1]}", field=wrong[0])
     return valid
@@ -482,10 +484,10 @@ class Surface:
                 d["fade_question"].format(title="t", days=7, date="2026-01-01")
             except (KeyError, IndexError, ValueError) as exc:
                 raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
-        wrong = fence_rules.problem(d, fence.BUILTINS)
+        wrong = fence_rules.problem(d, fence.BUILTINS, tuple(fence.HQ))
         if wrong:
             raise bad(f"data.{wrong[0]}", wrong[1])
-        if widened := fence_rules.widens(fence.settings(self.k.home), d, fence.BUILTINS):
+        if widened := fence_rules.widens(fence.settings(self.k.home), d, fence.NAMES):
             raise PermissionError(f"data.{widened}: chat can only narrow background job permissions (turn the fence on, turn "
                                   "entries off, remove them or give fewer jobs); adding or widening them, or turning the fence "
                                   "off, is done in the Dashboard's Manage tab")

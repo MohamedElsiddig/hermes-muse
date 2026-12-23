@@ -59,6 +59,8 @@ def deliver(k, now):
     want = job and preferences(k.home).get("deliver")
     if want and want != job.get("deliver") and k.adapter.cron.set_route(job["id"], want):
         return ""
+    if job:
+        notifier.sync_attach(k, job)
     execution = k.adapter.cron.outcome(job["id"]) if job else None
     if not execution or execution["status"] not in ("claimed", "running"):
         return ""  # a claim must name this run's execution, or its receipt could never be read

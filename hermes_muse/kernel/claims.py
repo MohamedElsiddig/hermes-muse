@@ -326,5 +326,8 @@ def scrub_packets(k, claim_ids=(), signal_ref=None, said_at=None):
         changed = {"items": items} if items != packet["payload"]["items"] else {}
         if kept != recent:
             changed["context"] = {**context, "recent_user_messages": kept}
+        tail = [m for m in context.get("tail") or [] if m["ref"] != signal_ref]  # a prepared reminder's last messages
+        if tail != (context.get("tail") or []):
+            changed["context"] = {**changed.get("context", context), "tail": tail}
         if changed:
             patch(k.store, packet["id"], reason="forget", payload=changed)

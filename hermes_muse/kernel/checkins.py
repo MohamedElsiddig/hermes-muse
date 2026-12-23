@@ -47,6 +47,9 @@ NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
 MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, 4 * H
 TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
 CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
+# Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
+PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
+PREP_NEAR, PREP_ON_TIME, TAIL = 15 * 60, 5 * 60, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
 
 
 def rows(k):
@@ -174,9 +177,10 @@ def waiting(want, now):
 
 def items(k, n, now, offered):
     """(packet items, context) of the one check-in to offer: a requested Check In Now, else the slot that is due."""
-    if (reminder := commitments.prep_item(k, now)):  # a prepared reminder is the whole packet
+    if (reminder := commitments.prep_item(k, now) or notice_item(k, now)):  # a prepared reminder is the whole packet
+        tail = k.adapter.sessions.transcript_tail(None, now - 2 * D, TAIL) if "notice" in reminder else None
         return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 10, "standing_rules": recheck.standing_rules(k),
-                            "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes")}
+                            "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"), **({"tail": tail} if tail else {})}
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
     if want and want["state"] == "requested" and waiting(want, now):
@@ -202,7 +206,7 @@ def offered(k, packet_items, now):
     """Packet built: count the try (a Check In Now becomes `offered`)."""
     for i in packet_items:
         if i["kind"] == "reminder":
-            commitments.offered(k, i, now)
+            offer_notice(k, i, now) if "notice" in i else commitments.offered(k, i, now)
         if i["kind"] != "checkin":
             continue
         with k.store.atomic():
@@ -233,7 +237,8 @@ def clipped(payload):
 
 def clipped_items(payload):
     """A packet's items kept after it is answered or expired: a reminder item loses its title and instruction."""
-    return [{n: i[n] for n in ("kind", "ref", "commitment", "due")} if i["kind"] == "reminder" else i for i in payload.get("items") or ()]
+    return [{n: i[n] for n in ("kind", "ref", "commitment", "due", "notice") if n in i} if i["kind"] == "reminder" else i
+            for i in payload.get("items") or ()]
 
 
 def scrub(k, refs, now):
@@ -429,3 +434,128 @@ def missed(k, now):
     """Keys of the slots (last 2 days) that started over 185 minutes ago and were neither answered nor judged quiet."""
     return sorted(key for key, r in rows(k).items()
                   if r["start"] <= now - MISSED_AFTER and not r.get("done_at") and r["start"] > now - 2 * D)
+
+
+# -- prepared notices ------------------------------------------------------------------------------------
+# The code notice is drafted as ever and its text is the fallback; this fills it before the deliver run claims it. It shares
+# the reminder item, the cleaning, the job and the daily cap (commitments.PREP_DAILY) with the user's own `prepare`.
+def _fallback(k, e, why, now, blocked=None):
+    """The plain text goes: the prepared run is over for this notice (caller's transaction). A blocked read is added to it."""
+    p = e["payload"]
+    text = {"text": f"{notifier.text_of(p)}\nCould not prepare: {blocked}"[:notifier.TEXT_MAX]} if blocked else {}
+    patch(k.store, e["id"], reason="prep:fallback", now=now, payload={"prep": {**(p.get("prep") or {"at": now}), "state": "fallback", "why": why}, **text})
+    candidates.record_decision(k.store, k.store.get(e["id"]), stage="prepare", reason=f"prep_fallback:{why}", verdict="fallback", now=now, tz=k.tz())
+
+
+def prep_tick(k, now):
+    """Tick step `prep`: a waiting prepared run past its `until` falls back; with `interactive` on (and `proactive`), each
+    scheduled code `tell` notice of PREP_TOPICS that becomes eligible within 15 minutes gets one request (state `requested`,
+    `until` = 5 minutes on for an exact-time one, else 20) and the check-in job is woken once. A refusal (job off, cost
+    breaker, daily cap, a Sensitive person) leaves the plain text. Returns how many notices moved."""
+    n = 0
+    scheduled = k.store.query("notice", state="scheduled")
+    for e in scheduled:
+        prep = e["payload"].get("prep") or {}
+        if prep.get("state") in ("requested", "offered") and now >= prep["until"]:
+            with k.store.atomic():
+                cur = k.store.get(e["id"])
+                if cur["state"] == "scheduled" and (cur["payload"].get("prep") or {}).get("state") in ("requested", "offered"):
+                    _fallback(k, cur, "timeout", now)
+                    n += 1
+    try:
+        prefs = preferences(k.home)
+    except ValueError:
+        return n
+    if not (prefs["interactive"] and prefs["proactive"]):
+        return n
+    woke = None
+    for e in scheduled:
+        p = e["payload"]
+        if (p.get("topic") not in PREP_TOPICS or p.get("kind") != "tell" or p.get("prep") or p.get("prepared") is not None
+                or p.get("forgotten") or (p.get("next_eligible") or 0) > now + PREP_NEAR):
+            continue
+        with k.store.atomic():
+            cur = k.store.get(e["id"])
+            q = cur["payload"]
+            if cur["state"] != "scheduled" or q.get("prep") or q.get("prepared") is not None:
+                continue
+            job = k.adapter.cron.job(commitments.PREP_JOB)
+            if (why := commitments._refusal(k, {"payload": {"what": notifier.text_of(q)}}, job, now)):
+                _fallback(k, cur, why, now)
+                continue
+            commitments.count(k, now)
+            patch(k.store, cur["id"], reason="prep:requested", now=now, payload={"prep": {
+                "state": "requested", "at": now, "tries": 0, "until": now + (PREP_ON_TIME if q.get("on_time") else commitments.PREP_TIMEOUT)}})
+            woke, n = woke or job, n + 1
+    if woke:  # once per tick, outside the transactions; a lost wake is covered by `until`
+        k.adapter.cron.wake(woke["id"])
+    return n
+
+
+def notice_item(k, now):
+    """The packet item of the oldest scheduled notice whose prepared run is requested (or was offered and its lease ran out,
+    once more) and not yet over, else None. A notice that turned Sensitive meanwhile falls back instead."""
+    rows = []
+    for e in k.store.query("notice", state="scheduled"):
+        prep = e["payload"].get("prep") or {}
+        if now < prep.get("until", 0) and (prep.get("state") == "requested" or prep.get("state") == "offered"
+                                           and prep["tries"] < commitments.PREP_TRIES and now >= prep["offered_at"] + commitments.PREP_LEASE):
+            rows.append(e)
+    for e in sorted(rows, key=lambda e: (e["payload"]["prep"]["at"], e["id"])):
+        p = e["payload"]
+        if not commitments._cleared(k, {"what": notifier.text_of(p)}):
+            with k.store.atomic():
+                cur = k.store.get(e["id"])
+                if cur["state"] == "scheduled":
+                    _fallback(k, cur, "veiled", now)
+            continue
+        return {"kind": "reminder", "ref": "r1", "notice": e["id"], "subject": (p.get("evidence") or [""])[0], "title": p.get("title") or "",
+                "text": notifier.text_of(p), "prepare": None,
+                "due_local": datetime.fromtimestamp(max(p.get("next_eligible") or now, now), k.tz()).isoformat(timespec="minutes")}
+    return None
+
+
+def offer_notice(k, i, now):
+    """Packet built with this notice item: count the try."""
+    with k.store.atomic():
+        e = k.store.get(i["notice"])
+        prep = (e or {"payload": {}})["payload"].get("prep")
+        if prep and prep["state"] in ("requested", "offered"):
+            patch(k.store, e["id"], reason="prep:offered", now=now, payload={"prep": {**prep, "state": "offered", "tries": prep["tries"] + 1, "offered_at": now}})
+
+
+def prepared(k, i, r, now):
+    """The check-in run's answer (send or nothing) to one notice item. A `send` replaces the notice text once; nothing, empty,
+    a done-claim, a late answer or a notice that is no longer waiting leave the plain text, and nothing is sent twice."""
+    verdict = r.get("verdict")
+    if verdict not in ("send", "nothing"):
+        raise ValueError("a reminder item takes verdict send or nothing")
+    if r.get("findings"):
+        raise ValueError("findings belong to a check-in item, not a reminder")
+    if r.get("prepared") is not None:
+        raise ValueError("a file or draft belongs to a commitment with its own prepare, not to this reminder")
+    if verdict == "nothing" and r.get("text") is not None:
+        raise ValueError("text belongs to verdict send")
+    from . import deck
+    blocked = commitments._clean(r.get("blocked"), commitments.BLOCKED_MAX, [0]) or None
+    with k.store.atomic():
+        e = k.store.get(i["notice"])
+        prep = (e or {"payload": {}})["payload"].get("prep") or {}
+        if not e or e["state"] != "scheduled" or prep.get("state") not in ("requested", "offered") or now >= prep["until"]:
+            if e and e["payload"].get("prep"):
+                candidates.record_decision(k.store, e, stage="prepare", reason="prep_late", verdict="duplicate", now=now, tz=k.tz())
+            return {"result": "existing"}
+        text = commitments._clean(r.get("text"), commitments.PREP_TEXT, [commitments.LINKS_MAX]) if verdict == "send" else ""
+        if not text:
+            _fallback(k, e, "empty", now, blocked)
+            out = {"result": "fallback", "why": "empty"}
+        elif deck.DONE_CLAIM.search(text):
+            _fallback(k, e, "claim", now, blocked)
+            out = {"result": "fallback", "why": "claim"}
+        else:
+            patch(k.store, e["id"], reason="prep:done", now=now, payload={"text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"}})
+            out = {"result": "prepared"}
+    job = k.adapter.cron.job(notifier.DELIVER)  # the wait is the run, not the 10-minute delivery cycle
+    if job:
+        k.adapter.cron.wake(job["id"])
+    return {**out, "notice": i["notice"]}

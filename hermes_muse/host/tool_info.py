@@ -25,3 +25,11 @@ class ToolInfo(Part):
             # the hint is keyed by the server's own tool name; the registered name is derived from it
             return bool(server) and any(prefixed(server, tool) == name and trusted_read_only(server, tool) is True
                                         for tool in raw)
+
+    @tolerant(None)
+    def toolset(self, name):
+        """The toolset Hermes registered `name` in, or None when it is not registered or cannot be read (fail closed)."""
+        registry = importlib.import_module("tools.registry").registry
+        with self.scope():
+            found = registry.get_toolset_for_tool(str(name))
+        return found if isinstance(found, str) else None
