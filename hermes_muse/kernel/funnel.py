@@ -11,6 +11,7 @@ from statistics import mean, median
 
 from . import candidates, notifier, usage
 from .common import D
+from .retention import KEEP
 
 META = "funnel"
 KEEP_DAYS = 365
@@ -116,7 +117,12 @@ def report(store, now, days=7, tz=timezone.utc):
         for job, n in jobs.items() if day >= first else ():
             used.setdefault(job, Counter()).update(n)
     probed = store.meta(usage.PROBE) if store else None
-    return {"days": days, **totals,
+    daily = {day: v for day, v in sorted(((store.meta(META) if store else None) or {}).items()) if day >= first}
+    beyond = days * D > KEEP  # retention deleted the older runs, packets and candidates: their counts come from the daily rollup
+    if beyond:
+        for name in ("runs", "packets", "candidates"):
+            totals[name] = dict(sorted(sum((Counter(v.get(name) or {}) for v in daily.values()), Counter()).items()))
+    return {"days": days, **totals, **({"from_daily": ["runs", "packets", "candidates"]} if beyond else {}),
             **({"usage": {job: dict(n) for job, n in sorted(used.items())}} if used else {}),
             **({"account": probed} if probed else {}),
             "rates": {"urgent": ratio(totals["delivered_urgent"], delivered),
@@ -126,7 +132,7 @@ def report(store, now, days=7, tz=timezone.utc):
                       "recheck_fallback": ratio(totals["recheck_fallbacks"], checked + totals["recheck_timeouts"]),
                       "packets_per_delivery": ratio(sum(totals["packets"].values()), delivered)},
             "scores": scores(rows, start),
-            "daily": {day: v for day, v in sorted(((store.meta(META) if store else None) or {}).items()) if day >= first}}
+            "daily": daily}
 
 
 def rollup(k, now):

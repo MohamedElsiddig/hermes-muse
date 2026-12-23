@@ -16004,9 +16004,32 @@ def part_speed(base):
           and packets.clip("intake", {"items": [leaky]}) == {} and "synthetic notice text" not in json.dumps(packets.clip("recheck", {"items": [
               {"ref": "n1", "text": "synthetic notice text", "title": "t", "candidates": [{"ref": "n1", "text_hash": "h", "text": "x"}]}]})), None)
 
+    # a clip step that fails must not be skipped for good, and another process's mark must not hide a packet
+    def expired_with_text(at):
+        made = k.build_packet("patrol", at)
+        patch(k.store, made["id"], reason="test", payload=lambda e: {"items": [*e["payload"]["items"], leaky]}, now=at)
+        patch(k.store, made["id"], "expired", expect=("issued",), reason="test", now=at)
+        return made["id"]
+    held = lambda pid: "excerpt" in json.dumps(k.store.get(pid)["payload"]["items"])
+    clock[0] += 1000
+    marked = k.store.meta("last_full_tick")
+    pid = expired_with_text(clock[0])
+    with mock.patch.object(packets, "clip_expired", side_effect=RuntimeError("synthetic failure")):
+        failed = k.tick(clock[0] + 100)
+    check("R1 a failed clip step leaves the packet and the full-tick mark where they were",
+          "packet_clips" in failed.get("errors", {}) and held(pid) and k.store.meta("last_full_tick") == marked, failed.get("errors"))
+    k.tick(clock[0] + 101)
+    check("R1 the next tick clips what the failed one could not", not held(pid), None)
+    clock[0] += 1000
+    k.tick(clock[0])
+    pid = expired_with_text(clock[0] - 30)
+    k.store.set_meta("last_full_tick", clock[0])  # another process ticked after the packet expired
+    k.tick(clock[0] + 70)
+    check("R1 a packet that expired just before another process's mark is still clipped", not held(pid), None)
+
     # -- R2 the bounded reads answer as the unbounded ones did -------------------------------------------------
     clock[0] = now + 2000
-    ages = {"ancient": 200, "old": 100, "recent": 10, "fresh": 1}
+    ages = {"ancient": 300, "old": 230, "recent": 10, "fresh": 1}
     rows = {}
     for name, days in ages.items():
         made = add(name, clock[0] - days * D)
@@ -16021,7 +16044,7 @@ def part_speed(base):
                 and (e["state"] in (*notifier.SPENT, "closed_unknown") or e["payload"].get("feedback"))]
     new, old = candidates.history(k.store, clock[0]), old_history(k.store, clock[0])
     inside = [e for e in old if e["updated"] >= clock[0] - candidates.HISTORY]
-    check("R2 history reads the notices of the last 91 days and every one of them, newest first",
+    check("R2 history reads the notices of its window (217 days) and every one of them, newest first",
           [e["id"] for e in new] == [e["id"] for e in sorted(inside, key=lambda e: (-e["state_since"], e["id"]))]
           and {rows["recent"]["id"], rows["fresh"]["id"]} <= {e["id"] for e in new}
           and not {rows["old"]["id"], rows["ancient"]["id"]} & {e["id"] for e in new}, [e["id"] for e in new])
@@ -16030,6 +16053,16 @@ def part_speed(base):
         a, b = candidates.cooling(new, probe, clock[0], rule=rule), candidates.cooling(old, probe, clock[0], rule=rule)
         check(f"R2 cooldown answer for a {name} topic is the one the full history gave (a rest only for the fresh one)",
               a == b and (a is not None) == (name == "fresh"), [a, b])
+    # a 90-day pause that rests on a notice 99 days old (the later one was sent 85 days ago, the earlier 14 days before it)
+    pause_rule = candidates.topic_rule({"topic_pause_after": 2, "topic_pause_days": 90})
+    later_at = clock[0] - 85 * D
+    sent = [finish(notifier.draft(k, text=f"Synthetic pause {n}", title="Pause", notice_key=f"src:speed-pause-{n}", evidence=["o1"],
+                                  topic="speed-pause", model_text=True, now=at), "sent", at)
+            for n, at in enumerate((later_at - 14 * D, later_at))]
+    probe = {**k.store.get(sent[0]["id"])["payload"], "priority": "ordinary"}
+    pause = candidates.cooling(candidates.history(k.store, clock[0]), probe, clock[0], rule=pause_rule)
+    check("R2 a 90-day topic pause stays on at day 85 although it rests on a notice 99 days old",
+          pause == ("cooldown_active", candidates.sent_at(k.store.get(sent[1]["id"])) + 90 * D), pause)
     rate = records.feedback(k, k.store.get(rated["id"]), "not_useful", now=clock[0])
     check("R2 a rating written today on a notice sent 120 days ago is still read",
           rated["id"] in {e["id"] for e in candidates.history(k.store, clock[0])}, None)
@@ -16117,6 +16150,34 @@ def part_speed(base):
           and inv.retention(k.store, clock[0])["level"] == "ok", k.store.meta(retention.META))
     k.store.set_meta("last_full_tick", clock[0] + 5 * D)
     check("R3 Health notes a retention step that has not run although ticks did", inv.retention(k.store, clock[0] + 5 * D)["level"] == "low", None)
+    def refused(*args):
+        try:
+            k.store.purge(*args)
+        except ValueError:
+            return True
+        return False
+    check("R3 purge takes only end states: not a live one, not one with a way out",
+          refused("packet", ("issued",), clock[0]) and refused("signal", ("parked",), clock[0]) and refused("notice", ("failed",), clock[0])
+          and refused("run", ("running",), clock[0]) and refused("run", (), clock[0]) and not refused("run", ("ok",), 0), None)
+    ancient = clock[0] - 400 * D
+    for n in range(5):
+        old = k.start_run("patrol", job_id="job-x", execution_id=f"e-chunk-{n}", now=ancient)
+        patch(k.store, old["id"], "ok", expect=("running",), reason="test", now=ancient)
+        text = add(f"chunk-{n}", ancient)
+        notifier.withdraw(k, text["id"], reason="test", now=ancient, by_code=True)
+    k.store.set_meta(retention.META, {})
+    with mock.patch.object(retention, "CHUNK", 2):
+        done = retention.run(k, clock[0])
+    check("R3 the catch-up works through chunks and leaves nothing behind",
+          done >= 10 and not [r for r in k.store.query("run", state="ok") if r["state_since"] == ancient]
+          and all(e["payload"].get("retired") for e in k.store.query("notice", state="withdrawn", before=clock[0] - 90 * D)), done)
+    k.store.create("run", "run:far", {"job": "patrol", "execution_id": "e-far"}, state="ok", now=clock[0] - 100 * D)
+    funnel.rollup(k, clock[0])
+    wide, narrow = funnel.report(k.store, clock[0], days=120), funnel.report(k.store, clock[0], days=30)
+    daily_runs = sum(sum(v.get("runs", {}).values()) for v in wide["daily"].values())
+    check("R4 a funnel over more than 90 days takes runs, packets and candidates from the daily rollup and says so",
+          wide["from_daily"] == ["runs", "packets", "candidates"] and sum(wide["runs"].values()) == daily_runs > 0
+          and "from_daily" not in narrow, [wide["runs"], wide["daily"].keys()])
     with k.store.reading():
         before = len(k.store.query("run"))
         k.store.create("run", "run:r4", {"job": "patrol"}, now=clock[0])

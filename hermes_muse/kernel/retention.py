@@ -13,6 +13,7 @@ from .recheck import TEXTLESS
 META = "retention"
 KEEP = 90 * D
 EVERY = H
+CHUNK = 500  # rows per transaction
 PURGE = {"packet": ("submitted", "expired"), "run": ("ok", "degraded", "failed", "abandoned"), "candidate": ("expired",),
          "edition": ("delivered", "silent", "skipped_missed"), "lookback": ("done", "silent", "superseded", "expired"),
          "decision": ("expired",)}
@@ -26,12 +27,19 @@ def run(k, now):
     last = (k.store.meta(META) or {}).get("at")
     if last is not None and now < last + EVERY:
         return 0
-    with k.store.atomic():
-        removed = {kind: k.store.purge(kind, states, now - AFTER.get(kind, KEEP)) for kind, states in PURGE.items()}
-        blanked = 0
-        for e in k.store.query("notice", state=BLANKED, since=last - KEEP if last is not None else 0, before=now - KEEP):
-            if not e["payload"].get("retired"):
+    removed = {}
+    for kind, states in PURGE.items():  # a chunk per transaction: the first run after an upgrade must not hold the write lock
+        while True:
+            done = k.store.purge(kind, states, now - AFTER.get(kind, KEEP), limit=CHUNK)
+            removed[kind] = removed.get(kind, 0) + done
+            if done < CHUNK:
+                break
+    todo = [e for e in k.store.query("notice", state=BLANKED, since=last - KEEP if last is not None else 0, before=now - KEEP)
+            if not e["payload"].get("retired")]
+    for i in range(0, len(todo), CHUNK):
+        with k.store.atomic():
+            for e in todo[i:i + CHUNK]:
                 patch(k.store, e["id"], reason="retention", payload={**TEXTLESS, "retired": True}, now=now)
-                blanked += 1
-        k.store.set_meta(META, {"at": now, "removed": {name: n for name, n in removed.items() if n}, "blanked": blanked})
-    return sum(removed.values()) + blanked
+    # written last: a run that stopped halfway starts the same window again, and what it did is not done twice
+    k.store.set_meta(META, {"at": now, "removed": {name: n for name, n in removed.items() if n}, "blanked": len(todo)})
+    return sum(removed.values()) + len(todo)

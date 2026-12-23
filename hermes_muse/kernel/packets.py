@@ -371,9 +371,10 @@ def clip(job, payload):
 
 
 def clip_expired(k, since, now):
-    """Tick step: clip the packets that expired since `since` (an expiry by lease, or by a run's close) once."""
+    """Tick step: clip the packets that expired or were submitted since `since` (a day back: the mark of the last full
+    tick is not trusted, a failed step or another process may have moved it). A clipped packet is skipped."""
     n = 0
-    for e in k.store.query("packet", state="expired", since=since):
+    for e in k.store.query("packet", state=("expired", "submitted"), since=since):
         kept = clip(e["payload"].get("job"), e["payload"])
         if any(e["payload"].get(name) != value for name, value in kept.items()):
             patch(k.store, e["id"], reason="packet:clip", payload=kept, now=now)

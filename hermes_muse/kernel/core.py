@@ -9,6 +9,7 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 FULL_TICK, FULL_EVERY = "last_full_tick", 60  # a tick within this many seconds of a full one skips the heavy steps
+HEAVY = {"artifacts", "journal", "packet_clips", "retention", "funnel"}
 
 
 class Kernel:
@@ -109,7 +110,7 @@ class Kernel:
         step("brief", lambda: brief.due(self, now))
         step("checkins", lambda: checkins.tick(self, now))
         step("rechecks", lambda: recheck.timeouts(self, now))
-        heavy("packet_clips", lambda: packets.clip_expired(self, max(now - D, ticked or 0), now))
+        heavy("packet_clips", lambda: packets.clip_expired(self, now - D, now))
         step("watch_jobs_paused", lambda: sum(self._pause(self.store.get(m["id"]), "watch expired")
                                               for m in moved if m["kind"] == "watch"))
         step("assignments", lambda: assignments.sweep(self, now))
@@ -123,7 +124,7 @@ class Kernel:
         step("usage", lambda: usage.tick(self, now))
         heavy("retention", lambda: retention.run(self, now))
         heavy("funnel", lambda: funnel.rollup(self, now))
-        if full:
+        if full and not errors.keys() & HEAVY:  # a failed heavy step is tried again on the next tick, not in a minute's time
             step("full_tick", lambda: self.store.set_meta(FULL_TICK, now))
         return {**report, **({"errors": errors} if errors else {})}
 

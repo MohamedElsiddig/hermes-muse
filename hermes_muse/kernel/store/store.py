@@ -185,16 +185,18 @@ class Store:
         with self._read() as db:
             return [entity(r) for r in db.execute(sql, args)]
 
-    def purge(self, kind, states, before):
-        """Delete the finished rows of `kind` (terminal `states` only) whose state began before `before`, with their
-        events. Returns how many."""
+    def purge(self, kind, states, before, limit=None):
+        """Delete up to `limit` finished rows of `kind` (end states only: untimed, and with no way out) whose state began
+        before `before`, with their events. Returns how many."""
         m = machine(kind)
-        if not states or any(not m.terminal(s) for s in states):
-            raise ValueError(f"purge takes terminal states of {kind}, not {states!r}")
+        if not states or any(not m.terminal(s) or any(a == s for a, _ in m.edges) for s in states):
+            raise ValueError(f"purge takes end states of {kind}, not {states!r}")
         where, args = f"kind=? AND state IN ({','.join('?' * len(states))}) AND state_since<?", [kind, *states, before]
+        chosen = f"SELECT id FROM entity WHERE {where} ORDER BY id" + (" LIMIT ?" if limit else "")
+        args = args + ([int(limit)] if limit else [])
         with self.atomic():
-            self._db.execute(f"DELETE FROM event WHERE entity_id IN (SELECT id FROM entity WHERE {where})", args)
-            return self._db.execute(f"DELETE FROM entity WHERE {where}", args).rowcount
+            self._db.execute(f"DELETE FROM event WHERE entity_id IN ({chosen})", args)
+            return self._db.execute(f"DELETE FROM entity WHERE id IN ({chosen})", args).rowcount
 
     def due(self, now=None, *, kind=None, limit=None):
         """Non-terminal entities whose deadline has passed, oldest first (uses the kind/state/deadline index)."""

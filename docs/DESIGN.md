@@ -92,13 +92,16 @@ slots in `goals`) and is unique per kind forever unless the machine declares a d
 key returns the existing entity. `Kernel.tick()` runs every due step in dependency order, is idempotent and safe
 to enter from several processes; a failing step is recorded and the others continue. Every cron run ticks, so a
 tick within 60 seconds of a full one skips the steps that read the history (packet clips, journal, artifacts,
-retention, funnel; `meta.last_full_tick`); deadlines, reminders, receipts and detectors run every time, and delivery's
-claim is not throttled. History reads are bounded: cooldowns read the last 91 days, notified events the last 7 plus
+retention, funnel; `meta.last_full_tick`, written only when none of them failed); deadlines, reminders, receipts and detectors run every time, and delivery's
+claim is not throttled. History reads are bounded: cooldowns read the last 217 days (the longest a topic pause can rest on), notified events the last 7 plus
 their supersede chains, the funnel the last 4 days. Retention (`kernel/retention.py`, at most hourly) deletes finished
 packets, runs, candidates, editions and lookbacks 90 days after they finished and decisions when their own 90 days
 end, and blanks the text of withdrawn and expired notices after 90 days; goals, claims, commitments, annual dates,
 open loops, tombstones, sent notices and anything unfinished are never touched. Health `retention` (low) notes a step
-that has not run for 3 days.
+that has not run for 3 days. Packet text is cleared within about a minute of submit or expiry: the clip step looks at the
+last day of packets, whatever the mark says, and a failed step is retried on the next tick. A funnel over more than 90 days
+takes runs, packets and candidates from the stored daily counts (`from_daily`), because retention deleted the rows.
+The first retention run works in chunks of 500 rows per transaction.
 
 Goals keep `muse/workspace/goals/<slug>/GOAL.md` as their source of truth; the Store holds a mirror. Content files
 (memory, dreams, people/group pages, Feed articles, TOOLS.md, AGENTS.md, preferences, RULES.md, DECISIONS.md) are
