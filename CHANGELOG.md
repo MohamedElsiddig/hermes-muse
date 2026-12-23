@@ -1,5 +1,7 @@
 # Unreleased
 
+# 0.8.1 — Smart reminders: prepare at fire time (2026-12-23)
+
 - Smart reminders, fire time (v0.8.1): a reminder with `prepare` now runs it ahead of time: Muse wakes the check-in job 20 minutes before the due time and holds an early answer until the due time. The job, which does the instruction with its read-only tools and answers with the reminder text (or a file, or a draft card when `drafts` is on and the recipient is one you wrote); at most 12 such runs a day. If the run answers `nothing`, says it is blocked, takes over 20 minutes, the job is off, the cost breaker or token cap holds it or a Sensitive person is named, you still get the plain reminder (with a "Could not prepare" line when the run said why): never silent, never twice, one notice under the same key. Links in an answer are kept only when clean (at most 5); `MEDIA:` and file paths are removed. Forgetting the reminder deletes its notices, files and instruction. Health `reminder_prep` reports three fallbacks in a row, a waiting row with the check-in job missing or paused, and fallbacks in the last day. No migration; a reminder without `prepare` behaves as before.
 
 # 0.8.0 — Smart reminders: create in chat, in-turn reminder offer, repeats, Dashboard editing (2026-12-23)
