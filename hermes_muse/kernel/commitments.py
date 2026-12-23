@@ -212,8 +212,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         if changed and due_clean is UNSET and withdraw_notices(k, entity_id, "commitment:updated", now):
             reminded = None  # the old reminder was withdrawn; let the next tick redraft with the new text
         payload = {"what": new_what, "quote": new_quote, "kind": new_kind, "due_at": new_due, "reminded_at": reminded}
-        if changed:
-            payload["no_prep"] = True  # the user just edited it: its reminder goes out at the due time, not after a prepared run's wait
+        if changed:  # an edit made with under NOTICE_LEAD left leaves no time to prepare: it goes out at the due time; a far-ahead edit keeps its prep
+            payload["no_prep"] = True if new_due is not None and new_due - now < NOTICE_LEAD else None
         if due_clean is not UNSET:
             payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
         payload.update(extras_update(k, p, new_due, prepare, repeat, every_days, output))
