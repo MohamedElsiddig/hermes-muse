@@ -204,6 +204,13 @@ def briefing(k):
         return False
 
 
+def runway(k):
+    try:
+        return preferences(k.home)["runway"]
+    except ValueError:  # an invalid file means off
+        return False
+
+
 def shown(value, tz):
     return datetime.fromtimestamp(value, tz).isoformat(timespec="minutes") if type(value) is float else value
 
@@ -224,7 +231,8 @@ def current(k, d, now):
         return fires
     goal = k.store.get(f"goal:{p['spec']['goal_id']}")
     due = goal["payload"].get("deadline") if goal else None
-    return [f for f in fires if f.get("due") in (None, due)]  # the closing note has no `due`
+    # the closing note has no `due`; a runway nudge is moot once the deadline is reached
+    return [f for f in fires if f.get("due") in (None, due) and not (f.get("runway") and due <= now)]
 
 
 def evaluate(k, d, now):
@@ -258,6 +266,8 @@ def evaluate(k, d, now):
         due = new["deadline"]
         if due is not None and due <= now:
             key = _hash(["deadline", due])
+        elif due is not None and (lead := 2 if due - now <= 2 * D else 7 if due - now <= 7 * D else None) and runway(k):
+            key = _hash(["runway", lead, due])  # the nudge before the deadline; at the deadline the fire above speaks
     else:
         changed = [f for f in fields if old[f] != new[f]]
         value = p["spec"].get("value")
@@ -270,7 +280,13 @@ def evaluate(k, d, now):
         key = None
     fire = held = wait = False
     if key:
-        if p["detector_type"] == "goal_deadline":
+        if p["detector_type"] == "goal_deadline" and due > now:
+            # a deadline set inside a lead window is known to the user: that lead is absorbed
+            absorbed = old["deadline"] != due
+            if absorbed:
+                candidates.record_decision(k.store, d, stage="gate", reason="runway_absorbed", verdict="withdrawn", now=now,
+                                           tz=k.tz())
+        elif p["detector_type"] == "goal_deadline":
             # set to a time already past: whoever wrote it knows, nothing was "reached"
             absorbed = old["deadline"] != due and due <= target["updated"]
             if not absorbed and briefing(k):
@@ -294,9 +310,12 @@ def evaluate(k, d, now):
         what = "its deadline has been reached" if p["detector_type"] == "goal_deadline" else "changed: " + ", ".join(diff)
         if p["detector_type"] == "goal_deadline":
             diff = {"deadline": shown(due, k.tz())}
+            if due > now:
+                what = f"deadline in {int(-(-(due - now) // D))} days ({datetime.fromtimestamp(due, k.tz()).date().isoformat()})"
         out.update(fires=[*fires, {"key": key, "at": now, "title": title, "summary": f"{kind} “{title}”: {what}",
                                    "diff": diff, "offers": 0,
-                                   **({"due": due} if p["detector_type"] == "goal_deadline" else {})}][-MAX_FIRES:],
+                                   **({"due": due} if p["detector_type"] == "goal_deadline" else {}),
+                                   **({"runway": lead} if p["detector_type"] == "goal_deadline" and due > now else {})}][-MAX_FIRES:],
                    seen_keys=[*p["seen_keys"], [key, now]][-SEEN_MAX:], last_change_at=now, cooldown_until=now + COOLDOWN)
     # a deadline's key does not depend on the baseline; keeping it would read a held one as "set to the past" later
     if (not held or p["detector_type"] == "goal_deadline") and new != old:
@@ -374,7 +393,8 @@ def retract(k, now):
     for e in k.store.query("notice", state=notifier.UNSENT):
         if due := e["payload"].get("deadline_fire"):
             goal = k.store.get(e["payload"]["topic_target"])
-            if not goal or goal["state"] not in goals.OPEN or goal["payload"].get("deadline") != due:
+            if (not goal or goal["state"] not in goals.OPEN or goal["payload"].get("deadline") != due
+                    or e["payload"].get("runway") and due <= now):
                 notifier.drop(k, e, "withdrawn", now)
 
 
@@ -449,7 +469,8 @@ def submit(k, i, r, origin, now):
                 contract=contract, origin=origin, notice_key=keys.detector_notice_key(d["id"], key),
                 expires=now + notice_life(k, r["priority"], now), now=now,
                 # one target's notice never pauses another's; a deadline the user set is not paused for being ignored
-                extra={"topic_target": target["id"] if target else d["id"], "deadline_fire": fire.get("due")})
+                extra={"topic_target": target["id"] if target else d["id"], "deadline_fire": fire.get("due"),
+                       **({"runway": fire["runway"]} if fire.get("runway") else {})})
             out = {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
         patch(k.store, d["id"], reason=f"detect:{verdict}", now=now,
               payload={"fires": [f for f in p["fires"] if f["key"] != key]})
