@@ -44,6 +44,7 @@ EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 # The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
 PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
 PREP_QUEUE, PREP_PUNCTUAL = 60 * 60, 5 * 60  # a request not yet offered waits up to an hour; an exact-time reminder is never over 5 minutes late
+PREP_LEAD = 20 * 60  # the run is requested this long before the due time, so an answer is ready when it is due
 PREP_LEASE, PREP_TRIES = 15 * 60, 2
 PREP_TEXT, BLOCKED_MAX, LINKS_MAX = 1500, 200, 5
 WHYS = candidates.PREP_WHY
@@ -213,8 +214,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         if due_clean is not UNSET:
             payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
         payload.update(extras_update(k, p, new_due, prepare, repeat, every_days, output))
-        if reminded is None and p.get("reminded_at") is not None and "prep" in p:
-            payload["prep"] = None  # the reminder fires again (new wording): a new prepared run, not the finished one
+        if "prep" in p and (changed or reminded is None and p.get("reminded_at") is not None):
+            payload["prep"] = None  # new wording or time, or the reminder fires again: a new prepared run, not the old one
         if due_clean is not UNSET and "prep" in p:
             payload["prep"] = None  # a new time runs the prepared run again
         series = payload.get("repeat", p.get("repeat"))
@@ -269,15 +270,16 @@ def rollover(k, now):
         p, at = e["payload"], None
         if not p.get("repeat"):
             continue
+        horizon = now + (PREP_LEAD if p.get("prepare") else 0)  # a prepared series moves on early enough to be requested early
         try:
             if p.get("reminded_at") is None:  # never reminded and lapsed past GRACE: move on without a late fire
                 if p.get("due_at") is None or now - p["due_at"] <= GRACE:
                     continue
             else:
                 at = next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz())
-                if at > now:
+                if at > horizon:
                     continue
-                while (later := next_due(at, p["repeat"], at, k.tz())) <= now:
+                while (later := next_due(at, p["repeat"], at, k.tz())) <= horizon:
                     at = later
                 if now - at > GRACE:
                     at = later  # missed: the first occurrence after now, never a late fire
@@ -322,13 +324,25 @@ def due(k, now):
     """Tick step: draft one ordinary reminder notice per open dated commitment due at or before now that has
     not been reminded yet, then set reminded_at. Invalid preferences raise before anything is marked."""
     rolled = rollover(k, now)
-    pending = [e for e in k.store.query("commitment", state="open")
-               if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now
-               and e["payload"].get("reminded_at") is None]
-    if not pending:
+    rows = [e for e in k.store.query("commitment", state="open")
+            if e["payload"].get("due_at") is not None and e["payload"].get("reminded_at") is None]
+    pending = [e for e in rows if e["payload"]["due_at"] <= now]
+    early = [e for e in rows if e["payload"].get("prepare") and now < e["payload"]["due_at"] <= now + PREP_LEAD
+             and (e["payload"].get("prep") or {}).get("due") != e["payload"]["due_at"]]
+    if not pending and not early:
         return rolled + runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
     handled, woke = 0, None
+    for candidate in early:  # request the prepared run ahead of the due time; a refusal waits for the due time's fallback
+        with k.store.atomic():
+            e = k.store.get(candidate["id"])
+            p = e["payload"]
+            if e["state"] == "open" and p.get("reminded_at") is None and now < p["due_at"] <= now + PREP_LEAD \
+                    and (p.get("prep") or {}).get("due") != p["due_at"]:
+                job = k.adapter.cron.job(PREP_JOB)
+                if _refusal(k, e, job, now) is None:
+                    _record(k, e, now)
+                    woke = woke or job
     for candidate in pending:
         with k.store.atomic():
             e = k.store.get(candidate["id"])
@@ -385,18 +399,25 @@ def fire(k, e, now):
     It requests the run once per due time, waits for it, and falls back at the timeout or when the run cannot be had."""
     p, prep = e["payload"], e["payload"].get("prep")
     if prep and prep.get("due") == p["due_at"]:
+        if prep.get("state") == "ready":  # answered before the due time: the held outcome goes out now
+            return int(bool(_finish(k, e, prep["outcome"], now))), None
         if prep.get("state") in ("requested", "offered") and not _expired(p, prep, now):
             return 0, None
         return int(bool(fallback(k, e, "timeout" if prep.get("state") in ("requested", "offered") else "error", None, now))), None
     job = k.adapter.cron.job(PREP_JOB)
     if (why := _refusal(k, e, job, now)):
         return int(bool(fallback(k, e, why, None, now))), None
+    _record(k, e, now)
+    return 0, job
+
+
+def _record(k, e, now):
+    """Count one prepared run for today and mark this occurrence's request."""
     day = local_day(now, k.tz())
     counts = {d: n for d, n in (k.store.meta(PREP_COUNTS) or {}).items() if d >= local_day(now - 7 * D, k.tz())}
     k.store.set_meta(PREP_COUNTS, {**counts, day: counts.get(day, 0) + 1})
     patch(k.store, e["id"], reason="commitment:prepare", now=now,
-          payload={"prep": {"due": p["due_at"], "state": "requested", "at": now, "tries": 0}})
-    return 0, job
+          payload={"prep": {"due": e["payload"]["due_at"], "state": "requested", "at": now, "tries": 0}})
 
 
 def prep_item(k, now):
@@ -405,7 +426,7 @@ def prep_item(k, now):
     rows = []
     for e in k.store.query("commitment", state="open"):
         p, prep = e["payload"], e["payload"].get("prep") or {}
-        if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at") and (p.get("due_at") or now + 1) <= now
+        if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at")
                 and not (p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL)
                 and (prep["state"] == "requested" or prep["state"] == "offered" and prep["tries"] < PREP_TRIES
                      and now >= prep.get("offered_at", 0) + PREP_LEASE)):
@@ -483,8 +504,8 @@ def _notify(k, e, text, flag, now, *, prepared=None, extra=None):
 
 
 def _settle(k, e, made, state, why, now, **fields):
-    prep = {**(e["payload"].get("prep") or {"due": e["payload"]["due_at"], "at": now, "tries": 0}), "state": state, "notice": made["id"],
-            **({"why": why} if why else {})}
+    prep = {**{f: v for f, v in (e["payload"].get("prep") or {"due": e["payload"]["due_at"], "at": now, "tries": 0}).items() if f != "outcome"},
+            "state": state, "notice": made["id"], **({"why": why} if why else {})}
     fails = 0 if state == "done" else e["payload"].get("prep_fails", 0) + 1
     patch(k.store, e["id"], reason="commitment:reminded", now=now, payload={"reminded_at": now, "prep": prep, "prep_fails": fails, **fields})
 
@@ -525,8 +546,9 @@ def prepared(k, i, r, now):
     blocked = _clean(r.get("blocked"), BLOCKED_MAX, [0]) or None
     with k.store.atomic():
         e = k.store.get(i["commitment"])
+        held = (e or {"payload": {}})["payload"].get("prep") or {}
         if (e is None or e["state"] != "open" or e["payload"].get("forgotten") or e["payload"].get("due_at") != i["due"]
-                or e["payload"].get("reminded_at") is not None):
+                or e["payload"].get("reminded_at") is not None or held.get("state") == "ready" and held.get("due") == i["due"]):
             return _late(k, e, i, now) if e else {"result": "existing"}
         p = e["payload"]
         if p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL:  # too late for an exact-time reminder: the plain one goes now
@@ -543,22 +565,36 @@ def prepared(k, i, r, now):
                 raise ValueError(f"prepared.kind must be {' or '.join(want)} for output {output}")
             pr = {**_scrub({f: v for f, v in pr.items() if f != "send"}, budget), **({"send": pr["send"]} if "send" in pr else {})}
         if not text and not (pr and pr.get("body")):
-            return fallback(k, e, "empty", blocked, now)
-        from . import deck
-        card, extra = None, {}
-        if pr is not None and pr["kind"] == "draft":
-            card, shown = _draft_card(k, e, r, pr, text, now)
-            extra = {"card": card} if card else {}
-        head = f"Reminder: {p.get('what') or ''}"
-        body = f"{head}\n{text}" if text else head
-        if deck.DONE_CLAIM.search("\n".join([text, *_strings({f: v for f, v in (pr or {}).items() if f != "send"})])):
-            return fallback(k, e, "claim", blocked, now)
-        made = _notify(k, e, body[:notifier.TEXT_MAX], True, now, prepared=pr, extra=extra)
-        _settle(k, e, made, "done", None, now)
-        return {"result": "prepared", "notice": made["id"], "state": made["state"], **({"card": shown} if pr and pr["kind"] == "draft" else {})}
+            out = {"fallback": "empty", "blocked": blocked}
+        else:
+            from . import deck
+            if deck.DONE_CLAIM.search("\n".join([text, *_strings({f: v for f, v in (pr or {}).items() if f != "send"})])):
+                out = {"fallback": "claim", "blocked": blocked}
+            else:
+                head = f"Reminder: {p.get('what') or ''}"
+                out = {"text": (f"{head}\n{text}" if text else head)[:notifier.TEXT_MAX], "prepared": pr}
+        if now < p["due_at"]:  # answered early: held until the due time, then drafted by the tick step
+            patch(k.store, e["id"], reason="commitment:ready", now=now,
+                  payload={"prep": {**(p.get("prep") or {"due": p["due_at"], "at": now, "tries": 0}), "state": "ready", "outcome": out}})
+            return {"result": "held"}
+        return _finish(k, e, out, now)
 
 
-def _draft_card(k, e, r, pr, text, now):
+def _finish(k, e, out, now):
+    """Draft the outcome of a prepared run (the caller's transaction): the answer with its file or draft card, or the plain
+    fallback. This is the only place a prepared reminder's notice is made."""
+    if "fallback" in out:
+        return fallback(k, e, out["fallback"], out.get("blocked"), now)
+    pr, card, extra = out.get("prepared"), None, {}
+    if pr is not None and pr["kind"] == "draft":
+        card, shown = _draft_card(k, e, pr, out["text"], now)
+        extra = {"card": card} if card else {}
+    made = _notify(k, e, out["text"], True, now, prepared=pr, extra=extra)
+    _settle(k, e, made, "done", None, now)
+    return {"result": "prepared", "notice": made["id"], "state": made["state"], **({"card": shown} if pr and pr["kind"] == "draft" else {})}
+
+
+def _draft_card(k, e, pr, text, now):
     """(card or None, what happened): an F14 draft card, only while `drafts` is on and every recipient is an address the
     user wrote in this reminder (its quote or instruction); a refused one leaves the file and no card."""
     from . import artifacts, deck

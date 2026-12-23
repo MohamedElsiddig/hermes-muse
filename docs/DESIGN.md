@@ -1022,7 +1022,7 @@ never asked about is not captured later.
 
 ## Smart reminders: fire time (v0.8.1, WP-B)
 
-A due, un-reminded row with `prepare` takes this path; a row without it is the v0.7 reminder, byte for byte. The tick step
+A row with `prepare` takes this path; a row without it is the v0.7 reminder, byte for byte. The tick step
 `commitments` records `prep={due, state: requested, at, tries: 0}` in the row's payload, counts it in meta `prep_counts` (at most
 `PREP_DAILY` = 12 runs a local day, 7 days kept) and wakes the `daily-checkin` job once per tick (`cron.wake`). Code decides whether
 a run can be had: a missing or paused job (`job_off`), the cost breaker or token cap (`circuit`), a person on a Sensitive page
@@ -1041,7 +1041,7 @@ done-claim in any field (`claim`) and the `timeout` fall back to `commitments.fa
 v0.7 text plus `Could not prepare: <blocked>` when the run said why, decision `prep_fallback:<why>`. Both ways end in the same
 `notifier.draft` (ordinary, topic `muse-commitment`, kind `tell`, title `Reminder`, key `commitment:<id>:<due_at>`, evidence
 `commitment:<id>`, `on_time` when timed, plus `prepared: true|"fallback"`), and `reminded_at`, `prep.state` and `prep_fails` are
-patched in the same transaction. The timeout is 20 minutes after the packet offered the run, an hour after the request while no packet has (prepared reminders queue, one per period), and 5 minutes after the due time for an exact-time (`timed`) reminder, offered or not: a punctual reminder is never more than 5 minutes late, and a later answer gets the plain one. Every string of a prepared result is cleaned and checked, not only text, title and body. Editing only `what` of a reminded row clears `prep`, so the re-fire prepares again. A crash after the draft returns the existing notice on retry. `output=file` attaches the file
+patched in the same transaction. The timeout is 20 minutes after the packet offered the run, an hour after the request while no packet has (prepared reminders queue, one per period), and 5 minutes after the due time for an exact-time (`timed`) reminder, offered or not: a punctual reminder is never more than 5 minutes late, and a later answer gets the plain one. Every string of a prepared result is cleaned and checked, not only text, title and body. Editing only `what` of a reminded row clears `prep`, so the re-fire prepares again. The run is requested `PREP_LEAD` = 20 minutes before the due time (a row created closer to it, at once; a prepared series moves to its next occurrence that early too, `rollover`), so an answer is ready at the due time. An answer that arrives before `due_at` (a send, `nothing` or a fallback outcome) is held in `prep` (state `ready`, with the outcome) and drafted by the `commitments` step at or after `due_at`; `reminded_at` is set only when the notice is drafted, and no fallback fires before the due time. An edit of the wording or time clears `prep`. Delivery is then as for a plain timed reminder: the next `muse-deliver` run (at most 10 minutes) claims it; only urgent notices wake that job. A crash after the draft returns the existing notice on retry. `output=file` attaches the file
 through `artifacts.draft` (kind finding, brief or plan); `output=draft` needs `prepared.kind=draft` and, with `drafts` on, becomes an
 F14 card whose recipients are only the addresses in the row's own quote and instruction (otherwise `card: refused` and the file
 goes without it). Forgetting a prepared row blanks its notices, deletes their files and reduces its issued packet item to ids;
