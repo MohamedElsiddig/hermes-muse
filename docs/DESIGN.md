@@ -1014,6 +1014,36 @@ the first path to handle a message wins: intake then drops a hedge for an offere
 `offered_in_turn`) and treats an offered `add` with no chat-made row as the user's "Not now". Shortcut: an offered message the agent
 never asked about is not captured later.
 
+## Smart reminders: fire time (v0.8.1, WP-B)
+
+A due, un-reminded row with `prepare` takes this path; a row without it is the v0.7 reminder, byte for byte. The tick step
+`commitments` records `prep={due, state: requested, at, tries: 0}` in the row's payload, counts it in meta `prep_counts` (at most
+`PREP_DAILY` = 12 runs a local day, 7 days kept) and wakes the `daily-checkin` job once per tick (`cron.wake`). Code decides whether
+a run can be had: a missing or paused job (`job_off`), the cost breaker or token cap (`circuit`), a person on a Sensitive page
+(`veiled`, `claims.offerable`) and the daily cap (`cap`) each send the plain reminder at once. Otherwise
+`checkins.items` asks `commitments.prep_item` first: the oldest requested row (or one offered whose 15-minute lease ran out, once
+more) is the packet's single item `{kind: reminder, ref: r1, commitment, due, title, prepare, output, due_local}`, with the context
+`{slot: reminder, now, local_day, max_reads, standing_rules}` and none of the check-in lists. `KIND_SCHEMA["reminder"]` is the
+existing `checkin` schema, which gains optional `text` (1500), `blocked` (200) and `prepared` (the patrol's `PREPARED` object,
+now one module constant); `checkins.submit` refuses those three and `commitments.prepared` refuses `findings`.
+
+`commitments.prepared` re-reads the row in one transaction. A closed, forgotten, snoozed (`due_at` changed) or already reminded row
+returns `existing` and logs decision `prep_late` once; nothing is sent twice. `send` cleans the text (redacted; `MEDIA:` directives
+and absolute paths removed; links kept only when they pass `rules.LINK`, at most 5 per answer, with `blocked` and the file title
+link-free) and, unless `deck.DONE_CLAIM` matches, drafts the notice `Reminder: <what>\n<answer>`. `nothing`, an empty text, a
+done-claim (`error`) and the 20-minute `timeout` (`PREP_TIMEOUT`, counted from the request) fall back to `commitments.fallback`: the
+v0.7 text plus `Could not prepare: <blocked>` when the run said why, decision `prep_fallback:<why>`. Both ways end in the same
+`notifier.draft` (ordinary, topic `muse-commitment`, kind `tell`, title `Reminder`, key `commitment:<id>:<due_at>`, evidence
+`commitment:<id>`, `on_time` when timed, plus `prepared: true|"fallback"`), and `reminded_at`, `prep.state` and `prep_fails` are
+patched in the same transaction. A crash after the draft returns the existing notice on retry. `output=file` attaches the file
+through `artifacts.draft` (kind finding, brief or plan); `output=draft` needs `prepared.kind=draft` and, with `drafts` on, becomes an
+F14 card whose recipients are only the addresses in the row's own quote and instruction (otherwise `card: refused` and the file
+goes without it). Forgetting a prepared row blanks its notices, deletes their files and reduces its issued packet item to ids;
+a submitted packet keeps only `{kind, ref, commitment, due}`; a job run reading the commitment through `claims.veil` sees no
+`prepare`. Health `reminder_prep`: medium at `prep_fails >= 3` or while a prepared row waits and the check-in job is missing or paused,
+low for fallbacks in the last 24 hours by reason. Shortcut: one prepared reminder per 15-minute period, since the job is not a drain
+job with one item; a second one due at the same time is prepared in the next period.
+
 ## In-turn companion
 
 `kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments, open loops or
