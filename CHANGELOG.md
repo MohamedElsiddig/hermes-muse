@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.9.1 — Manage tab alignment and fold fix (2026-12-23)
 - Dashboard Settings layout (fix): every setting row now uses one grid, label and help on the left and a fixed control column on the right with the choices, stepper and hint left-aligned under each other (stacked under the label on narrow screens), the blocked-topic field included; the stepper is disabled while No limit or Off is chosen (saved values unchanged); the selected choice uses the primary button colours even when the host styles radios; the save bar text lines up with the row labels; closing a fold inside Background job permissions no longer closes the whole section.
 
 # 0.9.0 — Interactive assistant (on by default), first-run setup, HQ device reads switch (off by default), Manage tab redesign (2026-12-23)
