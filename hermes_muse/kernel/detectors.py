@@ -107,6 +107,8 @@ def baseline(detector_type, fields, target, now, seen_until=None):
     snapshot = values(target, fields)
     due = snapshot.get("deadline")
     seen = [[_hash(["deadline", due]), now]] if detector_type == "goal_deadline" and due is not None and due <= (seen_until or now) else []
+    if detector_type == "goal_deadline" and due is not None and 0 < due - now <= 7 * D:  # a lead window already open is known
+        seen += [[_hash(["runway", lead, due]), now] for lead in (7, 2) if due - now <= lead * D]
     return {"snapshot": snapshot, "watermark": {"at": now, "key": _hash(snapshot)}, "seen_keys": seen, "fires": [],
             "last_checked_at": now, "last_change_at": None, "consecutive_failures": 0, "cooldown_until": None,
             "stopped_by": None}

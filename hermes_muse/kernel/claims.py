@@ -261,6 +261,9 @@ def veil(k):
         reminds = (k.store.get(x.removeprefix("open_loop:")) for x in p.get("evidence") or () if str(x).startswith("open_loop:"))
         if (not p.get("private") and not any(x and x["payload"].get("private") for x in reminds)
                 and ok({"payload": {"subject": said}}) and not people.search(secret(), people.fold(said))):
+            card = p.get("card") or {}
+            if "draft" in card:  # a draft's recipients and body are for the user alone (F14)
+                return {**e, "payload": {**p, "card": {**card, "draft": {f: card["draft"][f] for f in ("channel", "hash") if f in card["draft"]}}}}
             return e
         return {**e, "natural_key": "", "payload": {**{f: p[f] for f in NOTICE_IDS if f in p}, "hidden": True}}
     return view

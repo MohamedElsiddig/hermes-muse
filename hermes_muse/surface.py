@@ -500,7 +500,8 @@ class Surface:
                 **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
-        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
+        return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
+                                session_id=(call or {}).get("session_id"))
 
     def own_turn(self, call, quote, field):
         """Refuse unless `quote` is the user's own words in their live message (never pasted or injected text)."""
@@ -635,13 +636,16 @@ class Surface:
             out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view)
             return out if user else {f: v for f, v in out.items() if f != "decisions"}
         if kind in CONTENT:
-            return self.read_content(kind, d)
+            return self.read_content(kind, d, user)
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
-        if kind == "meeting" and call.get("kind") != "user":  # a title that names a hidden person, or is Sensitive, is not for a job run
-            shown = (lambda ok: lambda e: ok({"payload": {"subject": e["payload"]["title"], "private": None}}) is True
-                     and not claims.sensitive(e["payload"]["title"]))(claims.offerable(self.k))
+        if kind in ("meeting", "reply_debt") and call.get("kind") != "user":  # words that name a hidden person, or are Sensitive, are not for a job run
+            fields, ok = ("title", "name") if kind == "reply_debt" else ("title",), claims.offerable(self.k)
+
+            def shown(e):
+                words = " ".join(str(e["payload"].get(f) or "") for f in fields)
+                return ok({"payload": {"subject": words, "private": None}}) is True and not claims.sensitive(words)
         if d.get("id"):
             e = self.entity(kind, d["id"])
             if not shown(e):
@@ -682,11 +686,15 @@ class Surface:
             raise KeyError(f"unknown {kind} {entity_id!r}; list them with read(kind={kind})")
         return e
 
-    def read_content(self, kind, d):
+    def read_content(self, kind, d, user=True):
         if not d.get("id") and kind in ("note", "dream", "goal_file", "artifact"):
             base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT, "artifact": "artifacts"}[kind]
             return {"kind": kind, "names": self.files.names(base)[-(d.get("limit", 25)):]}
         rel = content_path(kind, d.get("id") or "current")
+        if kind == "artifact" and not user and any(  # a draft's body and recipients are for the user alone
+                "draft" in ((e["payload"].get("card")) or {}) and (e["payload"].get("artifact") or {}).get("path") == rel
+                for e in self.k.store.query("notice", contains=rel)):
+            raise PermissionError("this file is a draft for the user to approve; a job run cannot read it")
         try:
             raw = self.files.read(rel)
         except FileNotFoundError:
