@@ -118,7 +118,7 @@ const MUSE_CSS = `
 .muse-why ol{margin:0 0 8px;padding-left:20px}
 .muse-manage{margin:16px 0}
 .muse-switch-state{white-space:nowrap}
-.muse-card-head .muse-count{margin-left:8px}
+.muse-card-head .muse-count{margin-left:4px}
 .muse-field{display:grid;gap:4px;margin:12px 0 0;max-width:32rem}
 .muse-field label,.muse-field-label{font-weight:600;font-size:.9rem}
 .muse-field .muse-input{width:12rem;max-width:100%}
@@ -160,7 +160,7 @@ const MUSE_CSS = `
 .muse-edit-form .muse-field .muse-input,.muse-edit-form .muse-select{width:100%;max-width:32rem}
 .muse-edit-form textarea.muse-input{height:auto;padding:8px 12px}
 .muse-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-@media (pointer:coarse),(max-width:600px){.muse-root{--muse-ctl:44px}.muse-tab{height:44px}.muse-item-actions .muse-btn{height:44px}.muse-fieldset .muse-check{min-height:44px}}
+@media (pointer:coarse),(max-width:600px){.muse-root{--muse-ctl:44px}.muse-tab{height:44px}.muse-item-actions .muse-btn{height:44px}.muse-fieldset .muse-check{min-height:44px}.muse-row .muse-check,.muse-fence .muse-row>label{display:inline-flex;align-items:center;min-height:44px}}
 .muse-help{margin:2px 0 0;font-size:.875rem;color:var(--muse-fg)}
 .muse-small{font-size:.8125rem;color:var(--muse-soft)}
 .muse-h2{margin:0;font-size:1.125rem;font-weight:700;line-height:1.3}
@@ -1063,6 +1063,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         const deliverySave = Object.keys(desired).some(key => !MUSE_SWITCH_FIELDS.includes(key));
         setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null, fenceSaved: Object.keys(desired).some(museFenceField),
           drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
+        if (Object.keys(desired).some(museFenceField)) setFenceState(null);  // saved: the new revision is the baseline
         if (!deliverySave) {
           const key = Object.keys(desired)[0];
           setSavedFlash(key);
@@ -1605,7 +1606,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           return h('button', {key: v, type:'button', role: tab ? 'tab' : 'radio', [tab ? 'aria-selected' : 'aria-checked']: v === value,
             id: tab ? 'muse-tab-' + v : undefined, 'aria-controls': tab ? 'muse-panel-' + v : undefined,
             tabIndex: on ? 0 : -1, disabled, ref: segFocus.current === key ? focusRef('seg:' + key) : undefined, onClick: () => onPick(v)},
-            text, count !== undefined && count !== null && h('span', {className:'muse-count'}, count));
+            text, count !== undefined && count !== null && ' ', count !== undefined && count !== null && h('span', {className:'muse-count'}, count));
         }));
     };
     const empty = (title, text, action, alert) => h('div', {className:'muse-empty'+(alert ? ' muse-alert' : ''), role:alert ? 'alert' : undefined}, h('strong', null, title), text, action);
@@ -1726,7 +1727,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const cardAlert = (key, title, message, onRetry, retryDisabled) => h('div', {key, className:'muse-empty muse-alert', role:'alert'},
       h('strong', null, title), message, onRetry && button('Retry', onRetry, Boolean(retryDisabled)));
     const helpCard = () => h('section', {key:'help', className:'muse-card muse-panel', 'aria-label':'What can Muse do?'},
-      h('details', {className:'muse-disclose'},
+      h('details', {className:'muse-disclose', open: Boolean(folds.help), onToggle: e => { const o = Boolean(e && e.target && e.target.open); if (o !== Boolean(folds.help)) setFolds(f => ({...f, help: o})); }},
         h('summary', null, chevron(), h('span', {className:'muse-h3'}, 'What can Muse do?')),
         h('p', {className:'muse-sub'}, 'Muse is a quiet helper in your private chat. It remembers what you ask it to remember, watches what you care about, and only interrupts you when something is worth knowing or needs your decision.'),
         h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
@@ -2260,7 +2261,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 button('Save', () => { saveSettings(deliveryChanges); }, disabled || deliveryInvalid || !deliveryDirty, 'primary')));
             let fenceCard = null;
             if (showFence) {
-              const key = settingsCurrent.identity + ':' + prefs.revision;
+              // Keyed by profile only: a switch saved elsewhere on the page bumps the revision but must not drop staged permissions.
+              const key = settingsCurrent.identity;
               const fd = fenceState && fenceState.key === key ? fenceState.draft : museFenceInitial(prefs, fenceCatalog);
               const setFence = patch => setFenceState({key, draft: {...fd, ...patch}});
               const toggle = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
@@ -2311,14 +2313,19 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   const hq = family === 'fence_hq', hqSwitch = hq && writes.includes('fence_hq') && fieldSchemas.fence_hq;
                   const familyOff = hq && !fd.hq, on = list.filter(b => fd.allow.includes(b.name)).length;
                   return h('details', {key: family, className:'muse-disclose'},
-                    h('summary', null, icon([h('path', {key:'p', d:'M6 3l5 5-5 5'})]), h('h4', {className:'muse-h3'}, title),
+                    h('summary', null, icon([h('path', {key:'p', d:'M6 3l5 5-5 5'})]), h('span', {className:'muse-h3'}, title),
                       h('span', {className:'muse-small'}, familyOff ? 'Off' : on + ' of ' + list.length + ' on')),
                     h('div', {className:'muse-disclose-body'},
                     hqSwitch && h('div', {className:'muse-toggle-row'}, h('label', {className:'muse-toggle'},
                       h('span', {className:'muse-set-label'}, 'Hermes HQ app device reads'),
                       h('span', {id:'muse-fence-hq-desc', className:'muse-help'}, 'Lets background jobs read the phone through the Hermes HQ app. Off by default, so it never clashes with the official phone tools.'),
                       h('span', {className:'muse-state muse-switch-state'}, fd.hq ? 'On' : 'Off'),
-                      h('input', {id:'muse-fence-hq', type:'checkbox', role:'switch', checked: fd.hq, disabled, 'aria-describedby':'muse-fence-hq-desc', onChange: () => setFence({hq: !fd.hq})}))),
+                      h('input', {id:'muse-fence-hq', type:'checkbox', role:'switch', checked: fd.hq, disabled, 'aria-describedby':'muse-fence-hq-desc', onChange: () => {
+                        // An explicit allow list would leave every HQ tool off; switching on ticks them too (switching off leaves them).
+                        const hqNames = list.map(b => b.name), names = fenceCatalog.builtins.map(b => b.name);
+                        setFence(!fd.hq && Array.isArray(museSavedValue(prefs, 'fence_allow'))
+                          ? {hq: true, allow: names.filter(n => fd.allow.includes(n) || hqNames.includes(n))} : {hq: !fd.hq});
+                      }}))),
                     h('ul', {className:'muse-list', 'aria-label': title}, ...list.map(b => {
                       const jobs = fd.jobs[b.name] || [];
                       return h('li', {key: b.name, className:'muse-row'},
@@ -2499,7 +2506,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const sent = n ? museSentToday(n.items, now).length : 0;
       return h('div', {className:'muse-today'},
         h('section', {className:'muse-card', 'aria-label':'Needs you', 'aria-busy': loading ? true : undefined},
-          h('h3', {className:'muse-card-head'}, 'Needs you', needs.length > 0 && h('span', {className:'muse-count'}, needs.length)),
+          h('h3', {className:'muse-card-head'}, 'Needs you', needs.length > 0 && ' ', needs.length > 0 && h('span', {className:'muse-count'}, needs.length)),
           needs.length ? h('ul', {className:'muse-list'}, ...needs)
             : loading ? h('p', {role:'status', className:'muse-sub'}, 'Loading…')
             : empty('Nothing needs you right now', 'Reminders due today, open loops coming up and questions from Muse show here.'),
