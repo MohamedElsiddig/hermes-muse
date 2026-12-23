@@ -21,7 +21,7 @@ from datetime import date, datetime, time, timedelta
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import notifier
-from .common import D, one, patch, preferences
+from .common import D, H, one, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "reminder")
@@ -34,6 +34,7 @@ PREPARE_MAX = 500
 REPEATS = ("day", "weekdays", "week", "month", "days")
 OUTPUTS = ("answer", "file", "draft")
 EVERY_DAYS = (2, 30)
+GRACE = 12 * H  # a due occurrence still fires this late (min(half the period, 12h): every period is a day or more)
 EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 
 
@@ -245,9 +246,9 @@ def advance(k, e, after, reason, now, at=None):
 
 
 def rollover(k, now):
-    """Tick: a repeating commitment whose current occurrence was reminded moves to the latest occurrence that is due
-    by now once the next one is, so an unanswered daily reminder still fires every day (the occurrence due now stays
-    due and `due` fires it); lapsed ones in between never fire, and one bad row cannot stop the step."""
+    """Tick: a repeating commitment whose current occurrence was reminded moves on once the next one is due: to the latest
+    occurrence due by now when it is within GRACE (so an unanswered daily reminder still fires every day and `due` fires
+    it), else, the series having lapsed, to the next future one without firing. One bad row cannot stop the step."""
     moved = 0
     for e in k.store.query("commitment", state="open"):
         p = e["payload"]
@@ -259,6 +260,8 @@ def rollover(k, now):
                 continue
             while (later := next_due(at, p["repeat"], at, k.tz())) <= now:
                 at = later
+            if now - at > GRACE:
+                at = later  # missed: the first occurrence after now, never a late fire
         except ValueError:
             continue
         with k.store.atomic():
