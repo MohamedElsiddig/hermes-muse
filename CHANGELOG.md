@@ -1,5 +1,6 @@
 # Unreleased
-- Edited exact-time reminders go out at the new time (fix): a reminder redrafted after a user edit (due time, wording, quote or kind) was held for a prepared run up to five minutes past its due time, and the early notice's prepared run was gone. An edited commitment now carries `no_prep`, so its redraft is not held and goes out at the first delivery after the new due time. A series advance clears the mark.
+- Edited exact-time reminders go out at the new time (fix): a reminder redrafted after a user edit (due time, wording, quote or kind) was held for a prepared run up to five minutes past its due time, and the early notice's prepared run was gone. An edit made with under 15 minutes left sets `no_prep` on the commitment, so its redraft is not held and goes out at the first delivery after the new due time; an edit further ahead keeps the normal early draft and prep and clears a stale flag. A series advance clears it.
+- Assistant behaviour (fix, `prompts/system.md`): never invent a time for a reminder (a day alone becomes the date, which code sets to 09:00, or ask) and never show internal ids such as `commitment:…` to the user.
 - The "Want a reminder?" offer is no longer hidden by a shared label (fix): a message counted as "about an open commitment" when it shared any word with one, so test labels like "[Muse test v093]" hid it. Now a reply word (snooze, done...) or two shared meaningful words are needed; bracketed tags and words with digits are ignored.
 
 # 0.9.3 — Exact-time reminders on time, reminder offer on busy days (2026-12-24)

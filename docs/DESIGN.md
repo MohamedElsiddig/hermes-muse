@@ -1034,9 +1034,12 @@ Exact-time reminders (v0.9.3): a timed commitment without `prepare` is drafted `
 with `not_before = due_at` in the payload; `notifier.schedule` gates from `max(now, not_before)`, so it stays held until the due time
 (claim re-checks keep it held) while `interactive` prep can start before it. The first tick after the due time wakes `muse-deliver`
 once (`commitments.wake_due`, marker `due_woken`). Editing, closing or forgetting before the due time withdraws it as before.
-After a user edit (due time, wording, quote or kind) the commitment carries `no_prep`: its redrafted reminder is created with
-`prep.state=skipped` (`why: edited`), so it is not held for a prepared run and goes out at the first delivery after the new due time
-(v0.9.4; the old held-until-`due + 5 min` wait applied to redrafts too). A series advance clears the mark.
+After a user edit (due time, wording, quote or kind) made with less than `NOTICE_LEAD` (15 minutes) left before the due time, the
+commitment carries `no_prep`: there is no time to prepare, so its redrafted reminder is created with `prep.state=skipped` (`why: edited`),
+is not held for a prepared run and goes out at the first delivery after the new due time (v0.9.4). An edit further ahead keeps the normal
+early draft and prep, and clears a stale `no_prep`; a series advance clears it too.
+Behaviour rules (`prompts/system.md`, 4000 characters at most): the assistant never invents a time (given only a day it uses the date
+alone, which code sets to 09:00, or asks) and never shows internal ids to the user.
 
 ## Smart reminders: fire time (v0.8.1, WP-B)
 
