@@ -910,6 +910,22 @@ Don't send and Undo only, no Send button. The tick step `cards` cuts an ended dr
 the Undo window, or voided by forgetting its file) to `{channel, hash, recipients}` and logs `draft_expired` once; the decision log
 (stage `draft`: approved, declined, edited, expired) holds ids and enums only.
 
+## Reply buttons (v0.7, WP-4)
+
+A passive delivery turn is `automation` and can never write, so the buttons live in the user's own next turn.
+`companion.shown(k, message, history, now)` returns the sent notices the delivery directly before the message showed
+(at most 5; `reply_line` uses the same lookup). `Hooks.reply_hint` turns up to 3 of them into one `[Muse reply buttons]`
+line using one table, `hooks.REPLY`: a function per kind of notice returning `(choices, what each does, on_card)`.
+Kinds: a question with its own `options` (the recommended option first), a failed or stalled assignment (Not now, Retry, Give up),
+a goal's fade, done or deadline question, an open loop (Still waiting, Done, Drop it) and a Start card (Not now, Start, Hide).
+Every choice is an existing `muse_manage` action or value; the first choice always writes nothing, because Hermes marks the
+first choice "(Recommended)" (the suggestion, commitment and annual-date lines follow the same order). The hook only reads:
+a turn that does not follow a delivery has no line, so it is asked once; a delivery turn never gets it; a timeout, cancel or
+typed answer writes nothing. A notice posted as a Desktop card skips the kinds whose card already carries the buttons.
+The line is left out, not cut, when the other injected lines leave no room within `companion.BUDGET`. Desktop cards gained
+loop Done/Drop and date Stop (`loop_done`, `loop_drop`, `date_stop`, through `records.feedback`; they are not the rating ids).
+To add a kind (runway, meeting prep), append one function to `REPLY`.
+
 ## In-turn companion
 
 `kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments, open loops or
