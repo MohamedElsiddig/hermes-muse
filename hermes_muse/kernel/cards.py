@@ -16,6 +16,11 @@ RATINGS = (("useful", "Useful"), ("not_useful", "Not useful"), ("stop", "Stop"))
 COMMITMENT = (("done", "Done"), ("dropped", "Drop"))
 SUGGESTION = (("accept", "Yes"), ("dismiss", "No"))
 DONE = {"done": "done", "dropped": "dropped", "accept": "accepted", "dismiss": "dismissed"}
+# open loop and annual date buttons: their ids differ from the rating ids, or a press would rate the notice instead
+# action: (code topic, subject kind, open states, value for records.feedback, state it ends in, label)
+SUBJECT_BUTTONS = {"loop_done": (notifier.LOOP_TOPIC, "open_loop", ("open", "snoozed"), "useful", "resolved", "Done"),
+                   "loop_drop": (notifier.LOOP_TOPIC, "open_loop", ("open", "snoozed"), "stop", "dropped", "Drop"),
+                   "date_stop": (notifier.DATES_TOPIC, "annual_date", ("active",), "stop", "removed", "Stop")}
 
 
 class Refused(ValueError):
@@ -75,6 +80,9 @@ def _offered(store, p):
         actions = COMMITMENT
     elif notifier.category(p) not in notifier.CODE_CATEGORIES and not p.get("feedback"):
         actions = RATINGS
+    else:
+        actions = tuple((a, b[5]) for a, b in SUBJECT_BUTTONS.items()
+                        if (row := _subject(store, p, b[0], b[1])) and row["state"] in b[2])
     return out + [{"label": label, "body": {"action": action}} for action, label in actions]
 
 
@@ -129,6 +137,23 @@ def press(k, card, *, action=None, choice=None, note=None, now):
             return done if deck.ACTIONS[action](k, e["id"], now)["result"] != "unchanged" else unchanged
         except ValueError as exc:
             raise Refused(str(exc)) from exc
+    if action in SUBJECT_BUTTONS:  # records.feedback takes its own lock and checks the state
+        topic, kind, live, value, ended, _ = SUBJECT_BUTTONS[action]
+        blocked = _blocked(k.store, k.adapter, e)
+        if blocked:
+            raise blocked[0](blocked[1])
+        subject = _subject(k.store, e["payload"], topic, kind)
+        if subject is None:
+            raise Refused("This card does not offer that.")
+        if subject["state"] == ended:
+            return unchanged
+        if subject["state"] not in live:
+            raise Refused(f"That {kind.replace('_', ' ')} is already {subject['state']}.")
+        try:
+            records.feedback(k, subject, value, now=now)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
+        return done
     # The commitment and suggestion writers take their own locks and check the state themselves.
     if action in DONE:
         blocked = _blocked(k.store, k.adapter, e)

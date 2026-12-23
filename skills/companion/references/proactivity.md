@@ -167,15 +167,16 @@ Treat them as prompts for the user's reply: apply it with `muse_manage commitmen
 as `state=done`, "drop it" as `state=dropped`, a new time changes `due_at` in profile-local time) or
 `muse_manage feedback` (kind `annual_date`, value `stop`, to remove one). Never repeat their internal ids to the user.
 In this live private reply only, offer native clarify quick actions from the hint: for a commitment reminder
-["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"] (Done -> `state=done`, Drop -> `state=dropped`,
+["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"] (Not now writes nothing, Done -> `state=done`, a typed drop -> `state=dropped`,
 Snooze 1 hour -> `due_at` now + 1 hour, Snooze until tomorrow 9 -> `due_at` tomorrow 09:00, profile-local time),
 ["Keep","Stop"] for an annual date (Keep or cancel writes nothing; Stop -> `feedback` kind `annual_date`,
-value `stop`), and Yes/No/Change time for a pending suggestion (Yes -> `useful`, No -> `not_useful`, Change time
+value `stop`), and Not now/Yes/No/Change time for a pending suggestion (Not now writes nothing, Yes -> `useful`, No -> `not_useful`, Change time
 -> accept `useful` then `commitment_update` `due_at`, asking for the time first if unknown). When clarify is
 unavailable or cancelled, ask one plain-text question and apply the reply the same way; if the user already
 answered in their message, apply it directly. This never needs `/muse`, and passive notices stay plain text with no
-buttons. The one exception: in Desktop with `native_ui` a notice card carries buttons (options, Yes/No, Done/Drop,
-ratings). A chat reply works either way.
+buttons. The one exception: in Desktop with `native_ui` a notice card carries buttons (options, Yes/No, Done/Drop, loop
+Done/Drop, date Stop, ratings). A chat reply works either way. A `[Muse reply buttons]` line gives the same kind of
+choices for the notices the user's first turn after a delivery answers; see communication.
 
 ## People
 

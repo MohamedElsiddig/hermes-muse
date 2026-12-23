@@ -586,7 +586,7 @@ def part_hooks(home, ids):
           and "Send the synthetic proposal" in s_text and "send the synthetic proposal" in s_text
           and local_due in s_text and "muse_manage feedback" in s_text and 'kind="suggestion"' in s_text
           and "useful" in s_text and "not_useful" in s_text and "clarify" in s_text
-          and '["Yes","No","Change time"]' in s_text and "never create" in s_text and "Do not ask twice" in s_text
+          and '["Not now","Yes","No","Change time"]' in s_text and "never create" in s_text and "Do not ask twice" in s_text
           and "muse_manage commitment_update" in s_text and "due_at" in s_text and "plain-text" in s_text
           and "/muse" not in s_text and "asked_at" not in hk.store.get(sug["id"])["payload"]
           and after_versions == before_versions
@@ -675,7 +675,7 @@ def part_hooks(home, ids):
               and "Plan the synthetic offsite" not in c_line
               and c_old_rem["id"] not in c_line and "Archive the synthetic minutes" not in c_line
               and "muse_manage commitment_update" in c_line and 'state="done"' in c_line and "dropped" in c_line
-              and '["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"]' in c_line
+              and '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in c_line
               and '"Done" -> state="done"' in c_line and '"Drop" -> state="dropped"' in c_line
               and '"Snooze 1 hour" -> due_at now + 1 hour' in c_line
               and '"Snooze until tomorrow 9" -> due_at tomorrow 09:00' in c_line
@@ -760,10 +760,10 @@ def part_hooks(home, ids):
         labels16 = ("Done", "Snooze 1 hour", "Snooze until tomorrow 9", "Drop", "Keep", "Stop", "Yes", "No", "Change time")
         check("T16 docs: every prompt <=15 lines; communication/proactivity/system carry exact quick-action labels, same-action mapping, clarify fallback and passive-notice plain text (no /muse requirement)",
               max(prompt_counts.values()) <= 15
-              and all(label in comm_f and label in proc_f and label in sys_f for label in labels16)
+              and all(label in comm_f and label in proc_f for label in labels16)  # system.md names no labels: the hint lines carry them
               and all(term in comm_f and term in proc_f for term in
                       ("commitment_update", "annual_date", "writes nothing", "plain-text", "clarify"))
-              and all(term in sys_f for term in ("commitment_update", "clarify", "plain-text", "the same way"))
+              and all(term in sys_f for term in ("commitment_update", "clarify", "plain-text", "as the hint maps it"))
               and "passive notices stay plain text with no buttons" in comm_f
               and "passive notices stay plain text with no buttons" in proc_f
               and "never use `/muse`" in comm_f and "never needs `/muse`" in proc_f
@@ -1140,6 +1140,58 @@ def part_v07_drafts(base):
           {"owner": owner["kind"], "cron": cron["kind"], "hint": hint, "denied": denied, "got": got, "again": again})
 
 
+def part_v07_buttons(base):
+    """WP-4 on the real HostAdapter: reply buttons only in the owner's first own turn after a delivery; cron, group and the
+    delivery turn itself get nothing, and the hook writes nothing."""
+    from hermes_state import SessionDB
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, notifier
+
+    home = base / "v07-buttons"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
+    k = Kernel(home, adapter=HostAdapter(home))
+    now = time.time()
+    n = notifier.draft(k, text="Which host should I use", title="Host", upstream_id="wp6-v07-ask", topic="hosting", kind="ask",
+                       options=["Wait", "Retry"], recommendation="Retry", now=now)
+    for e in notifier.claim(k, {"id": "v07-deliver", "deliver": "bot-chat"}, "wp6-v07-buttons", now + 1):
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now + 2)
+    row = {"role": "user", "display_kind": "internal_notification",
+           "content": '[Cronjob "muse-deliver" output \u2014 scheduled job, not the user.]\n\nWhich host should I use'}
+    hk = Hooks(k, clock=lambda: now + 3)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+    versions = lambda: {e["id"]: e["version"] for e in k.store.query("notice")}
+    before = versions()
+
+    def ctx(session, message="ok", history=()):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        first = [row, {"role": "assistant", "content": "Heads up."}]
+        owner = ctx("owner", "retry please", first)
+        again = ctx("owner", "and then?", [*first, {"role": "user", "content": "retry please"}, {"role": "assistant", "content": "On it."}])
+        cron, group = ctx("cron-s", "ok", first), ctx("group-s", "ok", first)
+        delivery_turn = ctx("owner", row["content"], [])
+        plain = ctx("owner", "ok", [])
+    finally:
+        os.environ.update(saved)
+    check("v07 real host: the owner's first turn after a delivery gets the reply buttons, once; cron, group, the delivery turn and a "
+          "turn with no delivery get none; the hook writes nothing",
+          '[Muse reply buttons]' in owner and '["Retry", "Wait"]' in owner and "[Muse reply buttons]" not in again
+          and "[Muse reply buttons]" not in cron and "[Muse reply buttons]" not in group
+          and "[Muse reply buttons]" not in delivery_turn and "[Muse reply buttons]" not in plain and versions() == before,
+          {"owner": owner[-300:], "again": again[-100:], "cron": cron, "group": group, "delivery": delivery_turn[-200:]})
+
+
 def part_command(base):
     """K6/T8: the `/muse` slash command registers only when the host has ask_choice, rates a recent sent
     model-category notice through the kernel feedback writer, and refuses non-user callers."""
@@ -1388,6 +1440,7 @@ def main():
         part_entry(home, ids)
         part_f4(base)
         part_v07_drafts(base)
+        part_v07_buttons(base)
         part_command(base)
         part_hooks(home, ids)
         part_marker(home, ids)
