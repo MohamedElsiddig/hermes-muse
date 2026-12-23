@@ -19511,6 +19511,29 @@ def part_v093_timed(base):
     check("v094 a last-minute edit sets no_prep", k.store.get(e["id"])["payload"].get("no_prep") is True, None)
     commitments.update(k, e["id"], due_at=t + 3 * H, timed=True, now=t + 120)
     check("v094 a far-ahead edit after a last-minute one clears no_prep", k.store.get(e["id"])["payload"].get("no_prep") is None, None)
+    # a timed commitment WITH prepare keeps the v0.8.1 prepare path whatever the edit, and no_prep does not touch it
+    k, clock, host = world("prepared_edit")
+    e = row(k, "pe:1", T0 + 3600)
+    e = commitments.update(k, e["id"], prepare="list my open goals", now=T0 + 1) and k.store.get(e["id"])
+    commitments.update(k, e["id"], due_at=T0 + 3 * H, timed=True, now=T0 + 60)
+    t = T0 + 3 * H - 600
+    clock[0] = t
+    commitments.due(k, t)
+    cp = k.store.get(e["id"])["payload"]
+    check("v094 a prepare row edited far ahead requests its prepared run before due and drafts nothing yet",
+          cp["prep"]["state"] == "requested" and cp["prep"]["due"] == T0 + 3 * H and notice(k, e) is None, cp.get("prep"))
+    commitments.update(k, e["id"], due_at=t + 300, timed=True, now=t + 30)
+    check("v094 a last-minute edit sets no_prep but the prepare row is still on the prepare path",
+          k.store.get(e["id"])["payload"].get("no_prep") is True and k.store.get(e["id"])["payload"].get("prep") is None, None)
+    commitments.due(k, t + 60)
+    pk = k.build_packet("checkin", t + 90)
+    item = pk["items"][0]
+    out = k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": "send", "text": "Your open goals: ship it."}], now=t + 100)[0]
+    commitments.due(k, t + 305)  # an early answer is held until the due time, then drafted
+    n = notice(k, e)
+    check("v094 the prepared text is used, not the plain reminder, and the notice is not marked skipped",
+          item["kind"] == "reminder" and out.get("result") == "held" and n and n["payload"]["prepared"] is True
+          and "ship it" in n["payload"]["text"] and (n["payload"].get("prep") or {}).get("state") != "skipped", [out, n and n["payload"]])
     sent_at, due_now, p = run_edit("series", 600, (5,), 60, moved(300), [t for t in ticks if t > 60], repeat=True)
     check("v094 a series edited to an earlier time delivers this occurrence at the new time", sent_at == T0 + 300 and due_now == T0 + 300 and p.get("repeat"), [sent_at, p.get("occurrence")])
     return k
