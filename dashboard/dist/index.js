@@ -40,8 +40,8 @@ const MUSE_CSS = `
 .muse-count{font-size:.72rem;font-weight:400;color:var(--muse-muted);font-variant-numeric:tabular-nums}
 .muse-tab[aria-pressed=true] .muse-count{color:var(--muse-accent)}
 .muse-btn:hover:not(:disabled){background:var(--muse-hover)}
-.muse-btn.primary{background:var(--muse-accent);color:var(--muse-accent-fg)}
-.muse-btn.primary:hover:not(:disabled){background:var(--muse-accent);filter:brightness(1.1)}
+.muse-btn.primary{--muse-fill:var(--color-primary,var(--dt-primary,CanvasText));background:var(--muse-fill);color:var(--color-primary-foreground,var(--dt-primary-foreground,Canvas))}
+.muse-btn.primary:hover:not(:disabled){background:var(--muse-fill);filter:brightness(1.1)}
 .muse-btn.secondary{border-color:var(--muse-border)}
 .muse-btn.text{padding:0 8px;color:var(--muse-muted)}
 .muse-btn.text:hover:not(:disabled){color:var(--muse-fg)}
@@ -161,6 +161,15 @@ const MUSE_CSS = `
 .muse-confirm-actions{display:flex;flex-wrap:wrap;gap:8px}
 .muse-btn.danger{border-color:var(--muse-danger);color:var(--muse-danger)}
 .muse-btn[aria-pressed=true]{border-color:var(--muse-accent);background:var(--muse-tint);color:var(--muse-accent)}
+.muse-fence .muse-row{display:block;cursor:default}
+.muse-fence .muse-row .muse-btn{margin:4px 8px 0 0}
+.muse-fence code,.muse-fence strong,.muse-fieldset legend{overflow-wrap:break-word;word-break:normal}
+.muse-fence details{margin-top:4px}
+.muse-fence summary{cursor:pointer;color:var(--muse-muted);font-size:.85rem}
+.muse-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.muse-fieldset{display:flex;flex-wrap:wrap;gap:4px 16px;min-width:0;margin:8px 0 0;padding:0;border:0}
+.muse-fieldset legend{margin-bottom:4px;padding:0;font-weight:600;font-size:.9rem}
+.muse-fieldset .muse-check{white-space:nowrap}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -1299,6 +1308,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const currentClosed = closed?.identity === identity ? closed : null;
     const currentArticle = article?.identity === identity ? article : null;
     const button = (label, onClick, disabled=false, variant='secondary', extra) => h('button', {type:'button', className:'muse-btn '+variant, onClick, disabled, ...extra}, label);
+    // A name may wrap only after a separator inside it, never mid-word or inside a flag's leading dashes (the root lets other text break anywhere).
+    const breakable = name => String(name).split(/(?<=[^_.:\/\s-][_.:\/-])(?=[^_.:\/\s-])/).flatMap((part, i) => i ? [h('wbr', {key: i}), part] : [part]);
     const badge = (label, tone) => h('span', {className:'muse-badge'+(tone ? ' '+tone : '')}, label);
     const empty = (title, text, action, alert) => h('div', {className:'muse-empty'+(alert ? ' muse-alert' : ''), role:alert ? 'alert' : undefined}, h('strong', null, title), text, action);
     const whyVal = value => {
@@ -1837,7 +1848,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const addedNames = new Set(fd.tools.map(t => t.name)), refused = (Array.isArray(fenceCatalog.refused) ? fenceCatalog.refused : []).filter(t => t && !addedNames.has(t.name));
               const form = fd.form, toolForm = fd.toolForm, setForm = patch => setFence({form: {...form, ...patch, error: null}});
               const jobBoxes = (id, legend, jobs, onChange) => h('fieldset', {id, className:'muse-fieldset'},
-                h('legend', null, legend),
+                h('legend', null, breakable(legend)),
                 ...fenceCatalog.jobs.map(job => h('label', {key: job, className:'muse-check'},
                   h('input', {type:'checkbox', checked: jobs.includes(job), disabled, 'aria-label': legend + ': ' + job,
                     onChange: () => onChange(museFenceOrder(fenceCatalog, toggle(jobs, job)))}), ' ' + job)));
@@ -1875,7 +1886,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                       const jobs = fd.jobs[b.name] || [];
                       return h('li', {key: b.name, className:'muse-row'},
                         h('label', null, h('input', {id:'muse-fence-b-' + b.name, type:'checkbox', checked: fd.allow.includes(b.name), disabled,
-                          'aria-label':'Allow ' + b.command, onChange: () => setFence({allow: fenceCatalog.builtins.map(x => x.name).filter(n => toggle(fd.allow, b.name).includes(n))})}), ' ', h('code', null, b.command)),
+                          'aria-label':'Allow ' + b.command, onChange: () => setFence({allow: fenceCatalog.builtins.map(x => x.name).filter(n => toggle(fd.allow, b.name).includes(n))})}), ' ', h('code', null, breakable(b.command))),
                         h('details', null, h('summary', null, 'Jobs: ' + (jobs.length ? jobs.join(', ') : 'none')),
                           jobBoxes('muse-fence-bj-' + b.name, b.command, jobs, next => setFence({jobs: {...fd.jobs, [b.name]: next}}))));
                     }))) : null;
@@ -1883,7 +1894,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 h('h4', null, 'Commands you added'),
                 fd.commands.length === 0 ? h('p', {className:'muse-sub'}, 'No commands added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Commands you added'}, ...fd.commands.map((c, i) => h('li', {key: c.name, className:'muse-row'},
-                    h('strong', null, c.name), ' ', h('code', null, c.program.join(' ')),
+                    h('strong', null, breakable(c.name)), ' ', h('code', null, breakable(c.program.join(' '))),
                     h('span', {className:'muse-sub'}, ' · ' + ((c.jobs || fenceCatalog.command_jobs).join(', ') || 'no job') + (c.enabled === false ? ' · off' : '')),
                     h('label', null, h('input', {type:'checkbox', checked: c.enabled !== false, disabled, 'aria-label':'Enable ' + c.name,
                       onChange: () => setFence({commands: fd.commands.map((x, j) => j === i ? {...x, enabled: x.enabled === false} : x)})}), ' On'),
@@ -1908,7 +1919,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 h('h4', null, 'Tools you added'),
                 fd.tools.length === 0 ? h('p', {className:'muse-sub'}, 'No tools added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Tools you added'}, ...fd.tools.map((t, i) => h('li', {key: t.name, className:'muse-row'},
-                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')
+                    h('code', null, breakable(t.name)), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')
                       + (t.args && Object.keys(t.args).length ? ' · requires ' + Object.entries(t.args).map(([k, v]) => k + '=' + JSON.stringify(v)).join(', ') : '')),
                     button('Remove', () => setFence({tools: fd.tools.filter((x, j) => j !== i)}), disabled, 'secondary', {'aria-label':'Remove tool ' + t.name})))),
                 toolForm ? h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
@@ -1937,7 +1948,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('h4', null, 'Refused recently'),
                   h('p', {className:'muse-sub'}, 'Tools your background jobs called in the last 7 days that Muse refused. Allow one only if it only reads; this fills the form above and saves nothing until you save.'),
                   h('ul', {className:'muse-list', 'aria-label':'Refused recently'}, ...refused.map(t => h('li', {key: t.name, className:'muse-row'},
-                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · refused ' + t.count + (t.count === 1 ? ' time' : ' times')),
+                    h('code', null, breakable(t.name)), h('span', {className:'muse-sub'}, ' · refused ' + t.count + (t.count === 1 ? ' time' : ' times')),
                     button('Allow as read tool', () => setFence({toolForm: {name: t.name, args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled, 'secondary', {'aria-label':'Allow ' + t.name + ' as read tool'}))))) : null,
                 h('h4', null, 'Web access'),
                 jobBoxes('muse-fence-web', 'Jobs that may use the web', fd.web, next => setFence({web: next})),
