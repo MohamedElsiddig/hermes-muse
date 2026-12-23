@@ -3538,3 +3538,46 @@ test('warn and danger badges draw their text in the tone colour on a tint of it,
     assert.doesNotMatch(rule, /accent-fg/);
   }
 });
+
+test('Background job permissions: names break only at separators, job lists wrap with each box in its own label, rows stack', async () => {
+  const catalog = {...fenceCatalog, builtins: [...fenceCatalog.builtins, {name: 'mobile_request_result', kind: 'tool', command: 'mobile_request_result'}]};
+  const {page, tree} = await fenceManage(async () => { throw new Error('no save yet'); }, {}, catalog);
+  const code = nodes(rowWith(tree, 'Background job permissions', 'mobile_request_result')).find(n => n.tag === 'code');
+  // Each piece between break opportunities ends at a separator, so no break falls inside a word.
+  const pieces = [], cur = [''];
+  for (const c of code.children) if (typeof c === 'string') cur[0] += c; else { assert.equal(c.tag, 'wbr'); pieces.push(cur[0]); cur[0] = ''; }
+  pieces.push(cur[0]);
+  assert.deepEqual(pieces, ['mobile_', 'request_', 'result']);
+  const spaced = nodes(rowWith(tree, 'Background job permissions', 'himalaya account list')).find(n => n.tag === 'code');
+  assert.deepEqual(spaced.children, ['himalaya account list'], 'spaces already break; no extra opportunities');
+  const flag = h => nodes(h).find(n => n.tag === 'code');
+  const catalog2 = {...catalog, builtins: [...catalog.builtins, {name: 'himalaya.message.read', command: 'himalaya message read --preview'}]};
+  const {page: page2, tree: tree2} = await fenceManage(async () => { throw new Error('no save yet'); }, {}, catalog2);
+  assert.deepEqual(flag(rowWith(tree2, 'Background job permissions', '--preview')).children, ['himalaya message read --preview'], 'no break inside a flag\'s dashes');
+  page2.unmount();
+  for (const id of ['muse-fence-bj-mobile_request_result', 'muse-fence-web']) {
+    const set = nodes(tree).find(n => n.props.id === id);
+    assert.equal(set.tag, 'fieldset');
+    assert.equal(set.props.className, 'muse-fieldset');
+    const labels = set.children.filter(n => n && n.tag === 'label');
+    assert.equal(labels.length, catalog.jobs.length);
+    for (const l of labels) assert.equal(l.children.filter(c => c && c.tag === 'input' && c.props.type === 'checkbox').length, 1, 'one checkbox per label');
+  }
+  const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
+  const rule = sel => css.match(new RegExp('\\n' + sel.replace(/[.[\]=]/g, '\\$&') + '\\{([^}]*)\\}'))[1];
+  assert.match(rule('.muse-fieldset'), /display:flex;flex-wrap:wrap;gap:[^;]+;min-width:0/);
+  assert.match(rule('.muse-fieldset .muse-check'), /white-space:nowrap/);
+  assert.match(rule('.muse-fence .muse-row'), /display:block/, 'name above its Jobs details, no narrow column');
+  assert.match(rule('.muse-fence code,.muse-fence strong,.muse-fieldset legend'), /overflow-wrap:break-word;word-break:normal/);
+  page.unmount();
+});
+
+test('primary buttons carry an explicit text colour and fill, each with a fallback that contrasts with the other', () => {
+  const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
+  const rule = css.match(/\n\.muse-btn\.primary\{([^}]*)\}/)[1];
+  assert.match(rule, /--muse-fill:var\(--color-primary,var\(--dt-primary,CanvasText\)\)/);
+  assert.match(rule, /background:var\(--muse-fill\)/);
+  assert.match(rule, /(^|;)color:var\(--color-primary-foreground,var\(--dt-primary-foreground,Canvas\)\)/);
+  assert.doesNotMatch(rule, /currentColor/, 'a currentColor fill equals the text colour on the button itself');
+  assert.match(css, /\.muse-btn\.primary:hover:not\(:disabled\)\{background:var\(--muse-fill\)/);
+});
