@@ -212,6 +212,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         if changed and due_clean is UNSET and withdraw_notices(k, entity_id, "commitment:updated", now):
             reminded = None  # the old reminder was withdrawn; let the next tick redraft with the new text
         payload = {"what": new_what, "quote": new_quote, "kind": new_kind, "due_at": new_due, "reminded_at": reminded}
+        if changed:
+            payload["no_prep"] = True  # the user just edited it: its reminder goes out at the due time, not after a prepared run's wait
         if due_clean is not UNSET:
             payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
         payload.update(extras_update(k, p, new_due, prepare, repeat, every_days, output))
@@ -255,7 +257,7 @@ def advance(k, e, after, reason, now, at=None):
     p, tz = e["payload"], k.tz()
     at = at or next_due(p["occurrence"], p["repeat"], max(after, p["occurrence"]), tz)
     moved = patch(k.store, e["id"], reason=reason, now=now, deadline=_deadline(at, p["created"], p["repeat"], at, tz),
-                  payload={"occurrence": at, "due_at": at, "reminded_at": None, "prep": None,
+                  payload={"occurrence": at, "due_at": at, "reminded_at": None, "prep": None, "no_prep": None,
                            "occurrences": p.get("occurrences", 0) + 1})
     withdraw_notices(k, e["id"], reason, now)
     return moved
@@ -374,7 +376,8 @@ def due(k, now):
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
-                           extra={"on_time": True, "not_before": p["due_at"]} if p.get("timed") else None, now=now)
+                           extra=({"on_time": True, "not_before": p["due_at"], **({"prep": {"state": "skipped", "why": "edited", "at": now}} if p.get("no_prep") else {})}
+                                  if p.get("timed") else None), now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
             handled += 1
     if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout
