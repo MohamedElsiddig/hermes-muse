@@ -1485,7 +1485,7 @@ def dynamic(base):
     r_tom = t16_call("commitment_update", {"id": c_tom["id"], "due_at": t16_tom9})
     r_replay = t16_call("commitment_update", {"id": c_done["id"], "state": "done"})
     check("T16 clarify commitment mappings (Done/Drop/Snooze 1 hour/Snooze until tomorrow 9) via commitment_update: done, dropped, due_at now+1h and tomorrow 09:00 profile-local; terminal replay unchanged",
-          c_hint is not None and '["Done","Snooze 1 hour","Snooze until tomorrow 9","Drop"]' in c_hint
+          c_hint is not None and '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in c_hint
           and r_done["ok"] and r_done["result"]["state"] == "done" and t16.store.get(c_done["id"])["state"] == "done"
           and r_drop["ok"] and r_drop["result"]["state"] == "dropped" and t16.store.get(c_drop["id"])["state"] == "dropped"
           and r_hour["ok"] and r_hour["result"]["due_at"] == t16_plus1
@@ -1527,7 +1527,7 @@ def dynamic(base):
     r_yes_again = t16_call("feedback", {"kind": "suggestion", "id": s_yes["id"], "value": "useful"})
     yes_commits = [c for c in t16.store.query("commitment") if c["payload"].get("signal_ref") == "chat:t16-yes"]
     check("T16 clarify suggestion mappings (Yes/No/Change time): useful accepts and creates one commitment, not_useful dismisses, Change time accepts then moves the created commitment due_at; Yes replay idempotent",
-          s_line is not None and '["Yes","No","Change time"]' in s_line and "muse_manage commitment_update" in s_line
+          s_line is not None and '["Not now","Yes","No","Change time"]' in s_line and "muse_manage commitment_update" in s_line
           and r_yes["ok"] and r_yes["result"]["state"] == "accepted" and len(yes_commits) == 1
           and r_yes_again["ok"] and r_yes_again["result"]["state"] == "accepted"
           and len([c for c in t16.store.query("commitment") if c["payload"].get("signal_ref") == "chat:t16-yes"]) == 1

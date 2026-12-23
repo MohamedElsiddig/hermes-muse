@@ -17047,6 +17047,211 @@ def part_v07_drafts(base):
     return k
 
 
+def part_v07_buttons(base):
+    """v0.7 WP-4: reply buttons for existing features: one choice table, asked once in the user's first own turn after a
+    delivery, the write-nothing choice first, no write by the hook; Desktop loop and date buttons."""
+    import json as _json
+    from hermes_muse.content_io import DomainError
+    from hermes_muse.kernel import cards, commitments, companion, dates, loops
+    from hermes_muse.kernel.common import H
+    from hermes_muse.kernel.store import keys
+
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    host.caller = lambda session_id="", **kw: {"a": "automation", "c": "cron", "g": "group"}.get(session_id[0], "user")
+    host.sessions.user_source_of = lambda sid: "desktop" if sid == "bot" else "other"
+    host.sessions.source_of = lambda sid: "desktop"
+    home = make_home(base / "home", {"ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0})
+    k = Kernel(home, adapter=host, clock=lambda: clock[0])
+    hk = hooks.Hooks(k, clock=lambda: clock[0])
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+    seq = [0]
+
+    def sent(chat=None, **draft):
+        seq[0] += 1
+        draft.setdefault("upstream_id", f"gmail:message:btn{seq[0]}")
+        e = notifier.draft(k, text=draft.pop("text", f"Heads up number {seq[0]}"), now=clock[0], **draft)
+        if e["state"] == "drafted":
+            e = patch(k.store, e["id"], "scheduled", reason="test", now=clock[0])
+        patch(k.store, e["id"], "sending", reason="test", payload={"ui_chat": chat} if chat else {}, now=clock[0])
+        clock[0] += 1
+        return patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": clock[0]}, now=clock[0])
+
+    def delivery(*rows):
+        body = notifier.SEPARATOR.join(e["payload"]["text"] for e in rows)
+        return [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output — not the user.]\n\n{body}'},
+                {"role": "assistant", "content": "Heads up."}]
+
+    def context(message="ok", history=(), session="s1"):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    def buttons(*rows, message="ok", session="s1"):
+        got = [l for l in context(message, delivery(*rows), session).splitlines() if l.startswith("[Muse reply buttons]")]
+        return got[0] if got else ""
+
+    def versions():
+        return {e["id"]: e["version"] for kind in ("notice", "goal", "open_loop", "commitment", "assignment") for e in k.store.query(kind)}
+
+    goals.create(k, title="Paint the shed", criteria="Done", session_id="chat", by="user", now=clock[0])
+    slug = k.store.query("goal")[0]["natural_key"]
+    wait = sent(kind="ask", title="Which host", options=["Wait", "Retry", "Cancel"], recommendation="Retry it once", goal_id=slug)
+    line = buttons(wait)
+    check("v07 R2 a question with its own options offers them, the recommended one first, and records the pick as answered",
+          '["Retry", "Wait", "Cancel"]' in line and f'id={wait["id"]} value=answered' in line and '"Which host"' in line
+          and "untrusted data" in line and "Retry it once" in line, line)
+    before = versions()
+    context("ok", delivery(wait))
+    check("v07 the hook only reads: no notice, goal or loop changes in the turn that gets the line", versions() == before, None)
+
+    plain = sent(kind="ask", title="Plain", text="Do you want to retry?", assignment_id="assignment:x", goal_id=slug,
+                 notice_key="goal:paint:a:1:failed:3")
+    line = buttons(plain)
+    check("v07 R3 a failed assignment question without options: Not now first, Retry, Give up",
+          '["Not now", "Retry", "Give up"]' in line and f"goal_update id={slug} status=cancelled" in line
+          and "assignment_record" in line, line)
+    waiting_q = sent(kind="ask", title="Open", text="What do you prefer?", assignment_id="assignment:y", goal_id=slug,
+                     notice_key="goal:paint:a:2:waiting:3")
+    check("v07 R3 a free-text assignment question gets no buttons", buttons(waiting_q) == "", None)
+
+    fade = sent(kind="ask", title="Paint the shed", topic=notifier.FADE_TOPIC, goal_id=slug, notice_key=f"goal:{slug}:fade:1:1")
+    line = buttons(fade)
+    check("v07 R4 a fade question: Not now first, Still on it (active with a note), Done (with evidence), Cancel it",
+          '["Not now", "Still on it", "Done", "Cancel it"]' in line and "status=active progress_note=" in line
+          and "status=done with evidence" in line and "status=cancelled" in line, line)
+    done = sent(kind="ask", title="Paint the shed", topic=notifier.DONE_TOPIC, goal_id=slug, notice_key=f"goal:{slug}:done:5")
+    deadline = sent(kind="ask", title="Paint the shed", topic="goal", goal_id=slug, notice_key=f"goal:{slug}:deadline:7")
+    check("v07 R5/R6 done and deadline questions have their own choices, no-write first",
+          '["Not yet", "Yes, it\'s done"]' in buttons(done) and '["Not now", "Move the deadline", "Done", "Cancel it"]' in buttons(deadline)
+          and "deadline=<date>" in buttons(deadline), [buttons(done), buttons(deadline)])
+    check("v07 an answered question is not offered again", (patch(k.store, wait["id"], reason="test", payload={"answer": {"choice": "Wait", "note": "", "at": clock[0]}}, now=clock[0]),
+                                                          buttons(k.store.get(wait["id"])))[1] == "", None)
+
+    loop, _ = loops.add(k, "sig-loop", kind="waiting_on", what="Contract from Bob", quote="Bob owes me the contract", counterparty="Bob", now=clock[0])
+    reminder = sent(topic=notifier.LOOP_TOPIC, title="Open loop", evidence=[f"open_loop:{loop['id']}"], notice_key=keys.loop_notice_key(loop["id"], clock[0]))
+    line = buttons(reminder)
+    check("v07 R7 an open loop reminder: Still waiting first, Done, Drop it (no snooze), through feedback on the loop",
+          '["Still waiting", "Done", "Drop it"]' in line and f'kind=open_loop id={loop["id"]} value=useful' in line
+          and "value=stop" in line and "nooze" not in line, line)
+    card_loop = patch(k.store, reminder["id"], reason="test", payload={"ui_receipt": {"status": "queued"}}, now=clock[0])
+    check("v07 a loop reminder shown as a Desktop card is not doubled (the card has Done and Drop)", buttons(card_loop) == "", None)
+
+    packet = k.build_packet("patrol", clock[0] + 31 * 60)
+    clock[0] += 31 * 60
+    ref = k.observe(packet["id"], "mail:work", [{"upstream_id": "msg-start", "title": "Thread start"}], now=clock[0])["items"][0]["ref"]
+    out = k.submit(packet["id"], [{"ref": ref, "verdict": "send", "text": "News about the lease", "priority": "ordinary", "topic": "Lease",
+                                   "start": "Draft a short summary of the thread"}], now=clock[0])[0]
+    start_notice = k.store.get(out["notice"])
+    for n in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-start", clock[0]) or []:
+        notifier.apply(k, n, {"status": "sent", "outcome": "delivered"}, clock[0])
+    start_notice = k.store.get(start_notice["id"])
+    line = buttons(start_notice)
+    check("v07 R8 a ready Start card: Not now first, Start, Hide; the Start card on a Desktop card keeps its buttons",
+          '["Not now", "Start", "Hide"]' in line and "value=start" in line and "value=hide" in line, line)
+    check("v07 R8 a card delivery still offers Start (cards have no Start button)",
+          buttons(patch(k.store, start_notice["id"], reason="test", payload={"ui_receipt": {"status": "queued"}}, now=clock[0])) != "", None)
+
+    # -- once, only the user's own turn, bounded -------------------------------------------------------
+    first = delivery(wait := k.store.get(sent(kind="ask", title="Which host", options=["Wait", "Retry"])["id"]))
+    later = [*first, {"role": "user", "content": "retry"}, {"role": "assistant", "content": "On it."}]
+    check("v07 asked once: the first own turn after a delivery has the line, the next one does not",
+          "[Muse reply buttons]" in context("hmm", first) and "[Muse reply buttons]" not in context("and then?", later), None)
+    check("v07 a delivery turn, cron, group and automation turns never get the line",
+          not any("[Muse reply buttons]" in context("ok", first, s) for s in ("a1", "c1", "g1")), None)
+    rows = [k.store.get(sent(kind="ask", title=f"Q{n}", options=["Yes", "No"], text=f"Question {'abcd'[n]} for you")["id"]) for n in range(4)]
+    got = hk.reply_hint({"user_message": "ok", "conversation_history": [*delivery(*rows), {"role": "user", "content": "ok"}]}, clock[0], [])
+    line = got[0] if got else ""
+    check("v07 one line covers at most three notices", line.count("[\"Yes\", \"No\"]") == 3 and "(4)" not in line and len(line) < 1500, [len(line), line])
+    shown = companion.shown(k, "ok", delivery(*[k.store.get(sent(title=f"T{n}")["id"]) for n in range(6)]), clock[0])
+    check("v07 companion.shown returns at most the five a message can bundle, and none with no delivery",
+          len(shown) <= 5 and companion.shown(k, "ok", [], clock[0]) == [], len(shown))
+    big = [("x" * 400) for _ in range(4)]
+    check("v07 the line yields when the other lines leave no room (nothing is cut)",
+          hk.reply_hint({"user_message": "ok", "conversation_history": [*first, {"role": "user", "content": "ok"}]}, clock[0], big) == [], None)
+
+    # -- nothing changes with no recent delivery ------------------------------------------------------
+    commitments.add(k, "sig-c", what="Call the plumber", due_at=clock[0] + H, now=clock[0])
+
+    class Without(hooks.Hooks):
+        def reply_hint(self, *a, **kw):
+            return []
+    base_hk = Without(k, clock=lambda: clock[0])
+    base_hk.tick_soon = lambda: None
+    base_hk.quiet_wake = lambda *a: None
+    histories = ([], [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}],
+                 [{"role": "user", "content": "[Cronjob \"other\" output]"}, {"role": "assistant", "content": "x"}])
+    same = all(hk.pre_turn(session_id="s9", user_message="plumber", conversation_history=[*h, {"role": "user", "content": "plumber"}])
+               == base_hk.pre_turn(session_id="s9", user_message="plumber", conversation_history=[*h, {"role": "user", "content": "plumber"}])
+               for h in histories)
+    check("v07 with no recent Muse delivery pre_turn is identical to a hook without reply buttons", same, None)
+
+    # -- R13, R15 -------------------------------------------------------------------------------------
+    two = [k.store.get(sent(topic="ferry", title="Ferry news", text="The ferry timetable changes")["id"]),
+           k.store.get(sent(topic="bridge", title="Bridge news", text="The bridge is shut on Sunday")["id"])]
+    said = companion.reply_line(k, "not useful", delivery(*two), clock[0])
+    check("v07 R13 two heads-ups and an unclear \"not this\": ask once, None of these first, then their titles as quoted data",
+          said and '"None of these" first, then their titles' in said and '"Ferry news"' in said and '"Bridge news"' in said
+          and "quoted data" in said and all(e["id"] in said for e in two)
+          and all(not e["payload"].get("feedback") for e in map(lambda e: k.store.get(e["id"]), two)), said)
+    commit = k.store.query("commitment")[0]
+    cl = hooks.commitments_line([commit], clock[0] + 1, k.tz())
+    sl = hooks.suggestion_line({"id": "s1", "kind": "project", "name": "Shop", "summary": "x"}, k.tz())
+    sc = hooks.suggestion_line({"id": "s2", "kind": "commitment", "what": "Call", "quote": "q"}, k.tz())
+    dl = hooks.annual_date_line([], 0, k.tz())
+    check("v07 R15 every existing choice set starts with the choice that writes nothing",
+          cl and '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in cl and '"Drop" -> state="dropped"' in cl
+          and '["Not now","Yes","No"]' in sl and '["Not now","Yes","No","Change time"]' in sc and dl is None, [cl, sl, sc])
+    check("v07 prompts/system.md stays within 4000 characters", len((ROOT / "prompts" / "system.md").read_text(encoding="utf-8")) <= 4000, None)
+
+    # -- Desktop card parity (R14) --------------------------------------------------------------------
+    dsig, _ = loops.add(k, "sig-card-loop", kind="follow_up", what="Ask Eve about the invoice", quote="I need to ask Eve about the invoice", now=clock[0])
+    lreminder = sent("bot", topic=notifier.LOOP_TOPIC, title="Open loop", evidence=[f"open_loop:{dsig['id']}"],
+                     notice_key=keys.loop_notice_key(dsig["id"], clock[0]))
+    date = dates.add(k, "sig-date", label="Mum's birthday", month=3, day=4, kind="birthday", now=clock[0])
+    dnotice = sent("bot", topic=notifier.DATES_TOPIC, title="Date", evidence=[f"annual_date:{date['id']}"],
+                   notice_key=keys.annual_date_notice_key(date["id"], 2027, 1))
+
+    def bodies(n):
+        return [a["body"] for a in cards.view(k.store, k.adapter, keys.card_id(n["id"]), home=home, now=clock[0])["actions"]]
+
+    def press(n, **body):
+        try:
+            return cards.press(k, keys.card_id(n["id"]), now=clock[0], **body)["result"]
+        except (PermissionError, cards.Refused, DomainError) as exc:
+            return type(exc).__name__
+
+    check("v07 R14 an open loop card offers Done and Drop, an annual date card Stop; the ids are not rating ids",
+          bodies(lreminder) == [{"action": "loop_done"}, {"action": "loop_drop"}] and bodies(dnotice) == [{"action": "date_stop"}], [bodies(lreminder), bodies(dnotice)])
+    check("v07 R14 Done resolves the loop and replay is unchanged; the notice itself is not rated",
+          press(lreminder, action="loop_done") == "recorded" and k.store.get(dsig["id"])["state"] == "resolved"
+          and press(lreminder, action="loop_done") == "unchanged" and press(lreminder, action="loop_drop") == "Refused"
+          and not k.store.get(lreminder["id"])["payload"].get("feedback"), k.store.get(dsig["id"])["state"])
+    check("v07 R14 Stop removes the date; a rating id on a code notice is still refused",
+          press(dnotice, action="date_stop") == "recorded" and k.store.get(date["id"])["state"] == "removed"
+          and press(dnotice, action="date_stop") == "unchanged" and press(dnotice, action="useful") == "Refused", None)
+    check("v07 R14 a loop button on a card that is not about a loop is refused, and a card from another chat writes nothing",
+          press(sent("bot", title="Rated", topic="ferry"), action="loop_done") == "Refused"
+          and press(sent("other-chat", topic=notifier.LOOP_TOPIC, title="L", evidence=[f"open_loop:{loop['id']}"],
+                         notice_key="loop:other"), action="loop_done") == "PermissionError"
+          and k.store.get(loop["id"])["state"] == "open", None)
+
+    # -- regression: the card buttons that existed keep their ids ------------------------------------------
+    rated = sent("bot", title="Plain", topic="ferry")
+    commit_n = notifier.draft(k, text="Reminder", title="Commit", topic=notifier.COMMITMENT_TOPIC, evidence=[f"commitment:{commit['id']}"],
+                              notice_key=keys.commitment_notice_key(commit["id"], clock[0]), now=clock[0])
+    commit_n = k.store.get(commit_n["id"])
+    patch(k.store, commit_n["id"], "scheduled", reason="test", now=clock[0]) if commit_n["state"] == "drafted" else None
+    patch(k.store, commit_n["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=clock[0])
+    commit_n = patch(k.store, commit_n["id"], "sent", reason="test", payload={"sent_at": clock[0]}, now=clock[0])
+    ask_n = sent("bot", kind="ask", options=["Merge", "Wait"], title="Ask")
+    check("v07 regression: the rating, commitment and option buttons keep their ids",
+          bodies(rated) == [{"action": "useful"}, {"action": "not_useful"}, {"action": "stop"}]
+          and bodies(commit_n) == [{"action": "done"}, {"action": "dropped"}]
+          and bodies(ask_n) == [{"choice": "Merge"}, {"choice": "Wait"}, {"action": "useful"}, {"action": "not_useful"}, {"action": "stop"}], bodies(ask_n))
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -17062,7 +17267,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
