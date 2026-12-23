@@ -2278,10 +2278,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 button('Save', () => { saveSettings(deliveryChanges); }, disabled || deliveryInvalid || !deliveryDirty, 'primary')));
             let fenceCard = null;
             if (showFence) {
-              // Keyed by profile only: a switch saved elsewhere on the page bumps the revision but must not drop staged permissions.
+              // A draft outlives revision bumps (a switch saved on this page) only while the fence fields it was staged against are
+              // unchanged; if chat or another tab changed any of them, it is dropped so it can never re-widen them.
               const key = settingsCurrent.identity;
-              const fd = fenceState && fenceState.key === key ? fenceState.draft : museFenceInitial(prefs, fenceCatalog);
-              const setFence = patch => setFenceState({key, draft: {...fd, ...patch}});
+              const base = JSON.stringify([...MUSE_FENCE_FIELDS, 'fence_hq'].map(n => museSavedValue(prefs, n)));
+              const mine = fenceState && fenceState.key === key ? fenceState : null;
+              const fenceStale = Boolean(mine && mine.base !== base);
+              const fd = mine && !fenceStale ? mine.draft : museFenceInitial(prefs, fenceCatalog);
+              const setFence = patch => setFenceState({key, base, draft: {...fd, ...patch}});
               const toggle = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
               const fenceChanges = museFenceChanges(fd, prefs, fenceCatalog), fenceDirty = Object.keys(fenceChanges).length > 0;
               const addedNames = new Set(fd.tools.map(t => t.name)), refused = (Array.isArray(fenceCatalog.refused) ? fenceCatalog.refused : []).filter(t => t && !addedNames.has(t.name));
@@ -2413,6 +2417,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                     button('Allow as read tool', () => setFence({toolForm: {name: t.name, args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled, 'secondary', {'aria-label':'Allow ' + t.name + ' as read tool'}))))) : null,
                 h('h4', null, 'Web access'),
                 jobBoxes('muse-fence-web', 'Jobs that may use the web', fd.web, next => setFence({web: next})),
+                fenceStale && h('div', {className:'muse-empty muse-alert', role:'alert'}, h('strong', null, 'Changed elsewhere'),
+                  'Permissions changed in chat or another tab, so your unsaved edits were dropped. The current values are shown.'),
                 alertNode('fence'),
                 h('div', {className:'muse-savebar' + (fenceDirty ? ' dirty' : '')},
                   h('span', {className:'muse-help'}, 'Permission edits save with this button. Chat can only narrow them.'),
