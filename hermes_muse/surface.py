@@ -98,6 +98,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         topic_pause_days={**count(8, 90), "description": "days such a pause lasts (a delivered topic already rests 7); not_useful and stop still pause for 30 days"},
                         blocked_topics={"type": "array", "items": text(100), "maxItems": 50},
                         brief=BOOL,
+                        timed_reminders_quiet_hours={**BOOL, "description": "true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window"},
                         recheck={**enum("off", "shadow", "on"), "description": "a second check of the notices Muse wrote before they are sent: shadow only logs what it would do"},
                         shadow={**BOOL, "description": "true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive"},
                         proactive={**BOOL, "description": "false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive"},
@@ -173,7 +174,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("brief", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("brief", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 

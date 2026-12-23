@@ -102,6 +102,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `topic_pause_days` |  | integer; 8–90 — days such a pause lasts (a delivered topic already rests 7); not_useful and stop still pause for 30 days |
 | `blocked_topics` |  | array |
 | `brief` |  | boolean |
+| `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
 | `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |

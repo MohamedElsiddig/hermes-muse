@@ -17,7 +17,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None
                        "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence": True, "fence_allow": None,
                        "fence_jobs": {}, "fence_commands": [], "fence_tools": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
                        "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
-                       "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False}
+                       "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
+                       "timed_reminders_quiet_hours": True}
 CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -53,7 +54,7 @@ def check_preferences(prefs):
              and prefs.get("edition_editor", "off") in ("off", "shadow", "on")
              and type(prefs.get("usage_probe", False)) is bool
              and type(prefs.get("native_ui", False)) is bool
-             and all(type(prefs.get(n, DEFAULT_PREFERENCES[n])) is bool for n in ("checkin_enabled", "midday_checkin", "evening_lookahead", "checkin_all_clear"))
+             and all(type(prefs.get(n, DEFAULT_PREFERENCES[n])) is bool for n in ("checkin_enabled", "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours"))
              and prefs.get("checkin_days", "daily") in ("daily", "weekdays")
              and all(isinstance(prefs.get(n, DEFAULT_PREFERENCES[n]), str) and CLOCK.fullmatch(prefs.get(n, DEFAULT_PREFERENCES[n]))
                      for n in ("checkin_time", "midday_time", "evening_time"))

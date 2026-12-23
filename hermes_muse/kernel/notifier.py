@@ -136,7 +136,9 @@ def topic_prefs(prefs, topic, on_time=False):
     `on_time` (a reminder the user gave an exact time) opens the waking window: quiet hours do not hold it."""
     if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None:
         prefs = {**prefs, "ordinary_per_day": None}
-    return {**prefs, "start_hour": 0, "end_hour": 24} if on_time and topic == COMMITMENT_TOPIC else prefs
+    if on_time and topic == COMMITMENT_TOPIC and prefs.get("timed_reminders_quiet_hours", True):
+        prefs = {**prefs, "start_hour": 0, "end_hour": 24}
+    return prefs
 
 
 def category(p):
@@ -688,7 +690,12 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 schedule(k, e, now, prefs)
                 continue
             if (p.get("next_eligible") or 0) > now:
-                continue
+                if not p.get("on_time") or p.get("retries"):
+                    continue
+                e = schedule(k, e, now, prefs)  # the quiet-hours preference may have changed since it was held (not a retry backoff)
+                p = e["payload"]
+                if e["state"] != "scheduled" or (p.get("next_eligible") or 0) > now:
+                    continue
             if stale(p, now):
                 candidates.record_decision(store, e, stage="claim", reason="evidence_stale", verdict="held", now=now, tz=tz)
                 continue
