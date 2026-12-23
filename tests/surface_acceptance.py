@@ -1693,6 +1693,65 @@ def why_surface():
           and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 17, read)
 
 
+def part_v07_scaffold(base):
+    """v0.7 scaffold on the model surface: counts, the five switches, observe `event`/`reply` through the schema, the new enums."""
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    switches = ("meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")
+
+    def call(tool, action, data, caller=MAIN_CALL):
+        return ui.handle(tool, {"action": action, "data": data}, caller)
+
+    kinds = [kind for kind, _, _ in s.MAIN.values()]
+    check("v07 counts stay 17 muse_manage (14 write, 3 read), 3 muse_job and 12 schemas",
+          len(s.MAIN) == 17 and kinds.count("write") == 14 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"] and len(packets.SCHEMAS) == 12,
+          {"main": len(s.MAIN), "schemas": len(packets.SCHEMAS)})
+    props = s.MAIN["preferences"][2]["properties"]
+    check("v07 the five switches are boolean preference fields and all editable from the Dashboard",
+          all(props[n]["type"] == "boolean" and n in s.PREFERENCES_UI and s.preferences_fields()[n] == props[n] for n in switches), None)
+    check("v07 a structured write accepts a switch and refuses a non-boolean naming the field",
+          s.check_preferences_changes({"runway": True, "drafts": False}) == {"runway": True, "drafts": False}
+          and all(call("muse_manage", "preferences", {n: "yes"})["field"] == f"data.{n}" for n in switches), None)
+    saved = call("muse_manage", "preferences", {"meeting_prep": True})
+    check("v07 the main session turns a switch on and reads it back",
+          saved["ok"] and '"meeting_prep": true' in call("muse_manage", "read", {"kind": "preferences"})["result"]["body"], saved)
+    check("v07 enums: meeting and reply_debt are readable and forgettable; feedback takes kind meeting and values send and edit",
+          {"meeting", "reply_debt"} <= set(s.ENTITY_KINDS) & set(s.FORGETTABLE) and "meeting" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"]
+          and {"send", "edit"} <= set(s.MAIN["feedback"][2]["properties"]["value"]["enum"])
+          and {"meeting", "reply_debt"} <= set(s.MAIN["read"][2]["properties"]["kind"]["enum"])
+          and {"meeting", "reply_debt"} <= set(s.MAIN["forget"][2]["properties"]["kind"]["enum"]), None)
+    note = notifier.draft(k, text="A note", title="Note", upstream_id="m-v07", now=T0)
+    sent = call("muse_manage", "feedback", {"kind": "notice", "id": note["id"], "value": "send"})
+    check("v07 value=send on a notice without a draft card is refused until the drafts engine exists, and writes nothing",
+          not sent["ok"] and sent["code"] == "invalid_argument" and "draft card" in sent["error"]
+          and "feedback" not in k.store.get(note["id"])["payload"], sent)
+
+    def observe(packet, items):
+        return call("muse_job", "observe", {"packet_id": packet["id"], "source_id": "calendar:work", "items": items}, CRON_CALL)
+
+    event = {"id": "e1", "start": T0 + 2 * 3600, "end": T0 + 3 * 3600, "attendees": 3, "external": 1, "response": "accepted"}
+    reply = {"thread": "t1", "owed_by": "user", "last_at": T0 - 4 * D, "name": "Ana", "with": ["ana@example.test"]}
+    errors = {n: observe(json.loads(job_output(k, "proactive-watch")), [{"title": "T", **item}]) for n, item in {
+        "event.id": {"event": {**event, "id": 5}}, "event.start": {"event": {**event, "start": "soon"}},
+        "event.external": {"event": {**event, "external": 501}}, "event.response": {"event": {**event, "response": "maybe"}},
+        "event.extra": {"event": {**event, "room": "A"}}, "reply.owed_by": {"reply": {**reply, "owed_by": "me"}},
+        "reply.with": {"reply": {**reply, "with": ["a@x.test"] * 11}}, "reply.thread": {"reply": {**reply, "thread": ""}},
+        "reply.missing": {"reply": {"thread": "t"}}}.items()}
+    check("v07 observe refuses a malformed event or reply with a field-level error",
+          all(not e["ok"] and e["code"] == "invalid_argument" and f"data.items[0].{n.split('.')[0]}" in e["field"] and
+              (n.endswith(("extra", "missing")) or e["field"].endswith(n)) for n, e in errors.items()),
+          {n: e.get("field") for n, e in errors.items()})
+    patrol = json.loads(job_output(k, "proactive-watch"))
+    check("v07 with meeting_prep on, the packet asks for `event` only", patrol["context"].get("capture") == ["event"], patrol["context"].get("capture"))
+    ok = observe(patrol, [{"title": "Board sync", "upstream_id": "ev1", "event": event, "reply": reply}])
+    kept = k.store.get(patrol["id"])["payload"]["observed"][0]
+    check("v07 observe through the surface keeps the event (switch on) and drops the reply (switch off)",
+          ok["ok"] and kept["event"]["id"] == "e1" and "reply" not in kept, kept)
+    check("v07 the generated reference lists event and reply among the observe item fields",
+          "title*, ts, url, event, reply}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
+
+
 def main():
     static()
     why_surface()
@@ -1700,6 +1759,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         dynamic(Path(tmp) / "a")
         native(Path(tmp) / "b")
+        part_v07_scaffold(Path(tmp) / "c")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

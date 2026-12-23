@@ -502,7 +502,7 @@ def part_notifier(base):
     import inspect
     from hermes_muse.kernel import detectors, lookback, packets as packets_module
     check("K13-T26 the checkin topic is reserved with the code topics: patrol refuses it, and one constant guards patrol, look-back, detectors and Feed",
-          "reserved" in reserved[2][0].get("error", "") and set(notifier.RESERVED_TOPICS) == {*notifier.CODE_TOPICS, notifier.CHECKIN_TOPIC}
+          "reserved" in reserved[2][0].get("error", "") and set(notifier.RESERVED_TOPICS) == {*notifier.CODE_TOPICS, notifier.CHECKIN_TOPIC, notifier.MEETING_TOPIC}
           and all("RESERVED_TOPICS" in inspect.getsource(m) for m in (lookback, detectors, packets_module))
           and not any(n["payload"].get("topic") == notifier.CHECKIN_TOPIC for n in k.store.query("notice")), reserved)
     quiet = {e["natural_key"]: e for e in k.store.query("notice")}
@@ -5047,9 +5047,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector", "open_loop"}
-    check("T28b no Store migration: 25 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 25 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector", "open_loop", "meeting", "reply_debt"}
+    check("T28b no Store migration: 27 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 27 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
@@ -7974,7 +7974,7 @@ def part_quieting(base):
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
                  "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
                  "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC, "open_loop": notifier.LOOP_TOPIC,
-                 "checkin": notifier.CHECKIN_TOPIC}
+                 "checkin": notifier.CHECKIN_TOPIC, "meeting": notifier.MEETING_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -8024,7 +8024,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop", "checkin"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop", "checkin", "meeting"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,
@@ -16502,6 +16502,205 @@ def part_privacy(base):
     return k
 
 
+def part_v07_scaffold(base):
+    """v0.7 scaffold: tables, the five switches, observe `event`/`reply`, `context.capture`; with every switch off the
+    patrol packet and the stored observed items are what v0.6.1 made."""
+    from unittest import mock
+    from hermes_muse.kernel import candidates, journal, meetings, replies, retention
+    from hermes_muse.kernel import preferences as kernel_preferences
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES, check_preferences, preferences
+    from hermes_muse.kernel.store import MACHINES, keys as store_keys, store as store_module
+
+    switches = ("meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")
+    # -- tables ---------------------------------------------------------------------------------
+    kp = Kernel(make_home(base / "purge", {}), adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    m, r = MACHINES["meeting"], MACHINES["reply_debt"]
+    check("v07 two new Store kinds (27), SCHEMA stays 1; each timed state has a deadline owner and an exit",
+          len(MACHINES) == 27 and store_module.SCHEMA == 1
+          and m.initial == "upcoming" and m.ttl == {"upcoming": (None, "done"), "cancelled": (None, "done")} and ("cancelled", "upcoming") in m.edges
+          and r.initial == "open" and r.ttl == {"open": (None, "expired"), "closed": (None, "expired")} and ("closed", "open") in r.edges
+          and not any(a == "expired" for a, _ in r.edges), 
+          {"kinds": len(MACHINES), "schema": store_module.SCHEMA})
+    check("v07 keys: meeting, reply and runway notice keys are code-derived and stable",
+          store_keys.meeting_key("calendar:work", "e1") == store_keys.meeting_key("calendar:work", "e1")
+          and store_keys.meeting_key("calendar:work", "e1") != store_keys.meeting_key("calendar:home", "e1")
+          and store_keys.meeting_key("calendar:work", "e1").startswith("meeting:")
+          and store_keys.reply_key("mail:work", "t1").startswith("reply:")
+          and store_keys.meeting_notice_key("meeting:ab", "prep") == "meeting:ab:prep"
+          and store_keys.runway_notice_key("commitment:ab", 100, 7) == "commitment:commitment:ab:100.0:runway7"
+          and store_keys.runway_notice_key("commitment:ab", 100, 7) != store_keys.runway_notice_key("commitment:ab", 100, 2),
+          store_keys.runway_notice_key("commitment:ab", 100, 7))
+    check("v07 meeting topic is paced like a check-in: a category and reserved, not a code topic; ratings never learn it",
+          notifier.MEETING_TOPIC == "meeting" and notifier.TOPIC_CATEGORIES["meeting"] == "meeting"
+          and "meeting" in notifier.RESERVED_TOPICS and "meeting" in notifier.PACED and "meeting" not in notifier.CODE_TOPICS
+          and "meeting" in notifier.CODE_CATEGORIES, None)
+    check("v07 decision stage draft and the six new reasons are known; the decision log accepts them",
+          "draft" in candidates.STAGES and all(x in candidates.REASONS for x in (
+              "draft_approved", "draft_declined", "draft_edited", "draft_expired", "meeting_skip", "runway_absorbed")), None)
+    check("v07 retention purges ended meetings and reply debt after 30 days; the journal blanks event and reply",
+          retention.PURGE["meeting"] == ("done",) and retention.PURGE["reply_debt"] == ("expired",)
+          and retention.AFTER["meeting"] == retention.AFTER["reply_debt"] == 30 * D
+          and {"event", "reply"} <= set(journal.OBSERVED_TEXT) and all(kp.store.purge(kind, retention.PURGE[kind], T0, limit=1) == 0 for kind in ("meeting", "reply_debt")), None)
+    # the two machines at work: a declined meeting and a closed thread both leave by their deadline; an expired thread seen again is a new row
+    pm = kp.store.create("meeting", store_keys.meeting_key("calendar:w", "e"), {"title": "x"}, deadline=T0 + H, now=T0)
+    patch(kp.store, pm["id"], "cancelled", reason="test", deadline=T0 + 2 * H, now=T0 + 60)
+    pr = kp.store.create("reply_debt", store_keys.reply_key("mail:w", "t"), {"title": "x"}, deadline=T0 + H, now=T0)
+    again = kp.store.create("reply_debt", store_keys.reply_key("mail:w", "t"), {"title": "y"}, deadline=T0 + H, now=T0 + 60)
+    kp.store.tick(T0 + 3 * H)
+    fresh = kp.store.create("reply_debt", store_keys.reply_key("mail:w", "t"), {"title": "z"}, deadline=T0 + 9 * H, now=T0 + 3 * H)
+    check("v07 a cancelled meeting is `done` at its deadline; an open thread dedupes, an expired one is a new row; end states are purgeable",
+          kp.store.get(pm["id"])["state"] == "done" and again["existing"] and again["id"] == pr["id"]
+          and kp.store.get(pr["id"])["state"] == "expired" and not fresh["existing"] and fresh["id"] != pr["id"]
+          and kp.store.purge("meeting", ("done",), T0 + D, limit=5) == 1 and kp.store.purge("reply_debt", ("expired",), T0 + D, limit=5) == 1, None)
+    check("v07 the stubs return None", meetings.observed(None, {}, T0) is None and replies.observed(None, {}, T0) is None, None)
+
+    # -- preferences ----------------------------------------------------------------------------
+    check("v07 all five switches default to false and are validated as booleans, naming the field",
+          all(DEFAULT_PREFERENCES[n] is False for n in switches), None)
+    for name in switches:
+        try:
+            check_preferences({**DEFAULT_PREFERENCES, name: "yes"})
+            message = ""
+        except ValueError as exc:
+            message = str(exc)
+        check(f"v07 {name}: 'yes' is refused and named", f"({name})" in message, message)
+    host = FakeHost(lambda: T0)
+    home = make_home(base / "old", {})  # a file written before v0.7: none of the keys
+    old = preferences(home)
+    check("v07 an older PROACTIVE_PREFERENCES.md stays valid and reads every switch as false", all(old[n] is False for n in switches), None)
+    shipped = common.header((ROOT / "templates" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8"))
+    check("v07 the template header carries the five switches as false and is valid",
+          all(shipped.get(n) is False for n in switches) and check_preferences({**DEFAULT_PREFERENCES, **shipped}) is not None, None)
+    snap = kernel_preferences.snapshot(home)
+    kernel_preferences.update(home, {"runway": True, "drafts": True}, expected_revision=snap["revision"])
+    after = kernel_preferences.snapshot(home)
+    check("v07 preference round trip: update keeps the other keys and switches", after["valid"] and after["values"]["runway"] is True
+          and after["values"]["drafts"] is True and after["values"]["meeting_prep"] is False and after["values"]["start_hour"] == 9, after["values"])
+
+    # -- the patrol packet: switches off give the v0.6.1 shape ----------------------------------
+    k = Kernel(make_home(base / "off", {}), adapter=host, clock=lambda: T0)
+    packet = k.build_packet("patrol", T0)
+    v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
+            "blocked_topics", "recent_outcomes"}
+    check("v07 every switch off: the patrol packet context is exactly the v0.6.1 key set, with no `capture`",
+          set(packet["context"]) == v061 and "capture" not in packet["context"] and packet["items"] == [], sorted(packet["context"]))
+    ref_item = {"title": "Plain", "upstream_id": "u1", "ts": T0}
+    event = {"id": "e1", "start": T0 + 2 * H, "end": T0 + 3 * H, "attendees": 3, "external": 1, "response": "accepted"}
+    reply = {"thread": "t1", "owed_by": "user", "last_at": T0 - 4 * D, "name": "Ana", "with": ["ana@example.test"]}
+    res = k.observe(packet["id"], "mail:off", [ref_item, {**ref_item, "title": "With extras", "upstream_id": "u2", "event": event, "reply": reply},
+                                              {**ref_item, "title": "Malformed", "upstream_id": "u3", "event": "nope", "reply": 7}], now=T0)
+    stored = k.store.get(packet["id"])["payload"]["observed"]
+    check("v07 switches off: observe drops event and reply silently, even a malformed one, and stores what v0.6.1 stored",
+          len(res["items"]) == 3 and all(set(i) == {"kind", "source_id", "title", "upstream_id", "url", "ts", "ref"} for i in stored), [sorted(i) for i in stored])
+
+    def with_prefs(name, **prefs):
+        kk = Kernel(make_home(base / name, prefs), adapter=host, clock=lambda: T0)
+        return kk, kk.build_packet("patrol", T0)
+
+    for name, prefs, expected in (("c_prep", {"meeting_prep": True}, ["event"]), ("c_cap", {"meeting_capture": True}, ["event"]),
+                                  ("c_debt", {"reply_debt": True}, ["reply"]), ("c_draft", {"drafts": True}, ["reply"]),
+                                  ("c_both", {"meeting_prep": True, "drafts": True}, ["event", "reply"]),
+                                  ("c_runway", {"runway": True}, None)):
+        kk, pk = with_prefs(name, **prefs)
+        got = pk["context"].get("capture")
+        check(f"v07 context.capture for {sorted(prefs)}: {expected}", got == expected and set(pk["context"]) - v061 <= ({"capture"} if expected else set()), got)
+    bad = make_home(base / "badprefs", {})
+    (bad / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"meeting_prep": "yes"} -->\n', encoding="utf-8")
+    kb = Kernel(bad, adapter=host, clock=lambda: T0)
+    check("v07 invalid preferences: no capture (the packet keeps the v0.6.1 shape)", "capture" not in kb.build_packet("patrol", T0)["context"], None)
+
+    # -- observe with the switches on -----------------------------------------------------------
+    k2, p2 = with_prefs("on", meeting_prep=True, reply_debt=True)
+    calls = []
+    with mock.patch.object(packets.meetings, "observed", lambda kk, item, now: calls.append(("event", item["ref"]))), \
+            mock.patch.object(packets.replies, "observed", lambda kk, item, now: calls.append(("reply", item["ref"]))):
+        k2.observe(p2["id"], "calendar:work", [{"title": "Board sync", "upstream_id": "ev1", "event": event, "reply": reply}], now=T0)
+    kept = k2.store.get(p2["id"])["payload"]["observed"][0]
+    check("v07 switches on: observe keeps both objects on the item and calls each hook once",
+          kept["event"] == {**event, "start": event["start"], "end": event["end"]} and kept["reply"]["thread"] == "t1"
+          and kept["reply"]["with"] == ["ana@example.test"] and calls == [("event", "o1"), ("reply", "o1")], [kept, calls])
+    k3, p3 = with_prefs("drafts_only", drafts=True)
+    calls.clear()
+    with mock.patch.object(packets.replies, "observed", lambda kk, item, now: calls.append(item["ref"])):
+        k3.observe(p3["id"], "mail:work", [{"title": "Q", "upstream_id": "m1", "reply": reply}], now=T0)
+    check("v07 drafts alone keep `reply` (recipients) but do not feed the reply-debt radar",
+          "reply" in k3.store.get(p3["id"])["payload"]["observed"][0] and calls == [], calls)
+    k4, p4 = with_prefs("event_only", meeting_prep=True)
+    k4.observe(p4["id"], "calendar:work", [{"title": "Q", "upstream_id": "m1", "event": event, "reply": reply}], now=T0)
+    check("v07 an object whose switch is off is dropped while the other is kept",
+          set(k4.store.get(p4["id"])["payload"]["observed"][0]) >= {"event"} and "reply" not in k4.store.get(p4["id"])["payload"]["observed"][0], None)
+
+    def refused(item):
+        try:
+            k2.observe(p2["id"], "mail:err", [{"title": "T", "upstream_id": "x", **item}], now=T0)
+            return None
+        except ValueError as exc:
+            return str(exc)
+    cases = (({"event": "x"}, "items[0].event"), ({"event": {**event, "id": ""}}, "items[0].event.id"),
+             ({"event": {**event, "start": "soon"}}, "items[0].event.start"), ({"event": {**event, "end": True}}, "items[0].event.end"),
+             ({"event": {**event, "attendees": 501}}, "items[0].event.attendees"), ({"event": {**event, "external": -1}}, "items[0].event.external"),
+             ({"event": {**event, "attendees": 1.5}}, "items[0].event.attendees"), ({"event": {**event, "response": "maybe"}}, "items[0].event.response"),
+             ({"reply": 7}, "items[0].reply"), ({"reply": {**reply, "owed_by": "me"}}, "items[0].reply.owed_by"),
+             ({"reply": {**reply, "thread": " "}}, "items[0].reply.thread"), ({"reply": {**reply, "last_at": None}}, "items[0].reply.last_at"),
+             ({"reply": {**reply, "with": ["a b@x.test"]}}, "items[0].reply.with"), ({"reply": {**reply, "with": ["a@x.test"] * 11}}, "items[0].reply.with"),
+             ({"reply": {**reply, "with": ["a" * 321]}}, "items[0].reply.with"), ({"reply": {**reply, "name": 4}}, "items[0].reply.name"))
+    got = [(refused(i), w) for i, w in cases]
+    check("v07 observe rejects a malformed event or reply with an error that names the field",
+          all(e and w in e for e, w in got), [g for g in got if not (g[0] and g[1] in g[0])])
+    check("v07 a rejected item writes nothing, not even the source check", len(k2.store.get(p2["id"])["payload"]["observed"]) == 1
+          and not any(e["natural_key"] == "mail:err" for e in k2.store.query("source")), None)
+
+    sem = iter(range(100))
+
+    def kept_event(**change):
+        kk, pk = with_prefs(f"sem{next(sem)}", meeting_prep=True)
+        kk.observe(pk["id"], "calendar:work", [{"title": "Sem", "upstream_id": "s", "event": {**event, **change}}], now=T0)
+        return "event" in kk.store.get(pk["id"])["payload"]["observed"][0]
+    check("v07 an event failing the code's checks is dropped, not an error: end before start, over 12h, past, far future",
+          not kept_event(end=event["start"] - 60) and not kept_event(end=event["start"] + 12 * H + 60)
+          and not kept_event(start=T0 - D - 60, end=T0 - D + 60) and not kept_event(start=T0 + 14 * D + 60, end=T0 + 14 * D + 3600)
+          and kept_event(end=event["start"] + 12 * H) and kept_event(start=T0 - D, end=T0 - D + 3600) and kept_event(start=T0 + 14 * D, end=T0 + 14 * D + 60),
+          None)
+
+    # -- redaction and privacy ------------------------------------------------------------------
+    k5, p5 = with_prefs("redact", meeting_prep=True, reply_debt=True)
+    k5.observe(p5["id"], "mail:work", [
+        {"title": "Plan", "upstream_id": "u", "event": {**event, "id": "evt api_key=abc12345def"},
+         "reply": {**reply, "thread": "thr ghp_zz91ab77qqzz91ab77qqzz91ab77qqzz91ab"}},
+        {"title": "Other", "upstream_id": "v", "reply": {**reply, "name": "Ana sk-hunter2xyz9hunter2xyz9"}}], now=T0)
+    done = k5.store.get(p5["id"])["payload"]["observed"]
+    blob = json.dumps(done)
+    check("v07 event.id and reply.thread are redacted at rest; a reply whose name held a secret is not kept at all",
+          "abc12345" not in blob and "zz91ab77" not in blob and blob.count("[REDACTED]") == 2 and "reply" not in done[1]
+          and "hunter2xyz9" not in blob, blob)
+    k6, p6 = with_prefs("private", meeting_prep=True, reply_debt=True)
+    page = k6.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "secretia.md").write_text("# Secretia Voss\nSensitive: yes\n", encoding="utf-8")
+    k6.observe(p6["id"], "mail:work", [
+        {"title": "Lunch with Secretia Voss", "upstream_id": "a", "event": event, "reply": reply},
+        {"title": "Quarterly numbers", "upstream_id": "b", "event": event, "reply": {**reply, "name": "Secretia Voss"}},
+        {"title": "Your diagnosis results", "upstream_id": "c", "event": event, "reply": reply},
+        {"title": "Quarterly numbers", "upstream_id": "d", "event": event, "reply": reply}], now=T0)
+    flags = [("event" in i, "reply" in i) for i in k6.store.get(p6["id"])["payload"]["observed"]]
+    check("v07 a Sensitive person in the title or reply name, or a sensitive word, keeps the item without its extras",
+          flags == [(False, False), (True, False), (False, False), (True, True)], flags)
+    k7, p7 = with_prefs("unlisted", meeting_prep=True)
+    (k7.home / "muse" / "memory").mkdir(parents=True)
+    (k7.home / "muse" / "memory" / "people").write_text("not a directory", encoding="utf-8")
+    k7.observe(p7["id"], "calendar:work", [{"title": "Quarterly numbers", "upstream_id": "d", "event": event}], now=T0)
+    check("v07 pages that cannot be listed: the event is not kept", "event" not in k7.store.get(p7["id"])["payload"]["observed"][0], None)
+
+    # -- the 30-day blanking clears the new objects ----------------------------------------------
+    k2.observe(p2["id"], "calendar:work", [{"title": "Later", "upstream_id": "z", "event": event, "reply": reply}], now=T0)
+    k2.submit(p2["id"], [], T0 + 1)
+    n = journal.scrub_observed(k2, T0 + 31 * D + 2 * D)
+    blank = k2.store.get(p2["id"])["payload"]["observed"]
+    check("v07 journal.scrub_observed blanks event and reply with the title", n == 1 and all(i["event"] is None and i["reply"] is None and i["title"] is None
+          for i in blank if "event" in i), blank)
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -16517,7 +16716,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

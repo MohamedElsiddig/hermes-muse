@@ -387,6 +387,24 @@ def main(base):
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == raw_before,
               rejected_chat)
 
+    # v0.7 scaffold: the five proactive-feature switches are Dashboard-editable booleans
+    home_v = make_home(base, "profile-v07", {"start_hour": 9, "feed_brief": "keep me"}, body="# Preferences\nbody\n")
+    switches = ("meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")
+    with patched(home=lambda selected_profile=None: home_v, write_home=lambda: home_v, authorize=lambda request: None):
+        got = client.get("/settings").json()
+        revv = got["preferences"]["revision"]
+        first = client.put("/preferences", json={"expected_revision": revv, "runway": True, "drafts": True})
+        body_v = first.json() if first.status_code == 200 else {}
+        everything = client.put("/preferences", json={"expected_revision": body_v.get("preferences", {}).get("revision", ""),
+                                                     **{n: True for n in switches}})
+        wrong = client.put("/preferences", json={"expected_revision": "absent", "meeting_prep": "yes"})
+        check("v07 PUT /preferences saves the five switches (default false, unknown keys kept) and refuses a non-boolean naming the field",
+              all(n in got["capabilities"]["writes"] and got["preferences"]["values"][n] is False and got["preferences"]["fields"][n]["type"] == "boolean"
+                  for n in switches)
+              and first.status_code == 200 and body_v["preferences"]["values"]["runway"] is True and body_v["preferences"]["values"]["meeting_prep"] is False
+              and everything.status_code == 200 and all(header_of(home_v)[n] is True for n in switches) and header_of(home_v)["feed_brief"] == "keep me"
+              and wrong.status_code == 400 and detail(wrong).get("field") == "meeting_prep",
+              {"first": first.status_code, "everything": everything.status_code, "wrong": detail(wrong), "header": header_of(home_v)})
     home_p = make_home(base, "profile-pacing", {})
     with patched(home=lambda selected_profile=None: home_p, write_home=lambda: home_p, authorize=lambda request: None):
         rev = client.get("/settings").json()["preferences"]["revision"]

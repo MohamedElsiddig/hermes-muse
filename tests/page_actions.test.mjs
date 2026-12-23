@@ -3581,3 +3581,72 @@ test('primary buttons carry an explicit text colour and fill, each with a fallba
   assert.doesNotMatch(rule, /currentColor/, 'a currentColor fill equals the text colour on the button itself');
   assert.match(css, /\.muse-btn\.primary:hover:not\(:disabled\)\{background:var\(--muse-fill\)/);
 });
+
+// -- v0.7 scaffold: the Proactive features card ------------------------------------------------
+const FEATURES = ['meeting_prep', 'meeting_capture', 'reply_debt', 'runway', 'drafts'];
+const featureData = (values = {}, writes = ['brief', ...FEATURES], revision = 'r1') => {
+  const fields = {brief: {type: 'boolean'}, ...Object.fromEntries(FEATURES.map(f => [f, {type: 'boolean'}]))};
+  const defaults = {brief: false, ...Object.fromEntries(FEATURES.map(f => [f, false]))};
+  return {profile: 'p', capabilities: {writes},
+    preferences: {revision, values: {...defaults, ...values}, defaults, fields, parseable: true, valid: true}};
+};
+const featureSwitches = tree => nodes(tree).filter(n => n.tag === 'input' && n.props.role === 'switch' && String(n.props.id).startsWith('muse-feature-'));
+
+test('Proactive features card shows five labelled, described switches that reflect only a strict true', async () => {
+  const request = async path => path === '/settings' ? featureData({meeting_prep: true, runway: 'yes'}) : api()(path);
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const card = manageCardByLabel(tree, 'Proactive features');
+  assert.ok(card, 'the card is rendered');
+  assert.match(text(card), /Proactive features/);
+  const inputs = featureSwitches(tree);
+  assert.deepEqual(inputs.map(i => i.props.id), FEATURES.map(f => 'muse-feature-' + f));
+  assert.deepEqual(inputs.map(i => i.props.checked), [true, false, false, false, false]);
+  for (const input of inputs) {
+    const desc = nodes(tree).find(n => n.props.id === input.props['aria-describedby']);
+    assert.ok(desc && text(desc).length > 20, 'each switch is described');
+  }
+  assert.equal(switchInput(tree).props.id, 'muse-brief', 'the Daily brief switch still comes first');
+  page.unmount();
+});
+
+test('Toggling a proactive feature PUTs only that field with the shared revision and advances it', async () => {
+  const calls = [];
+  const request = async (path, scope, options) => {
+    calls.push({path, options});
+    if (path === '/settings') return featureData();
+    if (path === '/preferences') {
+      const {expected_revision, ...rest} = options.body;
+      return {preferences: {...featureData(rest, undefined, 'r2').preferences}};
+    }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  featureSwitches(tree).find(i => i.props.id === 'muse-feature-drafts').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  const puts = calls.filter(c => c.path === '/preferences');
+  assert.equal(puts.length, 1);
+  assert.deepEqual(puts[0].options, {method: 'PUT', body: {expected_revision: 'r1', drafts: true}});
+  assert.equal(featureSwitches(tree).find(i => i.props.id === 'muse-feature-drafts').props.checked, true);
+  assert.equal(featureSwitches(tree).find(i => i.props.id === 'muse-feature-runway').props.checked, false);
+  assert.equal(manageCardByLabel(tree, 'Proactive delivery'), undefined, 'a switch is not a delivery field');
+  page.unmount();
+});
+
+test('Proactive features card lists only the switches the server lets the page write, and none without writes', async () => {
+  for (const [writes, expected] of [[['brief', 'runway'], ['muse-feature-runway']], [['brief'], []], [['start_hour'], []]]) {
+    const request = async path => path === '/settings' ? featureData({}, writes) : api()(path);
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Manage');
+    tree = await page.settle();
+    assert.deepEqual(featureSwitches(tree).map(i => i.props.id), expected);
+    assert.equal(Boolean(manageCardByLabel(tree, 'Proactive features')), expected.length > 0);
+    page.unmount();
+  }
+});
