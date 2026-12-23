@@ -536,7 +536,13 @@ function museFieldHint(name, schema) {
 
 // -- Background job permissions (the fence): the entry rules come from the server (GET /settings `fence.rules`), so the
 // page checks a command with the patterns the server uses; the server still validates every write.
-const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours'];
+const MUSE_FEATURES = [
+  ['meeting_prep', 'Meeting prep', 'Shortly before an important meeting, Muse prepares one notice with a short prep file.'],
+  ['meeting_capture', 'After-meeting note', 'After an important meeting, Muse sends one note asking for action items. Your reply is read like any message.'],
+  ['reply_debt', 'Reply tracking', 'Mail threads where you owe a reply, or are owed one, for 3 or more days appear in the daily brief and the weekly report.'],
+  ['runway', 'Deadline runway', 'One nudge 7 days and one 2 days before an open goal\'s deadline or a dated commitment.'],
+  ['drafts', 'Draft replies', 'A notice may carry a ready-to-send reply draft. Nothing is sent until you say send in your own chat turn.']];
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0])];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 function museFenceOrder(catalog, jobs) { return catalog.jobs.filter(j => (jobs || []).includes(j)); }
 function museFenceInitial(prefs, catalog) {
@@ -1719,7 +1725,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           const showDelivery = deliveryFields.length > 0;
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
           const showFence = Boolean(fenceCatalog) && MUSE_FENCE_FIELDS.every(name => writes.includes(name) && fieldSchemas[name]);
-          if (showBrief || showTimed || showDelivery || showFence) {
+          const featureRows = MUSE_FEATURES.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
+          if (showBrief || showTimed || showDelivery || showFence || featureRows.length) {
             const brief = !!(prefs.values && prefs.values.brief === true);
             const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
             const descId = 'muse-brief-desc';
@@ -1808,6 +1815,18 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('span', {className:'muse-switch-state'}, brief ? 'On' : 'Off'))),
               h('p', {id: descId, className:'muse-sub'}, 'When on, Muse sends a short daily brief in your waking window.'),
               brief && museNextBriefText(data.next_brief) && h('p', {key:'next', className:'muse-sub'}, 'Next brief: ' + museNextBriefText(data.next_brief)));
+            const featuresCard = featureRows.length > 0 && h('section', {className:'muse-features', 'aria-label':'Proactive features'},
+              h('h3', {className:'muse-card-head'}, 'Proactive features'),
+              ...featureRows.map(([name, label, desc]) => {
+                const on = !!(prefs.values && prefs.values[name] === true);
+                return h('div', {key: name, className:'muse-switch'},
+                  h('label', null,
+                    h('input', {id:'muse-feature-' + name, type:'checkbox', role:'switch', checked: on, disabled,
+                      'aria-describedby':'muse-feature-' + name + '-desc', onChange: e => saveSettings({[name]: Boolean(e.target.checked)})}),
+                    h('span', null, label),
+                    h('span', {className:'muse-switch-state'}, on ? 'On' : 'Off')),
+                  h('p', {id:'muse-feature-' + name + '-desc', className:'muse-sub'}, desc));
+              }));
             const timedOn = !(prefs.values && prefs.values.timed_reminders_quiet_hours === false);
             const timedCard = showTimed && h('div', {className:'muse-switch'},
               h('label', null,
@@ -1943,7 +1962,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   fenceDirty && h('span', {className:'muse-badge warn', role:'status'}, 'Unsaved permission changes')));
             }
             settingsNode = h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settingsCurrent.saving ? true : undefined},
-              briefCard, deliveryCard, timedCard, fenceCard, ...alerts);
+              briefCard, featuresCard, deliveryCard, timedCard, fenceCard, ...alerts);
           }
         }
       }
