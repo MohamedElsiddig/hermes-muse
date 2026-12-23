@@ -79,10 +79,11 @@ def _offered(store, p):
 
 
 def _deck(e, now):
-    """Hide while a Start card is ready and Undo for ten minutes after it; Start is the user's own chat turn."""
+    """Hide while a Start card is ready (a draft card says "Don't send") and Undo for ten minutes after it; Start and Send
+    are the user's own chat turn: a press is not a turn, so there is no Send button."""
     state = deck.state(e, now)
     if state == "ready":
-        return [{"label": "Hide", "body": {"action": "hide"}}]
+        return [{"label": "Don't send" if "draft" in e["payload"]["card"] else "Hide", "body": {"action": "hide"}}]
     if state == "hidden" and now - e["payload"]["card"]["hidden"] <= deck.UNDO:
         return [{"label": "Undo", "body": {"action": "undo"}}]
     return []

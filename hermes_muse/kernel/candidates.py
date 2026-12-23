@@ -199,7 +199,7 @@ def ignored(e, now, reset=0, window=IGNORE_WINDOW):
     p = e["payload"]
     card = p.get("card") or {}  # starting or hiding a card is an answer
     return (e["state"] == "sent" and not p.get("feedback") and not p.get("answer")
-            and not card.get("started") and not card.get("hidden")
+            and not card.get("started") and not card.get("hidden") and not card.get("edited")
             and max(now - window, reset) < sent_at(e) <= now - IGNORE_AFTER)
 
 

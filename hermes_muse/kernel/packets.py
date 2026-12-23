@@ -113,7 +113,12 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                   checked_at={"type": "string", "maxLength": artifacts.CHECKED_MAX},
                                   options={"type": "array", "minItems": artifacts.OPTIONS_MIN, "maxItems": artifacts.OPTIONS_MAX,
                                            "items": obj(["label", "verification"], label={"type": "string", "maxLength": artifacts.LABEL_MAX},
-                                                        verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})}),
+                                                        verification={"type": "string", "maxLength": artifacts.VERIFICATION_MAX, "description": "how you checked it, or unverified"})},
+                                  send=obj(["channel", "to"], channel={"type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z][a-z0-9_.-]*$",
+                                                                       "description": "the tool the user's agent will send with, for example email"},
+                                           to={"type": "array", "minItems": 1, "maxItems": REPLY_WITH_MAX, "items": {"type": "string", "maxLength": ADDRESS_MAX},
+                                               "description": "recipients: only addresses from this item's reply.with"},
+                                           subject={"type": "string", "maxLength": deck.SUBJECT_MAX})),
                             "description": "send of an observed item: work you already did for it, kept as a file that goes with the notice"},
                   handle={"type": "string", "maxLength": 200, "description": "dispatch: what the executor's run template returned"},
                   executor={"type": "string", "maxLength": 100, "description": "dispatch: the rule's executor"},
@@ -740,6 +745,9 @@ def observed_result(k, item, r, now):
         raise ValueError("prepared applies only to send")
     if r.get("start") is not None and (verdict != "send" or rule.get("do") == "ask"):
         raise ValueError("start applies only to send, not to a question")
+    send = r["prepared"].get("send") if isinstance(r.get("prepared"), dict) else None
+    if send is not None and (verdict != "send" or rule.get("do") == "ask" or r["prepared"].get("kind") != "draft" or r.get("start") is not None):
+        raise ValueError("prepared.send applies only to send of a draft (prepared.kind=draft), without start and not to a question")
     if verdict in ASSIGNED and (options is not None or recommendation is not None):
         raise ValueError("options and recommendation apply only to a question (do=ask)")
     if verdict == "dispatch":
@@ -754,7 +762,7 @@ def observed_result(k, item, r, now):
     return notifier.decide(k, item, verdict, text=r.get("text"), priority=r.get("priority"), topic=r.get("topic"), about=r.get("about"),
                            kind="ask" if rule.get("do") == "ask" else "tell", origin=origin_of(item),
                            options=options, recommendation=recommendation, contract=contract, prepared=r.get("prepared"),
-                           start=r.get("start"), now=now)
+                           start=r.get("start"), send=send, now=now)
 
 
 def due_notice_result(k, i, r, now):

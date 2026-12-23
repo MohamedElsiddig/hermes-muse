@@ -11,7 +11,7 @@ metadata is invalid (the error is raised only when there is something to draft).
 from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
-from . import common, dates, notifier
+from . import common, dates, notifier, replies
 from .common import D, one
 from .store import keys
 
@@ -84,6 +84,7 @@ def _sections(k, now, tz):
         ("Commitments due", [what + (" (overdue)" if overdue else "") for _, _, what, overdue in commitments]),
         ("Dates", [f"{label}: {kind} {_when(lead)}" for lead, label, _, kind in dated]),
         ("Assignments", [line for _, _, _, line in work]),
+        *replies.section(k, now),
     ]
     return [f"{heading}: " + "; ".join(items) for heading, items in lines if items]
 

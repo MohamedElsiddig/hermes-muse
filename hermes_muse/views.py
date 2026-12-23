@@ -161,8 +161,9 @@ class Views:
                           "rating": rating, "sent_at": sent_at,
                           "title": clip(p.get("title") or "", NOTICE_TITLE_MAX),
                           "text": clip(p.get("text") or "", NOTICE_TEXT_MAX),
-                          **({"card": {"state": card, "prompt": p["card"]["prompt"],
-                                       "undo": card == "hidden" and now - p["card"]["hidden"] <= deck.UNDO}}
+                          **({"card": {"state": card, "prompt": p["card"].get("prompt") or "Reply draft",
+                                       "undo": card == "hidden" and now - p["card"]["hidden"] <= deck.UNDO,
+                                       **({"draft": True} if "draft" in p["card"] else {})}}
                              if (card := deck.state(e, now)) else {})})
         items.sort(key=lambda r: (-(r["sent_at"] or 0), r["id"]))
         return page(items, cursor, limit)

@@ -536,7 +536,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
 
 
 def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None, kind="tell", assignment_id=None,
-           origin=None, options=None, recommendation=None, contract=None, prepared=None, start=None, now):
+           origin=None, options=None, recommendation=None, contract=None, prepared=None, start=None, send=None, now):
     """One patrol verdict on an observed item (send/skip/supersede, `about` a notified event) or a due notice
     (send/skip/withdraw). Options and a recommendation belong only to a question being created."""
     if verdict not in VERDICTS:
@@ -574,7 +574,19 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
             offered = {}
             if start is not None:
                 from . import deck
-                card, why = deck.attach(k.store, deck.check(start, text, topic), key, contract["development_hash"], now)
+                card, why = deck.attach(k.store, {"prompt": deck.check(start, text, topic)}, key, contract["development_hash"], now)
+                offered = {"card": why or "attached"}
+                if card:
+                    notice["extra"] = {"card": card}
+            elif send is not None:  # a draft card; a refused one leaves the notice and its file, as deck_full does
+                from . import artifacts, deck
+                try:
+                    if not preferences(k.home).get("drafts"):
+                        raise ValueError("drafts is off")
+                    card, why = deck.attach(k.store, {"draft": deck.check_draft(send, artifacts.clean(prepared)["body"], item, text)},
+                                            key, contract["development_hash"], now)
+                except ValueError as exc:
+                    card, why = None, f"refused: {exc}"
                 offered = {"card": why or "attached"}
                 if card:
                     notice["extra"] = {"card": card}
@@ -742,6 +754,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             if made and p.get("attachment") == made.get("path") and not artifacts.intact(k.home, made):
                 # never announced as ready: the notice still goes, without the file and saying so
                 extra = {"attachment": None, "artifact": {**made, "state": "missing"},
+                         **({"card": None} if "draft" in (p.get("card") or {}) else {}),  # a draft nobody can read is not offered
                          "text": text_of(p)[:TEXT_MAX - len(artifacts.UNVERIFIED)] + artifacts.UNVERIFIED}
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
             if native:
@@ -833,8 +846,11 @@ def media_route(deliver):
 def _card_line(p):
     """The plain-text form of a Start card: what Start would do, and both replies."""
     card = p.get("card") or {}
-    if not card or card.get("hidden") or card.get("started"):
+    if not card or card.get("hidden") or card.get("started") or card.get("edited") or "to" not in card.get("draft", {"to": 1}):
         return ""
+    if draft := card.get("draft"):
+        return (f'\nReply "send" and I will send this draft by {draft["channel"]} to {", ".join(draft["to"])}, exactly as written, once '
+                '(good for 72 hours). Reply "edit" to change it or "no" to drop it.')
     return (f'\nReply "start" and I will: {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). '
             'Reply "hide" to drop it.')
 

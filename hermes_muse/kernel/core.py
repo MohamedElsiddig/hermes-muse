@@ -4,7 +4,7 @@ import time
 
 from ..host import resolve_home
 from .common import D
-from . import artifacts, assignments, brief, checkins, claims, commitments, companion, dates, detectors, editions, funnel, goals, intake, journal, lookback, loops, notifier, packets, ponder, recheck, retention, review, runs, suggestions, usage
+from . import artifacts, assignments, brief, checkins, claims, commitments, companion, dates, deck, detectors, editions, funnel, goals, intake, journal, lookback, loops, notifier, packets, ponder, recheck, retention, review, runs, suggestions, usage
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -101,6 +101,7 @@ class Kernel:
         step("lookback", lambda: lookback.tick(self, now))
         step("editions", lambda: editions.tick(self, now))
         heavy("artifacts", lambda: artifacts.sweep(self, now))
+        heavy("cards", lambda: deck.sweep(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
         heavy("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))

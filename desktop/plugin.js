@@ -1474,11 +1474,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           }
           const card = item.card, name = item.title || '(untitled)';
           if (card) {
-            const note = card.state === 'ready' ? 'reply "start" in chat to have it prepared.'
+            const note = card.state === 'ready' ? (card.draft ? 'reply "send" in chat to send it as written, or "edit" to change it.' : 'reply "start" in chat to have it prepared.')
               : card.state === 'hidden' ? 'hidden.' : card.state + '.';
             rowKids.push(h('p', {key:'card', className:'muse-row-meta'}, 'Card: ' + card.prompt + ' (' + note + ')'));
             if (canWrite && card.state === 'ready') rowKids.push(h('div', {key:'card-hide', className:'muse-item-actions'},
-              button('Hide card', () => writeCard(item.id, 'hide'), pending, 'secondary', {'aria-label':'Hide card: ' + name})));
+              button(card.draft ? "Don't send" : 'Hide card', () => writeCard(item.id, 'hide'), pending, 'secondary', {'aria-label':(card.draft ? "Don't send: " : 'Hide card: ') + name})));
             else if (canWrite && card.undo) rowKids.push(h('div', {key:'card-undo', className:'muse-item-actions'},
               button('Undo', () => writeCard(item.id, 'undo'), pending, 'secondary', {'aria-label':'Undo hiding card: ' + name,
                 ref: n.cardFocus === item.id ? focusRef('card:' + item.id) : undefined})));

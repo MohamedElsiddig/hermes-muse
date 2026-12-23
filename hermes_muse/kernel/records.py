@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
+from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, replies, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -48,8 +48,6 @@ def feedback(k, e, value, note="", *, now, choice=None):
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}
     if choice:
         raise ValueError("choice applies only to value=answered")
-    if value in ("send", "edit") and value not in deck.ACTIONS:  # a draft card's actions arrive with the drafts engine
-        raise ValueError(f"value={value} applies only to a draft card")
     if value in deck.ACTIONS:
         if e["kind"] != "notice":
             raise ValueError(f"value={value} applies only to a notice with a card")
@@ -152,6 +150,16 @@ def _forget_loop(k, e, now):
             patch(store, packet["id"], reason="forget", payload={"context": {**context, "open_loops": kept}}, now=now)
 
 
+def _forget_reply(k, e, now):
+    """Scrub one reply-debt row (it is closed, so no list shows it) and leave its tombstone so the patrol cannot rebuild it.
+    The addresses and words in patrol packets go with the packet (30 days after it closed). Caller holds the Store transaction."""
+    k.store.create("tombstone", e["natural_key"], {"kind": "reply_debt", "at": now}, now=now)
+    scrub = {"title": "", "name": "", "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(k.store, e["id"], "closed", expect=("open",), reason="forget", payload=scrub, deadline=now + replies.KEEP, now=now) or \
+            patch(k.store, e["id"], reason="forget", payload=scrub, now=now)
+
+
 def _forget_annual_date(k, e, now):
     """Scrub one annual date (active -> removed, terminal states patched in place), leave its tombstone and withdraw
     any unsent notice naming it. Caller holds the Store transaction."""
@@ -218,6 +226,9 @@ def forget(k, e, *, now):
         if kind == "annual_date":
             _forget_annual_date(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
+        if kind == "reply_debt":
+            _forget_reply(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
         if kind == "opportunity":
             _forget_opportunity(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
@@ -271,6 +282,8 @@ def forget_content(k, rel, expected_revision, *, now):
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive
     with lock(k):
         Files(k.home).unlink(rel, expected_revision)
+        if rel.startswith(artifacts.FOLDER + "/"):
+            deck.void(k, rel, now)  # a draft card built on this file can no longer be approved
     if page:
         k.store.create("tombstone", keys.page_key(rel), {"kind": "note", "at": now}, now=now)
 
