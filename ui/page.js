@@ -153,6 +153,12 @@ const MUSE_CSS = `
 .muse-fieldset{display:flex;flex-wrap:wrap;gap:4px 16px;min-width:0;margin:8px 0 0;padding:0;border:0}
 .muse-fieldset legend{margin-bottom:4px;padding:0;font-weight:600;font-size:.9rem}
 .muse-fieldset .muse-check{white-space:nowrap}
+.muse-edit{margin-top:8px}
+.muse-edit summary{width:fit-content;list-style:none}
+.muse-edit summary::-webkit-details-marker{display:none}
+.muse-edit summary,.muse-edit .muse-btn,.muse-edit .muse-input,.muse-edit .muse-select{min-height:44px}
+.muse-edit-form .muse-field .muse-input,.muse-edit-form .muse-select{width:100%;max-width:32rem}
+.muse-edit-form textarea.muse-input{height:auto;padding:8px 12px}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -160,6 +166,35 @@ function museTime(value, withTime) {
   if (typeof value !== 'number' || !isFinite(value)) return '';
   const d = new Date(value * 1000), p = n => String(n).padStart(2, '0');
   return MUSE_MONTHS[d.getMonth()] + ' ' + d.getDate() + (withTime ? ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) : '');
+}
+
+const MUSE_WEEKDAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const MUSE_REPEATS = [['none','None'],['day','Daily'],['weekdays','Weekdays'],['week','Weekly'],['month','Monthly'],['days','Every N days']];
+// A commitment's repeat rule as words, e.g. "every Monday 9:00"; weekday, day and time are the profile's (code-derived).
+function museRepeatText(r) {
+  if (!r || typeof r !== 'object') return '';
+  const at = typeof r.at === 'string' ? ' ' + r.at.replace(/^0(\d)/, '$1') : '';
+  const rule = {day: 'every day', weekdays: 'every weekday', month: 'every month on day ' + r.day, days: 'every ' + r.n + ' days',
+    week: 'every ' + (MUSE_WEEKDAYS[r.weekday] || 'week')}[r.every];
+  return rule ? rule + at : '';
+}
+function museLocalInput(value) {
+  if (typeof value !== 'number' || !isFinite(value)) return '';
+  const d = new Date(value * 1000), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// Only the fields the user changed: a resent due time would re-arm the reminder, a resent repeat would re-anchor the series.
+function museCommitmentChanges(item, d) {
+  const body = {}, every = item.repeat ? item.repeat.every : 'none', prepare = d.prepare.trim();
+  if (d.what.trim() !== (item.what || '')) body.what = d.what.trim();
+  if (d.due && d.due !== museLocalInput(item.due_at)) body.due_at = Math.floor(new Date(d.due).getTime() / 1000);
+  if (d.repeat !== every || (d.repeat === 'days' && Number(d.every_days) !== item.repeat.n)) {
+    body.repeat = d.repeat;
+    if (d.repeat === 'days') body.every_days = Number(d.every_days);
+  }
+  if (prepare !== (item.prepare || '')) body.prepare = prepare;
+  if (prepare && d.output !== (item.output || 'answer')) body.output = d.output;
+  return body;
 }
 
 function museNextBriefText(value) {
@@ -1016,6 +1051,23 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (commitmentsRequest.current === requestId && manageActive.current === captured) commitmentsPending.current = false;
       }
     }
+    async function saveCommitment(id, body) {
+      if (commitmentsPending.current) return;
+      const captured = manageIdentity, token = commitmentsToken.current, requestId = ++commitmentsRequest.current;
+      const viewAll = Boolean(commitments && commitments.identity === captured && commitments.showAll);
+      commitmentsPending.current = true;
+      setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: id, actionError: '', actionRetry: null, forgetConfirm: ''} : prev);
+      try {
+        await request('/commitments/' + encodeURIComponent(id) + '/update', scope, {method: 'POST', body});
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        loadCommitments(viewAll);
+      } catch (e) {
+        if (commitmentsToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        setCommitments(prev => prev && prev.identity === captured ? {...prev, pendingId: '', actionError: museErrorText(e), actionRetry: {kind: 'update', id, body}} : prev);
+      } finally {
+        if (commitmentsRequest.current === requestId && manageActive.current === captured) commitmentsPending.current = false;
+      }
+    }
     async function forgetCommitment(id) {
       if (commitmentsPending.current) return;
       const captured = manageIdentity, token = commitmentsToken.current, requestId = ++commitmentsRequest.current;
@@ -1488,6 +1540,47 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       }
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Recent notices', 'aria-busy': busy ? true : undefined}, ...kids);
     };
+    // Edit is a disclosure, not a row button: the Done, Drop and Forget buttons of a row stay as they were.
+    const commitmentEditor = (c, item, pending) => {
+      const name = item.what || '(untitled)', open = c.editing === item.id, d = open ? c.draft : null;
+      const patchDraft = change => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, draft: {...prev.draft, ...change}} : prev);
+      const toggle = e => {
+        const want = Boolean(e && e.target && e.target.open);
+        if (want === open) return;
+        setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, editing: want ? item.id : '', actionError: '', actionRetry: null,
+          draft: want ? {what: item.what || '', due: museLocalInput(item.due_at), repeat: item.repeat ? item.repeat.every : 'none',
+            every_days: String(item.repeat && item.repeat.n || 2), prepare: item.prepare || '', output: item.output || 'answer'} : null} : prev);
+      };
+      const kids = [h('summary', {key:'sum', className:'muse-btn secondary', 'aria-label':'Edit: ' + name}, 'Edit')];
+      if (open && d) {
+        const id = f => 'muse-commit-' + item.id + '-' + f;
+        const field = (f, label, control, hint) => h('div', {key: f, className:'muse-field'},
+          h('label', {htmlFor: id(f), className:'muse-field-label'}, label), control,
+          hint && h('p', {id: id(f) + '-hint', className:'muse-field-hint'}, hint));
+        const body = museCommitmentChanges(item, d);
+        const daysBad = d.repeat === 'days' && !(/^\d+$/.test(d.every_days) && +d.every_days >= 2 && +d.every_days <= 30);
+        kids.push(h('div', {key:'form', className:'muse-edit-form', role:'group', 'aria-label':'Edit ' + name},
+          field('what', 'What', h('input', {id: id('what'), type:'text', className:'muse-input', maxLength: 300, value: d.what, disabled: pending, ref: focusRef('edit:' + item.id),
+            onChange: e => patchDraft({what: e.target.value})})),
+          field('due', 'Due', h('input', {id: id('due'), type:'datetime-local', className:'muse-input', value: d.due, disabled: pending,
+            'aria-describedby': item.repeat ? id('due') + '-hint' : undefined, onChange: e => patchDraft({due: e.target.value})}),
+            item.repeat ? 'A new time moves only this occurrence; change the repeat too to start the series from it.' : ''),
+          field('repeat', 'Repeat', h('select', {id: id('repeat'), className:'muse-select', value: d.repeat, disabled: pending,
+            onChange: e => patchDraft({repeat: e.target.value})}, ...MUSE_REPEATS.map(([v, label]) => h('option', {key: v, value: v}, label)))),
+          d.repeat === 'days' && field('every_days', 'Every how many days (2-30)', h('input', {id: id('every_days'), type:'number', min: 2, max: 30, step: 1,
+            className:'muse-input', value: d.every_days, disabled: pending, 'aria-invalid': daysBad || undefined, onChange: e => patchDraft({every_days: e.target.value})})),
+          field('prepare', 'Prepare', h('textarea', {id: id('prepare'), className:'muse-input', rows: 3, maxLength: 500, value: d.prepare, disabled: pending,
+            'aria-describedby': id('prepare') + '-hint', onChange: e => patchDraft({prepare: e.target.value})}),
+            'Your own instruction. When it is due, Muse prepares this with read-only access and sends the answer as the reminder. Leave empty for a plain reminder.'),
+          field('output', 'Output', h('select', {id: id('output'), className:'muse-select', value: d.output, disabled: pending || !d.prepare.trim(),
+            onChange: e => patchDraft({output: e.target.value})},
+            h('option', {value:'answer'}, 'Short answer'), h('option', {value:'file'}, 'File'), h('option', {value:'draft'}, 'Draft to approve'))),
+          h('div', {key:'save', className:'muse-item-actions'},
+            button('Save', () => saveCommitment(item.id, body), pending || daysBad || !d.what.trim() || !Object.keys(body).length, 'primary', {'aria-label':'Save changes to ' + name}),
+            button('Cancel', () => toggle({target: {open: false}}), pending, 'secondary', {'aria-label':'Cancel editing ' + name}))));
+      }
+      return h('details', {key:'edit', className:'muse-edit', open, onToggle: toggle}, ...kids);
+    };
     const commitmentsCard = writes => {
       const c = commitments && commitments.identity === manageIdentity ? commitments : null;
       const canWrite = museCanWrite(writes, 'commitments');
@@ -1504,7 +1597,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('button', {type:'button', className:'muse-btn secondary', 'aria-expanded': c.showAll, disabled: pending || c.loadingMore,
             onClick: () => { if (!pending && !c.loadingMore) loadCommitments(!c.showAll); }}, c.showAll ? 'Hide finished' : 'Show finished')));
         if (c.actionError) kids.push(cardAlert('action', 'Could not update the commitment.', c.actionError,
-          c.actionRetry ? () => (c.actionRetry.kind === 'forget' ? forgetCommitment(c.actionRetry.id) : closeCommitment(c.actionRetry.id, c.actionRetry.state)) : null, pending));
+          c.actionRetry ? () => (c.actionRetry.kind === 'forget' ? forgetCommitment(c.actionRetry.id)
+            : c.actionRetry.kind === 'update' ? saveCommitment(c.actionRetry.id, c.actionRetry.body)
+            : closeCommitment(c.actionRetry.id, c.actionRetry.state)) : null, pending));
         if (c.error) kids.push(cardAlert('more-error', 'Could not load more commitments.', c.error,
           c.retryCursor ? () => loadCommitments(c.showAll, c.retryCursor) : null, pending));
         if (c.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, c.showAll
@@ -1513,12 +1608,15 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Commitments'}, ...c.items.map(item => {
           const confirming = c.forgetConfirm === item.id;
           const dueText = item.due_at === null || item.due_at === undefined ? 'No due date' : 'Due ' + museTime(item.due_at, true);
-          const meta = [item.kind, dueText].filter(Boolean).join(' · ');
+          const meta = [item.kind, dueText, museRepeatText(item.repeat)].filter(Boolean).join(' · ');
+          const prepare = typeof item.prepare === 'string' && item.prepare
+            ? 'Prepare: ' + (item.prepare.length > 120 ? item.prepare.slice(0, 119) + '…' : item.prepare) : '';
           const rowKids = [
             h('div', {key:'head', className:'muse-item-head'},
               h('span', {className:'muse-item-main'},
                 h('span', {className:'muse-row-title'}, item.what || '(untitled)'),
-                h('span', {className:'muse-row-meta'}, meta)),
+                h('span', {className:'muse-row-meta'}, meta),
+                prepare && h('span', {className:'muse-row-meta'}, prepare)),
               h('span', {className:'muse-item-side'}, badge(item.state || 'open', item.state === 'done' ? 'ok' : ''))),
           ];
           if (canWrite) {
@@ -1536,6 +1634,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               }
               actions.push(button('Forget', () => setCommitments(prev => prev && prev.identity === manageIdentity ? {...prev, forgetConfirm: item.id, actionError: '', actionRetry: null} : prev), pending, 'secondary', {'aria-label':'Forget: ' + (item.what || '(untitled)')}));
               rowKids.push(h('div', {key:'actions', className:'muse-item-actions'}, ...actions));
+              if (item.state === 'open') rowKids.push(commitmentEditor(c, item, pending));
             }
           }
           return h('li', {key: item.id}, h('div', {className:'muse-item'}, ...rowKids));

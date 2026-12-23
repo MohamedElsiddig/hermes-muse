@@ -197,7 +197,10 @@ class Views:
             p = e["payload"]
             return {"id": e["id"], "what": clip(p.get("what") or "", commitments.WHAT_MAX), "kind": p.get("kind"),
                     "state": e["state"], "due_at": p.get("due_at"), "created": p.get("created"),
-                    "reminded_at": p.get("reminded_at")}
+                    "reminded_at": p.get("reminded_at"),
+                    # v0.8 extras only when set, so a plain row keeps its v0.7 fields; prepare is whole for the edit form
+                    **{f: p[f] for f in ("prepare", "output", "repeat", "occurrences") if p.get(f) is not None},
+                    **({"prep_state": p["prep"].get("state")} if isinstance(p.get("prep"), dict) else {})}
         rows = [e for e in store.query("commitment") if not e["payload"].get("forgotten")]
         opened = sorted((e for e in rows if e["state"] == "open"),
                         key=lambda e: (e["payload"].get("due_at") is None, e["payload"].get("due_at") or 0,

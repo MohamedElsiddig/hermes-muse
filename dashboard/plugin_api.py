@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, commitment close/forget, open loop update/forget, idea dismiss, learning reset)."""
+feedback, a notice card's button, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset)."""
 
 import importlib.util
 import json
@@ -304,6 +304,49 @@ def _commitment_close_action(home_dir, entity_id, state):
             return unchanged
         fail(409, "conflict", f"commitment is {current['state'] if current else 'missing'}, not open")
     return JSONResponse({"result": "closed", "id": entity_id, "state": state}, headers=NO_STORE)
+
+
+COMMITMENT_EDIT = ("what", "due_at", "prepare", "repeat", "every_days", "output")
+
+
+def _commitment_change(body):
+    """The edited fields of one commitment; values are checked by commitments.update, only the shape here. due_at is
+    epoch seconds and cannot be cleared here (a series or prepare needs it)."""
+    if not body:
+        fail(400, "invalid_argument", "send at least one of " + ", ".join(COMMITMENT_EDIT), field="body")
+    for key in body:
+        if key not in COMMITMENT_EDIT:
+            fail(400, "invalid_argument", f"{key} is not accepted here; only {', '.join(COMMITMENT_EDIT)}", field=key)
+    if "due_at" in body and not (type(body["due_at"]) in (int, float) and 0 <= body["due_at"] < 1e11):
+        fail(400, "invalid_argument", "due_at must be epoch seconds", field="due_at")
+    return body
+
+
+def _commitment_update_action(home_dir, entity_id, change):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(lambda: k.store.get(entity_id))
+    if e is None or e["kind"] != "commitment" or e["payload"].get("forgotten"):
+        fail(404, "not_found", f"unknown commitment {entity_id!r}")
+    if e["state"] != "open":
+        fail(409, "conflict", f"commitment is {e['state']}, not open")
+    unset = _commitments.UNSET
+    try:
+        # the host token makes this the user (as PUT /preferences): prepare is taken as typed, timed because the form has a time
+        _commitments.update(k, entity_id, what=change.get("what"), due_at=change.get("due_at", unset),
+                            timed="due_at" in change, every_days=change.get("every_days"),
+                            **{f: change.get(f, unset) for f in ("prepare", "repeat", "output")}, now=time.time())
+    except ValueError as exc:
+        current = _kernel_call(lambda: k.store.get(entity_id))
+        if current is None or current["state"] != "open":
+            fail(409, "conflict", f"commitment is {current['state'] if current else 'missing'}, not open")
+        message = str(exc)
+        field = next((f for f in COMMITMENT_EDIT if message.startswith(f + " ")), "body")
+        fail(400, "invalid_argument", message, field=field)
+    except KeyError:
+        fail(404, "not_found", f"unknown commitment {entity_id!r}")
+    except (OSError, sqlite3.Error):
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    return JSONResponse({"result": "updated", "id": entity_id, "state": "open"}, headers=NO_STORE)
 
 
 def _commitment_forget_action(home_dir, entity_id):
@@ -674,6 +717,19 @@ async def _commitment_close(request: Request, entity_id):
     home_dir = _write_prelude(request)
     state = _one_field(await _read_body(request), "state", ("done", "dropped"))
     return await run_in_threadpool(_commitment_close_action, home_dir, entity_id, state)
+
+
+@router.post("/commitments/{id}/update")
+async def commitment_update(id: str, request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        change = _commitment_change(_json_object(await _read_body(request)))
+        return await run_in_threadpool(_commitment_update_action, home_dir, id, change)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse commitment update write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the commitment update")
 
 
 @router.post("/commitments/{id}/forget")
