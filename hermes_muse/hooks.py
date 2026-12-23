@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 MEMORY_TOOLS = frozenset({"memory", "skill_manage", "hindsight_retain"})
 READ_ACTIONS = frozenset({"list", "view", "read", "search", "get"})
 SHOWN_TITLES = 3
+JOBS_TTL = 300  # seconds a job id keeps the Muse job it was resolved to
 USAGE_WAIT = 2  # seconds the last flush of a cron run may wait for the Store
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
           "cache_write": "cache_write_tokens", "total": "total_tokens"}
@@ -262,7 +263,11 @@ class Hooks:
 
     def receipts(self, session_id, now):
         """Failed/staged receipts of this session (kernel marks each shown once; a staged one once more a day later)."""
-        hits = receipts.due(self.k, session_id, now)
+        try:
+            hits = receipts.due(self.k, session_id, now)
+        except Exception as exc:  # busy Store: nothing was marked shown, the next turn shows them
+            log.debug("Muse receipts kept for the next turn: %s", exc)
+            return None
         if not hits:
             return None
         return receipts.explain(hits)
@@ -362,7 +367,10 @@ class Hooks:
             return None
         found = receipt_of(tool_name, args, result)
         if found:
-            receipts.record(self.k, tool_call_id, session_id=session_id, tool=tool_name, now=self.clock(), **found)
+            try:
+                receipts.record(self.k, tool_call_id, session_id=session_id, tool=tool_name, now=self.clock(), **found)
+            except Exception as exc:  # busy Store: the receipt is lost rather than the user's turn waiting
+                log.warning("Muse memory receipt not recorded: %s", exc)
         return None
 
     # -- post_llm_call --------------------------------------------------------------------------------
@@ -399,13 +407,14 @@ class Hooks:
 
     def job_named(self, job_id):
         """The Muse job a cron job id runs, by job ownership; False for someone else's, None when unreadable."""
-        if job_id not in self.jobs:
+        now = time.monotonic()
+        if job_id not in self.jobs or now - self.jobs[job_id][1] > JOBS_TTL:  # a job edited or replaced later is seen again
             found = self.k.adapter.cron.jobs()
             if not found:  # unreadable: ask again rather than remember it as someone else's job
-                return None
+                return self.jobs.get(job_id, (None,))[0]
             key = key_of((found.get(job_id) or {}).get("script"))
-            self.jobs[job_id] = bool(key) and ("watch" if key.startswith("watch-") else JOBS.get(key, (key,))[0])
-        return self.jobs[job_id]
+            self.jobs[job_id] = (bool(key) and ("watch" if key.startswith("watch-") else JOBS.get(key, (key,))[0]), now)
+        return self.jobs[job_id][0]
 
     def muse_run(self):
         """(job, execution id) when the running code is one of Muse's own cron runs, by job ownership; else None."""

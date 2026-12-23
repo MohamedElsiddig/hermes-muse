@@ -40,32 +40,29 @@ def render(record, body):
 
 def check_preferences(prefs):
     """Validate effective preferences; raises ValueError on invalid metadata instead of guessing."""
-    valid = (all(type(prefs[k]) is int and low <= prefs[k] <= high
-                 for k, low, high in (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50),
-                                      ("min_gap_minutes", 0, 1440), ("bundle_max", 1, 5),
-                                      ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90)))
-             and (prefs["daily_max"] is None or type(prefs["daily_max"]) is int and 0 <= prefs["daily_max"] <= 50)
-             and all(prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day"))
-             and isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
-             and type(prefs.get("brief", False)) is bool and type(prefs.get("proactive", True)) is bool
-             and type(prefs.get("shadow", False)) is bool and type(prefs.get("editions", False)) is bool
-             and type(prefs.get("lookback", False)) is bool and type(prefs.get("ingest", False)) is bool
-             and prefs.get("recheck", "off") in ("off", "shadow", "on")
-             and prefs.get("edition_editor", "off") in ("off", "shadow", "on")
-             and type(prefs.get("usage_probe", False)) is bool
-             and type(prefs.get("native_ui", False)) is bool
-             and all(type(prefs.get(n, DEFAULT_PREFERENCES[n])) is bool for n in ("checkin_enabled", "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours"))
-             and prefs.get("checkin_days", "daily") in ("daily", "weekdays")
-             and all(isinstance(prefs.get(n, DEFAULT_PREFERENCES[n]), str) and CLOCK.fullmatch(prefs.get(n, DEFAULT_PREFERENCES[n]))
-                     for n in ("checkin_time", "midday_time", "evening_time"))
-             and (prefs.get("token_daily_max") is None
-                  or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000))
+    ranges = (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50), ("min_gap_minutes", 0, 1440),
+              ("bundle_max", 1, 5), ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90))
+    bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
+             "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours")
+    modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
+             ("checkin_days", "daily", ("daily", "weekdays")))
+    ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
+    ok["daily_max"] = prefs["daily_max"] is None or type(prefs["daily_max"]) is int and 0 <= prefs["daily_max"] <= 50
+    ok.update({k: prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day")})
+    ok["blocked_topics"] = isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
+    ok.update({n: type(prefs.get(n, DEFAULT_PREFERENCES[n])) is bool for n in bools})
+    ok.update({n: prefs.get(n, default) in allowed for n, default, allowed in modes})
+    ok.update({n: isinstance(prefs.get(n, DEFAULT_PREFERENCES[n]), str) and bool(CLOCK.fullmatch(prefs.get(n, DEFAULT_PREFERENCES[n])))
+               for n in ("checkin_time", "midday_time", "evening_time")})
+    ok["token_daily_max"] = (prefs.get("token_daily_max") is None
+                             or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
+    bad = [n for n, good in ok.items() if not good]
     from .fence import BUILTINS  # imported here: fence reads these preferences
     wrong = fence_rules.problem(prefs, BUILTINS)
     if wrong:
         raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
-    if not valid:
-        raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
+    if bad:
+        raise ValueError(f"PROACTIVE_PREFERENCES.md metadata is invalid ({', '.join(bad)}); notices wait until it is repaired")
     if prefs.get("checkin_enabled"):  # a check-in outside the waking window would only ever wait for it
         start, end = prefs["start_hour"], prefs["end_hour"]
         for flag, name in ((None, "checkin_time"), ("midday_checkin", "midday_time"), ("evening_lookahead", "evening_time")):

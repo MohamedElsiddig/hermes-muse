@@ -13,6 +13,7 @@ VERDICTS = ("duplicate", "send", "skip", "withdraw", "supersede", "dispatch", "f
 WHY_MAX = 200
 LIMITS = {"notice_key": 500, "title": 200, "source_id": 100, "upstream_id": 500, "why": 200, "do": 100,
           "rule": 100, "topic": 100}
+OBSERVED_TEXT = ("title", "upstream_id", "url")
 SCRUB = ("notice_key", "title", "source_id", "upstream_id", "why", "rule", "topic")
 SEARCH = ("title", "upstream_id", "notice_key", "why")
 FIELDS = ("notice_key", "title", "source_id", "upstream_id", "verdict", "why", "do", "rule", "topic", "at", "origin")
@@ -75,4 +76,25 @@ def sweep(k, now):
                 if patch(k.store, e["id"], reason="journal:scrub", payload={f: None for f in SCRUB}, now=now):
                     scrubbed += 1
         k.store.set_meta("journal_swept_at", now)
+    scrub_observed(k, now)
+    return scrubbed
+
+
+OBSERVED_KEEP = 30 * 86400
+
+
+def scrub_observed(k, now):
+    """Blank title, upstream_id and url of observed items in patrol packets older than 30 days; at most once a day.
+    shortcut: packet rows themselves stay until retention deletes them; walks all closed packets once a day."""
+    if now - (k.store.meta("observed_scrubbed_at", 0) or 0) < 86400:
+        return 0
+    scrubbed = 0
+    with k.store.atomic():
+        for e in k.store.query("packet", state=("submitted", "expired")):
+            observed = e["payload"].get("observed") or ()
+            if e["state_since"] < now - OBSERVED_KEEP and any(i.get(f) for i in observed for f in OBSERVED_TEXT):
+                patch(k.store, e["id"], reason="journal:scrub",
+                      payload={"observed": [{**i, **{f: None for f in OBSERVED_TEXT}} for i in observed]}, now=now)
+                scrubbed += 1
+        k.store.set_meta("observed_scrubbed_at", now)
     return scrubbed

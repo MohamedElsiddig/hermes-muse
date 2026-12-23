@@ -6,6 +6,7 @@ add still applies after a memory cleanup if it fits; a staged patch or remove is
 matched, so approval is refused once a cleanup changed that entry.
 """
 from .common import D, patch
+from .recheck import HOOK_WAIT
 
 KIND = "memory_receipt"
 
@@ -23,7 +24,8 @@ FAILED = {
 
 
 def record(k, tool_call_id, *, session_id, tool, state, now, **details):
-    return k.store.create(KIND, str(tool_call_id), {"session_id": session_id, "tool": tool, "state": state, "at": now, **details}, now=now)
+    with k.store.atomic(wait=HOOK_WAIT):  # a hook runs inside the user's turn: a busy Store raises instead of waiting 15 s
+        return k.store.create(KIND, str(tool_call_id), {"session_id": session_id, "tool": tool, "state": state, "at": now, **details}, now=now)
 
 
 def staged_line(p):
@@ -49,18 +51,23 @@ def explain(hits):
 
 
 def due(k, session_id, now):
-    """Payloads to show in this session's next turn; each is marked so it is shown once (staged: once more)."""
-    store, hits = k.store, []
-    for e in store.query(KIND, state="pending_notice"):
-        if e["payload"].get("session_id") == session_id and patch(
-                store, e["id"], "noticed", expect=("pending_notice",), reason="injected",
-                payload={"noticed_at": now}, now=now):
-            hits.append(e["payload"])
-    for e in store.query(KIND, state="noticed", since=now - 3 * D):
-        p = e["payload"]
-        if (p.get("session_id") == session_id and state_of(p) == "staged" and not p.get("reminded")
-                and (p.get("noticed_at") or now) <= now - D
-                and patch(store, e["id"], expect=("noticed",), reason="staged_reminder",
-                          payload={"reminded": True}, now=now)):
-            hits.append(p)
+    """Payloads to show in this session's next turn; each is marked so it is shown once (staged: once more). The
+    marks are one short transaction that raises when the Store is busy (the receipts stay pending); a turn with
+    nothing to show takes no write lock."""
+    store = k.store
+    pending = [e for e in store.query(KIND, state="pending_notice") if e["payload"].get("session_id") == session_id]
+    staged = [e for e in store.query(KIND, state="noticed", since=now - 3 * D)
+              if e["payload"].get("session_id") == session_id and state_of(e["payload"]) == "staged"
+              and not e["payload"].get("reminded") and (e["payload"].get("noticed_at") or now) <= now - D]
+    hits = []
+    if not (pending or staged):
+        return hits
+    with store.atomic(wait=HOOK_WAIT):
+        for e in pending:
+            if patch(store, e["id"], "noticed", expect=("pending_notice",), reason="injected",
+                     payload={"noticed_at": now}, now=now):
+                hits.append(e["payload"])
+        for e in staged:
+            if patch(store, e["id"], expect=("noticed",), reason="staged_reminder", payload={"reminded": True}, now=now):
+                hits.append(e["payload"])
     return hits

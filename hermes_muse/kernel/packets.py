@@ -14,6 +14,7 @@ import hashlib
 import json
 
 from .. import rules
+from ..host.sessions import redact
 from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
 from .common import D, H, clip, local_day, one, patch, preferences
 from .pacing import tomorrow
@@ -516,13 +517,14 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
     source_id = sources.check_id(source_id)
     clean = []
     for raw in items:
-        title = str((raw or {}).get("title") or "").strip()[:300]
+        # redacted at rest, not only at the model exit; seen_hash and notice keys use these stored values
+        title = redact(str((raw or {}).get("title") or "")).strip()[:300]
         if not title:
             raise ValueError("every item needs a title")
         ts = raw.get("ts")
         clean.append({"kind": "observed", "source_id": source_id, "title": title,
-                      "upstream_id": str(raw["upstream_id"])[:500] if raw.get("upstream_id") else None,
-                      "url": str(raw["url"])[:1000] if raw.get("url") else None,
+                      "upstream_id": redact(str(raw["upstream_id"]))[:500] if raw.get("upstream_id") else None,
+                      "url": redact(str(raw["url"]))[:1000] if raw.get("url") else None,
                       "ts": float(ts) if type(ts) in (int, float) else None})
     state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error, now=now)
     try:

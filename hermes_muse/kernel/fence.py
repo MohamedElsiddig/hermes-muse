@@ -17,7 +17,7 @@ and `fence_jobs` treat them like built-in commands. The user adds tools by exact
 a `mobile_` one needs the same flag); they count as reads. Invalid preferences turn both off.
 
 Web tools run only in the jobs of `fence_web_jobs` (default research, feed, patrol, watch, checkin), and image or video analysis
-only of a web URL: file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
+only of a public web URL (`public_url`): file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
 
 shortcut: a run that may use the web can still leak what it has read through a query or URL; bound what it reads, or
 allow-list hosts, if Hermes ever offers that per job.
@@ -25,9 +25,12 @@ allow-list hosts, if Hermes ever offers that per job.
 shortcut: names are the whole proof (plus a trusted MCP server's readOnlyHint), so a multi-action or connector tool
 that could read is refused as a whole; add it here when Hermes says per action what only reads.
 """
+import ipaddress
 import json
 import re
+import socket
 from collections import Counter
+from urllib.parse import urlsplit
 
 from .. import fence_rules
 from ..fence_rules import COMMAND_JOBS
@@ -235,6 +238,34 @@ def audit(store, job, tool, reason, now, tz):
         store.set_meta(AUDIT, rows)
 
 
+LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".localdomain")
+
+
+def public_url(url):
+    """True for an http(s) URL whose host is not this machine or a private network: no localhost or local-suffix names,
+    no single-label names, no IP literal that is not global (loopback, private, link-local, CGNAT, multicast; IPv4-mapped
+    IPv6 and the legacy `2130706433` / `0x7f.1` spellings included).
+    shortcut: a public-looking name that resolves to a private address is not caught (no DNS in a hook), nor a redirect;
+    upgrade by resolving the name and checking every address when a lookup in the hook is acceptable."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").lower()
+        parts.port  # noqa: B018  (raises on a bad port)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not host:
+        return False
+    try:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = ipaddress.ip_address(socket.inet_ntoa(socket.inet_aton(host)))  # legacy IPv4 spellings
+        addr = getattr(addr, "ipv4_mapped", None) or addr
+        return addr.is_global
+    except (ValueError, OSError):
+        return "." in host and not host.endswith(LOCAL_SUFFIXES)
+
+
 def refuse(k, job, tool, run, now, args=None, *, store=True):
     """The message refusing this call, or None to let it run. `store` False (an install is running): classify only."""
     tool, prefs = str(tool), settings(k.home)
@@ -243,7 +274,7 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     web = tool in WEB and job in prefs["fence_web_jobs"]
     if web and tool in MEDIA_URL:
         url = args.get(MEDIA_URL[tool]) if isinstance(args, dict) else None
-        web = isinstance(url, str) and url.startswith(("https://", "http://"))
+        web = isinstance(url, str) and public_url(url)
     shell = k.home if tool == "terminal" else None
     entry = command(args, shell, job) if shell else None
     label = f"terminal:{entry}" if entry else tool

@@ -99,6 +99,8 @@ def check(adapter, now=None):
     items.append(inv.rules_file(adapter.home))
     items.append(inv.fence_commands(adapter.home))
     items.append(inv.fence_off(adapter.home))
+    items.append(inv.preferences_file(adapter.home))
+    items.append(inv.dashboard_exposed(adapter.config.webapp()))
     items.append(inv.people_pages(adapter.home))
     items.append(inv.memory(adapter.memory.stores()))
     items.append(inv.plugin_load(adapter.load_failed()))
