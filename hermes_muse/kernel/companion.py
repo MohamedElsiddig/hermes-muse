@@ -276,7 +276,7 @@ def forget(store):
 
 # -- first-run setup (R10): one [Muse setup] line on a fresh profile's first user turn, answered in chat -------------------
 SETUP_META, SETUP_FOLLOW = "setup", H
-SETUP_ASK = re.compile(r"\bset me up\b|\bset ?up again\b|\bredo (?:the )?set ?up\b|\bonboarding\b", re.I)  # shortcut: English wording only
+SETUP_ASK = re.compile(r"\bset me up\b|\bset ?up again\b|\bredo (?:the )?set ?up\b", re.I)  # shortcut: English wording only
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "PROACTIVE_PREFERENCES.md"
 SETUP = {  # the answers and what each writes; the line prints these values so the model copies them
     "hours": {"7-22": {"start_hour": 7, "end_hour": 22}, "8-23": {"start_hour": 8, "end_hour": 23}},

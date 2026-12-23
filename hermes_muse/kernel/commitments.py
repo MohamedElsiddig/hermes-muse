@@ -372,8 +372,8 @@ def _cleared(k, p):
     return claims.offerable(k)({"payload": {"subject": " ".join(str(p.get(f) or "") for f in ("what", "quote", "prepare"))}}) is True
 
 
-def _refusal(k, e, job, now):
-    """Why a row cannot be prepared now (a PREP_WHY value), else None."""
+def _refusal(k, e, job, now, counts=PREP_COUNTS, cap=PREP_DAILY):
+    """Why a row cannot be prepared now (a PREP_WHY value), else None. `counts`/`cap`: the daily counter this run is charged to."""
     from . import ops
     if not job or not job.get("enabled", True):
         return "job_off"
@@ -381,7 +381,7 @@ def _refusal(k, e, job, now):
         return "circuit"
     if not _cleared(k, e["payload"]):
         return "veiled"
-    if (k.store.meta(PREP_COUNTS) or {}).get(local_day(now, k.tz()), 0) >= PREP_DAILY:
+    if (k.store.meta(counts) or {}).get(local_day(now, k.tz()), 0) >= cap:
         return "cap"
     return None
 
@@ -411,11 +411,11 @@ def fire(k, e, now):
     return 0, job
 
 
-def count(k, now):
-    """Count one prepared run for today (shared by every prepared reminder and notice)."""
+def count(k, now, name=PREP_COUNTS):
+    """Count one prepared run for today in the counter `name`."""
     day = local_day(now, k.tz())
-    counts = {d: n for d, n in (k.store.meta(PREP_COUNTS) or {}).items() if d >= local_day(now - 7 * D, k.tz())}
-    k.store.set_meta(PREP_COUNTS, {**counts, day: counts.get(day, 0) + 1})
+    counts = {d: n for d, n in (k.store.meta(name) or {}).items() if d >= local_day(now - 7 * D, k.tz())}
+    k.store.set_meta(name, {**counts, day: counts.get(day, 0) + 1})
 
 
 def _record(k, e, now):

@@ -837,15 +837,19 @@ def health_followup(k, now):
 def sync_attach(k, job):
     """Deliver run: with `interactive` on and a route of explicit platform targets, have Hermes mirror what this job delivers
     into the chat's transcript, so the user's reply there is a conversation (kernel.companion). Muse resets the switch only
-    when it set it (`meta.attach_set`), never a user's own setting; a failed host call is tried again next run."""
-    mine = bool(k.store.meta("attach_set"))
+    when it set it (`meta.attach_set`), never a user's own setting; once the user turns it off it is never set again for that job (`meta.attach_user_off`); a failed host call is tried again next run."""
+    mine, off = bool(k.store.meta("attach_set")), set(k.store.meta("attach_user_off") or [])
     want = bool(preferences(k.home)["interactive"] and media_route(job.get("deliver")))
     have = bool(job.get("attach_to_session"))
     attach = getattr(k.adapter.cron, "set_attach", None)  # an adapter without it simply never mirrors
-    if want and not have and attach and attach(job["id"], True):
+    if mine and not have:  # Muse set it and it now reads off: the user turned it off, for good (per job)
+        with k.store.atomic():
+            k.store.set_meta("attach_user_off", sorted(off | {job["id"]}))
+            k.store.set_meta("attach_set", False)
+    elif want and not have and job["id"] not in off and attach and attach(job["id"], True):
         with k.store.atomic():
             k.store.set_meta("attach_set", True)
-    elif not want and mine and (not have or attach and attach(job["id"], False)):
+    elif not want and mine and attach and attach(job["id"], False):
         with k.store.atomic():
             k.store.set_meta("attach_set", False)
 
