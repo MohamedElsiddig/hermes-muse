@@ -13723,11 +13723,14 @@ def part_ui(base):
     k, host, ui, bridge, clock = world("cancel_claim")
     n = note(k, "cc")
     claim_now = bridge._claim
-    bridge._claim = lambda *a: time.sleep(0.2) or claim_now(*a)
+    import threading
+    in_claim = threading.Event()  # cancel only once the claim thread runs: the poll's own tick may take longer than any fixed wait
+    bridge._claim = lambda *a: in_claim.set() or time.sleep(0.2) or claim_now(*a)
 
     async def unload():
         task = asyncio.ensure_future(bridge.step())
-        await asyncio.sleep(0.1)
+        while not in_claim.is_set():
+            await asyncio.sleep(0.01)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         return task.cancelled()
