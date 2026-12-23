@@ -1362,6 +1362,20 @@ def part_v08_offer(base):
               and "[Muse open commitments]" in touched, touched[-300:])
         for c in k.store.query("commitment", state="open"):
             commitments.close(k, c["id"], "dropped", now)
+        # v0.9.4: only two shared words (or one plus a reply word) make a message "about" an open commitment
+        for n, what in enumerate(("[Muse test v093] Pay the synthetic invoice", "[Muse test v093] Water the synthetic plants", "Call the dentist")):
+            commitments.add(k, f"owner:tag-{n}", kind="reminder", what=what, due_at=now, origin="chat", now=now)
+        for text, want, name in (("[Muse test v093] I need to collect the test parcel on Saturday at 11am", True, "a shared bracketed tag and one common word"),
+                                 ("I need to call mom on Friday at 6", True, "a message sharing no meaningful word"),
+                                 ("done with the dentist call on Friday at 6", False, "one shared word plus a reply word"),
+                                 ("I need to schedule the dentist visit on Thursday at 3pm", False, "two shared words")):
+            now += 700
+            if "two shared" in name:
+                commitments.add(k, "owner:tag-3", kind="reminder", what="Book the dentist visit", due_at=now, origin="chat", now=now)
+            say("owner", text)
+            check(f"v094 {name}: the offer {'fires' if want else 'is withheld'}", ("[Muse reminder offer]" in ctx("owner", text)) is want, text)
+        for c in k.store.query("commitment", state="open"):
+            commitments.close(k, c["id"], "dropped", now)
         now += 700
         quiet = "dinner on Friday at 7, I am done with work by then"
         say("owner", quiet)

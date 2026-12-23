@@ -19458,6 +19458,44 @@ def part_v093_timed(base):
     n = notice(k, e)
     check("v093 with interactive off the early notice is drafted but not requested", n is not None
           and checkins.prep_tick(k, T0) == 0 and not (k.store.get(n["id"])["payload"].get("prep")), None)
+
+    # v0.9.4: after any edit the reminder goes out at the (new) due time, not after a prepared run's wait
+    def run_edit(name, create_off, pre, edit_at, change, ticks, repeat=False):
+        k, clock, host = world(name)
+        e = row(k, f"{name}:1", T0 + create_off)
+        if repeat:
+            commitments.update(k, e["id"], repeat="days", every_days=2, now=T0)
+        for t in pre:
+            clock[0] = T0 + t
+            commitments.due(k, T0 + t)
+            checkins.prep_tick(k, T0 + t)
+        clock[0] = T0 + edit_at
+        change(k, e["id"], T0 + edit_at)
+        due_now = k.store.get(e["id"])["payload"]["due_at"]
+        sent_at = None
+        for t in ticks:
+            clock[0] = T0 + t
+            commitments.due(k, T0 + t)
+            checkins.prep_tick(k, T0 + t)
+            if notifier.claim(k, host.cron.job("deliver"), f"{name}-{t}", T0 + t) and sent_at is None:
+                sent_at = T0 + t
+        return sent_at, due_now, k.store.get(e["id"])["payload"]
+
+    def moved(off):
+        return lambda k, i, at: commitments.update(k, i, due_at=T0 + off, timed=True, now=at)
+
+    ticks = (120, 240, 300, 330, 360, 600, 900, 1200, 1500, 2400)
+    for name, create_off, pre, edit_at, change, label in (
+            ("earlier_drafted", 600, (5,), 60, moved(300), "edit to an earlier time after the early draft"),
+            ("earlier_undrafted", 1500, (60,), 61, moved(300), "edit to an earlier time before any draft"),
+            ("later_drafted", 600, (5,), 60, moved(1500), "edit to a later time after the early draft"),
+            ("what_drafted", 600, (5,), 60, lambda k, i, at: commitments.update(k, i, what="New words", now=at), "edit of the wording after the early draft"),
+            ("what_after_due", 600, (5,), 700, lambda k, i, at: commitments.update(k, i, what="New words", now=at), "edit of the wording after the due time")):
+        sent_at, due_now, _ = run_edit(name, create_off, pre, edit_at, change, [t for t in ticks if t > edit_at])
+        first_tick = next(t for t in ticks if T0 + t >= due_now and t > edit_at)
+        check(f"v094 {label}: delivered at the first tick on or after the new due time", sent_at == T0 + first_tick, [sent_at - T0 if sent_at else None, due_now - T0])
+    sent_at, due_now, p = run_edit("series", 600, (5,), 60, moved(300), [t for t in ticks if t > 60], repeat=True)
+    check("v094 a series edited to an earlier time delivers this occurrence at the new time", sent_at == T0 + 300 and due_now == T0 + 300 and p.get("repeat"), [sent_at, p.get("occurrence")])
     return k
 
 
