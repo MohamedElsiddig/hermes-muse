@@ -14111,6 +14111,11 @@ def part_fence(base):
               "manage_connections", "tool_call", "connectors__execute", "mcp__mail__send", "unheard_of_tool")
     check("K13-T25 everything that is not a proven read is denied in a Muse run, unknown names included",
           all(denied(call(t)) for t in writes), [t for t in writes if not denied(call(t, run="r2"))])
+    bad_calls = call("tool_call", run="tc1", args={"calls": "{not json"})
+    good_calls = call("tool_call", run="tc2", args={"calls": json.dumps({"calls": [{"name": "muse_job", "arguments": {"action": "submit"}}]})})
+    check("v092 a refused tool_call says the inner tool was never reached and how to resend valid JSON, and still gets no access",
+          denied(bad_calls) and denied(good_calls) and all("valid JSON" in m["message"] and "never reached" in m["message"] and '"calls":[{"name":"muse_job"' in m["message"]
+                                                          for m in (bad_calls, good_calls)), [bad_calls, good_calls])
     reads = ("session_search", "skills_list", "skill_view", "web_search", "web_extract", "tool_search", "tool_describe",
              "mcp__mail__search", "muse_job", "muse_manage")
     check("K13-T25 proven reads and Muse's own tools run", not any(denied(call(t, run="r3")) for t in reads),
@@ -18599,7 +18604,7 @@ def part_v081_prepare(base):
     commitments.due(k, T0 + 140)
     k.tick(T0 + 200)
     check("v081 a replayed submit and a replayed tick make no second notice and no re-run",
-          out2 == {"ref": "r1", "result": "existing"} and len(notes(k, e)) == 1 and host.woken == ["job-checkin"]
+          out2 == {"ref": "r1", "result": "existing"} and len(notes(k, e)) == 1 and host.woken == ["job-checkin", "job-deliver"]
           and k.build_packet("checkin", T0 + 200)["id"] is None, out2)
 
     # -- every fallback is one v0.7 notice with the Could-not-prepare line ----------------------------------
@@ -18655,8 +18660,8 @@ def part_v081_prepare(base):
         commitments.due(k, T0)
         n = notes(k, e)
         fixes[why] = invariants.reminder_prep(k.store, {"enabled": True}, T0 + 1)["fix"]
-        check(f"v081 {name}: the plain reminder at once ({why}), no wake, no packet",
-              len(n) == 1 and payload(k, e)["prep"]["why"] == why and n[0]["payload"]["text"] == plain_text and host.woken == []
+        check(f"v081 {name}: the plain reminder at once ({why}), wakes deliver only, no packet",
+              len(n) == 1 and payload(k, e)["prep"]["why"] == why and n[0]["payload"]["text"] == plain_text and host.woken == ["job-deliver"]
               and k.build_packet("checkin", T0 + 60)["id"] is None, [why, payload(k, e).get("prep")])
     k, clock, host = world("veiled")
     fixes["veiled"] = None
@@ -18665,7 +18670,7 @@ def part_v081_prepare(base):
     e = row(k, "p:6", what="Call Zelda Quux")
     commitments.due(k, T0)
     check("v081 a row naming a Sensitive person is never offered: the plain reminder (veiled)",
-          payload(k, e)["prep"]["why"] == "veiled" and len(notes(k, e)) == 1 and host.woken == [], payload(k, e).get("prep"))
+          payload(k, e)["prep"]["why"] == "veiled" and len(notes(k, e)) == 1 and host.woken == ["job-deliver"], payload(k, e).get("prep"))
     fixes["veiled"] = invariants.reminder_prep(k.store, {"enabled": True}, T0 + 1)["fix"]
     k, clock, host = world("capcount")
     rows = [row(k, f"c:{i}", what=f"Item {i}", due=T0 - 60 - i) for i in range(commitments.PREP_DAILY + 2)]
@@ -19074,7 +19079,7 @@ def part_v09_interactive(base):
 
     # -- the exact-time reminder waits at most 5 minutes -----------------------------------------------
     k, clock, host = world("timed")
-    n = reminder(k, timed=True)
+    n = reminder(k, timed=True, due=T0)
     checkins.prep_tick(k, T0)
     check("v09 an exact-time reminder is held 5 minutes (300 s), not 20", get(k, n)["prep"]["until"] == T0 + 300, get(k, n)["prep"])
     held = claim(k, T0 + 299, "t1") == []
@@ -19288,6 +19293,102 @@ def part_v09_interactive(base):
     return k
 
 
+def part_v092_prep(base):
+    """v0.9.2: a refused or failed prepared run costs the user nothing but a few minutes: a fallback wakes deliver, a late exact-time
+    notice waits only until its due time + 300 s, and a failed check-in run frees its packet so the reminder is offered again."""
+    from hermes_muse.kernel import candidates, checkins, commitments, runs
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
+        home = make_home(base / name, {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), clock, host
+
+    def row(k, ref, due, prepare=None, timed=True):
+        extra = commitments.extras({"prepare": prepare}, due, k.tz()) if prepare else {}
+        return commitments.add(k, ref, kind="reminder", what="Pay the synthetic invoice", quote="pay it", due_at=due, timed=timed, extra=extra, now=T0 - D)
+
+    def notice(k, e):
+        return next(n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ()))
+
+    def prep(k, n):
+        return (k.store.get(n["id"])["payload"].get("prep") or {})
+
+    # -- a fallback wakes deliver once -------------------------------------------------------------------
+    k, clock, host = world("wake")
+    e = row(k, "w:1", T0 + 600, prepare="list my open goals")
+    commitments.due(k, T0 + 600 - 60)  # requested ahead of the due time
+    host.woken.clear()
+    commitments.due(k, T0 + 600 + 300)  # the exact-time wait is over: the plain reminder
+    check("v092 a prepare reminder that falls back at its timeout wakes muse-deliver exactly once, and is drafted",
+          host.woken.count("job-deliver") == 1 and notice(k, e)["payload"]["prepared"] == "fallback", host.woken)
+    commitments.due(k, T0 + 600 + 310)
+    check("v092 a replayed tick does not wake deliver again", host.woken.count("job-deliver") == 1, host.woken)
+
+    # -- a timed notice drafted late waits only until its due time + 300 s -------------------------------------
+    k, clock, host = world("late")
+    e = row(k, "l:1", T0 - 446)
+    commitments.due(k, T0)
+    n = notice(k, e)
+    checkins.prep_tick(k, T0)
+    check("v092 a timed notice drafted 446 s after its due time is not requested (its wait would already be over)",
+          prep(k, n) == {}, prep(k, n))
+    e2 = row(k, "l:2", T0 - 100)
+    commitments.due(k, T0)
+    n2 = notice(k, e2)
+    checkins.prep_tick(k, T0)
+    p2 = prep(k, n2)
+    check("v092 a timed notice 100 s past due is requested with until = due + 300 (200 s from now)", p2.get("until") == T0 - 100 + 300, p2)
+    e3 = row(k, "l:3", T0 - 250)
+    commitments.due(k, T0)
+    n3 = notice(k, e3)
+    checkins.prep_tick(k, T0)
+    check("v092 a timed notice with under 120 s left before due + 300 s is not requested and goes as written",
+          prep(k, n3) == {} and k.store.get(n3["id"])["payload"].get("prepared") is None, prep(k, n3))
+    e4 = row(k, "l:4", T0 + 400, timed=False)
+    commitments.due(k, T0 + 400)
+    n4 = notice(k, e4)
+    checkins.prep_tick(k, T0 + 400)
+    check("v092 a reminder that is not exact-time keeps its 20-minute wait", prep(k, n4).get("until") == T0 + 400 + commitments.PREP_TIMEOUT, prep(k, n4))
+
+    # -- a failed check-in run frees its packet; the reminder is offered again, then falls back --------------------
+    k, clock, host = world("rerun")
+    e = row(k, "r:1", T0 + 100, prepare="list my open goals")
+    commitments.due(k, T0 + 90)
+    clock[0] = T0 + 100
+    pk = k.build_packet("checkin", T0 + 100)
+    run = k.start_run("checkin", job_id="job-checkin", execution_id="x-fail", packet_id=pk["id"])
+    host.outcomes["x-fail"] = {"status": "failed"}
+    clock[0] = T0 + 130
+    runs.check(k, clock[0])
+    check("v092 a failed check-in run expires its issued packet at once and wakes the job for a second offer",
+          k.store.get(pk["id"])["state"] == "expired" and host.woken.count("job-checkin") >= 2
+          and commitments.prep_item(k, clock[0]) is not None, [k.store.get(pk["id"])["state"], host.woken])
+    again = k.build_packet("checkin", T0 + 140)
+    check("v092 the next packet offers the same reminder (try 2)", again["id"] != pk["id"] and again["items"]
+          and again["items"][0]["commitment"] == e["id"] and k.store.get(e["id"])["payload"]["prep"]["tries"] == 2, again["items"])
+    k.start_run("checkin", job_id="job-checkin", execution_id="x-fail2", packet_id=again["id"])
+    host.outcomes["x-fail2"] = {"status": "failed"}
+    runs.check(k, T0 + 150)
+    check("v092 after the second failure it is not offered a third time", commitments.prep_item(k, T0 + 150) is None
+          and k.build_packet("checkin", T0 + 160)["items"] == [], None)
+    commitments.due(k, T0 + 100 + 300)  # the exact-time wait is over: the plain reminder went
+    late = commitments.prepared(k, again["items"][0], {"verdict": "send", "text": "late"}, T0 + 400)
+    check("v092 a late answer after the fallback is existing and makes no second notice",
+          late == {"result": "existing"} and len([n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ())]) == 1, late)
+
+    # -- interactive false is v0.8.1: no notice request, no wake of the check-in job ------------------------------
+    k, clock, host = world("off", interactive=False)
+    e = row(k, "o:1", T0 - 100)
+    commitments.due(k, T0)
+    n = notice(k, e)
+    check("v092 with interactive off a late timed notice is not requested and wakes nothing but the plain path",
+          checkins.prep_tick(k, T0) == 0 and prep(k, n) == {} and "job-checkin" not in host.woken, host.woken)
+    return k
+
+
 def part_v09_fence_hq(base):
     """v0.9 WP-E (D43): the Hermes HQ app's device reads, a built-in fence family that is off until `fence_hq` is on."""
     from hermes_muse import fence_rules
@@ -19384,7 +19485,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v09_fence_hq", part_v09_fence_hq)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v09_fence_hq", part_v09_fence_hq)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
