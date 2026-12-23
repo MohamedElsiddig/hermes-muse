@@ -2,7 +2,7 @@
 dispositions, never from a model self-report. A closed run of a drain job relays: its batch is closed
 (packets.close) and the job is woken again while work remains, however many batches that takes. Only STALLS
 batches in a row that handled nothing (a run that keeps failing) end the relay until the next period."""
-from . import packets
+from . import checkins, commitments, packets
 from .common import D, H, patch
 
 LEASE = 2 * H
@@ -64,6 +64,10 @@ def breaker(k, job, now):
 
 def relay(k, run, now):
     p = run["payload"]
+    if p.get("job") == "checkin" and p.get("packet_id"):  # not a drain, but a failed run must not hold its reminder for the lease
+        patch(k.store, p["packet_id"], "expired", expect=("issued",), reason=f"run:{run['state']}", now=now)
+        if run["state"] in ("failed", "abandoned") and (commitments.prep_item(k, now) or checkins.notice_item(k, now)):
+            k.adapter.cron.wake(p["job_id"])  # the unanswered reminder is offered again now, not at the next 15-minute cycle
     if not packets.JOBS.get(p.get("job"), {}).get("drain"):
         return
     if p.get("packet_id"):

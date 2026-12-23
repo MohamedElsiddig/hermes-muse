@@ -332,7 +332,7 @@ def due(k, now):
     if not pending and not early:
         return rolled + runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
-    handled, woke = 0, None
+    handled, woke, sent = 0, None, 0
     for candidate in early:  # request the prepared run ahead of the due time; a refusal waits for the due time's fallback
         with k.store.atomic():
             e = k.store.get(candidate["id"])
@@ -352,7 +352,7 @@ def due(k, now):
                 continue
             if p.get("prepare"):
                 done, job = fire(k, e, now)
-                handled, woke = handled + done, woke or job
+                handled, woke, sent = handled + done, woke or job, sent + done
                 continue
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
@@ -362,6 +362,8 @@ def due(k, now):
             handled += 1
     if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout
         k.adapter.cron.wake(woke["id"])
+    if sent:  # a fallback or ready answer drafted now goes out now, not at the next 10-minute delivery cycle
+        wake_deliver(k)
     return rolled + handled + runway(k, now)
 
 
@@ -411,6 +413,12 @@ def fire(k, e, now):
     return 0, job
 
 
+def wake_deliver(k):
+    job = k.adapter.cron.job(notifier.DELIVER)
+    if job:
+        k.adapter.cron.wake(job["id"])
+
+
 def count(k, now, name=PREP_COUNTS):
     """Count one prepared run for today in the counter `name`."""
     day = local_day(now, k.tz())
@@ -425,6 +433,13 @@ def _record(k, e, now):
           payload={"prep": {"due": e["payload"]["due_at"], "state": "requested", "at": now, "tries": 0}})
 
 
+def reoffer(k, prep, now):
+    """Whether an offered, unanswered reminder may be offered again: its packet's lease ran out, or the packet is no longer issued
+    (its run ended: a failed run frees it at once, so a short exact-time window still gets its second try)."""
+    return now >= prep.get("offered_at", 0) + PREP_LEASE or not any(
+        e["payload"].get("job") == "checkin" for e in k.store.query("packet", state="issued"))
+
+
 def prep_item(k, now):
     """The packet item of the oldest row whose prepared run is requested (or was offered and its lease ran out, once more),
     else None. A row that turned Sensitive meanwhile falls back instead."""
@@ -434,7 +449,7 @@ def prep_item(k, now):
         if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at")
                 and not (p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL)
                 and (prep["state"] == "requested" or prep["state"] == "offered" and prep["tries"] < PREP_TRIES
-                     and now >= prep.get("offered_at", 0) + PREP_LEASE)):
+                     and reoffer(k, prep, now))):
             rows.append(e)
     for e in sorted(rows, key=lambda e: (e["payload"]["prep"]["at"], e["id"])):
         if not _cleared(k, e["payload"]):
@@ -538,6 +553,14 @@ def _late(k, e, i, now):
 
 
 def prepared(k, i, r, now):
+    """Answer to one reminder item (see `_prepared`); a reminder drafted by it wakes the deliver job once."""
+    out = _prepared(k, i, r, now)
+    if out.get("result") in ("prepared", "fallback") and "notice" not in i:
+        wake_deliver(k)
+    return out
+
+
+def _prepared(k, i, r, now):
     """The check-in run's answer (send or nothing) to one reminder item. The answer replaces the reminder text; anything that
     cannot be sent as written (nothing, empty, a done-claim, a closed row) still ends in exactly one reminder notice.
     An item that names a `notice` (a code reminder, loop or date prepared under `interactive`) is checkins.prepared's."""

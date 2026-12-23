@@ -50,7 +50,7 @@ CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
-PREP_NEAR, PREP_ON_TIME, TAIL = 15 * 60, 5 * 60, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
+PREP_NEAR, PREP_ON_TIME, PREP_MIN, TAIL = 15 * 60, 5 * 60, 120, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
 
 
 def rows(k):
@@ -455,10 +455,18 @@ def _tail(k, now):
     return rows if all(commitments._cleared(k, {"what": m["text"]}) for m in rows) else []
 
 
-def _wake_deliver(k):
-    job = k.adapter.cron.job(notifier.DELIVER)  # a notice that fell back to the plain text goes at once, not at the next cycle
-    if job:
-        k.adapter.cron.wake(job["id"])
+_wake_deliver = commitments.wake_deliver  # a notice that fell back to the plain text goes at once, not at the next cycle
+
+
+def _until(k, q, now):
+    """End of the wait for a prepared run: an exact-time reminder is never more than PREP_ON_TIME past its due time, however late
+    it was drafted; any other notice waits PREP_TIMEOUT from the request."""
+    if not q.get("on_time"):
+        return now + commitments.PREP_TIMEOUT
+    ref = next((r.split(":", 1)[1] for r in q.get("evidence") or [] if r.startswith("commitment:")), None)
+    c = k.store.get(ref) if ref else None
+    due = (c["payload"].get("due_at") if c else None) or q.get("next_eligible") or now
+    return min(now, due) + PREP_ON_TIME
 
 
 def prep_tick(k, now):
@@ -496,13 +504,16 @@ def prep_tick(k, now):
             q = cur["payload"]
             if cur["state"] != "scheduled" or q.get("prep") or q.get("prepared") is not None:
                 continue
+            until = _until(k, q, now)
+            if until - now < PREP_MIN:  # too late for an exact-time reminder to wait for a run: it goes as written
+                continue
             job = k.adapter.cron.job(commitments.PREP_JOB)
             if (why := commitments._refusal(k, {"payload": {"what": notifier.text_of(q)}}, job, now, NOTICE_COUNTS, NOTICE_PREP_DAILY)):
                 _fallback(k, cur, why, now)
                 continue
             commitments.count(k, now, NOTICE_COUNTS)
             patch(k.store, cur["id"], reason="prep:requested", now=now, payload={"prep": {
-                "state": "requested", "at": now, "tries": 0, "until": now + (PREP_ON_TIME if q.get("on_time") else commitments.PREP_TIMEOUT)}})
+                "state": "requested", "at": now, "tries": 0, "until": until}})
             woke, n = woke or job, n + 1
     if woke:  # once per tick, outside the transactions; a lost wake is covered by `until`
         k.adapter.cron.wake(woke["id"])
@@ -516,7 +527,7 @@ def notice_item(k, now):
     for e in k.store.query("notice", state="scheduled"):
         prep = e["payload"].get("prep") or {}
         if now < prep.get("until", 0) and (prep.get("state") == "requested" or prep.get("state") == "offered"
-                                           and prep["tries"] < commitments.PREP_TRIES and now >= prep["offered_at"] + commitments.PREP_LEASE):
+                                           and prep["tries"] < commitments.PREP_TRIES and commitments.reoffer(k, prep, now)):
             rows.append(e)
     for e in sorted(rows, key=lambda e: (e["payload"]["prep"]["at"], e["id"])):
         p = e["payload"]
