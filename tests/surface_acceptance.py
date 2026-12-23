@@ -1825,6 +1825,7 @@ def part_v08_create(base):
     again = call("commitment_create", {**body, "what": "Study again"})
     check("v08 a second create for the same message returns the first (existing), no second row",
           again["ok"] and again["result"]["result"] == "existing" and again["result"]["id"] == made["result"]["id"]
+          and again["result"]["what"] == "Study" and "one reminder per message" in again["result"]["note"]
           and len(k.store.query("commitment")) == 1, again)
     turn["ref"] = "chat:43"
     bad_quote = call("commitment_create", {**body, "quote": "never said this"})

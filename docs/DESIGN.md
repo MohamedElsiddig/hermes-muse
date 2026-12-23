@@ -1010,8 +1010,8 @@ The in-turn offer: `Hooks.offer_hint` calls `companion.reminder_offer`, which ad
 Yes <time>, Change time, optionally Repeat) to the user's live turn when the message matches `companion.TIME_HINT` (English wording
 only), `proactive` is on, `muse-commitment` is not blocked, preferences are readable, the message is no commitment yet, has not been
 offered and is not an answer to a delivery. It marks the message in meta `reminder_offers` (ids and times, 7 days, 200 entries), so
-the first path to handle a message wins: intake then drops a hedge for an offered message (`commitment: skipped`,
-`offered_in_turn`) and treats an offered `add` with no chat-made row as the user's "Not now". Shortcut: an offered message the agent
+intake then drops only a hedge (`suggest`) for an offered message (`commitment: skipped`, `offered_in_turn`); an explicit `add`
+is kept, and returns the chat-made row when there is one, so nothing is lost or doubled. Shortcut: an offered message the agent
 never asked about is not captured later.
 
 ## In-turn companion
