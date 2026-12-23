@@ -4,6 +4,7 @@ and the content files.
 Opens state-v2.db read-only and never repairs or writes. Lists page by a plain offset cursor; an article
 or goal body pages by offset and is pinned to the revision of its first page.
 """
+import logging
 import time
 from collections import Counter
 from pathlib import Path
@@ -18,6 +19,7 @@ from .kernel.records import FEED_DIR
 from .kernel.store import Store
 from .kernel.store.keys import SOURCE_ID
 
+log = logging.getLogger(__name__)
 BODY_MAX = 24000
 RUN_DAYS = 7  # runs listed: those that started or ended in this window
 NOTICE_DAYS = 14  # sent notices listed: those sent in this window
@@ -406,10 +408,14 @@ class Views:
 
     def fence_refused(self, now=None):
         """Tool names the fence refused in the last 7 days that could still be added as read tools (names and counts)."""
-        store = self.store()
-        if store is None:
+        try:  # an extra on GET /settings: a locked or migrating Store or a malformed audit row must not fail the page
+            store = self.store()
+            if store is None:
+                return []
+            return fence.refused(store.meta(fence.AUDIT), fence.settings(self.home), time.time() if now is None else now)
+        except Exception:
+            log.warning("Muse refused-tools list unavailable", exc_info=True)
             return []
-        return fence.refused(store.meta(fence.AUDIT), fence.settings(self.home), time.time() if now is None else now)
 
     def preview(self, now=None):
         """The packets out and the work waiting for each job, from Store rows; builds and issues nothing."""

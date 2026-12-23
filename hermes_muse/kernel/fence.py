@@ -180,7 +180,8 @@ def catalog():
               "writes": sorted(fence_rules.WRITES), "kinds": list(fence_rules.KINDS), "max_words": fence_rules.MAX_WORDS,
               "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES, "tool": fence_rules.TOOL.pattern,
               "tool_writes": sorted(fence_rules.TOOL_WRITES), "families": sorted(fence_rules.FAMILIES),
-              "domain": sorted(fence_rules.DOMAIN), "max_tool_args": fence_rules.MAX_TOOL_ARGS}
+              "domain": sorted(fence_rules.DOMAIN), "read_words": sorted(fence_rules.READ_WORDS),
+              "domain_writes": sorted(fence_rules.DOMAIN_WRITES), "max_tool_args": fence_rules.MAX_TOOL_ARGS}
     return {"builtins": [*({"name": n, "kind": "command", "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
                            for n, s in COMMANDS.items()),
                          *({"name": n, "kind": "tool", "command": n} for n in sorted(PHONE))],

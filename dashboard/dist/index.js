@@ -604,20 +604,30 @@ function museFenceProblem(e, r) {
     return {field: 'max', message: 'Positional arguments must be whole numbers from 0 to ' + r.max_args + ', fewest not above most.'};
   return null;
 }
+// The words of a tool name, as fence_rules.tool_words splits them: camelCase, runs of capitals (SMSReply), letters from digits.
+function museFenceToolWords(name) {
+  return name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([A-Za-z])([0-9])/g, '$1_$2').replace(/([0-9])([A-Za-z])/g, '$1_$2').toLowerCase().split(/[-_.:]+/);
+}
 // A user tool: one exact name with no doing word and of no family Muse refuses (fence_rules.tool).
 function museFenceToolProblem(name, r, taken) {
   if (!new RegExp('^(?:' + r.tool + ')$').test(name)) return 'Tool names are 1-128 characters of letters, digits, _ . : -';
   if (taken.includes(name)) return 'There is already a tool named ' + name + '.';
-  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_.:]+/);
+  const words = museFenceToolWords(name);
   const verb = words.find(w => r.tool_writes.includes(w));
   if (verb) return 'Contains the write word "' + verb + '"; only tools that read can be allowed.';
   const family = words.find(w => r.families.includes(w));
   if (family) return 'This is a ' + family + ' tool: Muse refuses that family, or gives it by its own rule (the web below).';
+  const domain = words.find(w => (r.domain || []).includes(w));
+  if (domain && ((r.domain_writes || []).some(w => words.includes(w)) || !(r.read_words || []).some(w => words.includes(w)))) {
+    const act = words.find(w => (r.domain_writes || []).includes(w));
+    return 'A tool whose name mentions ' + domain + ' must be a read (list, get, search…) and contain no action word' + (act ? '; "' + act + '" is one.' : '.');
+  }
   return null;
 }
 // A name with a domain word (messages, todo, connector...) may be saved, but only a tool that only reads should be.
 function museFenceToolWarning(name, r) {
-  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_.:]+/), word = words.find(w => (r.domain || []).includes(w));
+  const words = museFenceToolWords(name), word = words.find(w => (r.domain || []).includes(w));
   return word ? 'This tool\'s name mentions ' + word + '. Only allow it if it only reads.' : null;
 }
 // Required argument values, one per line: the name, then a JSON value (for example: notify_when_ready false).
@@ -628,6 +638,8 @@ function museFenceArgs(text, r) {
     if (!line.trim()) continue;
     let value;
     try { value = m ? JSON.parse(m[2]) : undefined; } catch (e) { value = undefined; }
+    if (typeof value === 'number' && !Number.isFinite(value)) return {error: 'A required number must be finite.'};
+    if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) return {error: 'Whole numbers can be at most 9007199254740991 (2^53 - 1).'};
     if (!m || !new RegExp('^(?:' + r.tool + ')$').test(m[1]) || (typeof value === 'object' && value !== null) || value === undefined) return {error: 'Each line is an argument name, then its required value: text in quotes, a number, true, false or null (for example: notify_when_ready false).'};
     args[m[1]] = value;
   }

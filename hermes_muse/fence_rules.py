@@ -43,6 +43,14 @@ FAMILIES = frozenset("""terminal shell bash exec code file files process memory 
 browser computer web vision video image muse skill skills clarify""".split())
 # words that only mark where a tool works: allowed without a write word, with a warning (the user owns that choice)
 DOMAIN = frozenset("message messages messaging todo connection connections connector connectors".split())
+# a name with a domain word is judged harder: many writes there carry no write word (connector_invoke, todo_done), so it must
+# say it reads (a READ_WORDS word) and carry no action word (DOMAIN_WRITES, besides TOOL_WRITES)
+READ_WORDS = frozenset("list get search find read status history show query fetch view describe count lookup info stats".split())
+DOMAIN_WRITES = frozenset("""invoke trigger request dispatch notify emit fire publish perform act action command apply sync reset
+respond answer compose draft react pin star snooze tell text sms email mail dm alert resend mute unmute block unblock report ring
+speak say broadcast join leave kick ban confirm decline deny reject done check uncheck tick finish close reopen assign defer
+postpone prioritize connect disconnect reconnect open pair link authorize authorise revoke grant login logout refresh call run
+exec""".split())
 TOOL_KEYS = {"name", "jobs", "args"}
 MAX_TOOL_ARGS = 5
 
@@ -61,7 +69,7 @@ def missing(required, args):
 def _args(value):
     return (isinstance(value, dict) and len(value) <= MAX_TOOL_ARGS
             and all(isinstance(k, str) and TOOL.fullmatch(k) for k in value)
-            and all(type(v) in (bool, int, type(None)) or (type(v) is str and len(v) <= 200)
+            and all(type(v) in (bool, type(None)) or (type(v) is int and abs(v) <= 2**53) or (type(v) is str and len(v) <= 200)
                     or (type(v) is float and abs(v) < 1e15) for v in value.values()))
 
 
@@ -73,6 +81,13 @@ def _writes(word):
     return next((t for t in re.split(r"[-_.:,/@%+]+", word.lower()) if t in WRITES), None)
 
 
+def tool_words(name):
+    """The lower-case words of a tool name: split on - _ . :, camelCase, runs of capitals (SMSReply) and letters from digits."""
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    return re.split(r"[-_.:]+", re.sub(r"([A-Za-z])([0-9])|([0-9])([A-Za-z])", lambda m: "_".join(filter(None, m.groups())), name).lower())
+
+
 def tool(e):
     """(field, problem) of the first thing wrong with one user tool entry, or None."""
     if not isinstance(e, dict):
@@ -82,17 +97,22 @@ def tool(e):
     name = e.get("name")
     if not (isinstance(name, str) and TOOL.fullmatch(name)):
         return "name", "must be 1-128 characters of letters, digits, _ . : -"
-    words = re.split(r"[-_.:]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
+    words = tool_words(name)
     if verb := next((w for w in words if w in TOOL_WRITES), None):
         return "name", f"has the write word {verb!r}; only tools that read can be allowed"
     if family := next((w for w in words if w in FAMILIES), None):
         return "name", (f"is a {family} tool: Muse refuses that family, or gives it by its own rule "
                        "(the web by fence_web_jobs)")
+    if domain := next((w for w in words if w in DOMAIN), None):
+        act = next((w for w in words if w in DOMAIN_WRITES), None)
+        if act or not READ_WORDS & set(words):
+            return "name", (f"a tool whose name mentions {domain} must be a read (list, get, search…) and contain no action word"
+                            + (f"; {act!r} is one" if act else ""))
     if not _jobs(e.get("jobs", [])):
         return "jobs", f"must be a list of job names from: {', '.join(JOBS)}"
     if not _args(e.get("args", {})):
         return "args", (f"must map at most {MAX_TOOL_ARGS} argument names (letters, digits, _ . : -) to required values: "
-                        "text of at most 200 characters, a number, true, false or null")
+                        "text of at most 200 characters, a number (whole numbers up to 2^53), true, false or null")
     return None
 
 

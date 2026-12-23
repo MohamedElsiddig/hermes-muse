@@ -217,9 +217,13 @@ letters, digits and `_ . : -`; it is split into words (on those characters and c
 write word (the command write verbs plus log, start, stop, complete, add, schedule, submit, toggle, enable, disable,
 insert, put, patch, modify, rename, share, invite, call, dial, play, generate, manage, execute, launch, kill) or names a
 family Muse refuses or rules separately (terminal, shell, code, file, process, memory, cron, delegate, subagent, browser,
-computer, web, vision, video, image, muse, skill, clarify), or when it is a built-in name. Words that only mark a domain
-(message, messages, messaging, todo, connection, connector) no longer refuse a name that has no write word; the card
-warns before saving ("This tool's name mentions messages. Only allow it if it only reads."). An entry may also carry `args` (`{name: value}`, at most 5, JSON scalars): a call is refused as `tool_args`, naming the
+computer, web, vision, video, image, muse, skill, clarify), or when it is a built-in name. A name with a domain word
+(message, messages, messaging, todo, connection, connector) is judged harder, because many writes there have no write word
+(`connector_invoke`, `todo_done`): it must contain a read word (list, get, search, find, read, status, history, show, query,
+fetch, view, describe, count, lookup, info, stats) and no write word or action word (invoke, trigger, respond, done, close,
+authorize, ...), else the save is refused with "a tool whose name mentions messages must be a read (list, get, search…) and
+contain no action word"; names are also split at runs of capitals (`SMSReply`) and between letters and digits (`send2`). The
+card still warns before saving ("This tool's name mentions messages. Only allow it if it only reads."). An entry may also carry `args` (`{name: value}`, at most 5, JSON scalars): a call is refused as `tool_args`, naming the
 arguments to pass, unless it carries every one with exactly that value; this is how a tool of any app's plugin is made safe
 to run unattended (the Hermes Mobile `notify_when_ready: false` rule is the built-in case of the same check and still
 refuses as `phone_follow_up`). The card's "Refused recently" list (names and counts from the last 7 days of
