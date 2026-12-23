@@ -68,7 +68,6 @@ def scrub(store, now, state, keep=lambda item: False):
 
 def tick(k, now):
     """Tick step: one slot per quiet episode, armed until DEBOUNCE passed, then ready for patrol."""
-    scrub(k.store, now, "expired")
     try:
         on = preferences(k.home)["lookback"]
     except ValueError:  # unreadable preferences end nothing

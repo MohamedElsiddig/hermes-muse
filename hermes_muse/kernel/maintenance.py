@@ -120,7 +120,7 @@ def goal_rows(k, now, found, seen):
     secret, tz, rows = people.hidden(found), k.tz(), []
     flagged, asked = k.store.meta("goal_flags", {}), goals.maintenance_asks(k, now, notifier.COUNTED)
     unreached = {}
-    for e in k.store.query("notice"):
+    for e in k.store.query("notice", contains=goals.MAINTENANCE):
         if e["payload"].get("maintenance") and e["state"] not in notifier.COUNTED:
             unreached[e["payload"].get("goal_id")] = unreached.get(e["payload"].get("goal_id"), 0) + 1
     for g in k.store.query("goal", state=goals.OPEN):
@@ -301,7 +301,7 @@ def clear(k, now, goal=None, secret=()):
         k.store.set_meta("maintenance", {})
         if goal:
             k.store.set_meta("goal_flags", {s: f for s, f in k.store.meta("goal_flags", {}).items() if s != goal})
-        recheck.forget_notices(k, [e for e in k.store.query("notice") if (p := e["payload"]).get("maintenance") and (
+        recheck.forget_notices(k, [e for e in k.store.query("notice", contains=goals.MAINTENANCE) if (p := e["payload"]).get("maintenance") and (
             goal and p.get("goal_id") == goal or secret and people.mentions(secret, f"{p.get('text')}\n{p.get('title')}"))], now)
 
 

@@ -173,11 +173,20 @@ def learns(p):
 ALLOWED = "topic_allowed"  # meta {topic_key: at}: sends and ignored notices up to then no longer rest that topic (kernel/ops.py)
 
 
+# No cooldown rule looks further back: a topic pause (up to 90 days) can rest on the first of up to 10 ignored notices, each
+# at most IGNORE_WINDOW (14 days) after the one before.
+HISTORY = (90 + 14 * (10 - 1) + 1) * D
+
+
 def history(store, now):
-    """The notices cooldowns are read from: those that may have reached the user, or were rated."""
+    """The notices cooldowns are read from: those that may have reached the user, or were rated, in the last HISTORY
+    (217 days, the longest any rule can rest on)."""
     from .notifier import SPENT
-    return [e for e in store.query("notice") if learns(e["payload"])
-            and (e["state"] in (*SPENT, "closed_unknown") or e["payload"].get("feedback"))]
+    since, model = now - HISTORY, '"model_text": true'  # the stored text of the flag, so SQL skips the rest unparsed
+    rows = {e["id"]: e for e in (*store.query("notice", state=(*SPENT, "closed_unknown"), touched=since, contains=model),
+                                 *store.query("notice", touched=since, contains='"feedback": {'))}
+    return sorted((e for e in rows.values() if learns(e["payload"]) and (e["state"] in (*SPENT, "closed_unknown") or e["payload"].get("feedback"))),
+                  key=lambda e: (-e["state_since"], e["id"]))
 
 
 def sent_at(e):
@@ -322,4 +331,4 @@ def record_decision(store, e, *, stage, reason, verdict, now, tz, until=None):
 
 def decisions_of(store, subject):
     """This notice's logged decisions, oldest first."""
-    return sorted((e["payload"] for e in store.query("decision") if e["payload"].get("subject") == subject), key=lambda p: p["at"])
+    return sorted((e["payload"] for e in store.query("decision", contains=subject) if e["payload"].get("subject") == subject), key=lambda p: p["at"])

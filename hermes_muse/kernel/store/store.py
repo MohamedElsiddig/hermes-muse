@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .machines import MACHINES, machine
+from .machines import D, MACHINES, machine
 
 SCHEMA = 1
 EVENT_DAYS = 30
@@ -25,9 +25,11 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
+FIELDS = [c.strip() for c in COLUMNS.split(",")]
+
+
 def entity(row):
-    keys = [c.strip() for c in COLUMNS.split(",")]
-    value = dict(zip(keys, row))
+    value = dict(zip(FIELDS, row))
     value["payload"] = json.loads(value.pop("payload_json"))
     return value
 
@@ -122,20 +124,46 @@ class Store:
         starts BEGIN IMMEDIATE afresh rather than upgrading a stale read snapshot.
         """
         db = self._db
+        shared = getattr(self._local, "shared", None)
         if db is not None:
             yield db
+        elif shared is not None:
+            shared.execute("BEGIN")  # a new snapshot per read, so a write made since is seen
+            try:
+                yield shared
+            finally:
+                shared.rollback()
         else:
             with Store(self.path, readonly=True, clock=self.clock).atomic() as reader:
                 db = reader._db
                 assert db is not None
                 yield db
 
+    @contextmanager
+    def reading(self):
+        """Keep one read connection for the reads made in this block (a tick makes hundreds); each read still starts a
+        fresh snapshot, so it sees what this thread or another process committed before it."""
+        if self.readonly or self._db is not None or getattr(self._local, "shared", None) is not None:
+            yield
+            return
+        db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=15, isolation_level=None)
+        try:
+            db.execute("PRAGMA busy_timeout=15000")
+            self._local.shared = db
+            yield
+        finally:
+            self._local.shared = None
+            db.close()
+
     def get(self, entity_id):
         with self._read() as db:
             row = db.execute(f"SELECT {COLUMNS} FROM entity WHERE id=?", (entity_id,)).fetchone()
         return entity(row) if row else None
 
-    def query(self, kind, *, state=None, natural_key=None, since=None, limit=None):
+    def query(self, kind, *, state=None, natural_key=None, since=None, limit=None, touched=None, contains=None, before=None):
+        """Rows of one kind, newest state first. `since` and `before` bound state_since and `touched` bounds the last write
+        (a rating or a note changes a row without moving its state). `contains` is a pre-filter on the stored JSON text: the caller
+        still checks the field itself."""
         sql, args = f"SELECT {COLUMNS} FROM entity WHERE kind=?", [kind]
         if state is not None:
             states = [state] if isinstance(state, str) else list(state)
@@ -145,11 +173,30 @@ class Store:
             sql, args = sql + " AND natural_key=?", args + [natural_key]
         if since is not None:
             sql, args = sql + " AND state_since>=?", args + [since]
+        if before is not None:
+            sql, args = sql + " AND state_since<?", args + [before]
+        if touched is not None:
+            sql, args = sql + " AND updated>=?", args + [touched]
+        if contains is not None:
+            sql, args = sql + " AND instr(payload_json, ?)>0", args + [contains]
         sql += " ORDER BY state_since DESC, id"
         if limit is not None:
             sql, args = sql + " LIMIT ?", args + [int(limit)]
         with self._read() as db:
             return [entity(r) for r in db.execute(sql, args)]
+
+    def purge(self, kind, states, before, limit=None):
+        """Delete up to `limit` finished rows of `kind` (end states only: untimed, and with no way out) whose state began
+        before `before`, with their events. Returns how many."""
+        m = machine(kind)
+        if not states or any(not m.terminal(s) or any(a == s for a, _ in m.edges) for s in states):
+            raise ValueError(f"purge takes end states of {kind}, not {states!r}")
+        where, args = f"kind=? AND state IN ({','.join('?' * len(states))}) AND state_since<?", [kind, *states, before]
+        chosen = f"SELECT id FROM entity WHERE {where} ORDER BY id" + (" LIMIT ?" if limit else "")
+        args = args + ([int(limit)] if limit else [])
+        with self.atomic():
+            self._db.execute(f"DELETE FROM event WHERE entity_id IN ({chosen})", args)
+            return self._db.execute(f"DELETE FROM entity WHERE id IN ({chosen})", args).rowcount
 
     def due(self, now=None, *, kind=None, limit=None):
         """Non-terminal entities whose deadline has passed, oldest first (uses the kind/state/deadline index)."""
@@ -264,7 +311,7 @@ class Store:
                         reason = "ttl" if row["deadline"] <= now else "attempts"
                         if self.transition(row["id"], exit_state, state=state, version=row["version"], reason=reason, now=now):
                             moved.append({"id": row["id"], "kind": kind, "from": state, "to": exit_state, "reason": reason})
-            self._db.execute("DELETE FROM event WHERE at<?", (now - EVENT_DAYS * 86400,))
+            self._db.execute("DELETE FROM event WHERE at<?", (now - EVENT_DAYS * D,))
         return moved
 
     def _event(self, entity_id, at, from_state, to_state, reason):

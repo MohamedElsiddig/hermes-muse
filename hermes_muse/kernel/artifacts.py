@@ -21,6 +21,7 @@ NOTHING_DONE = "Nothing has been sent, booked, bought or changed outside this fi
 UNVERIFIED = "\n\n(The file prepared with this could not be verified, so it is not attached.)"
 PENDING = ("drafted", "scheduled", "sending", "unknown")
 ENDED = ("withdrawn", "expired", "superseded")
+HELD = '"artifact": {'  # how a notice that brought a file reads in the stored text (Store.query contains)
 log = logging.getLogger(__name__)
 
 
@@ -112,12 +113,12 @@ def draft(k, key, prepared, *, now, **notice):
 def sweep(k, now):
     """Tick step: remove the files of notices that ended without being sent, unless a later notice shares the path."""
     def attached(state):
-        return [e for e in k.store.query("notice", state=state) if (e["payload"].get("artifact") or {}).get("state") == "attached"]
+        return [e for e in k.store.query("notice", state=state, contains=HELD) if (e["payload"].get("artifact") or {}).get("state") == "attached"]
 
     if not attached(ENDED):
         return 0
     with lock(k):
-        keep = {e["payload"]["artifact"]["path"] for e in k.store.query("notice") if e["state"] not in ENDED and e["payload"].get("artifact")}
+        keep = {e["payload"]["artifact"]["path"] for e in k.store.query("notice", contains=HELD) if e["state"] not in ENDED and e["payload"].get("artifact")}
         rows = attached(ENDED)
         for e in rows:
             meta = e["payload"]["artifact"]

@@ -287,10 +287,12 @@ def stale(p, now):
 
 def events(store, now):
     """Live notices of the last 7 days, newest first: what the user was told or is about to be."""
-    history = store.query("notice")
-    by_id = {e["id"]: e for e in history}
+    by_id = {e["id"]: e for e in store.query("notice", since=now - 7 * D)}
+    for e in list(by_id.values()):  # a supersede chain reaches back past the window; its older notices lend their aliases
+        while (up := e["payload"].get("supersedes")) and up not in by_id and (e := store.get(up)):
+            by_id[up] = e
     current, aliases = {}, {}
-    for e in history:
+    for e in by_id.values():
         root = e
         while root["payload"].get("supersedes") in by_id:
             root = by_id[root["payload"]["supersedes"]]
@@ -303,9 +305,10 @@ def events(store, now):
     return sorted(result, key=lambda e: (-e["state_since"], -e["payload"].get("generation", 0), e["id"]))
 
 
-def known(store, key, now):
-    """The notified event this notice key belongs to (its own key or an alias), or None."""
-    return next((e for e in events(store, now) if e["natural_key"] == key or key in e["payload"].get("keys", ())), None)
+def known(store, key, now, found=None):
+    """The notified event this notice key belongs to (its own key or an alias), or None. `found`: events() already read."""
+    return next((e for e in (events(store, now) if found is None else found)
+                 if e["natural_key"] == key or key in e["payload"].get("keys", ())), None)
 
 
 def recent(store, now, view=lambda e: e):
@@ -608,7 +611,8 @@ def due_items(k, now):
 def open_model_ask(store, now):
     """A model question still waiting for the user: kind ask, no goal or assignment, unanswered, and sending/unknown
     or sent within OPEN_ASK_AGE. Code questions (goal or assignment) are never returned."""
-    for e in store.query("notice", state=("sending", "unknown", "sent")):
+    rows = [*store.query("notice", state=("sending", "unknown")), *store.query("notice", state="sent", touched=now - OPEN_ASK_AGE)]
+    for e in sorted(rows, key=lambda e: (-e["state_since"], e["id"])):
         p = e["payload"]
         if (p.get("kind") == "ask" and not p.get("goal_id") and not p.get("assignment_id") and not p.get("answer")
                 and (e["state"] in ("sending", "unknown")

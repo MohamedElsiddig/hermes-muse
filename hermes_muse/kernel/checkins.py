@@ -394,15 +394,12 @@ def unsent(k, now):
 
 def tick(k, now):
     """Tick step: a row for every enabled slot that started (so one that never ran shows as missed), rows of what is off
-    or too old dropped, expired packets scrubbed, and the Check In Now timeout."""
+    or too old dropped, and the Check In Now timeout (an expired packet is clipped by packets.clip_expired)."""
     n = fail_now(k, now) + unsent(k, now)
     try:
         prefs = preferences(k.home)
     except ValueError:
         return n
-    for e in k.store.query("packet", state="expired", since=now - D):  # an unanswered packet keeps no titles either
-        if e["payload"].get("job") == "checkin" and clipped(e["payload"]) != e["payload"].get("context"):
-            patch(k.store, e["id"], reason="checkin:scrub", payload={"context": clipped(e["payload"])}, now=now)
     with k.store.atomic():
         state = dict(rows(k))
         for name, key, start in started(k, prefs, now):

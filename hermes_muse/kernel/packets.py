@@ -15,7 +15,8 @@ import json
 
 from .. import rules
 from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, notifier, opportunities, people, recheck, records, research, review, sources, suggestions, upkeep
-from .common import D, H, clip, local_day, one, patch, preferences
+from .common import D, H, local_day, one, patch, preferences
+from .common import clip as shorten
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
 
@@ -209,7 +210,7 @@ def intake_items(k, n, now, offered):
 
 
 def patrol_items(k, n, now, offered):
-    recent = [{"at": t["at"], "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
+    recent = [{"at": t["at"], "text": shorten(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
               if not intake.forgotten(k.store, keys.signal_key(t["session_id"], t["ref"]))][-5:]
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
@@ -277,7 +278,7 @@ def ponder_items(k, n, now, offered):
         "notices": notifier.recent(k.store, now, claims.veil(k))[:10],
         "signals": [{"at": e["payload"].get("created"), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
-                     "excerpt": clip(intake.item(e)["excerpt"], 300)} for e in signals],
+                     "excerpt": shorten(intake.item(e)["excerpt"], 300)} for e in signals],
         "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now),
     }
 
@@ -354,6 +355,30 @@ def stalls(k, job, now):
         if p["payload"].get("handled"):
             break
         n += 1
+    return n
+
+
+def clip(job, payload):
+    """What a packet of `job` keeps once it can no longer be answered (submitted, or expired): refs, hashes and settings,
+    never the notice, signal, conversation or title text it carried. {} for a job whose packet holds none."""
+    if job in ("recheck", "edition"):
+        return {"items": recheck.clipped(payload)}
+    if job == "checkin":
+        return {"context": checkins.clipped(payload)}
+    if job == "patrol":
+        return {"items": lookback.clipped(payload["items"])}
+    return {}
+
+
+def clip_expired(k, since, now):
+    """Tick step: clip the packets that expired or were submitted since `since` (a day back: the mark of the last full
+    tick is not trusted, a failed step or another process may have moved it). A clipped packet is skipped."""
+    n = 0
+    for e in k.store.query("packet", state=("expired", "submitted"), since=since):
+        kept = clip(e["payload"].get("job"), e["payload"])
+        if any(e["payload"].get(name) != value for name, value in kept.items()):
+            patch(k.store, e["id"], reason="packet:clip", payload=kept, now=now)
+            n += 1
     return n
 
 
@@ -532,11 +557,11 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
     out = []
     with k.store.atomic():
         observed = list(k.store.get(packet["id"])["payload"]["observed"])
-        seen = k.store.meta(PATROL_SEEN, {})
+        seen, told = k.store.meta(PATROL_SEEN, {}), notifier.events(k.store, now)  # nothing here drafts a notice
         for item in clean:
             item["ref"] = f"o{len(observed) + 1}"
             key, _ = notice_key(item["upstream_id"], [item["url"]] if item["url"] else [], item["title"], item["ts"] or now)
-            known = notifier.known(k.store, key, now)
+            known = notifier.known(k.store, key, now, told)
             annotation = assignments.annotate(k, item, table, observed)
             # duplicate: seen within 7 days, no live event to name with `about`, and no rule dispatch/forward
             at = seen.get(seen_hash(item))
@@ -736,13 +761,7 @@ def submit(k, packet_id, results, now):
         payload = {"handled": total, "submitted_at": e["payload"].get("submitted_at", now)}
         if outcomes:
             payload["results"] = {**(e["payload"].get("results") or {}), **outcomes}
-        if e["payload"].get("job") in ("recheck", "edition"):
-            payload["items"] = recheck.clipped(e["payload"])
-        elif e["payload"].get("job") == "checkin":
-            payload["context"] = checkins.clipped(e["payload"])
-        elif e["payload"].get("job") == "patrol":
-            payload["items"] = lookback.clipped(e["payload"]["items"])
-        return payload
+        return {**payload, **clip(e["payload"].get("job"), e["payload"])}
     with k.store.atomic():
         if not patch(k.store, packet["id"], "submitted", expect=("issued",), reason="submit", payload=done, now=now):
             patch(k.store, packet["id"], reason="submit", payload=done, now=now)  # a late or repeated submit on an expired/submitted packet

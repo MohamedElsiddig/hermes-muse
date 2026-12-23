@@ -14,9 +14,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .keys import notice_key, signal_key
+from .machines import D
 from .store import Store
 
-D = 86400
 BACKGROUND = ('[Cronjob "', '[ASYNC DELEGATION ', '[IMPORTANT:', '[Hermes Muse notification ',
               '[Hermes Muse background evidence]', '[Hermes Muse internal delivery]', '[Cron delivery: ')
 NOTICE = {"candidate": "drafted", "pending": "scheduled", "queued": "sending", "dispatching": "sending",

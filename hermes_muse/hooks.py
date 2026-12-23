@@ -32,7 +32,7 @@ from .host.sessions import job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
 from .kernel import commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
 from .kernel import usage as kernel_usage
-from .kernel.common import D, clip, local_day, preferences
+from .kernel.common import D, clip, local_day, one_line, preferences
 
 log = logging.getLogger(__name__)
 MEMORY_TOOLS = frozenset({"memory", "skill_manage", "hindsight_retain"})
@@ -41,10 +41,6 @@ SHOWN_TITLES = 3
 USAGE_WAIT = 2  # seconds the last flush of a cron run may wait for the Store
 TOKENS = {"input": "input_tokens", "output": "output_tokens", "cache_read": "cache_read_tokens",
           "cache_write": "cache_write_tokens", "total": "total_tokens"}
-
-
-def _one_line(value, limit):
-    return " ".join(str(value or "").split())[:limit]
 
 
 def _suggestion_instruction(sid, target, choices='["Yes","No"]', change=""):
@@ -60,8 +56,8 @@ def suggestion_line(row, tz):
     """One injected line for a pending suggestion whose ask notice is live (single line, payload values are redacted)."""
     kind, sid = row.get("kind"), row["id"]
     if kind == "commitment":
-        what = _one_line(row.get("what") or row.get("title"), suggestions.WHAT_MAX)
-        quote = _one_line(row.get("quote"), suggestions.QUOTE_MAX)
+        what = one_line(row.get("what") or row.get("title"), suggestions.WHAT_MAX)
+        quote = one_line(row.get("quote"), suggestions.QUOTE_MAX)
         head = [f'[Muse suggestion {sid}] Commitment: "{what}"']
         due = row.get("due_at")
         if type(due) in (int, float):
@@ -73,8 +69,8 @@ def suggestion_line(row, tz):
                   "user for the new time first if unknown)")
         return f"{'; '.join(head)}. " + _suggestion_instruction(
             sid, "commitment or reminder", '["Yes","No","Change time"]', change)
-    name = _one_line(row.get("name") or row.get("title"), suggestions.NAME_MAX)
-    summary = _one_line(row.get("summary"), suggestions.SUMMARY_MAX)
+    name = one_line(row.get("name") or row.get("title"), suggestions.NAME_MAX)
+    summary = one_line(row.get("summary"), suggestions.SUMMARY_MAX)
     weekday = row.get("weekday")
     if type(weekday) is not int or not 0 <= weekday <= 6:
         created = row.get("created")
@@ -86,7 +82,7 @@ def suggestion_line(row, tz):
             f"proposed schedule: weekly {suggestions.WEEKDAYS[weekday]} at {hour:02d}:00 profile time"]
     questions = [q for q in (row.get("questions") or []) if isinstance(q, str) and q.strip()]
     if questions:
-        head.append("open questions: " + "; ".join(_one_line(q, suggestions.QUESTION_MAX) for q in questions[:suggestions.QUESTIONS_MAX]))
+        head.append("open questions: " + "; ".join(one_line(q, suggestions.QUESTION_MAX) for q in questions[:suggestions.QUESTIONS_MAX]))
     return f"{'; '.join(head)}. " + _suggestion_instruction(
         sid, "goal", '["Yes","No"]', ' ("Yes" -> value="useful"; "No" -> value="not_useful")')
 
@@ -103,7 +99,7 @@ def commitments_line(rows, now, tz):
         p = e.get("payload") or {}
         due, reminded = p.get("due_at"), p.get("reminded_at")
         due_today = type(due) in (int, float) and datetime.fromtimestamp(due, tz).date() == today
-        reminded_recent = type(reminded) in (int, float) and now - 86400 <= reminded <= now
+        reminded_recent = type(reminded) in (int, float) and now - D <= reminded <= now
         if not (due_today or reminded_recent):
             continue
         parts = []
@@ -111,7 +107,7 @@ def commitments_line(rows, now, tz):
             parts.append(f"due {_stamp(due, tz)} profile time")
         if reminded_recent:
             parts.append(f"reminded {_stamp(reminded, tz)} profile time")
-        what = _one_line(p.get("what"), commitments.WHAT_MAX)
+        what = one_line(p.get("what"), commitments.WHAT_MAX)
         picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
                        f'{e["id"]} "{what}" {", ".join(parts)}'))
     if not picked:
@@ -147,7 +143,7 @@ def annual_date_line(rows, now, tz):
             continue
         lead = (occ - today).days
         when = "today" if lead == 0 else "in 1 day" if lead == 1 else f"in {lead} days"
-        label = _one_line(p.get("label"), dates.LABEL_MAX)
+        label = one_line(p.get("label"), dates.LABEL_MAX)
         picked.append(((occ, e["id"]),
                        f'{e["id"]} "{label}" ({p.get("kind")}) on {occ.isoformat()} ({when}, {lead}-day lead)'))
     if not picked:
@@ -291,7 +287,7 @@ class Hooks:
         if not rows:
             return ""
         return "[Muse cards] posted to the user in Bot Chat: " + "; ".join(
-            f'{e["id"]} "{_one_line(redact(notifier.text_of(e["payload"])), 200)}"' for e in rows[:SHOWN_TITLES])
+            f'{e["id"]} "{one_line(redact(notifier.text_of(e["payload"])), 200)}"' for e in rows[:SHOWN_TITLES])
 
     def deck_hint(self, now):
         """One line per live Start card, so the user's "start" or "hide" reaches the right notice; repeated each turn."""
