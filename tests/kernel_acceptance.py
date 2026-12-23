@@ -17609,6 +17609,65 @@ def part_v07_meetings(base):
     return k
 
 
+def part_v07_together(base):
+    """v0.7 with all five switches on: the runway's commitment notices beside the due reminder, a meeting prep notice beside
+    the brief's reply-debt lines, the reserved `meeting` topic, and a patrol context and tick with no errors."""
+    from hermes_muse.kernel import commitments, notifier as notifier_
+    from hermes_muse.kernel.store import keys as store_keys
+    clock = [T0]
+    switches = {s_: True for s_ in ("meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")}
+    k = Kernel(make_home(base, {**switches, "brief": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None,
+                                "time_sensitive_per_day": None, "daily_max": None, "urgent_per_day": 50}),
+               adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+    due = T0 + 20 * D
+    c = commitments.add(k, "chat:together", what="Together errand", due_at=due, now=T0)
+    start, end = T0 + 3 * H, T0 + 4 * H
+
+    def patrol(items):
+        for e in k.store.query("packet", state="issued"):
+            k.submit(e["id"], [], clock[0])
+        pk = k.build_packet("patrol", clock[0])
+        pk["observed"] = k.observe(pk["id"], items[0], items[1], now=clock[0]) if items else None
+        return pk
+
+    patrol(("mail:work", [{"title": "Lease renewal", "upstream_id": "u-lease", "reply": {
+        "thread": "lease", "owed_by": "user", "last_at": T0 - 5 * D, "name": "Ana", "with": ["ana@example.test"]}}]))
+    patrol(("calendar:work", [{"title": "Board sync", "upstream_id": "e1@r", "event": {
+        "id": "e1", "start": start, "end": end, "attendees": 4, "external": 1, "response": "accepted"}}]))
+    clock[0] = start - 60 * 60
+    pk = patrol(None)
+    item = next((i for i in pk["items"] if i["kind"] == "meeting"), None)
+    check("v07 together: the patrol packet builds with every switch on and offers the meeting", item is not None and "capture" in pk["context"], pk["context"].keys())
+    out = k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "text": "Board sync at 13:00 with 1 outside guest.",
+                               "topic": "whatever", "type": "alert"}])[0]
+    prep = k.store.get(out["notice"])
+    check("v07 together: the prep notice carries the reserved meeting topic, and a model notice naming it is refused",
+          prep["payload"]["topic"] == notifier_.MEETING_TOPIC == "meeting" and "meeting" in notifier_.RESERVED_TOPICS
+          and prep["payload"]["topic"] in notifier_.RESERVED_TOPICS, prep["payload"])
+    pk = patrol(("mail:work", [{"title": "Plain note", "upstream_id": "u-plain"}]))
+    item = pk["observed"]["items"][0]
+    got = k.submit(pk["id"], [{"candidate_ref": item["ref"], "verdict": "send", "priority": "ordinary", "text": "Plain.", "topic": "meeting", "type": "alert"}])[0]
+    check("v07 together: a patrol-written notice on topic meeting is refused as reserved", "reserved" in str(got.get("error")), got)
+
+    report0 = k.tick()  # the reply thread is still fresh: today's brief lists it
+    brief_note = next((n for n in k.store.query("notice") if n["natural_key"].startswith("brief:")), None)
+    text = (brief_note or {}).get("payload", {}).get("text", "")
+    check("v07 together: the daily brief lists the owed reply while the meeting prep notice stays untouched",
+          brief_note is not None and "Replies you owe" in text and "Lease renewal" in text and k.store.get(prep["id"])["state"] == prep["state"], text)
+    clock[0] = due - 7 * D + H
+    report = k.tick()
+    run7 = store_keys.runway_notice_key(c["id"], due, 7)
+    clock[0] = due
+    report2 = k.tick()
+    due_key = store_keys.commitment_notice_key(c["id"], due)
+    keys_ = {n["natural_key"] for n in k.store.query("notice")}
+    check("v07 together: the runway notice and the due reminder are separate notices with their own keys, both drafted",
+          run7 in keys_ and due_key in keys_ and run7 != due_key, sorted(keys_))
+    check("v07 together: every tick and packet with all five switches on ran without errors",
+          not report0.get("errors") and not report.get("errors") and not report2.get("errors") and not k.build_packet("patrol", clock[0]).get("errors"), [report.get("errors"), report2.get("errors")])
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -17624,7 +17683,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_together", part_v07_together)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)
