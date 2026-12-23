@@ -880,6 +880,36 @@ contain any send, pay, book, merge, run, delete or similar verb; a card's text m
 done. Start stays advisory: the prepare-only rule is an instruction to the user's own turn, not a tool fence. The
 turn's card line quotes the notice title as untrusted data.
 
+## Reply debt (F3, `reply_debt`)
+
+`kernel/replies.py` keeps one `reply_debt` row per mail thread the patrol reported (`reply`: `thread`, `owed_by` user, other or
+none, `last_at`, `name`, `with`). `open` is due a week after the thread was last seen, so a thread the patrol stops seeing
+expires; `closed` (answered) goes after 30 days; `expired` is an end state, so a thread seen again afterwards is a new row.
+Addresses are not stored (they stay in the patrol item, blanked 30 days after the packet closed). Threads owed for 3 days
+(a constant) appear as two daily-brief lines ("Replies you owe", "Waiting for replies": at most 3 titles each, then "+N
+more") and as the `replies` input of the weekly digest; nothing is ever notified per thread. A thread whose other party
+an open `waiting_on` loop already holds is not listed twice. Titles and names with a sensitive word or a Sensitive
+person are never stored, and a page that turns Sensitive later hides the row. `forget(kind=reply_debt)` blanks the words, closes the row and writes a tombstone so the
+patrol cannot rebuild it. With the switch off no row is created or shown, and the brief and weekly are byte-identical.
+
+## Draft cards (F14, `drafts`)
+
+A draft card is a Start card with `card.draft = {channel, to, subject, body, hash}` instead of `prompt`. The patrol attaches it
+with `prepared.send {channel, to, subject}` on a `prepared.kind=draft` send of an observed item, and only while `drafts` is
+on. Recipients must be addresses of the source item's `reply.with` (never model-chosen); the draft may not claim it was sent
+or touch a sensitive topic. Otherwise the notice and its file still go, without a card (`card: refused: <why>`). The live-card
+limit (3), Hide, Undo and topic rest are shared with Start cards. Muse code never sends. In the user's own live turn the
+hook line tells the agent to ask once with native `clarify` (Not now, Send, Edit, Don't send, in that order, so the
+first choice, which Hermes marks "(Recommended)", writes nothing). Send is `feedback(value=send)`: one transition `ready`
+to `started` inside a single transaction, bound to the hash of the exact text and recipients (and to the prepared file
+being unchanged), valid 72 hours, returning the text and recipients for the agent to send once with its own tool. A second
+send, a send after edit, hide, expiry or a changed draft is refused. Edit (`value=edit`) ends Muse's approval; Don't send is
+the existing hide. On timeout, cancel or typing instead, nothing is sent and the draft stays until it expires. Only a user turn
+can approve: cron, child, automation, group and other are refused, and `AUTOMATION` is unchanged. The Desktop card has
+Don't send and Undo only, no Send button. The tick step `cards` cuts an ended draft card (expired, sent, edited, hidden past
+the Undo window, or voided by forgetting its file) to `{channel, hash, recipients}` and logs `draft_expired` once; the decision log
+(stage `draft`: approved, declined, edited, expired) holds ids and enums only.
+
 ## In-turn companion
 
 `kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments, open loops or

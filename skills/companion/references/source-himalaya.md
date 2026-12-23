@@ -21,6 +21,8 @@ Not connected when the binary is missing, the account is absent, or the server r
 
 Patrol `source_id`: `mail:<configured account name>`. Observe each relevant message with its Message-ID as `upstream_id`, and the subject and sender in `title`.
 
+When the patrol's packet lists `reply` in `context.capture`, also read the Sent folder (`himalaya envelope list --account <name> --folder <Sent folder> …`) to tell who wrote last, and add `reply` to a thread that is waiting on someone (`owed_by` user or other, `last_at`, the other party's `name`, and the addresses a reply would go to in `with`; `none` when answered). Nothing is written to a mailbox.
+
 ## Known limits
 
 Date filters are whole days; without `--preview` reading changes the seen flag; very large folders are slow over IMAP.

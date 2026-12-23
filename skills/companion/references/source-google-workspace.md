@@ -35,6 +35,8 @@ In a patrol or watch run only one plain reading command per call runs, so write 
 
 Calendar events follow the strict [calendar](calendar.md) contract: `start.dateTime` (RFC3339) or `start.date` (all-day, end date already exclusive) with the event or calendar `timeZone`; `recurringEventId` plus `originalStartTime` as `occurrence_id`; `status:"cancelled"` instances stay as evidence; `transparency:"transparent"` or the user's declined response means `busy:false`; `iCalUID` as `uid`; `htmlLink` as locator. Patrol `source_id`s: `calendar:<address label>` and `mail:<address label>`; a Gmail message's `upstream_id` is its message id, and an event's is its id plus `updated`.
 
+When the patrol's packet lists `reply` in `context.capture`, also search the sent mail (`gmail search "in:sent"` for the thread) to tell who wrote last, and add `reply` to a thread that is waiting on someone (`owed_by` user or other, `last_at`, the other party's `name`, and the addresses a reply would go to in `with`; `none` when answered). Nothing is written to a mailbox.
+
 ## Known limits
 
 The compatibility wrapper truncates at `--max` without a continuation token; Google Tasks needs gws or another recorded route; OAuth tokens can expire or be revoked, which is a not-connected state, not a read failure.

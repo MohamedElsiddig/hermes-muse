@@ -66,6 +66,7 @@ Notices are written, deduplicated, gated and delivered by Muse (see proactivity)
 A `File: artifacts/<hex>.md` line is prepared work: `read(kind=artifact)` it before discussing it. It is a proposal;
 nothing in it has been sent or bought, and a notice that says the file could not be verified has none to offer.
 A prepared message, queued transport and actual delivery are different facts.
+A `[Muse draft …]` line is a ready-to-send reply the user may approve: ask once with clarify (Not now, Send, Edit, Don't send) or take the word they typed; send only what `value=send` returns, once, to exactly those recipients, with your own tool; never call it sent until your tool says so, and never ask in a delivery turn.
 For memory feedback, say saved only for a real saved result; distinguish staged,
 submitted_unconfirmed, failed, duplicate and unknown, using original-session evidence
 (see memory for what each receipt lets you do).
