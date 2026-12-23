@@ -8,7 +8,7 @@ from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import Part, tolerant
+from . import HOST_ERROR, Part, tolerant
 
 # Allowlist, fail closed: an unlisted source is never user authority; probe `signal_purity` reports it.
 USER_SOURCES = frozenset({
@@ -651,14 +651,22 @@ class Sessions(Part):
         return row["source"] if row else ""
 
     def latest_turn(self, session_id):
-        """{display_kind, content} of the session's latest live user row, else None. Raises when unreadable: the caller
-        fails closed."""
+        """{id, display_kind, content} of the session's latest live user row, else None. Raises when unreadable: the
+        caller fails closed."""
         if not session_id or not self.path.exists():
             return None
         with reader(self.path) as db:
-            row = db.execute("SELECT display_kind, content FROM messages WHERE session_id = ? AND role = 'user' "
+            row = db.execute("SELECT id, display_kind, content FROM messages WHERE session_id = ? AND role = 'user' "
                              "AND active = 1 ORDER BY id DESC LIMIT 1", (str(session_id),)).fetchone()
         return dict(row) if row else None
+
+    @tolerant(lambda: {"status": HOST_ERROR})
+    def live_turn(self, session_id):
+        """{ref, text, machinery} of the latest live user row (ref as intake's signal id), None when there is none, and
+        {status: host_error} when unreadable: a write that needs the row must tell the two apart."""
+        row = self.latest_turn(session_id)
+        return row and {"ref": f"{session_id}:{row['id']}", "text": row["content"] or "",
+                        "machinery": machinery(row["display_kind"], row["content"])}
 
     @tolerant(lambda: None)
     def job_of(self, session_id):

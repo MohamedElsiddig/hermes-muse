@@ -1,7 +1,7 @@
 """Model surface (design 2.6): one action table from which the tool schemas, argument validation, dispatch
 and the skill's interface reference are all generated; there is no second, hand-written field list.
 
-muse_manage: the main session's 17 user-semantic actions (14 writes, 3 reads). A cron run may use only
+muse_manage: the main session's 18 user-semantic actions (15 writes, 3 reads). A cron run may use only
 read, calendar_view and content_write of notes/dreams/alignment; a delegated child only reads.
 muse_job: a Muse job run's read / observe / submit against the packet in its Script Output; the submit
 result shapes are kernel.packets.SCHEMAS. Code fills every ID, key, next_check and managed revision;
@@ -16,10 +16,12 @@ from pathlib import Path
 
 from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
+from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, fence, goals, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
+from .kernel.store import keys
 from .locks import file_lock
 from . import rules
 
@@ -146,8 +148,14 @@ MAIN = {  # action: (kind, summary, data schema)
                  obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered", "start", "hide", "undo", "send", "edit"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
-    "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.",
-                          obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX))),
+    "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat.",
+                          obj(["id"], id=ID, state=enum("done", "dropped"), due_at=TIME, what=text(commitments.WHAT_MAX),
+                              prepare=text(commitments.PREPARE_MAX), repeat=enum(*commitments.REPEATS, "none"),
+                              every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
+    "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message; the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
+                          obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
+                              due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
+                              repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
                obj(["kind", "id"], kind=enum(*FORGETTABLE), id=ID, expected_revision=text(80))),
     "watch_create": ("write", "Watch something for an open goal on a schedule; the run reports only when the stop condition is met or something changed.",
@@ -494,11 +502,41 @@ class Surface:
     def muse_manage_feedback(self, d, call):
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"))
 
+    def own_turn(self, call, quote, field):
+        """Refuse unless `quote` is the user's own words in their live message (never pasted or injected text)."""
+        turn = self.k.adapter.sessions.live_turn(call.get("session_id"))
+        if turn and turn.get("status") == HOST_ERROR:
+            raise DomainError("host_unavailable", "Muse could not read this conversation's latest message; try again")
+        if not turn or turn["machinery"]:
+            raise PermissionError("this turn is not the user's own message")
+        if not intake.own_words(turn["text"], commitments.text(quote, field, commitments.QUOTE_MAX, required=True)):
+            raise bad(f"data.{field}", "must be the user's own words from their current message")
+        return turn
+
+    def muse_manage_commitment_create(self, d, call):
+        turn = self.own_turn(call, d["quote"], "quote")
+        if d.get("prepare"):
+            self.own_turn(call, d["prepare"], "prepare")
+        due = self.time(d["due_at"]) if "due_at" in d else None
+        ref = keys.signal_key(call["session_id"], turn["ref"])
+        before = any(c["payload"].get("signal_ref") == ref for c in self.k.store.query("commitment"))
+        e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=d["quote"], due_at=due,
+                            timed=commitments.has_time(d.get("due_at")), extra=commitments.extras(d, due, self.k.tz()),
+                            origin="chat", now=self.now())
+        return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
+                "repeat": (e["payload"].get("repeat") or {}).get("every")}
+
+    def iso(self, at):
+        return datetime.fromtimestamp(at, self.k.tz()).isoformat() if type(at) in (int, float) else None
+
     def muse_manage_commitment_update(self, d, call):
-        if not ({"state", "due_at", "what"} & set(d)):
-            raise bad("data.state", "give at least one of state, due_at or what")
-        if "state" in d and ({"due_at", "what"} & set(d)):
-            raise bad("data.state", "state cannot be combined with due_at or what")
+        fields = {"state", "due_at", "what", *commitments.EXTRA_FIELDS}
+        if not (fields & set(d)):
+            raise bad("data.state", "give at least one of state, due_at, what, prepare, repeat, every_days or output")
+        if "state" in d and (fields - {"state"}) & set(d):
+            raise bad("data.state", "state cannot be combined with the other fields")
+        if d.get("prepare"):
+            self.own_turn(call, d["prepare"], "prepare")
         e = self.entity("commitment", d["id"])
         now = self.now()
         if e["state"] != "open":
@@ -511,12 +549,14 @@ class Surface:
         else:
             commitments.update(self.k, e["id"], what=d.get("what"),
                                due_at=self.time(d["due_at"]) if "due_at" in d else commitments.UNSET,
-                               timed=commitments.has_time(d.get("due_at")), now=now)
+                               timed=commitments.has_time(d.get("due_at")), every_days=d.get("every_days"),
+                               **{f: d.get(f, commitments.UNSET) for f in ("prepare", "repeat", "output")}, now=now)
             result = "updated"
         row = self.k.store.get(e["id"])
         p = row["payload"]
-        due_at = (datetime.fromtimestamp(p["due_at"], self.k.tz()).isoformat()
-                  if type(p.get("due_at")) in (int, float) else None)
+        if row["state"] == "open" and d.get("state") == "done":
+            result = "next"  # a repeating commitment stays open at its next occurrence
+        due_at = self.iso(p.get("due_at"))
         return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
                 "what": p.get("what") or ""}
 

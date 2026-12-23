@@ -332,6 +332,7 @@ class Hooks:
                  self.suggestion_hint(), self.card_hint(now), self.deck_hint(now)]
         lines = [line for line in lines if line]
         lines += self.reply_hint(kwargs, now, lines)
+        lines += self.offer_hint(session_id, kwargs, now, lines)
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 
@@ -349,6 +350,17 @@ class Hooks:
             return [line] if items and len("\n".join(taken)) + len(line) < companion.BUDGET else []
         except Exception as exc:
             log.warning("Muse reply buttons skipped: %s", type(exc).__name__)
+            return []
+
+    def offer_hint(self, session_id, turn, now, taken):
+        """The one-time "Want a reminder?" line for this live message (companion.reminder_offer); a failure costs only it."""
+        try:
+            if migrating(self.k.home):
+                return []
+            line = companion.reminder_offer(self.k, session_id, turn.get("user_message"), turn.get("conversation_history"), now, taken)
+            return [line] if line else []
+        except Exception as exc:
+            log.warning("Muse reminder offer skipped: %s", type(exc).__name__)
             return []
 
     def companion_hint(self, turn, now, taken):

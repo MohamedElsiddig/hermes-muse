@@ -155,7 +155,7 @@ The user's reaction to a notice, interest, idea, commitment, annual date, review
 
 ### `commitment_update` (write)
 
-Change an open commitment for the user: done or dropped, or move its due time or wording. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice.
+Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat.
 
 | field | | type |
 |---|---|---|
@@ -163,6 +163,25 @@ Change an open commitment for the user: done or dropped, or move its due time or
 | `state` |  | done / dropped |
 | `due_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
 | `what` |  | string; ≤300 chars |
+| `prepare` |  | string; ≤500 chars |
+| `repeat` |  | day / weekdays / week / month / days / none |
+| `every_days` |  | integer; 2–30 |
+| `output` |  | answer / file / draft |
+
+### `commitment_create` (write)
+
+Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message; the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.
+
+| field | | type |
+|---|---|---|
+| `what` | required | string; ≤300 chars |
+| `quote` | required | string; ≤500 chars — the user's own words from their current message |
+| `due_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
+| `kind` |  | commitment / reminder |
+| `prepare` |  | string; ≤500 chars |
+| `repeat` |  | day / weekdays / week / month / days |
+| `every_days` |  | integer; 2–30 |
+| `output` |  | answer / file / draft |
 
 ### `forget` (write)
 

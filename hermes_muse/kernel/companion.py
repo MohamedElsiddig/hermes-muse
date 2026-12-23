@@ -11,6 +11,7 @@ shortcut: relevance is shared words and the patterns are English; match on meani
 import json
 import re
 
+from ..host import HOST_ERROR
 from ..host.sessions import redact
 from . import claims, commitments, goals, loops, notifier, people, recheck
 from .common import D, H, clip, preferences
@@ -30,6 +31,16 @@ NUDGE = ("If one obvious read-only check or draft would move one of these on, of
 PROMISE = re.compile(r"\bI(?:'ll| will|'m going to| am going to) (?:check|follow up|get back|look into|draft|prepare|"
                      r"keep an eye|watch|find out|confirm|update you)\b", re.I)
 HEDGED = re.compile(r"\b(?:if|would|can|could|unless|should|might|may|once you|when you)\b|\?", re.I)
+TIME_HINT = re.compile(  # shortcut: English wording only; the hourly intake still reads any language
+    r"\b(?:tomorrow|tonight|next (?:week|month|year|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due|renew\w*|"
+    r"remind\w*|need to|have to|must|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
+OFFERS, OFFER_TTL, OFFER_MAX = "reminder_offers", 7 * D, 200
+OFFER = ('[Muse reminder offer] If this message names something the user must do or remember at a time, ask ONCE now with native '
+         'clarify "Want a reminder?" and choices ["Not now","Yes, <your proposed local time>","Change time"(,"Repeat <pattern>" only '
+         'if they implied one)]; on Yes call muse_manage commitment_create with what, their own words as quote and due_at (repeat '
+         "for a pattern); Change time: ask for the time in plain text, then create. Not now or a cancel writes nothing. Do not ask "
+         "if it is small talk or already handled.")
 REPLIES = {  # the whole message, and nothing else
     "not_useful": r"(?:that(?:'s| is| was)? |this is )?(?:not (?:this(?: one)?|useful|helpful|relevant|interested)|isn't useful)",
     "stop": r"(?:please )?(?:stop (?:telling|reminding) me about (?:this|that)|don't tell me about (?:this|that) again|no more of these)",
@@ -192,6 +203,32 @@ def promises(text):
 
 # shortcut: a captured promise may echo text Muse had read (mail, a page); it is only ever quoted back as a one-line
 # title, so filter by source if that is not enough.
+def reminder_offer(k, session_id, message, history, now, taken=()):
+    """The in-turn "Want a reminder?" line for a live user message that sounds like something to remember, once per
+    message: the message is marked offered (meta reminder_offers, ids only) so intake does not ask again. Nothing when
+    proactive is off, the topic is blocked or preferences are unreadable, the message is already a commitment or was
+    offered, or it answers a Muse delivery (reply buttons own that turn)."""
+    if not isinstance(message, str) or not TIME_HINT.search(message) or answered(history, message):
+        return None
+    try:
+        prefs = preferences(k.home)
+    except ValueError:
+        return None
+    turn = k.adapter.sessions.live_turn(session_id)
+    if (not prefs["proactive"] or notifier.COMMITMENT_TOPIC in prefs["blocked_topics"] or not turn
+            or turn.get("status") == HOST_ERROR or turn["machinery"]
+            or len("\n".join(taken)) + len(OFFER) >= BUDGET):
+        return None
+    ref = turn["ref"]
+    with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no offer this turn
+        seen = {r: v for r, v in (k.store.meta(OFFERS) or {}).items() if now - v["at"] < OFFER_TTL}
+        if ref in seen or any(c["payload"].get("signal_ref") == ref for c in k.store.query("commitment")):
+            return None
+        seen[ref] = {"at": now}
+        k.store.set_meta(OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
+    return OFFER
+
+
 def capture(k, response, message, now):
     said = promises(response)
     if not said or claims.sensitive(str(message or "")):

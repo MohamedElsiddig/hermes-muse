@@ -8,10 +8,17 @@ The tick step `commitments` drafts one ordinary `tell` notice per open dated com
 muse-commitment, notice key commitment:<id>:<due_at>, evidence commitment:<id>, text built from what and quote)
 and sets reminded_at, even when the draft already exists or is withdrawn by blocked_topics; invalid preferences
 fail the step before anything is marked. Updating due_at clears reminded_at so a new due time reminds again.
+
+Optional extras (v0.8, all absent on a plain row): `prepare` (the user's own instruction, redacted), `output`, and
+`repeat` {every, n, weekday, day, at} with `occurrence` (the scheduled time, apart from a snoozed due_at) and
+`occurrences`. One row is one series: done advances it to the next occurrence (`advance`), dropped ends it, a due_at
+change alone moves only the current occurrence. `origin: chat` marks a row made in the live turn (commitment_create).
 """
 import re
-from datetime import datetime
+from calendar import monthrange
+from datetime import date, datetime, time, timedelta
 
+from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import notifier
 from .common import D, one, patch, preferences
@@ -23,6 +30,11 @@ OPEN_LISTED = 20
 KEEP = 7 * D
 UNDATED = 14 * D
 UNSET = object()
+PREPARE_MAX = 500
+REPEATS = ("day", "weekdays", "week", "month", "days")
+OUTPUTS = ("answer", "file", "draft")
+EVERY_DAYS = (2, 30)
+EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 
 
 def text(value, field, limit, *, required=False):
@@ -48,8 +60,68 @@ def _due(value, field="due_at"):
     return float(value)
 
 
-def _deadline(due_at, created):
+def _deadline(due_at, created, repeat=None, occurrence=None, tz=None):
+    if repeat:  # a series lives until a week after its next occurrence
+        return next_due(occurrence, repeat, max(due_at, occurrence), tz) + KEEP
     return due_at + KEEP if due_at is not None else created + UNDATED
+
+
+def _step(day, repeat):
+    every = repeat["every"]
+    if every == "month":
+        year, month = day.year + day.month // 12, day.month % 12 + 1
+        return date(year, month, min(repeat["day"], monthrange(year, month)[1]))
+    day += timedelta(days=repeat["n"] if every == "days" else 7 if every == "week" else 1)
+    while every == "weekdays" and day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def next_due(occurrence, repeat, after, tz):
+    """The first occurrence after `after` (epoch) of a series anchored at `occurrence`, at the series' local time of
+    day; a time in a DST gap moves forward and an ambiguous one takes its first occurrence (calendar.local_boundary)."""
+    day = datetime.fromtimestamp(occurrence, tz).date()
+    clock = time.fromisoformat(repeat["at"]) if repeat.get("at") else datetime.fromtimestamp(occurrence, tz).time()
+    for _ in range(400):  # a guard: any valid rule passes `after` within a year of steps
+        day = _step(day, repeat)
+        at = local_boundary(datetime.combine(day, clock), tz).timestamp()
+        if at > after:
+            return at
+    raise ValueError("repeat has no next occurrence")
+
+
+def extras(raw, due_at, tz):
+    """Validated payload fields for the optional extras prepare, output, repeat and every_days of `raw`; {} when none is
+    given. A repeat is anchored at due_at: code derives its weekday, day and time of day, never the model."""
+    out = {}
+    if raw.get("prepare") is not None:
+        if due_at is None:
+            raise ValueError("prepare needs a due time")
+        out["prepare"] = text(raw["prepare"], "prepare", PREPARE_MAX, required=True)
+    if raw.get("output") is not None:
+        if raw["output"] not in OUTPUTS:
+            raise ValueError(f"output must be one of {', '.join(OUTPUTS)}")
+        if "prepare" not in out:
+            raise ValueError("output needs prepare")
+        out["output"] = raw["output"]
+    every, n = raw.get("repeat"), raw.get("every_days")
+    if every is None:
+        if n is not None:
+            raise ValueError("every_days needs repeat=days")
+    else:
+        if every not in REPEATS:
+            raise ValueError(f"repeat must be one of {', '.join(REPEATS)}")
+        if due_at is None:
+            raise ValueError("repeat needs a due time")
+        if every == "days" and not (type(n) is int and EVERY_DAYS[0] <= n <= EVERY_DAYS[1]):
+            raise ValueError(f"every_days must be an integer {EVERY_DAYS[0]}-{EVERY_DAYS[1]} for repeat=days")
+        if every != "days" and n is not None:
+            raise ValueError("every_days applies only to repeat=days")
+        local = datetime.fromtimestamp(due_at, tz)
+        out["repeat"] = {"every": every, **({"n": n} if every == "days" else {}), "weekday": local.weekday(),
+                         "day": local.day, "at": local.strftime("%H:%M")}
+        out["occurrence"], out["occurrences"] = due_at, 0
+    return out
 
 
 def has_time(value):
@@ -62,9 +134,10 @@ def _payload(kind, what_clean, quote_clean, due_at, signal_ref, created, reminde
             "signal_ref": signal_ref, "created": created, "reminded_at": reminded_at, "timed": bool(timed and due_at is not None)}
 
 
-def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, timed=False, now):
+def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, timed=False, extra=None, origin=None, now):
     """Create a commitment for one signal: idempotent by natural key, at most one commitment per signal, and
-    a forgotten natural key (tombstone) refuses old evidence."""
+    a forgotten natural key (tombstone) refuses old evidence. `extra` is `extras()` output; a signal that already
+    holds a commitment made in the live turn (origin chat) returns it with existing=True instead of an error."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     what_clean = text(what, "what", WHAT_MAX, required=True)
@@ -74,22 +147,29 @@ def add(k, signal_ref, *, kind="commitment", what, quote=None, due_at=None, time
         raise ValueError("a reminder needs due_at")
     signal_ref = str(signal_ref)
     key = keys.commitment_key(signal_ref, what_clean)
-    payload = _payload(kind, what_clean, quote_clean, due, signal_ref, now, timed=timed)
-    deadline = _deadline(due, now)
+    payload = {**_payload(kind, what_clean, quote_clean, due, signal_ref, now, timed=timed), **(extra or {}),
+               **({"origin": origin} if origin else {})}
+    deadline = _deadline(due, now, payload.get("repeat"), payload.get("occurrence"), k.tz())
     with k.store.atomic():
         if one(k.store, "tombstone", key):
             raise ValueError("this commitment was forgotten; old evidence cannot recreate it")
         existing = one(k.store, "commitment", key)
         if existing:
             return existing
-        if any(e["payload"].get("signal_ref") == signal_ref for e in k.store.query("commitment")):
+        same = [e for e in k.store.query("commitment") if e["payload"].get("signal_ref") == signal_ref]
+        if same:
+            chat = next((e for e in same if e["payload"].get("origin") == "chat"), None)
+            if chat:
+                return {**chat, "existing": True}
             raise ValueError("this message already has a commitment; one per signal")
         return k.store.create("commitment", key, payload, deadline=deadline, now=now, reason="commitment:add")
 
 
-def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, timed=False, now):
+def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, timed=False, prepare=UNSET, repeat=UNSET,
+           every_days=None, output=UNSET, now):
     """Change an open commitment; what/kind must stay valid, a reminder needs a due time, and setting due_at
-    clears reminded_at so the new time reminds again."""
+    clears reminded_at so the new time reminds again. `prepare` "" clears it (and the output); `repeat` starts a new
+    series anchored at the resulting due time, "none" ends it; due_at alone on a series moves only this occurrence."""
     if kind is not None and kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     what_clean = text(what, "what", WHAT_MAX, required=True) if what is not None else None
@@ -119,15 +199,69 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         payload = {"what": new_what, "quote": new_quote, "kind": new_kind, "due_at": new_due, "reminded_at": reminded}
         if due_clean is not UNSET:
             payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
+        payload.update(extras_update(k, p, new_due, prepare, repeat, every_days, output))
+        if due_clean is not UNSET and "prep" in p:
+            payload["prep"] = None  # a new time runs the prepared run again
+        series = payload.get("repeat", p.get("repeat"))
         moved = patch(k.store, entity_id, reason="commitment:update", payload=payload,
-                      deadline=_deadline(new_due, created), now=now)
+                      deadline=_deadline(new_due, created, series, payload.get("occurrence", p.get("occurrence")), k.tz()), now=now)
         if moved and changed and due_clean is not UNSET:
             withdraw_notices(k, entity_id, "commitment:updated", now)
         return moved
 
 
+def extras_update(k, p, due, prepare, repeat, every_days, output):
+    """Payload fields an update's extras change (none when it gives none). Validated on the resulting state."""
+    if (prepare, repeat, output) == (UNSET, UNSET, UNSET) and every_days is None:
+        return {}
+    kept = p.get("prepare") if prepare is UNSET else (prepare.strip() or None) if isinstance(prepare, str) else prepare
+    if kept is None and output not in (UNSET, None):
+        raise ValueError("output needs prepare")
+    raw = {"prepare": kept, "output": (p.get("output") if output is UNSET else output) if kept else None}
+    anchor = repeat not in (UNSET, "none")
+    if anchor:
+        raw.update(repeat=repeat, every_days=every_days)
+    elif every_days is not None:
+        raise ValueError("every_days needs repeat=days")
+    got = extras(raw, due, k.tz())
+    fields = {"prepare": got.get("prepare"), "output": got.get("output")}
+    if repeat == "none":
+        fields.update(repeat=None, occurrence=None)
+    elif anchor:
+        fields.update(repeat=got["repeat"], occurrence=got["occurrence"], occurrences=p.get("occurrences", 0))
+    return {f: v for f, v in fields.items() if p.get(f) != v}
+
+
+def advance(k, e, after, reason, now):
+    """Move a repeating commitment to its next occurrence after `after` (inside the caller's transaction): the
+    reminder and prepared run are re-armed, the old occurrence's unsent notices are withdrawn."""
+    p, tz = e["payload"], k.tz()
+    at = next_due(p["occurrence"], p["repeat"], max(after, p["occurrence"]), tz)
+    moved = patch(k.store, e["id"], reason=reason, now=now, deadline=_deadline(at, p["created"], p["repeat"], at, tz),
+                  payload={"occurrence": at, "due_at": at, "reminded_at": None, "prep": None,
+                           "occurrences": p.get("occurrences", 0) + 1})
+    withdraw_notices(k, e["id"], reason, now)
+    return moved
+
+
+def rollover(k, now):
+    """Tick: a repeating commitment whose current occurrence was reminded moves on once its next occurrence is due, so
+    an unanswered daily reminder still fires every day; never late or twice (a profile that was off gets the current one)."""
+    moved = 0
+    for e in k.store.query("commitment", state="open"):
+        p = e["payload"]
+        if not p.get("repeat") or p.get("reminded_at") is None or next_due(p["occurrence"], p["repeat"], p["occurrence"], k.tz()) > now:
+            continue
+        with k.store.atomic():
+            cur = k.store.get(e["id"])
+            if cur["state"] == "open" and cur["payload"].get("reminded_at") is not None and cur["payload"].get("occurrence") == p["occurrence"]:
+                moved += bool(advance(k, cur, now, "commitment:next", now))
+    return moved
+
+
 def close(k, entity_id, state, now):
-    """Finish an open commitment as done or dropped; replaying any other state is refused."""
+    """Finish an open commitment as done or dropped; replaying any other state is refused. Done on a repeating one
+    schedules its next occurrence and leaves it open; dropped ends the series."""
     if state not in ("done", "dropped"):
         raise ValueError("state must be done or dropped")
     with k.store.atomic():
@@ -136,6 +270,9 @@ def close(k, entity_id, state, now):
             raise KeyError(f"unknown commitment {entity_id!r}")
         if e["state"] != "open":
             raise ValueError(f"commitment is {e['state']}, not open")
+        if state == "done" and e["payload"].get("repeat"):
+            # an occurrence that is not due yet stays: a second tap or a replay must not skip a reminder
+            return e if e["payload"]["occurrence"] > now else advance(k, e, now, "commitment:done", now)
         moved = patch(k.store, entity_id, state, expect=("open",), reason=f"commitment:{state}", now=now)
         if moved:
             withdraw_notices(k, entity_id, f"commitment:{state}", now)
@@ -152,11 +289,12 @@ def _notice_text(what, quote):
 def due(k, now):
     """Tick step: draft one ordinary reminder notice per open dated commitment due at or before now that has
     not been reminded yet, then set reminded_at. Invalid preferences raise before anything is marked."""
+    rolled = rollover(k, now)
     pending = [e for e in k.store.query("commitment", state="open")
                if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now
                and e["payload"].get("reminded_at") is None]
     if not pending:
-        return runway(k, now)
+        return rolled + runway(k, now)
     preferences(k.home)  # invalid metadata fails the step and leaves every commitment unmarked
     handled = 0
     for candidate in pending:
@@ -172,7 +310,7 @@ def due(k, now):
                            extra={"on_time": True} if p.get("timed") else None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
             handled += 1
-    return handled + runway(k, now)
+    return rolled + handled + runway(k, now)
 
 
 def runway(k, now):

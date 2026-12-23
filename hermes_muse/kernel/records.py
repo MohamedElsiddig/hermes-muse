@@ -127,7 +127,7 @@ def _forget_commitment(k, e, now):
     any unsent reminder naming it. Caller holds the Store transaction."""
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "commitment", "at": now}, now=now)
-    scrub = {"what": "", "quote": "", "forgotten": True}
+    scrub = {"what": "", "quote": "", "forgotten": True, **({"prepare": ""} if e["payload"].get("prepare") else {})}
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)

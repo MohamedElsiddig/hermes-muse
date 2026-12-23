@@ -15,7 +15,7 @@ from .store import signal_key
 DISPOSITIONS = ("saved", "ignored", "context")
 QUIET_WAKE_AFTER, QUIET_WAKES_PER_DAY = 300, 3
 ACTIONS = ("add", "update", "done", "drop", "suggest")
-COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due")
+COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
@@ -79,6 +79,11 @@ def _check_quote(signal, quote, field="commitment.quote"):
     excerpt_text = redact((signal or {}).get("payload", {}).get("excerpt") or "")
     if not quote or _norm(quote) not in _norm(excerpt_text):
         raise ValueError(f"{field} must be text from the message excerpt")
+
+
+def own_words(excerpt, quote):
+    """Whether `quote` is the user's own contiguous words in `excerpt` (redacted and folded; not quoted, cut or forwarded text)."""
+    return bool(quote) and any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(excerpt or ""))
 
 
 def _own_blocks(text):
@@ -281,7 +286,18 @@ def _prepare(k, signal, raw, allowed, now):
         due = _parse_due(k, raw["due"], now) if "due" in raw else None
         if kind == "reminder" and due is None:
             raise ValueError("commitment.due is required for a reminder")
-        return action, {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": commitments.has_time(raw.get("due"))}
+        values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": commitments.has_time(raw.get("due")),
+                  "extra": {}, "prepare_refused": None}
+        if any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
+            if action == "suggest":
+                raise ValueError(f"commitment.{next(f for f in commitments.EXTRA_FIELDS if raw.get(f) is not None)} is not allowed for suggest")
+            values["extra"] = commitments.extras(raw, due, k.tz())
+            if "repeat" in values["extra"] and not quote:
+                raise ValueError("commitment.repeat needs the user's words in quote")
+            if "prepare" in values["extra"] and not own_words(signal["payload"].get("excerpt"), values["extra"]["prepare"]):
+                values["extra"] = {f: v for f, v in values["extra"].items() if f not in ("prepare", "output")}
+                values["prepare_refused"] = "quote_not_own_words"  # the commitment stays, without the instruction
+        return action, values
     if ref is None:
         raise ValueError(f"commitment.ref is required for {action}")
     if allowed is not None and ref not in allowed:
@@ -290,8 +306,8 @@ def _prepare(k, signal, raw, allowed, now):
     if entity is None or entity["kind"] != "commitment":
         raise ValueError(f"commitment.ref {ref!r} is not a known commitment")
     if action == "update":
-        if not any(f in raw for f in ("kind", "what", "quote", "due")):
-            raise ValueError("commitment update needs one of kind, what, quote or due")
+        if not any(f in raw for f in ("kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)):
+            raise ValueError("commitment update needs one of kind, what, quote, due, prepare, repeat or output")
         if entity["state"] != "open":
             raise ValueError(f"commitment is {entity['state']}, not open")
         p = entity["payload"]
@@ -308,9 +324,17 @@ def _prepare(k, signal, raw, allowed, now):
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
             raise ValueError("commitment.due is required for a reminder")
+        extra = {f: raw[f] for f in commitments.EXTRA_FIELDS if raw.get(f) is not None}
+        refused = None
+        if extra:
+            commitments.extras_update(k, p, resulting_due, *(extra.get(f, commitments.UNSET) for f in ("prepare", "repeat")),
+                                      extra.get("every_days"), extra.get("output", commitments.UNSET))  # validate before any write
+            if "prepare" in extra and not own_words(signal["payload"].get("excerpt"), commitments.text(extra["prepare"], "commitment.prepare", commitments.PREPARE_MAX)):
+                extra = {f: v for f, v in extra.items() if f not in ("prepare", "output")}
+                refused = "quote_not_own_words"
         return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due,
-                          "timed": commitments.has_time(raw.get("due"))}
-    if any(f in raw for f in ("kind", "what", "quote", "due")):
+                          "timed": commitments.has_time(raw.get("due")), "extra": extra, "prepare_refused": refused}
+    if any(f in raw for f in ("kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)):
         raise ValueError(f"commitment.{action} accepts only action and ref")
     target = "done" if action == "done" else "dropped"
     if entity["state"] == target:
@@ -328,10 +352,11 @@ def _apply(k, signal, action, values, now, replayed=False):
                                        "timed": values["timed"]}, now=now)
     if action == "add":
         return commitments.add(k, signal["natural_key"], kind=values["kind"], what=values["what"],
-                               quote=values["quote"], due_at=values["due_at"], timed=values["timed"], now=now)
+                               quote=values["quote"], due_at=values["due_at"], timed=values["timed"],
+                               extra=values["extra"] or None, now=now)
     if action in ("done", "drop"):
-        if values.get("noop"):
-            return k.store.get(values["ref"])
+        if values.get("noop") or (replayed and (k.store.get(values["ref"]) or {}).get("payload", {}).get("repeat")):
+            return k.store.get(values["ref"])  # a replay must not advance a series a second time
         return commitments.close(k, values["ref"], "done" if action == "done" else "dropped", now)
     e = k.store.get(values["ref"])
     if e is None or e["kind"] != "commitment":
@@ -345,13 +370,15 @@ def _apply(k, signal, action, values, now, replayed=False):
                or (values["what"] is not None and values["what"] != p.get("what"))
                or (values["quote"] is not commitments.UNSET and values["quote"] != p.get("quote"))
                or (values["due_at"] is not commitments.UNSET and values["due_at"] != p.get("due_at")))
-    if not changed:
+    extra = values.get("extra") or {}
+    if not changed and not extra:
         if not replayed and values["due_at"] is not commitments.UNSET and p.get("reminded_at") is not None:
             return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
                                       due_at=values["due_at"], timed=values["timed"], now=now)
         return e
     return commitments.update(k, e["id"], kind=values["kind"], what=values["what"], quote=values["quote"],
-                              due_at=values["due_at"], timed=values["timed"], now=now)
+                              due_at=values["due_at"], timed=values["timed"], now=now,
+                              **{f: extra[f] for f in commitments.EXTRA_FIELDS if f in extra})
 
 
 def _apply_project(k, signal, values, now):
@@ -389,6 +416,7 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
     replayed = False
     moved = None
     loop_refused = None
+    noted = {}
     with k.store.atomic():
         e = one(k.store, "signal", ref)
         if e is None:
@@ -397,6 +425,11 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         if commitment is not None:
             allowed_ids = None if allowed is None else {str(x) for x in allowed}
             action, values = _prepare(k, e, commitment, allowed_ids, now)
+            if action in ("add", "suggest") and (k.store.meta("reminder_offers") or {}).get(e["natural_key"]):
+                # the live turn already asked about this message: a hedge is not asked again, and "Not now" is final
+                if action == "suggest" or not any(c["payload"].get("signal_ref") == e["natural_key"]
+                                                  and c["payload"].get("origin") == "chat" for c in k.store.query("commitment")):
+                    action, noted = None, {"commitment": "skipped", "commitment_reason": "offered_in_turn"}
         project_values = _prepare_project(e, project) if project is not None else None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         claim_values = _prepare_claim(e, claim) if claim is not None else None
@@ -414,7 +447,11 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
             moved = patch(k.store, e["id"], "disposed", expect=("new", "parked"), reason=f"intake:{disposition}",
                           payload={"disposition": disposition, "facts": facts, "goal_hint": goal_hint}, now=now)
             if action:
-                _apply(k, e, action, values, now)
+                made = _apply(k, e, action, values, now)
+                if action == "add" and made.get("existing") and made["payload"].get("origin") == "chat":
+                    noted = {"commitment": "existing"}  # made in the live turn; nothing new to add
+                if values.get("prepare_refused"):
+                    noted["prepare"], noted["prepare_reason"] = "refused", values["prepare_refused"]
             if project_values is not None:
                 _apply_project(k, e, project_values, now)
             if annual_values is not None:
@@ -427,6 +464,7 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 owned = loop_values[0] == "add" and (commitment or annual_date or project)
                 loop_refused = "tracked_elsewhere" if owned else _apply_loop(k, e, *loop_values, now)
     refused = {"claim_refused": claim_values} if isinstance(claim_values, str) else {}
+    refused.update({f"note_{f}": v for f, v in noted.items()})
     if loop_refused:
         refused["loop_refused"] = loop_refused
     if replayed:

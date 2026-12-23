@@ -77,7 +77,11 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                  kind=enum(*commitments.KINDS),
                                  what={"type": "string", "maxLength": commitments.WHAT_MAX, "description": "the commitment or reminder in your words"},
                                  quote={"type": "string", "maxLength": commitments.QUOTE_MAX, "description": "the user's own words from the excerpt"},
-                                 due={"type": "string", "maxLength": 40, "description": "ISO 8601 due time or date (a date alone means 09:00 profile time and waits for waking hours; with a time of day it is sent at that time)"}),
+                                 due={"type": "string", "maxLength": 40, "description": "ISO 8601 due time or date (a date alone means 09:00 profile time and waits for waking hours; with a time of day it is sent at that time)"},
+                                 prepare={"type": "string", "maxLength": commitments.PREPARE_MAX, "description": "add/update: what to prepare at the reminder, copied from the user's own words in the excerpt; needs due"},
+                                 repeat={**enum(*commitments.REPEATS), "description": "add/update: only when the user asked for a repeating reminder; needs due and quote"},
+                                 every_days={"type": "integer", "minimum": commitments.EVERY_DAYS[0], "maximum": commitments.EVERY_DAYS[1], "description": "repeat=days only"},
+                                 output=enum(*commitments.OUTPUTS)),
                   annual_date=obj(["label", "month_day", "kind"],
                                   label={"type": "string", "maxLength": 120, "description": "the occasion or deadline label in your words"},
                                   month_day={"type": "string", "maxLength": 5, "description": "MM-DD"},
@@ -788,6 +792,7 @@ def intake_result(k, item, r, now):
     refused = {"claim": "refused", "claim_reason": e["claim_refused"]} if "claim_refused" in e else {}
     if "loop_refused" in e:
         refused.update(open_loop="refused", open_loop_reason=e["loop_refused"])
+    refused.update({f.removeprefix("note_"): v for f, v in e.items() if f.startswith("note_")})
     return {"state": e["state"], **refused}
 
 
