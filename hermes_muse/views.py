@@ -12,7 +12,7 @@ from .content_io import Files, revision
 from . import install
 from .host import HostAdapter, cron as host_cron
 from .host.sessions import redact
-from .kernel import candidates, cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, ops, why as kernel_why
+from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, ops, why as kernel_why
 from .kernel.common import D, clip, preferences
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
@@ -403,6 +403,13 @@ class Views:
             rule = [0, 0]
         rows = [{**r, "topic": clip(redact(r["topic"]), 100)} for r in ops.topics(store, now, rule)]
         return {"jobs": jobs, "topics": rows}
+
+    def fence_refused(self, now=None):
+        """Tool names the fence refused in the last 7 days that could still be added as read tools (names and counts)."""
+        store = self.store()
+        if store is None:
+            return []
+        return fence.refused(store.meta(fence.AUDIT), fence.settings(self.home), time.time() if now is None else now)
 
     def preview(self, now=None):
         """The packets out and the work waiting for each job, from Store rows; builds and issues nothing."""

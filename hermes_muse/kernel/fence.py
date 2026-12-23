@@ -14,7 +14,8 @@ write tools are refused. A phone read runs only with `notify_when_ready: false`:
 schedules a follow-up agent run in the profile (when `cron.allow_agent_scheduling` is on), which this fence would not
 cover; the run collects a pending result with mobile_request_result instead. They are built-in tools: `fence_allow`
 and `fence_jobs` treat them like built-in commands. The user adds tools by exact name in `fence_tools` (with their jobs;
-a `mobile_` one needs the same flag); they count as reads. Invalid preferences turn both off.
+a `mobile_` one needs the same flag, and any entry may require argument values in `args`: a call without every one,
+exactly, is refused as `tool_args`); they count as reads. Invalid preferences turn both off.
 
 Web tools run only in the jobs of `fence_web_jobs` (default research, feed, patrol, watch, checkin), and image or video analysis
 only of a public web URL (`public_url`): file reads are not on the list, Muse content comes from muse_manage and skills from skill_view.
@@ -53,7 +54,8 @@ AUDIT, RUNS, AUDIT_MAX, AUDIT_DAYS = "fence_audit", "fence_runs", 100, 7
 NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # `terminal:` and a 64-character entry name
 WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has used its read budget",
        "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call",
-       "phone_follow_up": "a phone read must pass notify_when_ready=false"}
+       "phone_follow_up": "a phone read must pass notify_when_ready=false",
+       "tool_args": "this tool needs fixed argument values"}
 READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
@@ -177,7 +179,8 @@ def catalog():
               "denied": sorted(fence_rules.DENIED), "bad_flags": sorted(fence_rules.BAD_FLAGS),
               "writes": sorted(fence_rules.WRITES), "kinds": list(fence_rules.KINDS), "max_words": fence_rules.MAX_WORDS,
               "max_args": fence_rules.MAX_ARGS, "max_entries": fence_rules.MAX_ENTRIES, "tool": fence_rules.TOOL.pattern,
-              "tool_writes": sorted(fence_rules.TOOL_WRITES), "families": sorted(fence_rules.FAMILIES)}
+              "tool_writes": sorted(fence_rules.TOOL_WRITES), "families": sorted(fence_rules.FAMILIES),
+              "domain": sorted(fence_rules.DOMAIN), "max_tool_args": fence_rules.MAX_TOOL_ARGS}
     return {"builtins": [*({"name": n, "kind": "command", "command": " ".join((*s[0], *s[3:])).format(scripts="<scripts>")}
                            for n, s in COMMANDS.items()),
                          *({"name": n, "kind": "tool", "command": n} for n in sorted(PHONE))],
@@ -185,8 +188,23 @@ def catalog():
             "web_jobs": list(fence_rules.WEB_JOBS), "rules": rules_}
 
 
-def message(tool, reason, home=None, job=None):
-    """`home` set (a terminal call): say which commands this `job` may run."""
+def refused(rows, prefs, now):
+    """Tool names the last AUDIT_DAYS days refused as not read-only that the user could still add (names only, most
+    refused first): not a built-in or added tool, with no write word or hard family. Read-only: the page pre-fills a form."""
+    seen = {*BUILTINS, *(e["name"] for e in prefs.get("fence_tools", []))}
+    count = Counter()
+    for r in rows or []:
+        if r.get("reason") == "not_read_only" and now - r.get("at", 0) < AUDIT_DAYS * D:
+            count[r["tool"]] += r.get("count", 1)
+    return [{"name": n, "count": c} for n, c in count.most_common()
+            if n != "invalid" and n not in seen and fence_rules.tool({"name": n}) is None]
+
+
+def message(tool, reason, home=None, job=None, need=None):
+    """`home` set (a terminal call): say which commands this `job` may run. `need`: argument values a refused call lacked."""
+    if reason == "tool_args" and need:
+        return (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. Call it again with "
+                + ", ".join(f"{k}={json.dumps(v)}" for k, v in need.items()) + ".")
     if reason == "phone_follow_up":
         return (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. Call it again with "
                 "notify_when_ready set to false; if the phone has not answered yet, collect the result later in this run "
@@ -284,17 +302,20 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
         kind = "lookup"
     else:
         kind = "read" if entry or web or tool in tools(prefs, job) or tool in READ or k.adapter.tool_info.read_only(tool) else None
-    # a phone request left to notify when ready would start an agent run outside this fence
-    follow = kind == "read" and tool.startswith("mobile_") and tool not in NO_REQUEST \
-        and not (isinstance(args, dict) and args.get("notify_when_ready") is False)
-    kind = None if follow else kind
+    # a phone request left to notify when ready would start an agent run outside this fence; an added tool may need more
+    phone = {"notify_when_ready": False} if tool.startswith("mobile_") and tool not in NO_REQUEST else {}
+    want = next((e.get("args", {}) for e in prefs["fence_tools"] if e["name"] == tool), {})
+    lacks = (kind == "read" and fence_rules.missing(phone, args)) or {}
+    lacks_args = {} if lacks else (kind == "read" and fence_rules.missing(want, args)) or {}
+    short = "phone_follow_up" if lacks else "tool_args" if lacks_args else None
+    kind = None if short else kind
     if not store:
-        return None if kind else message(tool, "phone_follow_up" if follow else "not_read_only", shell, job)
+        return None if kind else message(tool, short or "not_read_only", shell, job, lacks_args)
     reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
-    reason = "phone_follow_up" if follow and reason == "not_read_only" else reason
+    reason = short if short and reason == "not_read_only" else reason
     if reason is None:
         if entry:
             audit(k.store, job, label, "allowed", now, k.tz())
         return None
     audit(k.store, job, label, reason, now, k.tz())
-    return message(tool, reason, shell, job)
+    return message(tool, reason, shell, job, lacks_args)

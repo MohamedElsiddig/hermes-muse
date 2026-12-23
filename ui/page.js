@@ -598,6 +598,24 @@ function museFenceToolProblem(name, r, taken) {
   if (family) return 'This is a ' + family + ' tool: Muse refuses that family, or gives it by its own rule (the web below).';
   return null;
 }
+// A name with a domain word (messages, todo, connector...) may be saved, but only a tool that only reads should be.
+function museFenceToolWarning(name, r) {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[-_.:]+/), word = words.find(w => (r.domain || []).includes(w));
+  return word ? 'This tool\'s name mentions ' + word + '. Only allow it if it only reads.' : null;
+}
+// Required argument values, one per line: the name, then a JSON value (for example: notify_when_ready false).
+function museFenceArgs(text, r) {
+  const args = {};
+  for (const line of String(text).split('\n')) {
+    const m = line.trim().match(/^(\S+)\s+(.+)$/);
+    if (!line.trim()) continue;
+    let value;
+    try { value = m ? JSON.parse(m[2]) : undefined; } catch (e) { value = undefined; }
+    if (!m || !new RegExp('^(?:' + r.tool + ')$').test(m[1]) || (typeof value === 'object' && value !== null) || value === undefined) return {error: 'Each line is an argument name, then its required value: text in quotes, a number, true, false or null (for example: notify_when_ready false).'};
+    args[m[1]] = value;
+  }
+  return Object.keys(args).length > (r.max_tool_args || 5) ? {error: 'At most ' + (r.max_tool_args || 5) + ' required arguments.'} : {args};
+}
 function museFenceParse(form, catalog, taken) {
   const words = v => String(v).trim().split(/\s+/).filter(Boolean), flags = {};
   for (const line of String(form.flags).split('\n')) {
@@ -1787,6 +1805,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const setFence = patch => setFenceState({key, draft: {...fd, ...patch}});
               const toggle = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
               const fenceChanges = museFenceChanges(fd, prefs, fenceCatalog), fenceDirty = Object.keys(fenceChanges).length > 0;
+              const addedNames = new Set(fd.tools.map(t => t.name)), refused = (Array.isArray(fenceCatalog.refused) ? fenceCatalog.refused : []).filter(t => t && !addedNames.has(t.name));
               const form = fd.form, toolForm = fd.toolForm, setForm = patch => setFence({form: {...form, ...patch, error: null}});
               const jobBoxes = (id, legend, jobs, onChange) => h('fieldset', {id, className:'muse-fieldset'},
                 h('legend', null, legend),
@@ -1860,7 +1879,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 h('h4', null, 'Tools you added'),
                 fd.tools.length === 0 ? h('p', {className:'muse-sub'}, 'No tools added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Tools you added'}, ...fd.tools.map((t, i) => h('li', {key: t.name, className:'muse-row'},
-                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')),
+                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')
+                      + (t.args && Object.keys(t.args).length ? ' · requires ' + Object.entries(t.args).map(([k, v]) => k + '=' + JSON.stringify(v)).join(', ') : '')),
                     button('Remove', () => setFence({tools: fd.tools.filter((x, j) => j !== i)}), disabled, 'secondary', {'aria-label':'Remove tool ' + t.name})))),
                 toolForm ? h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
                   h('div', {className:'muse-field'},
@@ -1869,14 +1889,27 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                       'aria-describedby': 'muse-fence-tool-hint' + (toolForm.error ? ' muse-fence-tool-error' : ''), 'aria-invalid': toolForm.error ? true : undefined,
                       onChange: e => setFence({toolForm: {...toolForm, name: e.target.value, error: null}})}),
                     h('p', {id:'muse-fence-tool-hint', className:'muse-field-hint'}, 'The exact name of a tool that only reads, for example mcp_notes_search.'),
+                    museFenceToolWarning(toolForm.name.trim(), fenceCatalog.rules) && h('p', {id:'muse-fence-tool-warning', role:'status', className:'muse-field-hint'}, museFenceToolWarning(toolForm.name.trim(), fenceCatalog.rules)),
                     toolForm.error && h('p', {id:'muse-fence-tool-error', role:'alert', className:'muse-field-error'}, toolForm.error)),
+                  h('div', {className:'muse-field'},
+                    h('label', {htmlFor:'muse-fence-tool-args', className:'muse-field-label'}, 'Required arguments (optional)'),
+                    h('textarea', {id:'muse-fence-tool-args', className:'muse-input', rows: 2, value: toolForm.args || '', disabled, 'aria-describedby': 'muse-fence-tool-args-hint',
+                      onChange: e => setFence({toolForm: {...toolForm, args: e.target.value, error: null}})}),
+                    h('p', {id:'muse-fence-tool-args-hint', className:'muse-field-hint'}, 'One per line: the argument name, then the value every call must carry, for example notify_when_ready false. A call without them is refused.')),
                   jobBoxes('muse-fence-tool-jobs', 'Jobs for ' + (toolForm.name || 'this tool'), toolForm.jobs, next => setFence({toolForm: {...toolForm, jobs: next}})),
                   h('div', {className:'muse-manage-actions'}, button('Add tool', () => {
                     const name = toolForm.name.trim(), error = museFenceToolProblem(name, fenceCatalog.rules, [...fenceCatalog.builtins.map(b => b.name), ...fd.tools.map(t => t.name)]);
-                    if (error) { setFence({toolForm: {...toolForm, error}}); return; }
-                    setFence({tools: [...fd.tools, {name, jobs: toolForm.jobs}], toolForm: null});
+                    const parsed = museFenceArgs(toolForm.args || '', fenceCatalog.rules);
+                    if (error || parsed.error) { setFence({toolForm: {...toolForm, error: error || parsed.error}}); return; }
+                    setFence({tools: [...fd.tools, {name, jobs: toolForm.jobs, ...(Object.keys(parsed.args).length ? {args: parsed.args} : {})}], toolForm: null});
                   }, disabled, 'primary'), button('Cancel tool', () => setFence({toolForm: null}), disabled)))
-                  : button('Add read tool', () => setFence({toolForm: {name: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled),
+                  : button('Add read tool', () => setFence({toolForm: {name: '', args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled),
+                refused.length ? h('div', null,
+                  h('h4', null, 'Refused recently'),
+                  h('p', {className:'muse-sub'}, 'Tools your background jobs called in the last 7 days that Muse refused. Allow one only if it only reads; this fills the form above and saves nothing until you save.'),
+                  h('ul', {className:'muse-list', 'aria-label':'Refused recently'}, ...refused.map(t => h('li', {key: t.name, className:'muse-row'},
+                    h('code', null, t.name), h('span', {className:'muse-sub'}, ' · refused ' + t.count + (t.count === 1 ? ' time' : ' times')),
+                    button('Allow as read tool', () => setFence({toolForm: {name: t.name, args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled, 'secondary', {'aria-label':'Allow ' + t.name + ' as read tool'}))))) : null,
                 h('h4', null, 'Web access'),
                 jobBoxes('muse-fence-web', 'Jobs that may use the web', fd.web, next => setFence({web: next})),
                 h('div', {className:'muse-manage-actions'},

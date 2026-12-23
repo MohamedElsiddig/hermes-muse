@@ -471,7 +471,7 @@ def settings(selected_profile: str | None = None):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
     return {"profile": selected_profile or Path(home_dir).name,
             "capabilities": {"writes": list(_surface.PREFERENCES_UI)},
-            "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap), "fence": _fence.catalog()}
+            "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap), "fence": {**_fence.catalog(), "refused": _views.Views(home_dir).fence_refused()}}
 
 
 @router.put("/preferences")

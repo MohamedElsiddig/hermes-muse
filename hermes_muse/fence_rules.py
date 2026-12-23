@@ -4,7 +4,9 @@ user may change. Pure stdlib, shared by the preference check, the model surface,
 A user command is one exact argv prefix plus positionals and declared flags, matched by `kernel.fence` like a built-in
 one. Nothing here can name a shell, an interpreter running inline code or a word that writes. A user tool is one exact
 tool name; a name with a doing word or of a family Muse refuses (shell, code, files, memory, cron, delegation, browser,
-messaging, and the web, lookup and Muse tools, which have their own rules) is refused.
+and the web, lookup and Muse tools, which have their own rules) is refused. A name that only marks a domain (message,
+todo, connector, connection) is allowed when it has no write word; the Dashboard warns before saving it. A tool entry may
+require argument values (`args`): the call is refused unless it passes every one exactly.
 
 shortcut: write verbs are caught by name (whole words of the program and flag names), so a program that writes under a
 harmless name passes; the user owns that choice, the Dashboard says so and Health lists every added command.
@@ -38,9 +40,29 @@ TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 TOOL_WRITES = WRITES | frozenset("""log start stop complete add schedule submit toggle enable disable insert put patch modify
 rename share invite call dial play generate manage execute launch kill""".split())
 FAMILIES = frozenset("""terminal shell bash exec code file files process memory cron cronjob delegate delegation subagent
-browser computer message messages messaging web vision video image muse skill skills todo clarify connection connections
-connector connectors""".split())
-TOOL_KEYS = {"name", "jobs"}
+browser computer web vision video image muse skill skills clarify""".split())
+# words that only mark where a tool works: allowed without a write word, with a warning (the user owns that choice)
+DOMAIN = frozenset("message messages messaging todo connection connections connector connectors".split())
+TOOL_KEYS = {"name", "jobs", "args"}
+MAX_TOOL_ARGS = 5
+
+
+def same(a, b):
+    """Equal and of the same JSON type (False is not 0)."""
+    return type(a) is type(b) and a == b
+
+
+def missing(required, args):
+    """The required argument values `args` (a tool call's arguments) does not carry exactly."""
+    args = args if isinstance(args, dict) else {}
+    return {k: v for k, v in required.items() if k not in args or not same(args[k], v)}
+
+
+def _args(value):
+    return (isinstance(value, dict) and len(value) <= MAX_TOOL_ARGS
+            and all(isinstance(k, str) and TOOL.fullmatch(k) for k in value)
+            and all(type(v) in (bool, int, type(None)) or (type(v) is str and len(v) <= 200)
+                    or (type(v) is float and abs(v) < 1e15) for v in value.values()))
 
 
 def _jobs(value):
@@ -68,6 +90,9 @@ def tool(e):
                        "(the web by fence_web_jobs)")
     if not _jobs(e.get("jobs", [])):
         return "jobs", f"must be a list of job names from: {', '.join(JOBS)}"
+    if not _args(e.get("args", {})):
+        return "args", (f"must map at most {MAX_TOOL_ARGS} argument names (letters, digits, _ . : -) to required values: "
+                        "text of at most 200 characters, a number, true, false or null")
     return None
 
 
@@ -189,7 +214,10 @@ def widens(current, changes, builtins):
                     or (e.get("enabled", True) and not old.get("enabled", True)):
                 return "fence_commands"
     if "fence_tools" in changes:
-        had = {e["name"]: set(e.get("jobs", COMMAND_JOBS)) for e in current.get("fence_tools", [])}
-        if any(e.get("name") not in had or not set(e.get("jobs", COMMAND_JOBS)) <= had[e["name"]] for e in changes["fence_tools"]):
-            return "fence_tools"
+        had = {e["name"]: e for e in current.get("fence_tools", [])}
+        for e in changes["fence_tools"]:
+            old = had.get(e.get("name"))  # dropping a required argument widens; adding one narrows
+            if not old or not set(e.get("jobs", COMMAND_JOBS)) <= set(old.get("jobs", COMMAND_JOBS)) \
+                    or missing(old.get("args", {}), e.get("args", {})):
+                return "fence_tools"
     return None
