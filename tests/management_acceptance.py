@@ -205,12 +205,125 @@ def cards_part(base):
           codes == [404, 404] and not (blank / "muse" / "state-v2.db").exists(), codes)
 
 
+def commitment_update_part(base):
+    """v0.8 WP-C: POST /commitments/{id}/update edits what, due, prepare, repeat and output through commitments.update."""
+    now = time.time()
+    home, k = seed_home(base, "profile-commitment-update", now)
+    due = now + 3 * 86400
+    plain = api._commitments.add(k, "sig:u-plain", what="Pay the rent", due_at=due, now=now)
+    target = api._commitments.add(k, "sig:u-series", what="Start the plan", due_at=due, now=now)
+    undated = api._commitments.add(k, "sig:u-undated", what="Call Sam", now=now)
+    url = f"/commitments/{target['id']}/update"
+    with patched(home=lambda selected_profile=None: home, write_home=lambda: home, authorize=lambda request: None):
+        made = client.post(url, json={"prepare": "  Read my study plan and send the first task  ", "repeat": "week", "output": "file"})
+        row = k.store.get(target["id"])
+        listed = {r["id"]: r for r in client.get("/commitments").json()["items"]}
+    p = row["payload"]
+    local = datetime.fromtimestamp(due, api._kernel_mod.Kernel(home).tz())  # the route's own kernel (profile time)
+    check("v08 C1 POST /commitments/{id}/update sets prepare as typed, a weekly repeat anchored at the due time and the output; no-store",
+          made.status_code == 200 and made.json() == {"result": "updated", "id": target["id"], "state": "open"}
+          and made.headers.get("cache-control") == "no-store"
+          and p.get("prepare") == "Read my study plan and send the first task" and p.get("output") == "file"
+          and p.get("repeat") == {"every": "week", "weekday": local.weekday(), "day": local.day, "at": local.strftime("%H:%M")}
+          and p.get("occurrence") == due and p.get("due_at") == due and p.get("occurrences") == 0,
+          {"status": made.status_code, "body": made.text, "payload": p})
+    shown = listed.get(target["id"], {})
+    check("v08 C2 GET /commitments adds prepare, output, repeat and occurrences to a series row; a plain row keeps exactly its v0.7 fields",
+          shown.get("prepare") == p.get("prepare") and shown.get("output") == "file" and shown.get("repeat") == p.get("repeat")
+          and shown.get("occurrences") == 0
+          and set(listed.get(plain["id"], {})) == {"id", "what", "kind", "state", "due_at", "created", "reminded_at"},
+          listed)
+    later = due + 3600
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        snoozed = client.post(url, json={"due_at": later})
+        s_row = k.store.get(target["id"])["payload"]
+        renamed = client.post(url, json={"what": "Start the Python plan", "repeat": "days", "every_days": 3})
+        r_row = k.store.get(target["id"])["payload"]
+        cleared = client.post(url, json={"prepare": "", "repeat": "none"})
+        c_row = k.store.get(target["id"])["payload"]
+    check("v08 C3 a due change alone moves only this occurrence (timed); what with repeat=days re-anchors; prepare '' and repeat none clear the extras",
+          snoozed.status_code == 200 and s_row["due_at"] == later and s_row["occurrence"] == due and s_row["timed"] is True
+          and s_row["reminded_at"] is None
+          and renamed.status_code == 200 and r_row["what"] == "Start the Python plan"
+          and r_row["repeat"]["every"] == "days" and r_row["repeat"]["n"] == 3 and r_row["occurrence"] == later
+          and cleared.status_code == 200 and c_row.get("prepare") is None and c_row.get("output") is None
+          and c_row.get("repeat") is None and c_row.get("occurrence") is None,
+          {"snoozed": s_row, "renamed": r_row, "cleared": c_row})
+
+    before = k.store.get(target["id"])["version"]
+    bodies = [({}, "body"), ({"state": "done"}, "state"), ({"due_at": "tomorrow"}, "due_at"), ({"due_at": None}, "due_at"),
+              ({"due_at": True}, "due_at"), ({"repeat": "yearly"}, "repeat"), ({"repeat": "days"}, "every_days"),
+              ({"output": "answer"}, "output"), ({"prepare": "x" * 501}, "prepare"), ({"what": ""}, "what"),
+              ({"every_days": 3}, "every_days"), ({"prepare": 5}, "prepare")]
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        bad = [(client.post(url, json=body), field) for body, field in bodies]
+        undated_prep = client.post(f"/commitments/{undated['id']}/update", json={"prepare": "Look it up"})
+        non_object = client.post(url, content=b"[]", headers={"Content-Type": "application/json"})
+        selected = client.post(url, params={"selected_profile": "x"}, json={"what": "x"})
+        big = client.post(url, content=b'{"what":"' + b"a" * 33000 + b'"}', headers={"Content-Type": "application/json"})
+    refused = [r for r, _ in bad] + [undated_prep, non_object, selected]
+    check("v08 C4 bad bodies are 400 invalid_argument naming the field (kernel validation reused), 413 over 32 KiB, all no-store, nothing written",
+          all(r.status_code == 400 and detail(r).get("code") == "invalid_argument" and detail(r).get("field") == field for r, field in bad)
+          and undated_prep.status_code == 400 and detail(undated_prep).get("field") == "prepare"
+          and non_object.status_code == 400 and detail(non_object).get("field") == "body"
+          and selected.status_code == 400 and detail(selected).get("field") == "selected_profile"
+          and big.status_code == 413 and detail(big).get("code") == "size_limit"
+          and all(r.headers.get("cache-control") == "no-store" for r in refused + [big])
+          and k.store.get(target["id"])["version"] == before and k.store.get(undated["id"])["payload"].get("prepare") is None,
+          [(r.status_code, detail(r), field) for r, field in bad] + [detail(undated_prep), detail(non_object), detail(selected)])
+
+    api._commitments.close(k, plain["id"], "done", now)
+    gone = api._commitments.add(k, "sig:u-gone", what="Forget me", due_at=due, now=now)
+    api._records.forget(k, k.store.get(gone["id"]), now=now)
+    notice = make_sent(k, now, "src:u-notice")
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        done = client.post(f"/commitments/{plain['id']}/update", json={"what": "x"})
+        missing = client.post("/commitments/commitment:missing/update", json={"what": "x"})
+        forgotten = client.post(f"/commitments/{gone['id']}/update", json={"what": "x"})
+        other = client.post(f"/commitments/{notice['id']}/update", json={"what": "x"})
+    check("v08 C5 a finished commitment is 409 conflict; missing, forgotten and non-commitment ids are 404; all no-store",
+          done.status_code == 409 and detail(done).get("code") == "conflict"
+          and [r.status_code for r in (missing, forgotten, other)] == [404] * 3
+          and all(detail(r).get("code") == "not_found" for r in (missing, forgotten, other))
+          and all(r.headers.get("cache-control") == "no-store" for r in (done, missing, forgotten, other)),
+          [detail(r) for r in (done, missing, forgotten, other)])
+
+    def bad_token(request):
+        raise HTTPException(status_code=401, detail="Unauthorized", headers={"WWW-Authenticate": "Muse"})
+
+    old_require, api._host.require_token = api._host.require_token, bad_token
+    try:
+        with patched(write_home=lambda: home):
+            unauth = client.post(url, json={"what": "Hijacked"})
+    finally:
+        api._host.require_token = old_require
+    home_mig = make_home(base, "profile-commitment-update-migrating", {"start_hour": 0, "end_hour": 24})
+    (home_mig / "muse" / "migrating.json").write_text(json.dumps({"at": 1, "error": "failed"}), encoding="utf-8")
+    home_nodb = make_home(base, "profile-commitment-update-nodb", {"start_hour": 0, "end_hour": 24})
+    home_bad = make_home(base, "profile-commitment-update-corrupt", {"start_hour": 0, "end_hour": 24})
+    (home_bad / "muse" / "state-v2.db").write_bytes(b"not a sqlite database" * 50)
+    with patched(write_home=lambda: home_mig, authorize=lambda request: None):
+        mig = client.post(url, json={"what": "x"})
+    with patched(write_home=lambda: home_nodb, authorize=lambda request: None):
+        nodb = client.post(url, json={"what": "x"})
+    with patched(write_home=lambda: home_bad, authorize=lambda request: None):
+        corrupt = client.post(url, json={"what": "x"})
+    check("v08 C6 without the host token 401, migrating 503, no state-v2.db 404 (never created), corrupt db 503; all no-store and nothing written",
+          unauth.status_code == 401 and k.store.get(target["id"])["payload"]["what"] == "Start the Python plan"
+          and mig.status_code == 503 and detail(mig).get("code") == "host_unavailable"
+          and nodb.status_code == 404 and detail(nodb).get("code") == "not_found"
+          and not (home_nodb / "muse" / "state-v2.db").exists() and not (home_mig / "muse" / "state-v2.db").exists()
+          and corrupt.status_code == 503 and detail(corrupt).get("code") == "host_unavailable"
+          and all(r.headers.get("cache-control") == "no-store" for r in (unauth, mig, nodb, corrupt)),
+          [unauth.status_code, detail(mig), detail(nodb), detail(corrupt)])
+
+
 def main(base):
     common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
     routes = [(r.path, sorted(r.methods)) for r in api.router.routes]
     write_routes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
-                    ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
+                    ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
                     ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
@@ -219,7 +332,7 @@ def main(base):
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the thirteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the fourteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -1901,6 +2014,7 @@ if HAVE_FASTAPI:
     with tempfile.TemporaryDirectory(prefix="muse-management-") as tmp:
         base = Path(tmp).resolve()
         main(base)
+        commitment_update_part(base)
         old_require, api._host.require_token = api._host.require_token, lambda request: None
         try:
             cards_part(base)

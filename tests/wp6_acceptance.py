@@ -736,6 +736,26 @@ def part_hooks(home, ids):
               line_local is not None and c_boundary["id"] in line_local
               and "due 2026-06-02 23:00 profile time" in line_local and line_utc is None,
               {"local": line_local, "utc": line_utc})
+        # v0.8: a repeating row's part of the line names its rule and what Done does; the plain row's text is unchanged.
+        due_s = datetime(2026, 6, 15, 18, 0, tzinfo=hk.tz()).timestamp()  # a Monday, later on the pinned day
+        c_series = hook_commitments.add(hk, "chat:seed-hint-series", kind="reminder", what="Synthetic weekly review", due_at=due_s,
+                                        extra=hook_commitments.extras({"repeat": "week"}, due_s, hk.tz()), now=now_h)
+        c_days = hook_commitments.add(hk, "chat:seed-hint-days", kind="reminder", what="Synthetic water plants", due_at=due_s,
+                                      extra=hook_commitments.extras({"repeat": "days", "every_days": 3}, due_s, hk.tz()), now=now_h)
+        series_line = hook_module.commitments_line([hk.store.get(c_series["id"]), hk.store.get(c_days["id"]), hk.store.get(c_rem["id"])], now_h, hk.tz())
+        next_week = datetime(2026, 6, 22, 18, 0, tzinfo=hk.tz()).strftime("%Y-%m-%d %H:%M")
+        in_three = datetime(2026, 6, 18, 18, 0, tzinfo=hk.tz()).strftime("%Y-%m-%d %H:%M")
+        check("v08 C7 hooks: a repeating commitment's part of the open-commitments line names the rule and says Done is done for this one "
+              "with the next date and Drop ends the series; the reply buttons and a plain row's text are unchanged",
+              f'"Review the synthetic contract" reminded {reminded_local} profile time. In this reply' in series_line
+              and f'"Synthetic weekly review" due 2026-06-15 18:00 profile time (repeats every Monday 18:00: Done means done for this one, '
+                  f'next is {next_week} profile time; Drop ends the series)' in series_line
+              and f"(repeats every 3 days 18:00: Done means done for this one, next is {in_three} profile time; Drop ends the series)" in series_line
+              and '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in series_line
+              and series_line.count("(repeats") == 2,
+              {"line": series_line})
+        for c_row in (c_series, c_days):
+            hook_commitments.close(hk, c_row["id"], "dropped", now_h + 2)
         now_leap = datetime(2027, 2, 14, 10, 0, tzinfo=hk.tz()).timestamp()
         d_leap = hook_dates.add(hk, "chat:seed-date-leap", label="Synthetic leap birthday",
                                 month=2, day=29, kind="birthday", now=now_h)
@@ -892,7 +912,7 @@ def part_views(home):
     spec.loader.exec_module(api)
     api.home = lambda selected_profile=None: home
     allowed_writes = {("/preferences", "PUT"), ("/notices/{id}/feedback", "POST"),
-                      ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"),
+                      ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                       ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
                       ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
