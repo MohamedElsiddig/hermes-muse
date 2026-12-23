@@ -19055,11 +19055,11 @@ def part_v09_interactive(base):
     code_text = get(k, n)["text"]
     check("v09 a due reminder is requested once (until +20 minutes), the check-in job is woken once, the text stays the code text",
           checkins.prep_tick(k, T0) == 1 and get(k, n)["prep"] == {"state": "requested", "at": T0, "tries": 0, "until": T0 + 1200}
-          and host.woken == ["job-checkin"] and get(k, n)["text"] == code_text and (k.store.meta(commitments.PREP_COUNTS) or {}), None)
+          and host.woken == ["job-checkin"] and get(k, n)["text"] == code_text and (k.store.meta(checkins.NOTICE_COUNTS) or {}), None)
     checkins.prep_tick(k, T0 + 10)
     k.tick(T0 + 20)
     check("v09 a tick replay does not request again and the daily count is 1",
-          host.woken.count("job-checkin") == 1 and sum(k.store.meta(commitments.PREP_COUNTS).values()) == 1, host.woken)
+          host.woken.count("job-checkin") == 1 and sum(k.store.meta(checkins.NOTICE_COUNTS).values()) == 1, host.woken)
     # a different topic, a loop and a date
     loop, _ = loops.add(k, "s:loop", kind="follow_up", what="Send the contract to Ana", quote="send Ana the contract", due_at=T0 - 60, now=T0 - D)
     dates.add(k, "s:date", label="Sara", month=11, day=12, kind="birthday", now=T0 - D)
@@ -19067,8 +19067,8 @@ def part_v09_interactive(base):
     dates.due(k, T0)
     checkins.prep_tick(k, T0 + 30)
     topics = sorted(get(k, x)["topic"] for x in k.store.query("notice") if get(k, x).get("prep"))
-    check("v09 the loop and the date reminders are requested like the commitment (same job, same cap)",
-          topics == [notifier.COMMITMENT_TOPIC, notifier.DATES_TOPIC, notifier.LOOP_TOPIC] and sum(k.store.meta(commitments.PREP_COUNTS).values()) == 3, topics)
+    check("v09 the loop and the date reminders are requested like the commitment (same job, the notice cap)",
+          topics == [notifier.COMMITMENT_TOPIC, notifier.DATES_TOPIC, notifier.LOOP_TOPIC] and sum(k.store.meta(checkins.NOTICE_COUNTS).values()) == 3, topics)
     check("v09 claim holds a requested notice until its `until`, then it goes with the plain text",
           claim(k, T0 + 40, "h1") == [] and [get(k, x).get("text") for x in claim(k, T0 + 1201, "h2") if x["id"] == n["id"]] == [code_text], None)
 
@@ -19078,11 +19078,13 @@ def part_v09_interactive(base):
     checkins.prep_tick(k, T0)
     check("v09 an exact-time reminder is held 5 minutes (300 s), not 20", get(k, n)["prep"]["until"] == T0 + 300, get(k, n)["prep"])
     held = claim(k, T0 + 299, "t1") == []
+    host.woken.clear()
     k.tick(T0 + 300)  # a deliver run ticks first: the unanswered request becomes a logged timeout, then the claim goes
     check("v09 held at 299 s; at 300 s the tick logs the timeout fallback and the notice is claimed with the code text",
           held and get(k, n)["prep"]["state"] == "fallback" and get(k, n)["prep"]["why"] == "timeout"
           and "prep_fallback:timeout" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])]
           and [x["id"] for x in claim(k, T0 + 300, "t2")] == [n["id"]], get(k, n)["prep"])
+    check("v09 the timeout wakes muse-deliver once, so an exact-time reminder is at most 5 minutes late plus the claim", host.woken.count("job-deliver") == 1, host.woken)
 
     # -- the run's answer ------------------------------------------------------------------------------
     k, clock, host = world("answer")
@@ -19145,7 +19147,7 @@ def part_v09_interactive(base):
         elif setup == "breaker":
             k.store.set_meta(packets.CIRCUIT, {"checkin": {"until": T0 + 3 * H, "local": "x", "why": "failed_runs"}})
         elif setup == "cap":
-            k.store.set_meta(commitments.PREP_COUNTS, {common.local_day(T0, k.tz()): commitments.PREP_DAILY})
+            k.store.set_meta(checkins.NOTICE_COUNTS, {common.local_day(T0, k.tz()): checkins.NOTICE_PREP_DAILY})
         n = reminder(k)
         checkins.prep_tick(k, T0)
         p = get(k, n)
@@ -19216,6 +19218,65 @@ def part_v09_interactive(base):
     for route in ("bot-chat", "local", "origin", ""):
         notifier.sync_attach(k3, {"id": "j", "deliver": route})
     check("v09 Bot Chat, local, origin and unset routes are never mirrored", len(calls) == before, calls)
+
+    k4, _, host4 = world("attach_off")
+    job4 = {"id": "job-deliver", "deliver": "telegram:123", "enabled": True}
+    calls4 = []
+    host4.cron.set_attach = lambda job_id, value: calls4.append((job_id, value)) or job4.update(attach_to_session=value) or True
+    notifier.sync_attach(k4, job4)
+    job4["attach_to_session"] = False  # the user turns it off
+    notifier.sync_attach(k4, job4)
+    notifier.sync_attach(k4, job4)
+    check("v09 once the user turns the mirror off Muse never sets it again for that job (set once, recorded in attach_user_off)",
+          calls4 == [("job-deliver", True)] and k4.store.meta("attach_user_off") == ["job-deliver"] and k4.store.meta("attach_set") is False, calls4)
+
+    # -- the tail is the user's own words, all or nothing ------------------------------------------------------
+    k, clock, host = world("tail")
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: [
+        {"ref": "s:1", "role": "assistant", "at": T0 - 90, "text": "an assistant line"}, {"ref": "s:2", "role": "user", "at": T0 - 60, "text": "plain words"}]
+    check("v09 the tail holds the user's own messages only", checkins._tail(k, T0) == [{"ref": "s:2", "role": "user", "at": T0 - 60, "text": "plain words"}], None)
+    (k.home / "muse" / "memory" / "people").mkdir(parents=True)
+    (k.home / "muse" / "memory" / "people" / "zelda.md").write_text("# Zelda Quux\nSensitive: yes\n", encoding="utf-8")
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: [
+        {"ref": "s:2", "role": "user", "at": T0 - 60, "text": "plain words"}, {"ref": "s:3", "role": "user", "at": T0 - 30, "text": "call Zelda Quux"}]
+    check("v09 one message naming a Sensitive person drops the whole tail", checkins._tail(k, T0) == [], None)
+    with mock.patch("hermes_muse.kernel.people.pages", side_effect=OSError("unreadable")):
+        unreadable = checkins._tail(k, T0)
+    check("v09 an unreadable page list drops the tail too", unreadable == [], None)
+
+    # -- the notice cap is its own: 8 notice preps, then a commitment's own prepare still runs ----------------
+    k, clock, host = world("cap8")
+    rows = [reminder(k, f"c:{i}", what=f"Item {i}", due=T0 - 60 - i) for i in range(checkins.NOTICE_PREP_DAILY + 1)]
+    checkins.prep_tick(k, T0)
+    states = [get(k, r)["prep"].get("why", get(k, r)["prep"]["state"]) for r in rows]
+    extra = commitments.extras({"prepare": "list my goals"}, T0 - 60, k.tz())
+    e = commitments.add(k, "p:own", kind="reminder", what="Own", quote=None, due_at=T0 - 60, timed=False, extra=extra, now=T0 - D)
+    commitments.due(k, T0)
+    check("v09 notice prep stops at its own cap of 8 (the 9th is the plain text), and a commitment's own prepare is still requested",
+          states.count("requested") == 8 and states.count("cap") == 1 and k.store.get(e["id"])["payload"]["prep"]["state"] == "requested"
+          and (k.store.meta(commitments.PREP_COUNTS) or {}) and sum(k.store.meta(commitments.PREP_COUNTS).values()) == 1, states)
+
+    # -- interactive: false is v0.8.1 for a plain commitment, a loop and a date ---------------------------------
+    k, clock, host = world("off_old", interactive=False)
+    job = {"id": "job-deliver", "deliver": "telegram:123", "enabled": True}
+    host.cron_jobs["deliver"] = job
+    attached = []
+    host.cron.set_attach = lambda job_id, value: attached.append(value) or True
+    c = reminder(k)
+    loops.add(k, "s:l", kind="follow_up", what="Send the contract to Ana", quote="send Ana the contract", due_at=T0 - 60, now=T0 - D)
+    dates.add(k, "s:d", label="Sara", month=11, day=12, kind="birthday", now=T0 - D)
+    loops.due(k, T0)
+    dates.due(k, T0)
+    k.tick(T0 + 5)
+    notifier.sync_attach(k, job)
+    rows = k.store.query("notice")
+    check("v09 interactive false: three code notices, no prep, no wake, no attach change, no prep counter",
+          len(rows) == 3 and not any("prep" in get(k, r) or "prepared" in get(k, r) for r in rows) and host.woken == [] and attached == []
+          and k.store.meta(checkins.NOTICE_COUNTS) is None and k.store.meta("attach_set") is None and k.build_packet("checkin", T0 + 10)["id"] is None, host.woken)
+    texts = {get(k, r)["topic"]: get(k, r)["text"] for r in rows}
+    check("v09 interactive false: the texts are the code's v0.8.1 ones and all three are claimed at once (timing unchanged)",
+          texts[notifier.COMMITMENT_TOPIC] == 'Reminder: Renew the domain\nYou wrote: "renew it"' and texts[notifier.LOOP_TOPIC].startswith("")
+          and len(claim(k, T0 + 6, "old1")) == 3, texts)
 
     # -- a mirrored delivery is a delivery ----------------------------------------------------------------------
     row = {"role": "user", "content": f"{host_sessions.MIRROR}\nReminder: renew it"}
