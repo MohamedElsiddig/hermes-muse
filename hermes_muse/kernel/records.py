@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, notifier, recheck, suggestions
+from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, meetings, notifier, recheck, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -61,6 +61,8 @@ def feedback(k, e, value, note="", *, now, choice=None):
         row = (suggestions.accept(k, e["id"], now=now, mark=mark) if value == "useful"
                else suggestions.dismiss(k, e["id"], value, now, mark=mark))
         return {"result": "recorded", "id": e["id"], "state": row["state"]}
+    if e["kind"] == "meeting":
+        return meetings.mark(k, e, value, now)
     if e["kind"] == "open_loop":
         if value not in ("useful", "not_useful", "stop"):
             raise ValueError("value must be useful (it is done), not_useful or stop (drop it) for an open loop")
@@ -178,6 +180,18 @@ def _forget_suggestion(k, e, now):
     _forget_drawn(k, f"suggestion:{e['id']}", now)
 
 
+def _forget_meeting(k, e, now):
+    """Scrub one meeting (title and upstream id), leave its tombstone and blank every notice drafted from it. Caller holds
+    the Store transaction; its prepared files go afterwards (`artifacts.forget_files`)."""
+    k.store.create("tombstone", e["natural_key"], {"kind": "meeting", "at": now}, now=now)
+    scrub = {"title": "", "upstream_id": None, "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(k.store, e["id"], "done", expect=("upcoming", "cancelled"), reason="forget", payload=scrub, now=now) or \
+            patch(k.store, e["id"], reason="forget", payload=scrub, now=now)
+    _forget_drawn(k, e["id"], now)
+    meetings.scrub_packets(k, e, now)
+
+
 def _forget_opportunity(k, e, now):
     """Scrub one workflow opportunity (open -> dismissed, terminal rows patched in place) and leave its tombstone;
     nothing was ever sent for it. Caller holds the Store transaction."""
@@ -201,6 +215,11 @@ def forget(k, e, *, now):
         delete_feed(k, e, now=now)
         return {"result": "deleted", "id": e["id"]}
     kind, store = e["kind"], k.store
+    if kind == "meeting":
+        with store.atomic():
+            _forget_meeting(k, e, now)
+        artifacts.forget_files(k, [n for n in store.query("notice") if e["id"] in (n["payload"].get("evidence") or ())], now)
+        return {"result": "forgotten", "id": e["id"]}
     with store.atomic():
         if kind == "detector":
             detectors.forget(k, e, now)
@@ -253,7 +272,7 @@ def forget(k, e, *, now):
                 if derived["payload"].get("signal_ref") == e["natural_key"]:
                     _forget_suggestion(k, derived, now)
     if kind == "signal":  # outside the transaction: the file lock is always taken first
-        lookback.forget_files(k, e["natural_key"], now)
+        artifacts.forget_files(k, [n for n in store.query("notice") if n["payload"].get("lookback_signal") == e["natural_key"]], now)
     return {"result": "forgotten", "id": e["id"]}
 
 

@@ -188,7 +188,8 @@ PREFERENCES_UI = ("brief", "meeting_prep", "meeting_capture", "reply_debt", "run
 # Optional extra fields of an observed item; kept only when context.capture lists them (packets.observe).
 EVENT = obj(["id", "start", "end"], id=text(200, "stable event id, without revision"), start={"type": "number", "description": "epoch seconds"},
             end={"type": "number", "description": "epoch seconds"}, attendees=count(0, 500),
-            external=count(0, 500), response=enum(*packets.EVENT_RESPONSES))
+            external=count(0, 500), response=enum(*packets.EVENT_RESPONSES),
+            recurring={**BOOL, "description": "true for one occurrence of a repeating series"})
 EVENT["description"] = "a calendar event: external counts attendees outside the user's own domain or organisation, as you judge"
 REPLY = obj(["thread", "owed_by", "last_at"], thread=text(200, "stable thread id"), owed_by=enum(*packets.REPLY_OWED),
             last_at={"type": "number", "description": "epoch seconds of the last message"}, name=text(80, "the other party's display name"),
@@ -596,6 +597,9 @@ class Surface:
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
+        if kind == "meeting" and call.get("kind") != "user":  # a title that names a hidden person, or is Sensitive, is not for a job run
+            shown = (lambda ok: lambda e: ok({"payload": {"subject": e["payload"]["title"], "private": None}}) is True
+                     and not claims.sensitive(e["payload"]["title"]))(claims.offerable(self.k))
         if d.get("id"):
             e = self.entity(kind, d["id"])
             if not shown(e):
