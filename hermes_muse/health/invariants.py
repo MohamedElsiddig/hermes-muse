@@ -607,6 +607,18 @@ def checkin_missed(store, job, now, readable=True):
                 "Resume or reinstall the muse-daily-checkin job and read its last runs, or turn checkin_enabled off")
 
 
+REMINDER_FIX = {  # by the most common reason a prepared reminder went out plain; the plain reminder always goes out
+    "job_off": "Check the instruction and the job's permissions on the Dashboard (Background job permissions); resume or reinstall "
+               "muse-daily-checkin. The plain reminder still goes out",
+    "cap": "The daily prepare cap was reached; reminders still go out plain",
+    "veiled": "A page mentioned in it is Sensitive or unreadable, so it is not prepared; the plain reminder goes out",
+    "claim": "The model wrote a done-claim (that something was sent or done) in the prepared answer, so the plain reminder went out; "
+             "reword the instruction so it only reads and summarizes",
+    "circuit": "The cost breaker or token cap holds the check-in job (see circuit_breaker); prepared runs resume when it lifts",
+}
+REMINDER_FIX["timeout"] = REMINDER_FIX["error"] = REMINDER_FIX["empty"] = REMINDER_FIX["job_off"]
+
+
 def reminder_prep(store, job, now, readable=True):
     """Prepared reminders (kernel.commitments): a row that fell back 3 times in a row, or one waiting while the check-in job is
     missing or paused, is medium; fallbacks in the last day are low. The plain reminder always goes out."""
@@ -616,13 +628,14 @@ def reminder_prep(store, job, now, readable=True):
     why = Counter(d["payload"]["reason"].split(":", 1)[1] for d in (store.query("decision", since=now - D) if store else ())
                   if d["payload"].get("reason", "").startswith("prep_fallback:"))
     bad = failing or rows and state in ("missing", "paused")
+    whys = Counter((e["payload"].get("prep") or {}).get("why") for e in failing) or why
+    dominant = "job_off" if state in ("missing", "paused") or not whys else whys.most_common(1)[0][0]
     return item("reminder_prep", "medium" if bad else "low" if why else "ok", len(failing) or sum(why.values()), 0,
                 (f"{len(failing)} prepared reminders fell back 3 times in a row ({', '.join((e['id'] + ': ' + str((e['payload'].get('prep') or {}).get('why'))) for e in failing[:5])}); "
                  if failing else "") + f"{sum(why.values())} fell back to the plain reminder in 24h"
                 + (f" ({', '.join(f'{w} {n}' for w, n in why.items())})" if why else "") + f"; muse-daily-checkin {state}",
                 [e["id"] for e in failing] or [e["id"] for e in rows if state in ("missing", "paused")],
-                "Check the instruction and the job's permissions on the Dashboard (Background job permissions); resume or reinstall "
-                "muse-daily-checkin. The plain reminder still goes out")
+                REMINDER_FIX.get(dominant, REMINDER_FIX["job_off"]))
 
 
 def edition_editor_stalled(store, job, now, readable=True):

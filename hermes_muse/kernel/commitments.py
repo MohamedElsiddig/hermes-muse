@@ -43,6 +43,7 @@ GRACE = 12 * H  # a due occurrence still fires this late (min(half the period, 1
 EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 # The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
 PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
+PREP_QUEUE, PREP_PUNCTUAL = 60 * 60, 5 * 60  # a request not yet offered waits up to an hour; an exact-time reminder is never over 5 minutes late
 PREP_LEASE, PREP_TRIES = 15 * 60, 2
 PREP_TEXT, BLOCKED_MAX, LINKS_MAX = 1500, 200, 5
 WHYS = candidates.PREP_WHY
@@ -212,6 +213,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         if due_clean is not UNSET:
             payload["timed"] = bool(timed and new_due is not None)  # a new due replaces the old one's flag
         payload.update(extras_update(k, p, new_due, prepare, repeat, every_days, output))
+        if reminded is None and p.get("reminded_at") is not None and "prep" in p:
+            payload["prep"] = None  # the reminder fires again (new wording): a new prepared run, not the finished one
         if due_clean is not UNSET and "prep" in p:
             payload["prep"] = None  # a new time runs the prepared run again
         series = payload.get("repeat", p.get("repeat"))
@@ -369,12 +372,20 @@ def _refusal(k, e, job, now):
     return None
 
 
+def _expired(p, prep, now):
+    """Whether the wait for a prepared run is over: 5 minutes after the due time for an exact-time reminder, else 20 minutes
+    after the packet offered it, or an hour after the request while no packet has (several prepared reminders queue, one per period)."""
+    if p.get("timed"):
+        return now - p["due_at"] >= PREP_PUNCTUAL
+    return now - prep["offered_at"] >= PREP_TIMEOUT if prep.get("offered_at") else now - prep["at"] >= PREP_QUEUE
+
+
 def fire(k, e, now):
     """A due, un-reminded row with `prepare` (caller holds the transaction): (1 when it was reminded now, the job to wake).
     It requests the run once per due time, waits for it, and falls back at the timeout or when the run cannot be had."""
     p, prep = e["payload"], e["payload"].get("prep")
     if prep and prep.get("due") == p["due_at"]:
-        if prep.get("state") in ("requested", "offered") and now - prep["at"] < PREP_TIMEOUT:
+        if prep.get("state") in ("requested", "offered") and not _expired(p, prep, now):
             return 0, None
         return int(bool(fallback(k, e, "timeout" if prep.get("state") in ("requested", "offered") else "error", None, now))), None
     job = k.adapter.cron.job(PREP_JOB)
@@ -395,6 +406,7 @@ def prep_item(k, now):
     for e in k.store.query("commitment", state="open"):
         p, prep = e["payload"], e["payload"].get("prep") or {}
         if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at") and (p.get("due_at") or now + 1) <= now
+                and not (p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL)
                 and (prep["state"] == "requested" or prep["state"] == "offered" and prep["tries"] < PREP_TRIES
                      and now >= prep.get("offered_at", 0) + PREP_LEASE)):
             rows.append(e)
@@ -438,6 +450,23 @@ def _clean(value, limit, budget):
     text = recheck.MEDIA.sub("", recheck.plain(str(value or "")))
     text = recheck.LINKS.sub(keep, text)
     return "\n".join(" ".join(redact(row).split()) for row in text.splitlines()).strip()[:limit]
+
+
+def _scrub(value, budget):
+    """`_clean` over every string of a prepared result (a link or directive in any field would reach the file)."""
+    if isinstance(value, str):
+        from . import artifacts
+        return _clean(value, artifacts.BODY_MAX, budget)
+    if isinstance(value, list):
+        return [_scrub(v, budget) for v in value]
+    return {f: _scrub(v, budget) for f, v in value.items()} if isinstance(value, dict) else value
+
+
+def _strings(value):
+    if isinstance(value, str):
+        return [value]
+    rows = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [s for v in rows for s in _strings(v)]
 
 
 def _notify(k, e, text, flag, now, *, prepared=None, extra=None):
@@ -500,6 +529,8 @@ def prepared(k, i, r, now):
                 or e["payload"].get("reminded_at") is not None):
             return _late(k, e, i, now) if e else {"result": "existing"}
         p = e["payload"]
+        if p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL:  # too late for an exact-time reminder: the plain one goes now
+            return fallback(k, e, "timeout", blocked, now)
         output = p.get("output") or "answer"
         text = _clean(r.get("text"), PREP_TEXT, budget) if verdict == "send" else ""
         pr = r.get("prepared")
@@ -510,7 +541,7 @@ def prepared(k, i, r, now):
             want = ("draft",) if output == "draft" else ("finding", "brief", "plan")
             if not isinstance(pr, dict) or pr.get("kind") not in want:
                 raise ValueError(f"prepared.kind must be {' or '.join(want)} for output {output}")
-            pr = {**pr, "title": _clean(pr.get("title"), artifacts.TITLE_MAX, [0]), "body": _clean(pr.get("body"), artifacts.BODY_MAX, budget)}
+            pr = {**_scrub({f: v for f, v in pr.items() if f != "send"}, budget), **({"send": pr["send"]} if "send" in pr else {})}
         if not text and not (pr and pr.get("body")):
             return fallback(k, e, "empty", blocked, now)
         from . import deck
@@ -520,8 +551,8 @@ def prepared(k, i, r, now):
             extra = {"card": card} if card else {}
         head = f"Reminder: {p.get('what') or ''}"
         body = f"{head}\n{text}" if text else head
-        if deck.DONE_CLAIM.search(text) or (pr and deck.DONE_CLAIM.search(f"{pr['title']}\n{pr['body']}")):
-            return fallback(k, e, "error", blocked, now)
+        if deck.DONE_CLAIM.search("\n".join([text, *_strings({f: v for f, v in (pr or {}).items() if f != "send"})])):
+            return fallback(k, e, "claim", blocked, now)
         made = _notify(k, e, body[:notifier.TEXT_MAX], True, now, prepared=pr, extra=extra)
         _settle(k, e, made, "done", None, now)
         return {"result": "prepared", "notice": made["id"], "state": made["state"], **({"card": shown} if pr and pr["kind"] == "draft" else {})}

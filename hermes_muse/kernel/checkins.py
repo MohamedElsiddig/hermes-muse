@@ -297,8 +297,6 @@ def submit(k, i, r, now):
     verdict = r.get("verdict")
     if verdict not in ("send", "nothing"):
         raise ValueError("a check-in item takes verdict send or nothing")
-    if any(r.get(f) is not None for f in ("text", "blocked", "prepared")):
-        raise ValueError("text, blocked and prepared belong to a reminder item")
     key, slot = i["key"], i["slot"]
     asked = slot == "now"
     packet = k.store.get(i["packet_id"])

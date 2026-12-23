@@ -1031,17 +1031,17 @@ a run can be had: a missing or paused job (`job_off`), the cost breaker or token
 more) is the packet's single item `{kind: reminder, ref: r1, commitment, due, title, prepare, output, due_local}`, with the context
 `{slot: reminder, now, local_day, max_reads, standing_rules}` and none of the check-in lists. `KIND_SCHEMA["reminder"]` is the
 existing `checkin` schema, which gains optional `text` (1500), `blocked` (200) and `prepared` (the patrol's `PREPARED` object,
-now one module constant); `checkins.submit` refuses those three and `commitments.prepared` refuses `findings`.
+now one module constant); `checkins.submit` ignores those three on a normal check-in answer (as before) and `commitments.prepared` refuses `findings`.
 
 `commitments.prepared` re-reads the row in one transaction. A closed, forgotten, snoozed (`due_at` changed) or already reminded row
 returns `existing` and logs decision `prep_late` once; nothing is sent twice. `send` cleans the text (redacted; `MEDIA:` directives
 and absolute paths removed; links kept only when they pass `rules.LINK`, at most 5 per answer, with `blocked` and the file title
 link-free) and, unless `deck.DONE_CLAIM` matches, drafts the notice `Reminder: <what>\n<answer>`. `nothing`, an empty text, a
-done-claim (`error`) and the 20-minute `timeout` (`PREP_TIMEOUT`, counted from the request) fall back to `commitments.fallback`: the
+done-claim in any field (`claim`) and the `timeout` fall back to `commitments.fallback`: the
 v0.7 text plus `Could not prepare: <blocked>` when the run said why, decision `prep_fallback:<why>`. Both ways end in the same
 `notifier.draft` (ordinary, topic `muse-commitment`, kind `tell`, title `Reminder`, key `commitment:<id>:<due_at>`, evidence
 `commitment:<id>`, `on_time` when timed, plus `prepared: true|"fallback"`), and `reminded_at`, `prep.state` and `prep_fails` are
-patched in the same transaction. A crash after the draft returns the existing notice on retry. `output=file` attaches the file
+patched in the same transaction. The timeout is 20 minutes after the packet offered the run, an hour after the request while no packet has (prepared reminders queue, one per period), and 5 minutes after the due time for an exact-time (`timed`) reminder, offered or not: a punctual reminder is never more than 5 minutes late, and a later answer gets the plain one. Every string of a prepared result is cleaned and checked, not only text, title and body. Editing only `what` of a reminded row clears `prep`, so the re-fire prepares again. A crash after the draft returns the existing notice on retry. `output=file` attaches the file
 through `artifacts.draft` (kind finding, brief or plan); `output=draft` needs `prepared.kind=draft` and, with `drafts` on, becomes an
 F14 card whose recipients are only the addresses in the row's own quote and instruction (otherwise `card: refused` and the file
 goes without it). Forgetting a prepared row blanks its notices, deletes their files and reduces its issued packet item to ids;
