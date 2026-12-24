@@ -226,14 +226,14 @@ const MUSE_CSS = `
 .muse-delivery .muse-choice:hover:not(:disabled):not([aria-checked=true]){background:var(--muse-hover)}
 .muse-delivery .muse-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
 /* 02 The value sits on the same line, right of the choices; the unit lives inside the stepper box: [ − | 3 a day | + ]. */
-.muse-delivery .muse-set-ctl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
-.muse-delivery .muse-set-ctl>div.muse-field{flex:1 1 100%}
 .muse-delivery span.muse-limit{display:inline-flex;justify-self:start;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
 .muse-delivery span.muse-limit .muse-stepper{display:contents}
 .muse-delivery span.muse-limit .muse-stepper>button{order:1}
 .muse-delivery span.muse-limit .muse-stepper>.muse-input{order:2;width:3.5rem;padding:0 4px 0 6px;border:0;border-left:1px solid var(--muse-border);background:transparent;text-align:right}
-.muse-delivery span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
+.muse-delivery span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;min-width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
 .muse-delivery span.muse-limit .muse-stepper>button:last-child{order:4}
+/* the box clips overflow, so draw the focus ring inside the button or input */
+.muse-delivery span.muse-limit .muse-stepper>button,.muse-delivery span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
 /* Chrome/Safari reserve room for the native spin arrows (they clipped "180"); − and + replace them, as -moz-appearance:textfield already does in Firefox. */
 .muse-delivery .muse-stepper .muse-input::-webkit-inner-spin-button,.muse-delivery .muse-stepper .muse-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 /* 03 The stepper shows only while "Up to"/"After" is chosen. Desktop keeps its space so nothing moves; phone drops the line. */
@@ -241,20 +241,14 @@ const MUSE_CSS = `
 @media (max-width:760px){.muse-delivery .muse-idle{display:none}}
 /* 04 One description per row (the label's). The encoding hint ("Blank = unlimited; 0 = off. Values 0–50.") stays for screen readers only. */
 .muse-delivery span.muse-field>.muse-field-hint{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-/* 05 One locked grid: fixed control column, controls end-aligned so every value shares one right edge,
-   the label's first line centred on the 42 px control line, 16 px row padding. */
+/* 05 One locked grid: fixed control column, the label's first line centred on the 42 px control line, 16 px row padding. */
 .muse-delivery .muse-set{grid-template-columns:minmax(0,1fr) 29rem;column-gap:32px;padding:16px 0}
 .muse-delivery .muse-set>div:first-child{padding-top:calc((var(--muse-ctl) + 6px - 1.55em) / 2)}
-.muse-delivery .muse-set-ctl{justify-content:flex-end}
 .muse-delivery .muse-set-ctl>.muse-seg{width:100%}
 @media (max-width:760px){
   .muse-delivery .muse-set{grid-template-columns:minmax(0,1fr);row-gap:10px}
   .muse-delivery .muse-set>div:first-child{padding-top:0}
-  .muse-delivery .muse-set-ctl{justify-content:flex-start}
-  .muse-delivery div.muse-limit[role=radiogroup]{width:100%}
 }
-/* the choices take the room the value leaves, so every group starts at the column's left edge (with Pace) and ends at one x */
-.muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{flex:1 1 14rem;width:auto}
 /* 06A Choice bars at the far right: two fixed columns [stepper | bar]. The bar ends at the card's right content edge
    (Pace's right edge); the stepper sits right of center, in the column to the bar's left. Stepper-only rows reuse
    that stepper column, so every stepper lines up; the bar column stays empty in those rows. */
