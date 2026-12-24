@@ -1763,29 +1763,29 @@ def part_t17(base):
 
     # next_brief: off -> None; window edges, inside/outside, wrap and start==end follow notifier.awake
     tz = tz_mod(timedelta(hours=2))
-    on = {"brief": True, "start_hour": 9, "end_hour": 22}
+    on = {"briefing": True, "start_hour": 9, "end_hour": 22}
     at = lambda h, m=0, s=0, us=0, day=21: datetime(2026, 12, day, h, m, s, us, tzinfo=tz).timestamp()
     iso = lambda h, m=0, s=0, day=21: f"2026-12-{day:02d}T{h:02d}:{m:02d}:{s:02d}+02:00"
     cases = [
-        ({"brief": False, "start_hour": 9, "end_hour": 22}, at(10), None),
+        ({"briefing": False, "start_hour": 9, "end_hour": 22}, at(10), None),
         ({}, at(10), None),
-        ({"brief": "yes", "start_hour": 9, "end_hour": 22}, at(10), None),
+        ({"briefing": "yes", "start_hour": 9, "end_hour": 22}, at(10), None),
         (on, at(7, 30), iso(9)),
         (on, at(9, 0), iso(9)),
         (on, at(10, 15, 30, 123456), iso(10, 15, 30)),
         (on, at(21, 59, 59), iso(21, 59, 59)),
         (on, at(22, 0), iso(9, day=22)),
         (on, at(23, 30), iso(9, day=22)),
-        ({"brief": True, "start_hour": 22, "end_hour": 6}, at(23), iso(23)),
-        ({"brief": True, "start_hour": 22, "end_hour": 6}, at(6), iso(22, day=21)),
-        ({"brief": True, "start_hour": 7, "end_hour": 7}, at(3, 5), iso(3, 5)),
-        ({"brief": True, "start_hour": 7, "end_hour": 7}, at(23, 5), iso(23, 5)),
+        ({"briefing": True, "start_hour": 22, "end_hour": 6}, at(23), iso(23)),
+        ({"briefing": True, "start_hour": 22, "end_hour": 6}, at(6), iso(22, day=21)),
+        ({"briefing": True, "start_hour": 7, "end_hour": 7}, at(3, 5), iso(3, 5)),
+        ({"briefing": True, "start_hour": 7, "end_hour": 7}, at(23, 5), iso(23, 5)),
     ]
     got = [(next_brief, brief.next_brief(prefs, next_brief, tz)) for prefs, next_brief, _ in cases]
     check("T17 next_brief: off/non-bool -> None; before/at start -> next start_hour; inside -> now (seconds); at/after end -> tomorrow; wrap and start==end match awake",
           all(actual == want for (_, actual), (_, _, want) in zip(got, cases))
           and all(notifier.awake(prefs, datetime.fromtimestamp(now, tz)) == (actual == datetime.fromtimestamp(now, tz).isoformat(timespec="seconds"))
-                  for (prefs, now, _), (_, actual) in zip(cases, got) if prefs.get("brief") is True),
+                  for (prefs, now, _), (_, actual) in zip(cases, got) if prefs.get("briefing") is True),
           {"expected": [want for _, _, want in cases], "actual": [actual for _, actual in got]})
     help_path = ROOT / "skills/companion/references/help.md"
     help_text = help_path.read_text(encoding="utf-8") if help_path.is_file() else ""

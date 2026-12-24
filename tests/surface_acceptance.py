@@ -47,7 +47,7 @@ def static():
     prefs_schema = s.MAIN["preferences"][2]
     fields = s.preferences_fields()
     check("K7 preferences schema adds brief; PREFERENCES_UI names match the table and preferences_fields() returns its schemas verbatim",
-          "brief" in prefs_schema["properties"] and prefs_schema["properties"]["brief"] == {"type": "boolean"}
+          "brief" in prefs_schema["properties"] and prefs_schema["properties"]["brief"]["type"] == "boolean" and "briefing" in prefs_schema["properties"]
           and all(name in prefs_schema["properties"] for name in s.PREFERENCES_UI)
           and list(fields) == list(s.PREFERENCES_UI)
           and all(fields[name] == prefs_schema["properties"][name] for name in s.PREFERENCES_UI)
@@ -250,11 +250,11 @@ def dynamic(base):
     header_notes = json.loads(after_notes.splitlines()[0][len("<!-- hermes-muse "):-4])
     check("K7 surface preferences: brief saved through kernel update preserving unknown header key and body; invalid brief refused by schema; notes-only replaces body and stays out of changed (prior shape)",
           saved_brief["ok"] and saved_brief["result"] == {"result": "saved", "changed": ["brief"]}
-          and header_after == {**header_record, "brief": True} and body_after == "# Preferences\nKeep this body.\n"
+          and header_after == {**header_record, "briefing": True} and body_after == "# Preferences\nKeep this body.\n"
           and not invalid_brief["ok"] and invalid_brief["code"] == "invalid_argument"
           and invalid_brief.get("field") == "data.brief" and unchanged_invalid == raw_after
           and notes_only["ok"] and notes_only["result"] == {"result": "saved", "changed": []}
-          and header_notes == {**header_record, "brief": True}
+          and header_notes == {**header_record, "briefing": True}
           and after_notes.partition("\n")[2] == "Replaced body only.\n",
           {"saved": saved_brief, "header": header_after, "invalid": invalid_brief, "notes": notes_only})
 

@@ -476,7 +476,7 @@ def main(base):
               and saved_body.get("preferences", {}).get("values", {}).get("brief") is True
               and saved_body.get("preferences", {}).get("revision") != rev0
               and set(saved_body.get("preferences", {}).get("values", {})) == set(ui)
-              and header_of(home_w) == {"start_hour": 9, "feed_brief": "keep me", "deliver": "telegram", "brief": True,
+              and header_of(home_w) == {"start_hour": 9, "feed_brief": "keep me", "deliver": "telegram", "briefing": True,
                                            "timed_reminders_quiet_hours": False}
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8").partition("\n")[2] == "# Preferences\nkeep this body\n"
               and not (home_w / "muse" / "state-v2.db").exists(),
@@ -761,7 +761,7 @@ def main(base):
           rejected_q.status_code == 400 and detail(rejected_q).get("code") == "invalid_argument"
           and detail(rejected_q).get("field") == "selected_profile"
           and rejected_q.headers.get("cache-control") == "no-store"
-          and accepted_q.status_code == 200 and header_of(home_q).get("brief") is True,
+          and accepted_q.status_code == 200 and header_of(home_q).get("briefing") is True,
           {"rejected": detail(rejected_q), "accepted": accepted_q.status_code})
 
     # migrating marker -> 503 host_unavailable
@@ -832,8 +832,8 @@ def main(base):
           and cross.status_code == 409 and detail(cross).get("code") == "revision_conflict"
           and detail(cross).get("current_revision") == current_b
           and b_after_cross == before_b
-          and after_b_rev.status_code == 200 and header_of(home_iso_b)["brief"] is True
-          and header_of(home_iso_a)["start_hour"] == 9 and "brief" not in header_of(home_iso_a)
+          and after_b_rev.status_code == 200 and header_of(home_iso_b)["briefing"] is True
+          and header_of(home_iso_a)["start_hour"] == 9 and "brief" not in header_of(home_iso_a) and "briefing" not in header_of(home_iso_a)
           and (home_iso_a / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == before_a,
           {"cross": detail(cross), "b": header_of(home_iso_b), "a": header_of(home_iso_a)})
 

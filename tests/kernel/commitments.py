@@ -2456,7 +2456,7 @@ def part_preferences(base):
     after = prefs_kernel.update(home, {"brief": True}, expected_revision="absent")
     header_after = json.loads(path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
     check("K7 update on absent file writes only the supplied header keys, no defaults injected, and returns a fresh snapshot",
-          header_after == {"brief": True} and after["revision"] != "absent" and after["values"]["brief"] is True
+          header_after == {"briefing": True} and after["revision"] != "absent" and after["values"]["brief"] is True
           and after["defaults"]["brief"] is False and after["valid"] is True and after["parseable"] is True,
           {"header": header_after, "revision": after["revision"][:8], "brief": after["values"]["brief"]})
 
@@ -2469,11 +2469,11 @@ def part_preferences(base):
     stored2 = json.loads(path.read_text(encoding="utf-8").splitlines()[0][len("<!-- hermes-muse "):-4])
     body2 = path.read_text(encoding="utf-8").partition("\n")[2]
     check("K7 update preserves unknown header keys and body, validates merged header, and accepts the returned revision onward",
-          stored == {"start_hour": 8, "feed_brief": "keep me", "brief": True}
+          stored == {"start_hour": 8, "feed_brief": "keep me", "briefing": True}
           and body == "# Preferences\nbody stays\n"
           and second["values"]["start_hour"] == 7 and second["values"]["feed_brief"] == "keep me"
           and second["values"]["brief"] is True
-          and stored2 == {"start_hour": 7, "feed_brief": "keep me", "brief": True}
+          and stored2 == {"start_hour": 7, "feed_brief": "keep me", "briefing": True}
           and body2 == "# Preferences\nbody stays\n",
           {"first": stored, "second": stored2, "body": body2})
 
@@ -2943,20 +2943,20 @@ def part_v097_minutes(base):
     early = brief.due(k, at(7, 20))
     on_time = brief.due(k, at(7, 35))
     check("v097 the daily brief is not drafted at 07:20 and is drafted at 07:35 with a 07:30 start", early == 0 and on_time == 1, (early, on_time))
-    base_pref = {**common.DEFAULT_PREFERENCES, "start_hour": 7, "start_minute": 30, "checkin_enabled": True}
+    base_pref = {**common.DEFAULT_PREFERENCES, "start_hour": 7, "start_minute": 30, "briefing": True}
     for time_, ok in (("07:15", False), ("07:29", False), ("07:30", True), ("21:59", True), ("22:00", False)):
         try:
-            common.check_preferences({**base_pref, "checkin_time": time_})
+            common.check_preferences({**base_pref, "briefing_time": time_})
             passed = True
         except ValueError as exc:
-            passed = not ("checkin_time" in str(exc) and "07:30" in str(exc))  # False when it names the field and the window
-        check(f"v097 check-in {time_} with a 07:30 start is {'accepted' if ok else 'rejected naming checkin_time'}", passed == ok, time_)
+            passed = not ("briefing_time" in str(exc) and "07:30" in str(exc))  # False when it names the field and the window
+        check(f"v097 Briefing {time_} with a 07:30 start is {'accepted' if ok else 'rejected naming briefing_time'}", passed == ok, time_)
     try:
-        common.check_preferences({**base_pref, "end_minute": 15, "evening_lookahead": True, "evening_time": "22:15"})
+        common.check_preferences({**base_pref, "end_minute": 15, "briefing_evening": "22:15"})
         evening = "accepted"
     except ValueError as exc:
         evening = str(exc)
-    check("v097 an evening slot at the closing minute (end 22:15) is outside the window", "evening_time" in evening, evening)
+    check("v097 an evening slot at the closing minute (end 22:15) is outside the window", "briefing_evening" in evening, evening)
     bad = []
     for change in ({"start_minute": 10}, {"end_minute": "30"}, {"start_minute": True}, {"end_minute": 60}, {"end_hour": 24, "end_minute": 15}):
         try:
