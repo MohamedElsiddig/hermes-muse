@@ -1111,18 +1111,15 @@ test('Proactive delivery Save sends only changed fields with the shared revision
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  const start = inputById(tree, 'muse-pref-start_hour');
-  assert.ok(start, 'start hour input is rendered');
-  assert.equal(start.props.type, 'number');
-  assert.equal(start.props.min, 0);
-  assert.equal(start.props.max, 23);
-  assert.equal(start.props.inputMode, 'numeric');
-  assert.equal(start.props.value, '9');
-  const label = nodes(tree).find(n => n.tag === 'label' && n.props.htmlFor === 'muse-pref-start_hour');
-  assert.ok(label && /Start hour/.test(text(label)), 'every input is labelled');
+  const start = inputById(tree, 'muse-pref-start-time');
+  assert.ok(start, 'start time box is rendered');
+  assert.equal(start.props.type, 'text', 'a time box: HH:MM, typed or stepped');
+  assert.equal(start.props.value, '09:00');
+  const label = nodes(tree).find(n => n.tag === 'label' && n.props.htmlFor === 'muse-pref-start-time');
+  assert.ok(label && /Start time/.test(text(label)), 'every input is labelled');
   assert.equal(text(unsavedBadge(tree) || {children: []}), '');
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true, 'Save disabled until edited');
-  changeInput(start, '8');
+  changeInput(start, '08:00');
   tree = await page.settle();
   assert.ok(unsavedBadge(tree), 'unsaved badge appears when drafts differ');
   const save = buttons(tree).find(b => text(b) === 'Save');
@@ -1131,7 +1128,7 @@ test('Proactive delivery Save sends only changed fields with the shared revision
   await click(tree, 'Save');
   tree = await page.settle();
   assert.equal(puts, 1);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '08:00');
   assert.equal(unsavedBadge(tree), undefined, 'drafts clear after Save');
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
   assert.equal(alerts(tree).length, 0);
@@ -1335,14 +1332,14 @@ test('A 409 conflict on delivery Save shows Changed elsewhere, disables controls
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '7');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '07:00');
   tree = await page.settle();
   await click(tree, 'Save');
   tree = await page.settle();
   const shown = alerts(tree).map(text);
   assert.equal(shown.length, 1);
   assert.match(shown[0], /Changed elsewhere — Reload/);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.disabled, true);
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.disabled, true);
   assert.equal(inputById(tree, 'muse-pref-blocked_topics-input').props.disabled, true);
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
   assert.equal(buttons(tree).find(b => text(b) === 'Discard').props.disabled, true);
@@ -1352,8 +1349,8 @@ test('A 409 conflict on delivery Save shows Changed elsewhere, disables controls
   tree = await page.settle();
   assert.equal(gets, 2);
   assert.equal(alerts(tree).length, 0);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.disabled, false);
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '08:00');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.disabled, false);
   assert.equal(unsavedBadge(tree), undefined, 'Reload clears the draft');
   assert.equal(switchInput(tree).props.disabled, false);
   page.unmount();
@@ -1375,13 +1372,13 @@ test('Exact-time reminders switch saves alone, defaults on and leaves delivery d
   const box = inputById(tree, 'muse-timed-reminders');
   assert.equal(box.props.checked, false);
   assert.ok(nodes(tree).some(n => text(n) === 'When off, reminders wait until your waking hours start.'));
-  changeInput(inputById(tree, 'muse-pref-end_hour'), '21');
+  changeInput(inputById(tree, 'muse-pref-end-time'), '21:00');
   tree = await page.settle();
   inputById(tree, 'muse-timed-reminders').props.onChange({target: {checked: true}});
   tree = await page.settle();
   assert.deepEqual(puts[0].body, {expected_revision: 'r1', timed_reminders_quiet_hours: true});
   assert.equal(inputById(tree, 'muse-timed-reminders').props.checked, true);
-  assert.equal(inputById(tree, 'muse-pref-end_hour').props.value, '21', 'an unsaved delivery draft survives');
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '21:00', 'an unsaved delivery draft survives');
   page.unmount();
 });
 
@@ -1403,7 +1400,7 @@ test('Double-clicking Save while pending issues one PUT and disables both contro
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  changeInput(inputById(tree, 'muse-pref-end_hour'), '21');
+  changeInput(inputById(tree, 'muse-pref-end-time'), '21:00');
   tree = await page.settle();
   const save = buttons(tree).find(b => text(b) === 'Save');
   save.props.onClick({});
@@ -1412,7 +1409,7 @@ test('Double-clicking Save while pending issues one PUT and disables both contro
   assert.equal(puts.length, 1, 'double click while pending issues one PUT');
   assert.deepEqual(puts[0].body, {expected_revision: 'r1', end_hour: 21});
   assert.equal(manageCard(tree).props['aria-busy'], true);
-  assert.equal(inputById(tree, 'muse-pref-end_hour').props.disabled, true);
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.disabled, true);
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
   assert.equal(buttons(tree).find(b => text(b) === 'Discard').props.disabled, true);
   assert.equal(switchInput(tree).props.disabled, true);
@@ -1420,8 +1417,8 @@ test('Double-clicking Save while pending issues one PUT and disables both contro
   await flush();
   tree = await page.settle();
   assert.equal(manageCard(tree).props['aria-busy'], undefined);
-  assert.equal(inputById(tree, 'muse-pref-end_hour').props.value, '21');
-  assert.equal(inputById(tree, 'muse-pref-end_hour').props.disabled, false);
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '21:00');
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.disabled, false);
   assert.equal(unsavedBadge(tree), undefined);
   assert.equal(switchInput(tree).props.disabled, false);
   page.unmount();
@@ -1445,7 +1442,7 @@ test('Changing profile clears delivery drafts and ignores a late save response f
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '5');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '05:00');
   tree = await page.settle();
   assert.ok(unsavedBadge(tree));
   await click(tree, 'Save');
@@ -1454,13 +1451,13 @@ test('Changing profile clears delivery drafts and ignores a late save response f
   scope.key = 'host:q'; scope.profile = 'q';
   page.rerender();
   tree = await page.settle();
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7', 'new profile loads its own settings');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:00', 'new profile loads its own settings');
   assert.equal(unsavedBadge(tree), undefined, 'drafts cleared on profile change');
   assert.equal(buttons(tree).find(b => text(b) === 'Save').props.disabled, true);
   releasePut();
   await flush();
   tree = await page.settle();
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7', 'late response from the old profile is ignored');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:00', 'late response from the old profile is ignored');
   assert.equal(unsavedBadge(tree), undefined);
   page.unmount();
 });
@@ -1471,9 +1468,9 @@ test('Delivery fields absent from writes or schemas hide their controls', async 
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  assert.ok(inputById(tree, 'muse-pref-start_hour'), 'the one written field renders');
-  assert.equal(nodes(tree).filter(n => n.tag === 'input' && n.props.type === 'number').length, 1);
-  assert.equal(inputById(tree, 'muse-pref-end_hour'), undefined);
+  assert.ok(inputById(tree, 'muse-pref-start-time'), 'the one written field renders');
+  assert.equal(nodes(tree).filter(n => n.tag === 'input' && /^muse-pref-/.test(n.props.id || '')).length, 1, 'only the start time box');
+  assert.equal(inputById(tree, 'muse-pref-end-time'), undefined);
   assert.equal(inputById(tree, 'muse-pref-blocked_topics-input'), undefined);
   page.unmount();
 
@@ -1505,21 +1502,21 @@ test('Dirty delivery drafts survive a Daily brief save and share the advanced re
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '08:00');
   tree = await page.settle();
   assert.ok(unsavedBadge(tree));
   await switchInput(tree).props.onChange({target: {checked: true}});
   tree = await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', brief: true}]);
   assert.equal(switchInput(tree).props.checked, true);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8', 'draft survives the brief save');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '08:00', 'draft survives the brief save');
   assert.ok(unsavedBadge(tree), 'draft still unsaved');
   await click(tree, 'Save');
   tree = await page.settle();
   assert.equal(puts.length, 2);
   assert.deepEqual(puts[1], {expected_revision: 'r2', start_hour: 8}, 'later delivery Save uses the advanced revision and only its changed field');
   assert.equal(unsavedBadge(tree), undefined);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '8');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '08:00');
   assert.equal(switchInput(tree).props.checked, true);
   page.unmount();
 });
@@ -1546,14 +1543,14 @@ test('Editing after a failed delivery save drops Retry and the next Save sends t
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '08:00');
   tree = await page.settle();
   await click(tree, 'Save');
   tree = await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8}]);
   assert.equal(alerts(tree).length, 1);
   assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'));
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '7');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '07:00');
   tree = await page.settle();
   assert.equal(alerts(tree).length, 0, 'editing a draft clears the failed delivery Retry');
   assert.ok(unsavedBadge(tree));
@@ -1561,7 +1558,7 @@ test('Editing after a failed delivery save drops Retry and the next Save sends t
   await click(tree, 'Save');
   tree = await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8}, {expected_revision: 'r1', start_hour: 7}]);
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '7');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:00');
   assert.equal(alerts(tree).length, 0);
   page.unmount();
 });
@@ -1588,13 +1585,13 @@ test('Editing or discarding delivery drafts leaves a failed Daily brief toggle R
   tree = await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', brief: true}]);
   assert.match(alerts(tree).map(text)[0], /Disk full/);
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '08:00');
   tree = await page.settle();
   assert.equal(alerts(tree).length, 1, 'delivery draft edit keeps the brief Retry');
   assert.ok(buttons(alerts(tree)[0]).some(b => text(b) === 'Retry'));
   await click(tree, 'Discard');
   tree = await page.settle();
-  assert.equal(inputById(tree, 'muse-pref-start_hour').props.value, '9');
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '09:00');
   assert.equal(alerts(tree).length, 1, 'Discard keeps the brief Retry');
   await click(tree, 'Retry');
   tree = await page.settle();
@@ -2940,8 +2937,11 @@ test('Manage renders an expanded static help card "What can Muse do?" without ca
   assert.equal(text(summary), 'What can Muse do?');
   const shown = text(card);
   for (const part of ['goals', 'commitments', 'reminders', 'annual dates', 'research brief', 'Useful',
-    'Not useful', 'Stop', '"done"', '"snooze 1h"', '"stop"', 'Manage tab', 'private chat', 'group chats'])
+    'Not useful', 'Stop', '"done"', '"snooze 1h"', '"stop"', 'Manage tab', 'private chat', 'group chats',
+    'remind me', 'Want a reminder?', 'repeat', 'prepare', 'exact time', 'quiet hours', 'daily brief', 'check-ins', 'Check in now',
+    'deadline runway', 'meeting prep', 'reply tracking', 'draft replies', 'Interactive', 'set me up again', 'draft you approved'])
     assert.ok(shown.includes(part), part);
+  assert.ok(!shown.includes('and never writes to outside services; quoted'), 'the old absolute sentence is gone');
   assert.ok(!/\b(?:notice|goal|commitment|suggestion|signal|interest|finding)-\w+/.test(shown), 'help text has no internal ids');
   assert.ok(!shown.includes('Dashboard') && !shown.includes('Desktop'), 'help text names no reference product');
   assert.ok(!calls.some(c => /help/i.test(c.path)), 'the help card issues no request');
@@ -3065,7 +3065,7 @@ test('A save response without next_brief keeps the existing Next brief line', as
   await click(tree, 'Manage');
   tree = await page.settle();
   assert.ok(text(manageCard(tree)).includes('Next brief: 2026-12-21 08:00'));
-  changeInput(inputById(tree, 'muse-pref-start_hour'), '10');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '10:00');
   tree = await page.settle();
   await click(tree, 'Save');
   tree = await page.settle();
@@ -3898,7 +3898,7 @@ test('Manage opens on Today; Settings is a keyboard tab and its controls stay in
   assert.equal(tab(tree, 'Settings').props.tabIndex, -1);
   const settingsPanel = () => nodes(page.settle && tree).find(n => n.props.id === 'muse-panel-settings');
   assert.equal(settingsPanel().props.hidden, true);
-  assert.ok(inputById(tree, 'muse-pref-start_hour'), 'settings controls render while hidden');
+  assert.ok(inputById(tree, 'muse-pref-start-time'), 'settings controls render while hidden');
   list.props.onKeyDown({key: 'ArrowRight', preventDefault() {}});
   const next = await page.settle();
   assert.equal(tab(next, 'Settings').props['aria-selected'], true);
@@ -4002,7 +4002,7 @@ test('How much rows: stepper before the bar, idle on No limit and Off, unit for 
   assert.equal(field('time_sensitive_per_day').props.className, 'muse-field muse-idle', 'Off hides the stepper');
   assert.equal(field('urgent_per_day').props.className, 'muse-field', 'Up to shows it');
   assert.equal(field('bundle_max').props.className, 'muse-field', 'a row without choices is never idle');
-  for (const id of ['muse-pref-start_hour', 'muse-pref-end_hour']) assert.ok(!nodes(tree).some(n => /muse-idle/.test(n.props.className || '') && nodes(n).includes(inputById(tree, id))), id + ' is never idle');
+  for (const id of ['muse-pref-start-time', 'muse-pref-end-time']) assert.ok(!nodes(tree).some(n => /muse-idle/.test(n.props.className || '') && nodes(n).includes(inputById(tree, id))), id + ' is never idle');
   assert.equal(text(nodes(row('bundle_max')).find(n => n.props.className === 'muse-unit')), 'notices');
   for (const name of ['ordinary_per_day', 'urgent_per_day', 'daily_max', 'topic_pause_after']) {
     const all = nodes(row(name));
@@ -4128,7 +4128,7 @@ test('fence_hq stays out of the generic settings list, booleans never get a numb
     assert.ok(!text(tree).includes('Fence hq'), 'no generic Fence hq field');
     assert.ok(!text(tree).includes('must be a whole number'), 'no stale error');
     assert.equal(inputById(tree, 'muse-feature-interactive').props.checked, true, 'interactive stays a switch');
-    changeInput(inputById(tree, 'muse-pref-start_hour'), '8');
+    changeInput(inputById(tree, 'muse-pref-start-time'), '08:00');
     tree = await page.settle();
     await click(tree, 'Save');
     await page.settle();
@@ -4235,7 +4235,8 @@ test('Accessibility smoke: inputs and selects are labelled, radios sit in labell
 
 test('Nothing removed: every writable preference field renders exactly one primary control', async () => {
   const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
-  const ids = {brief: 'muse-brief', timed_reminders_quiet_hours: 'muse-timed-reminders', blocked_topics: 'muse-pref-blocked_topics-input'};
+  const ids = {brief: 'muse-brief', timed_reminders_quiet_hours: 'muse-timed-reminders', blocked_topics: 'muse-pref-blocked_topics-input',
+    start_hour: 'muse-pref-start-time', end_hour: 'muse-pref-end-time'};
   for (const name of Object.keys(deliverySchemas)) {
     const id = ids[name] || 'muse-pref-' + name;
     assert.equal(nodes(tree).filter(n => n.props.id === id).length, 1, name);
@@ -4245,13 +4246,13 @@ test('Nothing removed: every writable preference field renders exactly one prima
 
 test('Unsaved limit drafts survive a trip to another tab and back while the revision is unchanged', async () => {
   const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
-  changeInput(inputById(tree, 'muse-pref-end_hour'), '20');
+  changeInput(inputById(tree, 'muse-pref-end-time'), '20:00');
   let t = await page.settle();
   await click(t, 'Feed');
   t = await page.settle();
   await click(t, 'Manage');
   t = await page.settle();
-  assert.equal(inputById(t, 'muse-pref-end_hour').props.value, '20');
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '20:00');
   assert.ok(unsavedBadge(t));
   page.unmount();
 });
@@ -4344,5 +4345,143 @@ test('A permissions draft is dropped with a notice when chat narrowed a fence fi
   assert.ok(!text(card).includes('mcp_notes_search'), 'the narrowed tool is not shown again');
   assert.equal(buttons(tree).find(b => text(b) === 'Save permissions').props.disabled, true, 'nothing stale to save');
   assert.deepEqual(puts, []);
+  page.unmount();
+});
+
+// Settings round 3: quarter-hour waking hours, quiet switch state lines, Next brief in its row, the fence switch and Add buttons.
+const minuteSchemas = {...deliverySchemas, start_minute: {type: 'integer', minimum: 0, maximum: 45}, end_minute: {type: 'integer', minimum: 0, maximum: 45}};
+const minuteSettings = (values = {}, revision = 'r1') => settingsFull({values: {start_minute: 0, end_minute: 0, ...values}, revision, fields: minuteSchemas, writes: Object.keys(minuteSchemas)});
+const minuteManage = async (values, puts = []) => manageWith(async (path, scope, opts) => {
+  if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(minuteSettings(values).preferences, opts.body, 'r2')}; }
+  return path === '/settings' ? minuteSettings(values) : api()(path);
+});
+const saveButton = tree => buttons(tree).find(b => text(b) === 'Save');
+
+test('Waking hours step 15 minutes and wrap: start 23:45 → 00:00, end 24:00 → 00:15 → 24:00; minutes are not How much rows', async () => {
+  const puts = [];
+  const {page, tree} = await minuteManage({start_hour: 23, start_minute: 45, end_hour: 24}, puts);
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '23:45');
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '24:00');
+  for (const n of ['start_minute', 'end_minute']) assert.equal(nodes(tree).filter(x => x.props.id === 'muse-pref-' + n || x.props.id === 'muse-set-' + n).length, 0, n + ' has no row of its own');
+  await click(tree, 'Start time 15 minutes later');
+  let t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '00:00');
+  await click(t, 'End time 15 minutes later');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '00:15');
+  await click(t, 'End time 15 minutes earlier');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '24:00');
+  await click(t, 'Start time 15 minutes earlier');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '23:45', 'back where it started');
+  await click(t, 'Start time 15 minutes earlier');
+  t = await page.settle();
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_minute: 30}], 'only the changed part of the time is sent');
+  page.unmount();
+});
+
+test('Typed 7:30 saves start_hour and start_minute; 7:20 shows the field error and turns Save off', async () => {
+  const puts = [];
+  const {page, tree} = await minuteManage({}, puts);
+  changeInput(inputById(tree, 'muse-pref-start-time'), '7:20');
+  let t = await page.settle();
+  const bad = inputById(t, 'muse-pref-start-time');
+  assert.equal(bad.props['aria-invalid'], true);
+  assert.match(bad.props['aria-describedby'], /muse-pref-start-time-error/);
+  assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in 15-minute steps, for example 07:30.');
+  assert.equal(saveButton(t).props.disabled, true, 'Save is off while the time is invalid');
+  bad.props.onBlur();
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '7:20', 'blur keeps an invalid entry for fixing');
+  changeInput(inputById(t, 'muse-pref-start-time'), '7:30');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props['aria-invalid'], undefined);
+  inputById(t, 'muse-pref-start-time').props.onBlur();
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '07:30', 'normalised on blur');
+  assert.equal(text(nodes(t).find(n => n.props.role === 'note') || {children: []}), '', 'not overnight');
+  assert.equal(saveButton(t).props.disabled, false);
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 7, start_minute: 30}]);
+  page.unmount();
+});
+
+test('Without minute fields in /settings the boxes show HH:00, step one hour and send only the hour', async () => {
+  const puts = [];
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(settingsFull().preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? settingsFull({values: {start_minute: 30}}) : api()(path);
+  });
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '09:00', 'an unlisted minute is not shown');
+  assert.equal(buttonIn(tree, 'Start time 15 minutes later'), undefined);
+  changeInput(inputById(tree, 'muse-pref-start-time'), '7:30');
+  let t = await page.settle();
+  assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in whole hours, for example 07:00.');
+  assert.equal(saveButton(t).props.disabled, true);
+  await click(t, 'Start time 1 hour later');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '10:00', 'a step replaces the bad entry');
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 10}], 'no minute field is sent');
+  page.unmount();
+});
+
+test('Overnight note and summary show minutes', async () => {
+  assert.equal(museSummaryText({start_hour: 7, start_minute: 30, end_hour: 22, end_minute: 0}, []).hours, '07:30–22:00');
+  assert.equal(museSummaryText({start_hour: 22, start_minute: 30, end_hour: 22, end_minute: 30}, []).hours, 'at any hour');
+  assert.equal(museRangeNote(22.5, 6.25), 'Overnight: 22:30 tonight to 06:15 tomorrow.');
+  const {page, tree} = await minuteManage({start_hour: 22, start_minute: 30, end_hour: 6, end_minute: 15});
+  assert.equal(text(nodes(tree).find(n => n.props.role === 'note')), 'Overnight: 22:30 tonight to 06:15 tomorrow.');
+  page.unmount();
+});
+
+test('Idle switch state lines are screen-reader only and still say On or Off; Saved · On shows', async () => {
+  const hold = deferred();
+  const {page, tree} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { await hold.promise; return {preferences: featureData({drafts: true}, undefined, 'r2').preferences}; }
+    return path === '/settings' ? featureData() : api()(path);
+  });
+  const line = t => nodes(nodes(t).find(n => n.tag === 'label' && nodes(n).includes(inputById(t, 'muse-feature-drafts')))).find(n => /muse-switch-state/.test(n.props.className || ''));
+  assert.match(line(tree).props.className, /muse-quiet/);
+  assert.equal(text(line(tree)), 'Off', 'kept for screen readers');
+  assert.equal(line(tree).props['aria-live'], 'polite');
+  inputById(tree, 'muse-feature-drafts').props.onChange({target: {checked: true}});
+  let t = await page.settle();
+  assert.doesNotMatch(line(t).props.className, /muse-quiet/, 'Saving… shows');
+  hold.resolve();
+  await flush();
+  t = await page.settle();
+  assert.match(text(line(t)), /Saved · On/);
+  assert.doesNotMatch(line(t).props.className, /muse-quiet/);
+  page.unmount();
+});
+
+test('Next brief sits inside the Daily brief row', async () => {
+  const data = settingsFull({values: {brief: true}});
+  data.next_brief = '2026-12-25T09:00:00+00:00';
+  const {page, tree} = await manageWith(async path => path === '/settings' ? data : api()(path));
+  const row = nodes(tree).find(n => n.props.className === 'muse-toggle-row' && nodes(n).includes(inputById(tree, 'muse-brief')));
+  assert.match(text(row), /Next brief: /);
+  page.unmount();
+});
+
+test('Keep background jobs read-only is a switch that is still a checkbox; Add buttons sit in their heading rows', async () => {
+  const {page, tree} = await fenceManage(async () => ({}));
+  const box = checkbox(tree, 'Keep background jobs read-only');
+  assert.equal(box.props.role, 'switch');
+  assert.equal(box.props.id, 'muse-fence-on');
+  assert.ok(nodes(tree).some(n => n.props.className === 'muse-toggle-row' && nodes(n).includes(box)), 'a switch row');
+  for (const label of ['Add command', 'Add read tool']) {
+    const head = nodes(tree).find(n => n.props.className === 'muse-fence-head' && buttonIn(n, label));
+    assert.ok(head, label + ' is in its heading row');
+  }
+  await click(tree, 'Add command');
+  const t = await page.settle();
+  assert.equal(buttonIn(t, 'Add command'), undefined, 'the open form replaces the button');
   page.unmount();
 });
