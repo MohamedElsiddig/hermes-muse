@@ -1400,7 +1400,11 @@ and the help card, all folded; one-button actions at the right). Every row's con
 switches show their state themselves (the idle On/Off line stays for screen readers only). Switches still save at once and show Saving… then Saved; hours and limits still save
 with one PUT of the changed fields; unsaved drafts survive a trip to another tab while the revision is unchanged.
 Commitments, open loops and a new Dates list (`GET /annual-dates`, Stop in chat) moved to sub-tabs of the Goals tab
-with counts; their cards, routes and request bodies are unchanged. Status text always pairs an icon with a tint, and
+with counts; their cards, routes and request bodies are unchanged. v0.9.8 adds Follow-ups as the first sub-tab (the tab still opens on Goals): `GET /followups` rows in the same row
+and button look, each row's verbs (Done, Snooze, Drop; Talked, Still right, Yes/No by kind), a one-line result with Undo until
+`undo_until` (`POST /followups/{ref}` `{verb}`), 404/409 reload the list. What Muse does on its own gains Keep in touch, Decision
+review, Travel and Renewals and trials switch rows (server field descriptions, only when listed); Recent notices show `why_line`,
+the why panel shows `lines` before the raw fields (folded under Details). Status text always pairs an icon with a tint, and
 controls are 44 px on coarse pointers.
 
 `PUT /preferences` authenticates every request with the host request token (`require_token`, else 401), resolves
