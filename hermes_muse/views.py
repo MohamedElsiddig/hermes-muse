@@ -143,6 +143,7 @@ class Views:
             return page([], cursor, limit)
         now = time.time() if now is None else now
         items = []
+        lines = kernel_why.latest_lines(store, now - NOTICE_DAYS * D, HostAdapter(self.home).now().tzinfo)
         for e in store.query("notice", state="sent"):
             p = e["payload"]
             if p.get("forgotten"):
@@ -157,6 +158,7 @@ class Views:
             rating = feedback.get("value") if isinstance(feedback, dict) and feedback.get("value") in notifier.FEEDBACK_VALUES else None
             items.append({"id": e["id"], "state": e["state"], "kind": p.get("kind"), "priority": p.get("priority"),
                           "topic": p.get("topic") or "", "category": cat,
+                          "why_line": lines.get(e["id"]),
                           "rateable": bool(e["state"] == "sent" and cat not in notifier.CODE_CATEGORIES),
                           "rating": rating, "sent_at": sent_at,
                           "title": clip(p.get("title") or "", NOTICE_TITLE_MAX),
@@ -175,7 +177,7 @@ class Views:
             return page([], cursor, limit)
         now = time.time() if now is None else now
         wanted = {f: v for f, v in (("stage", stage), ("reason", reason), ("category", category)) if v}
-        return page([r for r in kernel_why.decisions(store, now - days * D) if wanted.items() <= r.items()], cursor, limit)
+        return page([r for r in kernel_why.decisions(store, now - days * D, HostAdapter(self.home).now().tzinfo) if wanted.items() <= r.items()], cursor, limit)
 
     def notice(self, card):
         """One notice card's text and the buttons it offers now (K13-T22)."""
@@ -441,7 +443,7 @@ class Views:
             raise NotFound("Muse data not available")
         try:
             return kernel_why.trace(store, time.time() if now is None else now, entity_id=object_id,
-                                    packet_id=packet_id, ref=ref)
+                                    packet_id=packet_id, ref=ref, tz=HostAdapter(self.home).now().tzinfo)
         except KeyError as exc:
             raise NotFound(str(exc.args[0] if exc.args else exc)) from None
 
