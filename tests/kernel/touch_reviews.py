@@ -132,6 +132,7 @@ def part_v098_touch(base):
     check("v098 touch forget: the page's meta row goes and its notices are blanked (id and state stay), the page is tombstoned",
           ben not in k.store.meta("touch", {}) and after.get("forgotten") and not after.get("text") and records.page_forgotten(k, "memory/people/ben.md"), after)
     check("v098 touch: a forgotten page is no longer offered", all(r["page"]["name"] != "Ben" for r in touch.overdue(k, T0 + 3 * D)), None)
+    return k
 
 
 def touch_undo():
@@ -256,6 +257,7 @@ def part_v098_reviews(base):
     after = k4.store.get(note["id"])["payload"]
     check("v098 reviews forget: DECISIONS.md forgotten blanks its notices and drops the review rows", k4_text == 1 and after.get("forgotten") and not after.get("text")
           and "rows" not in k4.store.meta("reviews"), after)
+    return k4
 
 
 def keys_decision(h, day):
