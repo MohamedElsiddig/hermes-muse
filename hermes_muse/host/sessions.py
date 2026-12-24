@@ -219,11 +219,11 @@ def memory_result(text: str, tool: str = "memory") -> dict | None:
     if not failed_result(text):
         return None
     error = str(value.get("error") or "").casefold()
-    if "usage" in value and any(word in error for word in ("limit", "exceed", "would put")):
+    if "usage" in value and any(word in error for word in ("limit", "exceed", "would put", "compaction")):
         reason = "capacity"
     elif "disabled" in error:
         reason = "disabled"
-    elif any(word in error for word in ("required", "needs ", "invalid", "no entry matched", "cannot be empty", "target")):
+    elif any(word in error for word in ("required", "needs ", "invalid", "no entry matched", "no exact match", "cannot be empty", "target")):
         reason = "invalid"
     else:
         reason = "other"
