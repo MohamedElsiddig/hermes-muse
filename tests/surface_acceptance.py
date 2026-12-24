@@ -1748,8 +1748,8 @@ def part_v07_scaffold(base):
     kept = k.store.get(patrol["id"])["payload"]["observed"][0]
     check("v07 observe through the surface keeps the event (switch on) and drops the reply (switch off)",
           ok["ok"] and kept["event"]["id"] == "e1" and "reply" not in kept, kept)
-    check("v07 the generated reference lists event and reply among the observe item fields",
-          "title*, ts, url, event, reply}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
+    check("v07 the generated reference lists event, reply and dated among the observe item fields",
+          "title*, ts, url, event, reply, dated}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
 
 
 def part_v07_drafts(base):
