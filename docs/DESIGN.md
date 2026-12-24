@@ -1126,6 +1126,34 @@ a loop is the user's own words and is forgotten with their message, a Muse sente
 reminder of what Muse itself said would be a second voice for something the next turn offers back anyway. Nothing is
 sent or written outside Muse.
 
+## Dated items: travel, renewals and trials (v0.9.8, F9/F10, `travel`, `renewals`, default off)
+
+One engine, `kernel/dated.py`. With a switch on, `context.capture` lists `dated` and the patrol adds `dated = {type, at, ends?}` to the
+mail items it already reads (no extra job; design estimate +1 to 4% of patrol tokens while on). `type` is one of `departure`,
+`check_in_opens`, `hotel_check_in`, `return` (`travel`) or `trial_ends`, `renews`, `expires` (`renewals`); only the types of the switches
+that are on are kept. `packets.capture_extras` validates it: `at` is epoch seconds in [now, now + 400 days], `ends` is not before `at`, any other
+field (an amount, a confirmation code, an address) is an error that names the allowed ones, and an item without the source's own id,
+or whose title is Sensitive or names a hidden person, keeps nothing. The model schema is `surface.DATED`.
+
+`dated.observed` keeps one `dated` row per source, upstream item and type (payload `{source_id, upstream_id, title, type, at, ends}`);
+the title loses amount-like and booking-code-like words. A later mail about the same booking patches `at` and the deadline (`at + 1 day`)
+and withdraws the unsent reminders; a tombstone refuses re-creation; an ended row is not revived. Nothing stores an amount, a card number
+or a booking code, and Muse never pays, cancels, books or checks in.
+
+The tick step `dated` drafts one code `tell` per lead under the existing topic `muse-dates`, key `dated:<id>:<lead>:<int(at)>`, evidence
+the row id. Leads: `trial_ends` 2 and 0 days, `renews` 7 and 1, `expires` 14 and 1, `departure` the evening before (from 18:00) and 3 hours
+before, `check_in_opens` at its time (within an hour), `hotel_check_in` and `return` on the day. A day lead is drafted only on its own
+local day and expires at that midnight; a missed lead is never sent late. The 3-hours-before and check-in notices carry `on_time`, so quiet
+hours do not hold them when `timed_reminders_quiet_hours` is on (`notifier.topic_prefs` now covers `muse-dates` as well as `muse-commitment`);
+every other gate (budget, `blocked_topics`, `proactive`) applies unchanged. Texts are code, for example `Trial ends in 2 days (Friday 27
+Dec): <title>. Cancel or keep it yourself; I never change subscriptions.`
+
+Follow-ups provider: `dated.items` lists upcoming rows within 14 days (`when` is `at`), verbs `done` and `drop`, no snooze. Done and Drop mark
+`payload.handled = {verb, at}` and withdraw the unsent reminders; the row settles into `done` or `dismissed` once `followups.UNDO` has
+passed, because those states are end states that retention purges (so Undo clears the mark instead of reopening). `forget(kind=dated)`
+blanks the row, the reminders and the copies in stored patrol packets (`dated.scrub_packets`); the 30-day journal blanking clears the
+`dated` object with the title. A yearly renewal does not become an `annual_date` by itself (that kind needs the user's own quote).
+
 ## Follow-ups scaffold (v0.9.8, WPS)
 
 The shared base the v0.9.8 features build on; with every switch off nothing in it runs or is stored, and the patrol packet, stored
@@ -1139,8 +1167,8 @@ tombstone. Notice keys `keys.touch_notice_key` and `keys.decision_notice_key` (t
 `followups.reopen`, which refuses outside `followups.UNDO` (600 s) of the `payload.undo.at` mark the Done/Drop/Stop wrote, and refuses
 forgotten rows and every other kind; a test checks no other module passes reason `undo`. **Capture**: `packets.CAPTURE["dated"] =
 ("travel", "renewals")`, so `context.capture` lists `dated` when either is on; the observe item schema has an empty `surface.DATED`
-object, and `packets.capture_extras` skips the field until WP5 validates it. **Tick steps** `dated` (after `dates`), `touch` and
-`reviews` (after `loops`) are stubs returning 0. **Provider interface** (`kernel/followups.py`): `SOURCES[kind] = Provider(items,
+object, which WP5 fills (see Dated items below). **Tick steps** `dated` (after `dates`), `touch` and
+`reviews` (after `loops`); `touch` and `reviews` are stubs returning 0 until their features land. **Provider interface** (`kernel/followups.py`): `SOURCES[kind] = Provider(items,
 act, undo)` with `items(k, now)`, `act(k, id, verb, now)` and `undo(k, id, now)`; a verb a kind does not offer raises ValueError.
 **First-run setup** compares the preferences file with every shipped template revision (`companion.TEMPLATE_REVISIONS`; append the
 new revision whenever `templates/PROACTIVE_PREFERENCES.md` changes, a test fails otherwise).
