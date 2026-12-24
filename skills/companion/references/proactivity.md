@@ -124,7 +124,7 @@ user has to make, and say what has not been done (`commit_boundary`): nothing is
 
 ## Priority
 
-`ordinary` waits for waking hours and the daily allowance. `time_sensitive` matters today and has its own allowance.
+`ordinary` waits for waking hours (they may start and end on the quarter hour, such as 07:30) and the daily allowance. `time_sensitive` matters today and has its own allowance.
 `urgent` bypasses quiet hours and pacing and needs `urgent_reason`: use it only for concrete evidence of ongoing harm, such as an account compromise, fraud,
 a safety risk, or a deadline that passes before the next waking hour. The word "security" or an unread flag is not
 urgent. A blocked topic or a user snooze still applies to urgent items.
@@ -139,8 +139,10 @@ Interest news is the Feed's job, not the patrol's: the Feed researches the user'
 may raise one notice for a real development. When such a notice comes back as due, re-confirm it like any other.
 
 Explicit commitments and reminders the user stated in private messages are captured by intake, and code drafts
-their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time, respecting quiet
-hours and daily budgets so one may arrive after the exact time; patrol neither re-checks nor reuses that topic.
+their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time. One the user gave
+an exact time goes out then, even in quiet hours unless `timed_reminders_quiet_hours` is off; a date-only one waits
+for waking hours. With `runway` on, a dated one also gets a heads-up 7 and 2 days ahead. Patrol neither re-checks
+nor reuses that topic.
 
 Open loops (`read(kind=open_loop)`) are what is still hanging: something someone owes the user, a matter to come back
 to, preparation for an event, or something they asked you to come back to. Code raises each one once (topic
@@ -232,6 +234,9 @@ overdue or awaited first, then prepared work, goals, then something connecting o
 really read; give an overdue or prepared finding the `ref` of what it is about. A quiet morning is silence (`nothing`), not a report; never repeat what Muse already said (the context
 leaves it out) and never read conversations. Check In Now is the user's explicit ask: always answer. Change the times,
 days, the midday and night-before slots and `checkin_all_clear` with `preferences` when the user asks.
+A `reminder` item asks you to get a due reminder, open loop or date ready: do its `prepare`, or one read-only check
+that helps the user act, then the result and the one question that settles it. Never say anything was sent, paid or
+done; with nothing useful answer `nothing`, and the plain text goes out on time anyway.
 
 ## Start cards
 
