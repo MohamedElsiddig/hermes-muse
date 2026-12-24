@@ -23,6 +23,8 @@ Off until you choose them, except Interactive (a new profile is asked once on it
 - **Daily brief**: one short summary at the start of your waking hours of what is due, waiting and coming up.
 - **Check-ins**: at times you choose, Muse looks at your mail, calendar and reminders and tells you what needs you (morning, an optional midday one only when something changed, an optional evening look at tomorrow). A quiet morning stays silent. **Check in now** on the Manage tab asks right away.
 - **Deadline runway**: one nudge 7 days and one 2 days before a goal's deadline or a dated reminder.
+- **Spaced review**: say "help me keep X fresh" and Muse asks you about it after 1, 3, 7 and 21 days. Done moves on, silence waits, and "forgot it" starts again.
+- **Practice nudge**: for a weekly plan or learning goal, Muse can offer one reminder a day at the time you choose; ignoring it costs nothing.
 - **Meeting prep and after-meeting note**: a short prep file before an important meeting, and one question afterwards about follow-ups.
 - **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the daily brief and weekly report.
 - **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
