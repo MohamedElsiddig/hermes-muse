@@ -4,7 +4,7 @@ import time
 
 from ..host import resolve_home
 from .common import D
-from . import artifacts, assignments, brief, checkins, claims, commitments, companion, dates, deck, detectors, editions, funnel, goals, intake, journal, lookback, loops, meetings, notifier, packets, ponder, recheck, retention, review, runs, suggestions, usage
+from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dates, deck, detectors, editions, funnel, goals, intake, journal, lookback, loops, meetings, notifier, packets, ponder, recheck, retention, review, runs, suggestions, usage
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -121,6 +121,7 @@ class Kernel:
         step("fade", lambda: goals.fade(self, now))  # after detectors, so a reached deadline is heard first
         step("findings", lambda: review.sweep(self, now))
         step("ponder_times", lambda: ponder.tick(self, now))
+        step("background_model", lambda: bgmodel.tick(self, now))
         step("health_followup", lambda: notifier.health_followup(self, now))
         step("runs_closed", lambda: runs.check(self, now))
         step("shadow", lambda: packets.shadow_tick(self, now))
