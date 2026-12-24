@@ -15,15 +15,15 @@ no other page repeats it. Muse fills every ID, key, next check and managed revis
 fix that field and do not resend an unchanged call.
 
 Judgment, by topic:
-- Accepted work, reminders, interests, ideas, watches and dormancy: [goals](references/goals.md).
+- Accepted work, reminders (repeating, prepared, spaced review and practice), the Follow-ups list, interests, ideas, watches and dormancy: [goals](references/goals.md).
 - Work handed to executors, the user's rules and their decisions: [dispatch](references/dispatch.md).
-- What deserves an interruption, and the patrol's source scope: [proactivity](references/proactivity.md), [sources](references/sources.md), [calendar](references/calendar.md), [weather](references/weather.md) (only when the user turned it on).
-- What to remember and forget: [memory](references/memory.md), [content](references/content.md).
+- What deserves an interruption, check-ins, travel, renewals and trials, and the patrol's source scope: [proactivity](references/proactivity.md), [sources](references/sources.md), [calendar](references/calendar.md), [weather](references/weather.md) (only when the user turned it on).
+- What to remember and forget, keep in touch and decision review: [memory](references/memory.md), [content](references/content.md).
 - Conversation review findings: [review](references/review.md).
 - Feed and briefings: [Feed](references/feed.md), [briefings](references/briefings.md).
 - Project research tracks and cited briefs: [research](references/research.md).
-- How to write to the user: [communication](references/communication.md).
-- What Muse does for the user, in plain words: [help](references/help.md).
+- How to write to the user, and answering "why did I (not) hear about this?": [communication](references/communication.md).
+- What Muse does for the user, in plain words, including the background model setting: [help](references/help.md).
 
 Muse code owns the bookkeeping: signal intake watermarks, notice dedupe, quiet hours, budgets, delivery receipts,
 next checks, dormancy questions and cancellation. Never imitate these in prose, and never claim a notice was

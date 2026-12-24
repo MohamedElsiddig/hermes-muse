@@ -10,6 +10,10 @@ Muse's files live under `<home>/muse` and keep their formats.
 - Goal attachments: `goal_file`, `<goal>/<name>.md`.
 - Preferences (read only): `preferences`.
 
+A person page may carry a `Cadence: every 2 weeks` line and a DECISIONS.md entry a `Review: YYYY-MM-DD` line; with
+`keep_in_touch` or `decision_review` on, Muse asks about them ([memory](memory.md#keep-in-touch-and-decision-review)).
+Write either only when the user asks for it.
+
 Write the whole file:
 1. `read(kind, id)` returns `body` and `revision`; a new file reads as `revision: "absent"`.
 2. Edit the body and pass `content_write(kind, id, body, expected_revision=<that revision>)`.
