@@ -18,7 +18,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import common, followups, meetings, notifier, replies
+from . import checks, common, followups, meetings, notifier, replies
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -124,9 +124,11 @@ def _calendar(k, now, tz, slot):
 def sections(k, now, tz, slot, refs, since=0):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
     detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. With `calendar_guard`, one
-    Calendar line (kernel.meetings.guard) ends the evening sections, or the morning ones when there is no evening slot."""
+    Calendar line (kernel.meetings.guard) ends the evening sections, or the morning ones when there is no evening slot. The morning ones end with
+    the Checks line (kernel.checks) when checks have readings."""
     if slot == "morning":
-        return _sections(k, now, tz, refs) + _calendar(k, now, tz, slot)
+        lines = _sections(k, now, tz, refs) + _calendar(k, now, tz, slot)
+        return lines + checks.line(k, now, bool(lines))
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
         return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day) + _calendar(k, now, tz, slot)

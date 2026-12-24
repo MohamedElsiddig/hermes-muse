@@ -78,7 +78,13 @@ def update(home, changes, *, expected_revision, body=None):
             kept = common.effective(stored or {})
             merged = {**{n: v for n, v in kept.items() if n.startswith("briefing")},
                       **{n: v for n, v in merged.items() if n not in common.LEGACY_BRIEFING}}
-        common.check_preferences(common.effective(merged))
+        prefs = common.check_preferences(common.effective(merged))
+        if "checks" in changes:  # a check may only name a read the patrol already has (F11): it never widens the fence
+            from . import fence
+            allowed = fence.reads(prefs)
+            for n, c in enumerate(prefs["checks"]):
+                if c["how"] not in allowed:
+                    raise ValueError(f"checks[{n}].how {c['how']!r} is not a read the patrol may use; allowed: {', '.join(sorted(allowed)) or 'none'}")
         new_body = old_body if body is None else body
         Files(home).replace(REL, common.render(merged, new_body), actual)
         return snapshot(home)

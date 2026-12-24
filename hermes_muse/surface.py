@@ -109,6 +109,9 @@ MAIN = {  # action: (kind, summary, data schema)
                         briefing_live={**BOOL, "description": "true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run"},
                         briefing_all_clear={**BOOL, "description": "true also sends a short note when nothing needs you; false keeps quiet days silent"},
                         briefing_weekly=nullable({**count(0, 6), "description": "weekday 0-6 (Monday is 0) for the weekly plan; null is off"}),
+                        checks={"type": "array", "maxItems": fence_rules.MAX_CHECKS, "description": "things the patrol reads on a schedule and compares with a limit (disk use, backup age); the patrol runs the read named by how, which must be one it is already allowed (a built-in, or a command or tool added in the Dashboard), and a reading past above or below reaches you as a notice; Muse never fixes anything",
+                                "items": obj(["name", "how"], name=text(40, "a-z 0-9 -"), how=text(128, "the name of a read the patrol may use"), hint=text(200, "what to read, e.g. percent used on /"),
+                                              every_hours=count(1, 168), above=nullable({"type": "number"}), below=nullable({"type": "number"}))},
                         calendar_guard={**BOOL, "description": "true adds a Calendar line to the evening Briefing (the morning one without an evening slot) naming tomorrow's overlapping meetings, long runs without a break and an important meeting with under 15 minutes to prepare; suggestions only, nothing in your calendar is changed (needs a calendar source)"},
                         meeting_prep={**BOOL, "description": "true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice)"},
                         meeting_capture={**BOOL, "description": "true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message"},
@@ -199,7 +202,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -229,6 +232,8 @@ JOB_ACTIONS = {
                         ["title"], upstream_id=text(500, "message-id, event id+revision, reminder id or URL"),
                         title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000),
                         event=EVENT, reply=REPLY, dated=DATED)},
+                    measure=obj(["value"], value=nullable({"type": "number", "description": "the number read, null when there is only text"}),
+                                text=text(200, "what was read, short (e.g. 84% used)")),
                     limitation_code=text(64, "a stable code when the source could only be read partly"),
                     error=text(300, "the source could not be read; start with rate_limit: when the provider throttles you"))),
     "submit": ("write", "Results for packet items, one per item; the packet's schema lists the shapes. Idempotent per item.",
@@ -331,7 +336,7 @@ def check_preferences_changes(changes):
         else:
             raise DomainError("invalid_argument", f"{key} is not a field here; fields: {', '.join(PREFERENCES_UI)}", field=key)
         valid[key] = value
-    wrong = fence_rules.problem(valid, fence.BUILTINS, tuple(fence.HQ))
+    wrong = fence_rules.problem(valid, fence.BUILTINS, tuple(fence.HQ)) or fence_rules.checks_problem(valid)
     if wrong:
         raise DomainError("invalid_argument", f"{wrong[0]} {wrong[1]}", field=wrong[0])
     return valid
@@ -774,7 +779,7 @@ class Surface:
         return self.k.read(d["packet_id"], d["ref"], d.get("offset", 0))
 
     def muse_job_observe(self, d, call):
-        return self.k.observe(d["packet_id"], d["source_id"], d["items"], d.get("limitation_code"), d.get("error"))
+        return self.k.observe(d["packet_id"], d["source_id"], d["items"], d.get("limitation_code"), d.get("error"), measure=d.get("measure"))
 
     def muse_job_submit(self, d, call):
         return self.k.submit(d["packet_id"], d["results"])
