@@ -1,25 +1,24 @@
-"""Check-ins (pref `checkin_enabled`, default off): a conversational look at the day at times the user chose.
+"""The live part of the Briefing (pref `briefing_live`, default on; kernel.brief owns the slots, the text and the notice).
 
-Slots: a morning check-in, an optional midday one (only when something is due within 4 hours or changed since the last
-slot), and an optional night-before heads-up for the next active day. `checkin_days` is daily or weekdays. The
-`daily-checkin` job is gated by code: with nothing due its packet is empty and no model wakes. A slot that started is
-offered for 3 hours, at most twice (one retry 30 minutes after the first offer). A slot that is not answered 185 minutes
-after it started is missed; Health `checkin_missed` says so, nothing is sent late and nothing runs twice.
+The `daily-checkin` job is gated by code: a Briefing slot that is open and live offers it one `checkin` item (the model reads
+the user's live sources with its own tools and answers `send`, up to 3 findings and the sources it read, or `nothing`); with no
+live slot, no Check In Now and no prepared reminder its packet is empty and no model wakes. A slot is offered at most twice and
+waits 20 minutes for its answer; after that, or when the job is off, `brief.due` sends the code sections alone. A slot not
+answered 185 minutes after it started is missed; Health `checkin_missed` says so, nothing is sent late and nothing runs twice.
+`submit` drafts the slot's one notice: the code sections, then `From your sources:` with the findings (cleaned of attachment
+directives and links the packet did not hold) and the sources the model reported (Muse cannot confirm them). It is a code
+notice (topic muse-brief), so quiet hours, budgets, `blocked_topics` and the other code gates apply; nothing is paced, rated
+into learned quieting or held by the model-notice cooldowns. Nothing is sent when there is nothing to say, unless
+`briefing_all_clear`.
 
-The model reads the user's live sources with its own tools and answers `send` (up to 3 findings and the sources it read)
-or `nothing`. Code builds the notice text, names the sources it was told were read (or says none was), and drafts one
-model-category notice `awaited`, topic `checkin`, through every existing gate (quiet hours, budgets, pacing, shadow,
-proactive off, final check, learned quieting, the ignored-notice pause of its type). Its topic key is per slot, so a
-daily check-in is not held by the 7-day rest of a topic. A quiet morning sends nothing unless `checkin_all_clear`.
+**Brief me now** (`request`, dashboard `POST /checkin`) is one packet for the user's explicit ask. It always ends in a notice:
+the Briefing (code sections and findings), "nothing needs you", or a plain failure when no run answered within 20 minutes. It
+is one-shot, never retried, ignores `proactive`/`shadow` and the quiet hours (urgent, within `urgent_per_day`).
 
-**Check In Now** (`request`, dashboard `POST /checkin`) is one packet for the user's explicit ask. It always ends in a
-notice: findings, "nothing needs you", or a plain failure when no run answered within 20 minutes. It is one-shot, never
-retried, ignores `proactive`/`shadow` and the quiet hours (urgent, within `urgent_per_day`, as any urgent notice).
-
-Whose case it is: the daily brief, detectors, maintenance questions, fade questions and reminders write notices that
-cite a goal or commitment; a check-in leaves out anything such a notice already named in the last 2 days, and when
-today's brief exists it leaves out everything the brief is made of. It never reads conversations (the look-back owns
-those); open loops (T29) own what was raised in a chat and are not listed here. No external action is ever taken.
+Whose case it is: detectors, maintenance questions, fade questions and reminders write notices that cite a goal or
+commitment; a midday Briefing leaves out anything such a notice already named in the last 2 days. It never reads conversations
+(the look-back owns those); open loops (T29) own what was raised in a chat and are not listed here. No external action is ever
+taken.
 """
 import json
 import logging
@@ -27,24 +26,18 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import candidates, claims, commitments, notifier, recheck
+from . import brief, candidates, claims, commitments, notifier, recheck
 from .common import D, H, local_day, patch, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
 JOB = "daily-checkin"
-META, NOW = "checkins", "checkin_now"        # {"<day>:<slot>": row}, and the one Check In Now request
-TOPIC = notifier.CHECKIN_TOPIC
-SLOTS = {  # name -> (preference that turns it on besides checkin_enabled, time preference, heading, notice life)
-    "morning": (None, "checkin_time", "Morning check-in", 6 * H),
-    "midday": ("midday_checkin", "midday_time", "Midday check-in", 6 * H),
-    "evening": ("evening_lookahead", "evening_time", "Heads-up for tomorrow", 14 * H),
-}
+NOW, TOPIC, rows = "checkin_now", notifier.BRIEF_TOPIC, brief.rows  # the one Brief me now request; slot rows live in meta `checkins`
 CATEGORIES = ("overdue", "prepared", "goal", "connection")
 NEEDS_REF = ("overdue", "prepared")  # what forget must be able to reach
-WINDOW, RETRY_GAP, MISSED_AFTER, KEEP = 3 * H, 30 * 60, 185 * 60, 3 * D
+MISSED_AFTER, KEEP, TRIES = 185 * 60, 3 * D, 2
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
-MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, 4 * H
+MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, brief.SOON
 TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
 CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
@@ -53,50 +46,15 @@ NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap
 PREP_NEAR, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 120, 2  # requested this close to eligibility; messages of context
 
 
-def rows(k):
-    return k.store.meta(META, {}) or {}
-
-
-def start_of(prefs, name, day, tz):
-    hour, minute = map(int, prefs[SLOTS[name][1]].split(":"))
-    return local_boundary(datetime.combine(day, time(hour, minute)), tz).timestamp()
-
-
-def enabled(prefs):
-    """Names of the slots that are on: nothing without the master switch or while `proactive` is off."""
-    if not prefs["checkin_enabled"] or not prefs["proactive"]:
-        return ()
-    return tuple(name for name, (flag, *_rest) in SLOTS.items() if not flag or prefs[flag])
-
-
-def started(k, prefs, now):
-    """[(name, row key, start)] of the enabled slots, on an active day, that have started and whose window is not over
-    (yesterday's too, so a window that crosses midnight can still retry)."""
-    tz = k.tz()
-    today = datetime.fromtimestamp(now, tz).date()
-    out = []
-    for day in (today - timedelta(days=1), today):
-        for name in enabled(prefs):
-            target = day + timedelta(days=1) if name == "evening" else day  # the night before an active day
-            if prefs["checkin_days"] == "weekdays" and target.weekday() > 4:
-                continue
-            if (start := start_of(prefs, name, day, tz)) <= now < start + WINDOW:
-                out.append((name, f"{day.isoformat()}:{name}", start))
-    return out
-
-
 def told(k, now):
     """Goal ids and `commitment:<id>` refs a live or recent notice already names (detectors, maintenance and fade
-    questions, reminders), and whether today's daily brief exists: what a check-in must not say a second time."""
-    seen, brief = set(), False
-    today = keys.brief_notice_key(local_day(now, k.tz()))
+    questions, reminders): what a midday Briefing must not say a second time. A Briefing itself does not count."""
+    seen = set()
     for e in k.store.query("notice", since=now - TOLD):
         p = e["payload"]
-        if e["state"] not in notifier.LIVE or p.get("topic") == TOPIC:
-            continue
-        brief = brief or e["natural_key"] == today
-        seen.update(filter(None, [p.get("goal_id"), *(p.get("evidence") or ())]))
-    return seen, brief
+        if e["state"] in notifier.LIVE and p.get("topic") != TOPIC:
+            seen.update(filter(None, [p.get("goal_id"), *(p.get("evidence") or ())]))
+    return seen
 
 
 def line(value, limit=200):
@@ -113,11 +71,11 @@ def model_line(value, known, limit):
 
 
 def gather(k, now):
-    """The Store's part of a check-in, each list at most MAX_ROWS rows of refs and short redacted titles: overdue
+    """The Store's part of the live packet, each list at most MAX_ROWS rows of refs and short redacted titles: overdue
     commitments and those due within 4 hours, unanswered questions, prepared work, goals whose check is due. Empty lists
     are omitted. What a job run may not see (private notices, anything naming a Sensitive page, everything while the pages
     cannot be read) is left out, as it is for the patrol."""
-    seen, brief = told(k, now)
+    seen = told(k, now)
     view, offerable = claims.veil(k), claims.offerable(k)
 
     def clear(*texts):
@@ -127,21 +85,20 @@ def gather(k, now):
         return not view(e)["payload"].get("hidden")
 
     out = {}
-    if not brief:
-        commits = [e for e in k.store.query("commitment", state="open") if e["payload"].get("due_at")
-                   and f"commitment:{e['id']}" not in seen and clear(e["payload"].get("what") or "")]
-        out["overdue"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
-                          for e in commits if e["payload"]["due_at"] <= now]
-        out["soon"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
-                       for e in commits if now < e["payload"]["due_at"] <= now + SOON]
-        out["asks"] = [{"ref": e["id"], "title": line(e["payload"].get("title") or notifier.text_of(e["payload"]), 120),
-                        "at": e["payload"].get("dispatched_at") or e["state_since"]}
-                       for e in k.store.query("notice", state="sent", since=now - ASK_AGE)
-                       if e["payload"].get("kind") == "ask" and not e["payload"].get("answer") and not e["payload"].get("forgotten")
-                       and shown(e)]
-        out["goals"] = [{"ref": e["natural_key"], "title": line(e["payload"].get("title"), 120), "at": e["deadline"]}
-                        for e in k.store.due(now, kind="goal")
-                        if e["natural_key"] not in seen and clear(e["payload"].get("title") or "")]
+    commits = [e for e in k.store.query("commitment", state="open") if e["payload"].get("due_at")
+               and f"commitment:{e['id']}" not in seen and clear(e["payload"].get("what") or "")]
+    out["overdue"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
+                      for e in commits if e["payload"]["due_at"] <= now]
+    out["soon"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
+                   for e in commits if now < e["payload"]["due_at"] <= now + SOON]
+    out["asks"] = [{"ref": e["id"], "title": line(e["payload"].get("title") or notifier.text_of(e["payload"]), 120),
+                    "at": e["payload"].get("dispatched_at") or e["state_since"]}
+                   for e in k.store.query("notice", state="sent", since=now - ASK_AGE)
+                   if e["payload"].get("kind") == "ask" and not e["payload"].get("answer") and not e["payload"].get("forgotten")
+                   and shown(e)]
+    out["goals"] = [{"ref": e["natural_key"], "title": line(e["payload"].get("title"), 120), "at": e["deadline"]}
+                    for e in k.store.due(now, kind="goal")
+                    if e["natural_key"] not in seen and clear(e["payload"].get("title") or "")]
     out["prepared"] = [{"ref": e["id"], "title": line(e["payload"].get("title"), 120), "at": e["state_since"]}
                        for e in k.store.query("notice", state="sent", since=now - PREPARED_AGE)
                        if e["payload"].get("artifact") and not e["payload"].get("feedback") and not e["payload"].get("forgotten")
@@ -155,16 +112,24 @@ def worth(found, since):
 
 
 def due_slot(k, prefs, now):
-    """(name, row key, start, row) of the slot to offer now, else None."""
+    """(name, row key, start, row) of the live slot to offer now, else None: open, not answered, offered fewer than TRIES times
+    and still inside its 20-minute wait (counted from the first offer)."""
+    if not brief.live(prefs):
+        return None
     state = rows(k)
-    for name, key, start in started(k, prefs, now):
+    for name, key, start in brief.started(k, prefs, now):
         row = state.get(key) or {"tries": 0}
-        if row.get("done_at") or row["tries"] >= 2:
-            continue
-        if row["tries"] == 1 and now < row["offered_at"] + RETRY_GAP:
-            continue
-        return name, key, start, row
+        if not row.get("done_at") and row["tries"] < TRIES and now < (row.get("offered_at") or start) + brief.LIVE_WAIT:
+            return name, key, start, row
     return None
+
+
+def slot_wanted(k, now):
+    """Whether a live slot waits for the job (a failed run wakes it again at once)."""
+    try:
+        return due_slot(k, preferences(k.home), now) is not None
+    except ValueError:
+        return False
 
 
 def base(want):
@@ -185,17 +150,18 @@ def items(k, n, now, offered):
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
     if want and want["state"] == "requested" and waiting(want, now):
-        slot, key, heading, last = "now", f"now:{int(want['at'])}", "Check-in", 0
+        slot, key, heading = "now", f"now:{int(want['at'])}", "Briefing"
     else:
         if not (found := due_slot(k, prefs, now)):
             return [], {}
-        slot, key, _, _ = found
-        heading = SLOTS[slot][2]
+        slot, key, start, _ = found
+        heading = brief.SLOTS[slot][1]
+        day = key.split(":")[0]
         last = max((r.get("done_at") or 0 for r in rows(k).values()), default=0)
+        if slot == "midday" and not (worth(gather(k, now), last) or brief.sections(k, now, k.tz(), slot, [], brief.since_of(k, day))):
+            close(k, key, now, quiet=True)  # nothing to say: the slot is spent without waking a model
+            return [], {}
     found = gather(k, now)
-    if slot == "midday" and not worth(found, last):
-        close(k, key, now, quiet=True)  # nothing to say: the slot is spent without waking a model
-        return [], {}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
                **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10,
@@ -216,7 +182,7 @@ def offered(k, packet_items, now):
                 continue
             state = dict(rows(k))
             row = state.get(i["key"]) or {"slot": i["slot"], "start": now, "tries": 0}
-            k.store.set_meta(META, {**state, i["key"]: {**row, "tries": row["tries"] + 1, "offered_at": now}})
+            k.store.set_meta(brief.META, {**state, i["key"]: {**row, "tries": row["tries"] + 1, "offered_at": now}})
 
 
 def close(k, key, now, *, quiet=False, notice=None):
@@ -226,7 +192,7 @@ def close(k, key, now, *, quiet=False, notice=None):
             return
         state = dict(rows(k))
         if key in state:
-            k.store.set_meta(META, {**state, key: {**state[key], "done_at": now, **({"quiet": True} if quiet else {})}})
+            k.store.set_meta(brief.META, {**state, key: {**state[key], "done_at": now, **({"quiet": True} if quiet else {})}})
 
 
 def clipped(payload):
@@ -275,22 +241,19 @@ def refs_of(context):
     return {r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ())}
 
 
-def write(k, key, slot, now, text, *, asked, expires, priority="ordinary", outcome="", cited=(), origin=None):
-    """One check-in notice through the ordinary gates. `asked` (Check In Now) is urgent, never withdrawn as unprompted and
-    not counted in or cut by urgent_per_day: the user asked for it, so it is delivered now, whatever the hour."""
-    contract = {"type": "awaited", "freshness": "volatile", "topic_key": f"{TOPIC}:{key}",
-                **({"urgent_reason": "the user asked for a check-in right now"} if priority == "urgent" else {})}
-    made = notifier.draft(k, text=text, priority=priority, title=SLOTS[slot][2] if slot in SLOTS else "Check-in", topic=TOPIC,
-                          evidence=[f"checkin:{key}", *cited], contract=contract, model_text=True, expires=expires, origin=origin,
-                          notice_key=keys.checkin_notice_key(key, outcome), now=now,
-                          extra={"checkin": slot, **({"asked": True} if asked else {})})
+def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cited=()):
+    """One Briefing notice. `asked` (Brief me now) is urgent, not counted in or cut by urgent_per_day and never held for the
+    quiet hours: the user asked for it, so it is delivered now, whatever the hour."""
+    day, tail = key.split(":")  # `<local day>:<slot>`, or `now:<requested epoch>`
+    made = brief.draft(k, slot, day, text, refs, now, now, key=keys.briefing_notice_key(day, tail, outcome),
+                       priority="urgent" if asked else "ordinary", evidence=[f"briefing:{key}", *cited], expires=expires,
+                       extra={"briefing": slot, **({"asked": True} if asked else {})})
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
-def text_of(slot, findings, sources):
-    head = SLOTS[slot][2] if slot in SLOTS else "Check-in"
-    body = [f"- {f['text']}" for f in findings]
-    return "\n".join([head, *body, reported(sources)])[:notifier.TEXT_MAX]
+def live_lines(findings, sources):
+    """The live part of the text: what the run found, and what it says it read (Muse has not confirmed that)."""
+    return ["From your sources:", *(f"- {f['text']}" for f in findings), reported(sources)] if findings else []
 
 
 def reported(sources):
@@ -332,17 +295,19 @@ def submit(k, i, r, now):
     with k.store.atomic():
         want = k.store.meta(NOW) or {}
         if asked and key != f"now:{int(want.get('at', 0))}":
-            raise ValueError("this Check In Now is no longer current")
+            raise ValueError("this Brief me now is no longer current")
         row = want if asked else rows(k).get(key)
         if row and (row.get("done_at") or row.get("state") == "failed"):
             return {"result": "existing"}
         out = {"result": "nothing"}
-        if verdict == "send" or asked or prefs["checkin_all_clear"]:
-            start = row.get("start") if row and row.get("start") else now
-            text = text_of(slot, findings, sources) if verdict == "send" else (
-                "Nothing needs you right now." if asked else f"{SLOTS[slot][2]}: nothing needs you. {reported(sources)}")
-            out = write(k, key, slot, now, text, asked=asked, expires=now + NOW_LIFE if asked else max(now, start) + SLOTS[slot][3],
-                        origin={"packet_id": i["packet_id"], "item_ref": i["ref"]}, priority="urgent" if asked else "ordinary",
+        day = local_day(now, k.tz()) if asked else key.split(":")[0]
+        refs = []  # the Briefing's own sections; Brief me now is the full morning view
+        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day))
+        found = live_lines(findings, sources) if verdict == "send" else []
+        if lines or found or asked or prefs["briefing_all_clear"]:
+            quiet = "Nothing needs you right now." if asked else f"Nothing needs you. {reported(sources)}"
+            text = quiet if asked and not (lines or found) else brief.compose(slot, day, lines or ([] if found else [quiet]), found)
+            out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None,
                         cited=[f["ref"] for f in findings if f.get("ref")])
         close(k, key, now, notice=out.get("notice"))
     return out
@@ -388,11 +353,11 @@ def fail_now(k, now):
         key = f"now:{int(want['at'])}"
         made = None
         try:
-            made = write(k, key, "now", now, "Check In Now did not finish: no run answered in time. Nothing was retried; ask again "
-                         "from the dashboard when you want one.", asked=True, expires=now + NOW_LIFE, priority="urgent", outcome="failed")
+            made = write(k, key, "now", now, "Brief me now did not finish: no run answered in time. Nothing was retried; ask again "
+                         "from the dashboard when you want one.", [], asked=True, expires=now + NOW_LIFE, outcome="failed")
         except ValueError as exc:  # invalid preferences stop the scheduling, not the notice
             log.warning("Muse could not schedule the Check In Now failure notice: %s", exc)
-            existing = k.store.query("notice", natural_key=keys.checkin_notice_key(key, "failed"), limit=1)
+            existing = k.store.query("notice", natural_key=keys.briefing_notice_key("now", key.split(":")[1], "failed"), limit=1)
             made = {"notice": existing[0]["id"]} if existing else None
         if made:
             k.store.set_meta(NOW, {**want, "state": "failed", "done_at": now, "notice": made["notice"]})
@@ -400,7 +365,7 @@ def fail_now(k, now):
 
 
 def unsent(k, now):
-    """A check-in that expired before it was delivered leaves one decision-log row (once per notice); Health counts them."""
+    """A Briefing that expired before it was delivered leaves one decision-log row (once per notice); Health counts them."""
     n = 0
     for e in k.store.query("notice", state="expired", since=now - 2 * D):
         if e["payload"].get("topic") == TOPIC and not e["payload"].get("forgotten") \
@@ -412,8 +377,8 @@ def unsent(k, now):
 
 
 def tick(k, now):
-    """Tick step: a row for every enabled slot that started (so one that never ran shows as missed), rows of what is off
-    or too old dropped, and the Check In Now timeout (an expired packet is clipped by packets.clip_expired)."""
+    """Tick step: a row for every live Briefing slot that started (so one that never ran shows as missed), rows of what is off
+    or too old dropped, and the Brief me now timeout (an expired packet is clipped by packets.clip_expired)."""
     n = fail_now(k, now) + unsent(k, now)
     try:
         prefs = preferences(k.home)
@@ -421,18 +386,19 @@ def tick(k, now):
         return n
     with k.store.atomic():
         state = dict(rows(k))
-        for name, key, start in started(k, prefs, now):
+        wants = brief.live(prefs)
+        for name, key, start in brief.started(k, prefs, now) if wants else ():
             if key not in state:
                 state[key], n = {"slot": name, "start": start, "tries": 0}, n + 1
-        on = enabled(prefs)  # what is off, or paused by proactive, is not missed
+        on = brief.enabled(prefs) if wants else ()  # what is off, or paused by proactive, is not missed
         state = {key: r for key, r in state.items() if r["start"] > now - KEEP and (r.get("done_at") or r["slot"] in on)}
         if state != rows(k):
-            k.store.set_meta(META, state)
+            k.store.set_meta(brief.META, state)
     return n
 
 
 def missed(k, now):
-    """Keys of the slots (last 2 days) that started over 185 minutes ago and were neither answered nor judged quiet."""
+    """Keys of the live slots (last 2 days) that started over 185 minutes ago and were neither answered, sent code-only nor judged quiet."""
     return sorted(key for key, r in rows(k).items()
                   if r["start"] <= now - MISSED_AFTER and not r.get("done_at") and r["start"] > now - 2 * D)
 

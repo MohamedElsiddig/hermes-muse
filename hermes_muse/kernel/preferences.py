@@ -40,7 +40,7 @@ def snapshot(home):
     if stored is None:
         return {"revision": current, "values": {}, "defaults": defaults, "parseable": False, "valid": False,
                 "error": UNREADABLE}
-    values = {**common.DEFAULT_PREFERENCES, **stored}
+    values = common.effective(stored)
     try:
         common.check_preferences(values)
     except ValueError as exc:
@@ -70,8 +70,15 @@ def update(home, changes, *, expected_revision, body=None):
             if stored is None:
                 raise ValueError("PROACTIVE_PREFERENCES.md header is unreadable; repair it first")
             old_body = text.partition("\n")[2]
+        if "brief" in changes:  # the old name of the master switch: the current Dashboard switch still writes it
+            changes = {**{n: v for n, v in changes.items() if n != "brief"}, "briefing": changes["brief"]}
         merged = {**(stored or {}), **changes}
-        common.check_preferences({**common.DEFAULT_PREFERENCES, **merged})
+        if any(n.startswith("briefing") for n in changes) and any(n in common.LEGACY_BRIEFING for n in merged):
+            # the legacy keys end here, so what was only read from them is written out first: nothing changes meaning
+            kept = common.effective(stored or {})
+            merged = {**{n: v for n, v in kept.items() if n.startswith("briefing")},
+                      **{n: v for n, v in merged.items() if n not in common.LEGACY_BRIEFING}}
+        common.check_preferences(common.effective(merged))
         new_body = old_body if body is None else body
         Files(home).replace(REL, common.render(merged, new_body), actual)
         return snapshot(home)

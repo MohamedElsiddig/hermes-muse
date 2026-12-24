@@ -450,7 +450,7 @@ def ask(k, slug, flag, evidence, goal, now):
         prefs = preferences(k.home)
     except ValueError:
         return False
-    if not complete and prefs["brief"]:  # the daily brief lists every passed deadline
+    if not complete and prefs["briefing"]:  # the Briefing lists every passed deadline
         return True
     stretch = goals.activity(goal) if complete else goal["deadline"]
     event = "maint-complete" if complete else "deadline"

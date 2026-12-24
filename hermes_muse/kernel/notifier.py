@@ -676,7 +676,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 e = patch(store, e["id"], expect=("scheduled",), reason="hold:released", now=now,
                           payload={"next_eligible": now, "topic_rule": None, "edition_hold": None})
                 p = e["payload"]
-            if p.get("topic") == BRIEF_TOPIC and e["natural_key"].split(":", 1)[-1] != local_day(now, tz):
+            if p.get("topic") == BRIEF_TOPIC and keys.briefing_day(e["natural_key"]) not in (None, local_day(now, tz)):
                 drop(k, e, "brief_stale", now, stage="claim")
                 continue
             if len(claimed) >= limit:

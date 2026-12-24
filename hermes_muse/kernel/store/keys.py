@@ -70,6 +70,19 @@ def brief_notice_key(local_day):
     return f"brief:{local_day}"
 
 
+def briefing_notice_key(local_day, slot, outcome=""):
+    """One Briefing slot's notice (`slot` morning, midday or evening); Brief me now is day `now` and the requested epoch as its slot; `outcome` names its failure note."""
+    if slot == "morning" and not outcome:
+        return brief_notice_key(local_day)  # the morning Briefing is the daily brief it replaced: same key, so nothing is sent twice across the upgrade
+    return f"briefing:{local_day}:{slot}" + (f":{outcome}" if outcome else "")
+
+
+def briefing_day(natural_key):
+    """The local day a daily brief or Briefing notice key is for, else None (Brief me now is for the moment, not a day)."""
+    head, _, rest = natural_key.partition(":")
+    return rest if head == "brief" else rest.split(":", 1)[0] if head == "briefing" and not rest.startswith("now:") else None
+
+
 def edition_key(local_day, name, zone):
     return f"edition:{local_day}:{name}:{zone}"
 
@@ -117,11 +130,6 @@ def reply_key(source_id, thread):
 def runway_notice_key(entity_id, due_at, lead):
     """The runway reminder of a dated commitment `lead` days before due_at (a new due time is a new key)."""
     return f"{commitment_notice_key(entity_id, due_at)}:runway{lead}"
-
-
-def checkin_notice_key(slot_key, outcome=""):
-    """The notice of one check-in slot (`<local day>:<slot>`, or `now:<requested epoch>`); `outcome` names a failure notice."""
-    return f"checkin:{slot_key}" + (f":{outcome}" if outcome else "")
 
 
 def detector_notice_key(entity_id, fire_key):

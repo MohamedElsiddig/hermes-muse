@@ -201,7 +201,7 @@ def told(k, slug, target, now):
 
 def briefing(k):
     try:
-        return preferences(k.home)["brief"]
+        return preferences(k.home)["briefing"]
     except ValueError:  # invalid preferences hold every notice anyway
         return False
 

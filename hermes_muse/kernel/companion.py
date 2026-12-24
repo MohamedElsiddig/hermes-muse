@@ -311,7 +311,7 @@ SETUP = {  # the answers and what each writes; the line prints these values so t
     "hours": {"7-22": {"start_hour": 7, "start_minute": 0, "end_hour": 22, "end_minute": 0},
               "8-23": {"start_hour": 8, "start_minute": 0, "end_hour": 23, "end_minute": 0}},  # a preset replaces minutes set earlier
     "chatty": PACE,
-    "helpers": ("brief", "checkin_enabled", "runway", "reply_debt", "meeting_prep", "interactive"),
+    "helpers": ("briefing", "runway", "reply_debt", "meeting_prep", "interactive"),
 }
 
 
@@ -349,6 +349,7 @@ TEMPLATE_REVISIONS = (
     "eb4f3e346649993bd17c14deb650227ec225653e90582c9098cafe3f783e1c99",  # 0.9.7
     "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8 (scaffold)
     "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
+    "db5647460605b53a99bb389be559b8ee6b3d0d3bf5b09a509b7afd4c91358aef",  # 0.9.9 (the Briefing keys)
 )
 
 

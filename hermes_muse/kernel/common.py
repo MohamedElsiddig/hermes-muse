@@ -20,7 +20,12 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
                        "timed_reminders_quiet_hours": True, "meeting_prep": False, "meeting_capture": False, "reply_debt": False,
                        "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
-                       "keep_in_touch": False, "decision_review": False, "renewals": False, "travel": False, "background_model": None, "background_provider": None}
+                       "keep_in_touch": False, "decision_review": False, "renewals": False, "travel": False, "background_model": None, "background_provider": None,
+                       "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
+                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None}
+# The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
+LEGACY_BRIEFING = ("brief", "checkin_enabled", "checkin_time", "checkin_days", "midday_checkin", "midday_time", "evening_lookahead",
+                   "evening_time", "checkin_all_clear")
 # "How chatty" presets (decision D39): the one table the first-run setup and the Dashboard's preset buttons share.
 PACE = {"Quiet": {"daily_max": 1, "min_gap_minutes": 240, "bundle_max": 2, "ordinary_per_day": 5, "time_sensitive_per_day": 2, "urgent_per_day": 1},
         "Normal": {"daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2},
@@ -51,9 +56,9 @@ def check_preferences(prefs):
     bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
              "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
-             "keep_in_touch", "decision_review", "renewals", "travel")
+             "keep_in_touch", "decision_review", "renewals", "travel", "briefing", "briefing_live", "briefing_all_clear")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
-             ("checkin_days", "daily", ("daily", "weekdays")))
+             ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
     for n in ("start_minute", "end_minute"):
         ok[n] = type(prefs.get(n, 0)) is int and prefs.get(n, 0) in (0, 15, 30, 45)
@@ -65,6 +70,9 @@ def check_preferences(prefs):
     ok.update({n: prefs.get(n, default) in allowed for n, default, allowed in modes})
     ok.update({n: isinstance(prefs.get(n, DEFAULT_PREFERENCES[n]), str) and bool(CLOCK.fullmatch(prefs.get(n, DEFAULT_PREFERENCES[n])))
                for n in ("checkin_time", "midday_time", "evening_time")})
+    ok.update({n: prefs.get(n) is None or isinstance(prefs[n], str) and bool(CLOCK.fullmatch(prefs[n]))
+               for n in ("briefing_time", "briefing_midday", "briefing_evening")})
+    ok["briefing_weekly"] = prefs.get("briefing_weekly") is None or type(prefs["briefing_weekly"]) is int and 0 <= prefs["briefing_weekly"] <= 6
     ok["token_daily_max"] = (prefs.get("token_daily_max") is None
                              or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
     for n in ("background_model", "background_provider"):  # Hermes writes both as one plain string each (cron `model`, `provider`)
@@ -78,11 +86,11 @@ def check_preferences(prefs):
         raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
     if bad:
         raise ValueError(f"PROACTIVE_PREFERENCES.md metadata is invalid ({', '.join(bad)}); notices wait until it is repaired")
-    if prefs.get("checkin_enabled"):  # a check-in outside the waking window would only ever wait for it
+    if prefs.get("briefing"):  # a slot outside the waking window would only ever wait for it
         start, end = window(prefs)
-        for flag, name in ((None, "checkin_time"), ("midday_checkin", "midday_time"), ("evening_lookahead", "evening_time")):
-            clock = prefs.get(name, DEFAULT_PREFERENCES[name])
-            if (flag is None or prefs.get(flag)) and not _inside(start, end, int(clock[:2]) * 60 + int(clock[3:])):
+        for name in ("briefing_time", "briefing_midday", "briefing_evening"):
+            clock = prefs.get(name)
+            if clock is not None and not _inside(start, end, int(clock[:2]) * 60 + int(clock[3:])):
                 raise ValueError(f"{name} {clock} is outside the waking window "
                                  f"{start // 60:02d}:{start % 60:02d} to {end // 60:02d}:{end % 60:02d}; move the time or the window")
     return prefs
@@ -109,6 +117,21 @@ def opening(prefs, local):
     return at if at > local else at + timedelta(days=1)
 
 
+def effective(stored):
+    """Defaults, then the stored header, with each briefing* key the file lacks read from the legacy brief and check-in keys
+    (a file holding none of them is new: plain defaults; `brief` mirrors `briefing`). Nothing is written; a brief-only file stays code-only (no live part)."""
+    if not any(n in stored for n in LEGACY_BRIEFING):
+        return {**DEFAULT_PREFERENCES, **stored, "brief": stored.get("briefing", DEFAULT_PREFERENCES["briefing"])}
+    old = {**DEFAULT_PREFERENCES, **stored}
+    on = old["checkin_enabled"]
+    moved = {"briefing": old["brief"] or on, "briefing_time": old["checkin_time"] if on else None,
+             "briefing_midday": old["midday_time"] if old["midday_checkin"] else None,
+             "briefing_evening": old["evening_time"] if old["evening_lookahead"] else None,
+             "briefing_days": old["checkin_days"], "briefing_live": on, "briefing_all_clear": old["checkin_all_clear"] and on}
+    out = {**old, **{n: v for n, v in moved.items() if n not in stored}}
+    return {**out, "brief": out["briefing"]}  # `brief` reads as the master switch: the current Dashboard switch shows it until the Briefing card replaces it
+
+
 def preferences(home):
     """PROACTIVE_PREFERENCES.md header over defaults; invalid metadata blocks delivery rather than guessing."""
     try:
@@ -117,7 +140,7 @@ def preferences(home):
         stored = {}
     if stored is None:
         raise ValueError("PROACTIVE_PREFERENCES.md metadata is invalid; notices wait until it is repaired")
-    return check_preferences({**DEFAULT_PREFERENCES, **stored})
+    return check_preferences(effective(stored))
 
 
 def patch(store, entity_id, to_state=None, *, reason, payload=None, deadline=None, expect=None, now=None):
