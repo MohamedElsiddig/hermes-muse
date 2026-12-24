@@ -1281,7 +1281,8 @@ before local midnight with Done/Drop on the existing close route, open loops due
 three days), what is coming up (next brief, notices waiting in `GET /preview`, resting topics) and the Recent notices
 card. Settings groups the same controls under When Muse reaches you (waking hours with a 24-hour bar and an overnight
 note, Daily brief, Exact-time reminders), How much (a Quiet/Normal/Chatty pace preset that only stages drafts — Normal is
-the shipped defaults — No limit/Up to/Off choices and −/+ steppers around the same number inputs, blocked topics, one
+the shipped defaults — No limit/Up to/Off choices as one connected bar at the row's right edge with the −/+ stepper (unit inside, hidden while No
+limit/Off/Never is chosen) to its left around the same number inputs, one description per row, blocked topics, one
 save bar), What Muse does on its own (feature switches, plus Interactive assistant when `/settings` lists `interactive`),
 What background jobs may use (the permissions card in a fold that opens when read-only is off, one fold per catalog family
 with an "N of M on" count, and a Hermes HQ app device reads switch at the top of that family when `/settings` lists

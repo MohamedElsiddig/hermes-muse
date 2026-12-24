@@ -219,6 +219,60 @@ const MUSE_CSS = `
 .muse-stepper .muse-input:disabled{opacity:.45}
 .muse-stepper .muse-input{width:4.2rem;height:100%;border:0;border-inline:1px solid var(--muse-border);border-radius:0;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 .muse-unit{font-size:.875rem}
+/* 01 Limit choices become one connected segmented control (same look as Pace): equal segments, one fixed width for every row. */
+.muse-delivery div.muse-limit[role=radiogroup]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;width:16rem;max-width:100%;padding:2px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card)}
+.muse-delivery .muse-choice{justify-content:center;min-height:var(--muse-ctl);padding:0 8px;border:0;border-radius:var(--muse-radius);font-weight:500;white-space:nowrap}
+.muse-delivery .muse-choice::before{content:none}
+.muse-delivery .muse-choice:hover:not(:disabled):not([aria-checked=true]){background:var(--muse-hover)}
+.muse-delivery .muse-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+/* 02 The value sits on the same line, right of the choices; the unit lives inside the stepper box: [ − | 3 a day | + ]. */
+.muse-delivery .muse-set-ctl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 12px}
+.muse-delivery .muse-set-ctl>div.muse-field{flex:1 1 100%}
+.muse-delivery span.muse-limit{display:inline-flex;justify-self:start;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
+.muse-delivery span.muse-limit .muse-stepper{display:contents}
+.muse-delivery span.muse-limit .muse-stepper>button{order:1}
+.muse-delivery span.muse-limit .muse-stepper>.muse-input{order:2;width:3.5rem;padding:0 4px 0 6px;border:0;border-left:1px solid var(--muse-border);background:transparent;text-align:right}
+.muse-delivery span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
+.muse-delivery span.muse-limit .muse-stepper>button:last-child{order:4}
+/* Chrome/Safari reserve room for the native spin arrows (they clipped "180"); − and + replace them, as -moz-appearance:textfield already does in Firefox. */
+.muse-delivery .muse-stepper .muse-input::-webkit-inner-spin-button,.muse-delivery .muse-stepper .muse-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+/* 03 The stepper shows only while "Up to"/"After" is chosen. Desktop keeps its space so nothing moves; phone drops the line. */
+.muse-delivery .muse-idle{visibility:hidden}
+@media (max-width:760px){.muse-delivery .muse-idle{display:none}}
+/* 04 One description per row (the label's). The encoding hint ("Blank = unlimited; 0 = off. Values 0–50.") stays for screen readers only. */
+.muse-delivery span.muse-field>.muse-field-hint{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* 05 One locked grid: fixed control column, controls end-aligned so every value shares one right edge,
+   the label's first line centred on the 42 px control line, 16 px row padding. */
+.muse-delivery .muse-set{grid-template-columns:minmax(0,1fr) 29rem;column-gap:32px;padding:16px 0}
+.muse-delivery .muse-set>div:first-child{padding-top:calc((var(--muse-ctl) + 6px - 1.55em) / 2)}
+.muse-delivery .muse-set-ctl{justify-content:flex-end}
+.muse-delivery .muse-set-ctl>.muse-seg{width:100%}
+@media (max-width:760px){
+  .muse-delivery .muse-set{grid-template-columns:minmax(0,1fr);row-gap:10px}
+  .muse-delivery .muse-set>div:first-child{padding-top:0}
+  .muse-delivery .muse-set-ctl{justify-content:flex-start}
+  .muse-delivery div.muse-limit[role=radiogroup]{width:100%}
+}
+/* the choices take the room the value leaves, so every group starts at the column's left edge (with Pace) and ends at one x */
+.muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{flex:1 1 14rem;width:auto}
+/* 06A Choice bars at the far right: two fixed columns [stepper | bar]. The bar ends at the card's right content edge
+   (Pace's right edge); the stepper sits right of center, in the column to the bar's left. Stepper-only rows reuse
+   that stepper column, so every stepper lines up; the bar column stays empty in those rows. */
+.muse-delivery .muse-set-ctl{display:grid;grid-template-columns:minmax(0,1fr) 16rem;column-gap:12px;align-items:start}
+.muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{grid-column:2;grid-row:1;justify-self:stretch;width:auto}
+.muse-delivery .muse-set-ctl>span.muse-field{grid-column:1;grid-row:1;justify-self:end}
+.muse-delivery .muse-set-ctl>.muse-seg,.muse-delivery .muse-set-ctl>div.muse-field{grid-column:1/-1}
+@media (max-width:760px){
+  /* phone: one column, bar full width, stepper under it (idle stepper already display:none from 03) */
+  .muse-delivery .muse-set-ctl{grid-template-columns:minmax(0,1fr);row-gap:8px}
+  .muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup],.muse-delivery .muse-set-ctl>span.muse-field{grid-column:1;grid-row:auto;justify-self:start}
+  .muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{justify-self:stretch}
+}
+/* 06B = 06A plus: a row with only a stepper puts it at the far-right edge, so every row's control ends at one x. */
+.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:2}
+@media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:1}}
+/* the stepper comes first in the DOM (tab order = desktop visual order); the phone still stacks the bar above it */
+@media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field{order:1}}
 .muse-disclose{border-top:1px solid var(--muse-border)}
 .muse-disclose:first-child{border-top:0}
 .muse-disclose>summary{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 0;cursor:pointer;list-style:none}
@@ -595,7 +649,7 @@ const MUSE_FIELD_HELP = {start_hour:'Outside these hours Muse holds notices unti
   topic_pause_days:'8 to 90 days. “Not useful” and “Stop” always rest a topic for 30 days.',
   blocked_topics:'Muse never notifies you about these.'};
 const MUSE_UNITS = {daily_max:'a day', ordinary_per_day:'a day', time_sensitive_per_day:'a day', urgent_per_day:'a day',
-  topic_pause_after:'ignored', topic_pause_days:'days'};
+  topic_pause_after:'ignored', topic_pause_days:'days', bundle_max:'notices'};
 const MUSE_GAPS = [[0,'No wait'],[15,'15 minutes'],[30,'30 minutes'],[60,'1 hour'],[120,'2 hours'],[180,'3 hours'],[240,'4 hours'],
   [360,'6 hours'],[720,'12 hours'],[1440,'24 hours']];
 // R12 presets (decisions.md Q4): normal = the shipped defaults; null = no limit.
@@ -2224,7 +2278,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 const base = cur === null ? (typeof schema.minimum === 'number' ? schema.minimum : 0) : cur + d;
                 updateNumberDraft(name, String(Math.min(typeof schema.maximum === 'number' ? schema.maximum : Infinity, Math.max(typeof schema.minimum === 'number' ? schema.minimum : 0, base))));
               };
-              return h('span', {key: name, className:'muse-field'},
+              return h('span', {key: name, className:'muse-field' + (off ? ' muse-idle' : '')},
                 // the row already shows the label; only the two hour inputs need their own visible one
                 h('label', {htmlFor: inputId, className: name === 'start_hour' || name === 'end_hour' ? 'muse-field-label' : 'muse-sr'}, museFieldLabel(name)),
                 h('span', {className:'muse-limit'},
@@ -2244,7 +2298,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const pick = v => updateNumberDraft(name, v === 'none' ? noneRaw(name) : v === 'off' ? '0' : mode === 'upto' ? info.raw : fallback);
               const radios = choices.length > 1 && h('div', {role:'radiogroup', 'aria-label': museFieldLabel(name), className:'muse-limit'},
                 ...choices.map(v => h('button', {key: v, type:'button', role:'radio', className:'muse-choice', 'aria-checked': mode === v, disabled, onClick: () => pick(v)}, text[v])));
-              return setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name], [radios, h(React.Fragment, {key:'n'}, numberControl(name, radios && mode !== 'upto'))], !info.parsed.ok && fieldError(name));
+              return setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name], [h(React.Fragment, {key:'n'}, numberControl(name, radios && mode !== 'upto')), radios], !info.parsed.ok && fieldError(name));
             };
             const plainNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name] || '', numberControl(name), !fieldInfo[name].parsed.ok && fieldError(name));
             const draftPace = musePaceOf(Object.fromEntries(Object.keys(MUSE_PACE.normal).map(k => [k, hasField(k) && fieldInfo[k].parsed.ok ? fieldInfo[k].parsed.value : museSavedValue(prefs, k)])));
