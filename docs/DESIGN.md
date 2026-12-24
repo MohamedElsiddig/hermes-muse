@@ -1279,15 +1279,19 @@ switches are on, shows the next brief, a health chip (or, for a medium or high h
 of the panel above the tabs) and the Check in now button with its status. Today lists what needs you (commitments due
 before local midnight with Done/Drop on the existing close route, open loops due within two days, questions from the last
 three days), what is coming up (next brief, notices waiting in `GET /preview`, resting topics) and the Recent notices
-card. Settings groups the same controls under When Muse reaches you (waking hours with a 24-hour bar and an overnight
-note, Daily brief, Exact-time reminders), How much (a Quiet/Normal/Chatty pace preset that only stages drafts — Normal is
+card. Settings groups the same controls under When Muse reaches you (waking hours as two HH:MM time steppers at the row's
+right edge, 15-minute steps that wrap when `/settings` lists `start_minute`/`end_minute` and whole hours that send only
+the hour fields otherwise, with a 24-hour bar and an overnight note; Daily brief with the next brief under it;
+Exact-time reminders), How much (a Quiet/Normal/Chatty pace preset that only stages drafts — Normal is
 the shipped defaults — No limit/Up to/Off choices as one connected bar at the row's right edge with the −/+ stepper (unit inside, hidden while No
 limit/Off/Never is chosen) to its left around the same number inputs, one description per row, blocked topics, one
 save bar), What Muse does on its own (feature switches, plus Interactive assistant when `/settings` lists `interactive`),
-What background jobs may use (the permissions card in a fold that opens when read-only is off, one fold per catalog family
+What background jobs may use (the permissions card in a fold that opens when read-only is off, read-only itself a switch
+row, Add command/Add read tool beside their headings, Discard and Save permissions together at the right, one fold per catalog family
 with an "N of M on" count, and a Hermes HQ app device reads switch at the top of that family when `/settings` lists
 `fence_hq`, saved with Save permissions) and Tools & help (Learned quieting, Controls and activity, the read-only browser
-and the help card, all folded). Switches still save at once and show Saving… then Saved; hours and limits still save
+and the help card, all folded; one-button actions at the right). Every row's control ends at the card's right edge;
+switches show their state themselves (the idle On/Off line stays for screen readers only). Switches still save at once and show Saving… then Saved; hours and limits still save
 with one PUT of the changed fields; unsaved drafts survive a trip to another tab while the revision is unchanged.
 Commitments, open loops and a new Dates list (`GET /annual-dates`, Stop in chat) moved to sub-tabs of the Goals tab
 with counts; their cards, routes and request bodies are unchanged. Status text always pairs an icon with a tint, and
