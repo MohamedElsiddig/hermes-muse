@@ -240,6 +240,7 @@ def forget(k, e, *, now):
     and suggestions derived from it; a Feed item is deleted."""
     maintenance.forget(k, now)  # before any transaction: files lock first, then the Store
     companion.forget(k.store)
+    brief.unfocus(k, e["id"])
     if e["kind"] == "feed":
         with k.store.atomic():
             _forget_drawn(k, e["id"], now)

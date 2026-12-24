@@ -134,7 +134,7 @@ def line(k, now, rides):
         if row.get("at") is None:
             continue
         old = now - row["at"] > 2 * c["every_hours"] * H
-        label = "ok" if row["state"] == "ok" else f"above {c['above']:g}" if row["state"] == "above" else f"below {c['below']:g}"
+        label = "ok" if row["state"] == "ok" or c[row["state"]] is None else f"{row['state']} {c[row['state']]:g}"  # a limit cleared since the crossing reads ok
         age = f", read {int((now - row['at']) // H)} h ago" if old else ""
         parts.append(f"{c['name']} {_shown(row)} ({label}{age})")
         attention = attention or row["state"] != "ok" or old

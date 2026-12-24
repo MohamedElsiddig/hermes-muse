@@ -125,8 +125,8 @@ def effective(stored):
     old = {**DEFAULT_PREFERENCES, **stored}
     on = old["checkin_enabled"]
     moved = {"briefing": old["brief"] or on, "briefing_time": old["checkin_time"] if on else None,
-             "briefing_midday": old["midday_time"] if old["midday_checkin"] else None,
-             "briefing_evening": old["evening_time"] if old["evening_lookahead"] else None,
+             "briefing_midday": old["midday_time"] if old["midday_checkin"] and on else None,
+             "briefing_evening": old["evening_time"] if old["evening_lookahead"] and on else None,
              "briefing_days": old["checkin_days"], "briefing_live": on, "briefing_all_clear": old["checkin_all_clear"] and on}
     out = {**old, **{n: v for n, v in moved.items() if n not in stored}}
     return {**out, "brief": out["briefing"]}  # `brief` reads as the master switch: the current Dashboard switch shows it until the Briefing card replaces it

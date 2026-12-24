@@ -170,10 +170,12 @@ def week(k, now, tz, weekday):
                      key=lambda e: (e["payload"]["due_at"], e["id"]))
     past = [_label(e["payload"].get("title") or "(untitled)") for e in k.store.query("goal", state="active")
             if e["payload"].get("deadline") is not None and e["payload"]["deadline"] <= now]
-    if meta.get("week") != today.isoformat():
-        cands = _candidates(k, now, overdue)
-        meta = {"week": today.isoformat(), "cands": cands, "refs": cands[:PICKS], "at": now}
-        k.store.set_meta(FOCUS, meta)
+    with k.store.atomic():  # one plan per day however many Briefings are built at once
+        meta = k.store.meta(FOCUS) or {}
+        if meta.get("week") != today.isoformat():
+            cands = _candidates(k, now, overdue)
+            meta = {"week": today.isoformat(), "cands": cands, "refs": cands[:PICKS], "at": now}
+            k.store.set_meta(FOCUS, meta)
     focus = [(n, live_focus(k, r)) for n, r in enumerate(meta["cands"], 1)]
     return [*_tally("Done in the last 7 days", _recent(k, "commitment", "done", now) + _recent(k, "goal", "done", now)),
             *_tally("Slipped", _recent(k, "commitment", "expired", now) + [_label(e["payload"].get("what")) for e in overdue] + past),
@@ -185,12 +187,12 @@ def week(k, now, tz, weekday):
 
 def set_focus(k, numbers, now, wait=None):
     """The one [Muse follow-ups] line for "focus 1 4 5" (followups.parse_focus): 1 to PICKS different numbers of the current plan's
-    candidates replace the picks. Applied by code in the user's own turn."""
+    candidates replace the picks (None when there is no plan: the message is not a reply to anything). Applied by code in the user's own turn."""
     try:
         with k.store.atomic(wait=wait):
             meta = k.store.meta(FOCUS) or {}
             if not meta.get("cands") or now >= meta.get("at", 0) + WEEK:
-                return "[Muse follow-ups] There is no weekly plan to set a focus on. Tell the user in one line."
+                return None  # no Week block was sent: "focus 2" is only a sentence
             if not 1 <= len(numbers) <= PICKS or len(set(numbers)) != len(numbers) or not all(1 <= n <= len(meta["cands"]) for n in numbers):
                 return (f"[Muse follow-ups] A focus is 1 to {PICKS} different numbers from the Week block's list (1 to {len(meta['cands'])}). "
                         "Nothing changed; tell the user in one line.")
@@ -200,6 +202,14 @@ def set_focus(k, numbers, now, wait=None):
         return "[Muse follow-ups] Muse was busy, so nothing was applied. Tell the user in one line and ask them to send it again."
     titles = [p[1] for p in (live_focus(k, r) for r in refs) if p]
     return "[Muse follow-ups] Focus set: " + "; ".join(json.dumps(t[:80], ensure_ascii=False) for t in titles) + ". Confirm in one line; do not call tools for these."
+
+
+def unfocus(k, ref):
+    """Drop a forgotten entity from the Focus picks (IDs only)."""
+    with k.store.atomic():
+        meta = k.store.meta(FOCUS)
+        if meta and ref in meta.get("refs", ()):
+            k.store.set_meta(FOCUS, {**meta, "refs": [r for r in meta["refs"] if r != ref]})
 
 
 def focus_rows(k, now):

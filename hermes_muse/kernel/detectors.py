@@ -381,11 +381,13 @@ def wanted(prefs):
 
 def unreviewed(k, d, fires, now):
     """Code text, titles only (redacted when pushed): the user hears that events went unread, not what they said."""
-    route = d["payload"]["spec"].get("route_name") or "a webhook route"
+    spec = d["payload"]["spec"]
     n = len(fires)
-    text = (f"{n} webhook event{'s' if n > 1 else ''} from {route} {'were' if n > 1 else 'was'} not reviewed:\n"
+    what = (f"check reading{'s' if n > 1 else ''} from {spec['source_id'][len(sources.CHECK):]}" if spec.get("source_id", "").startswith(sources.CHECK)
+            else f"webhook event{'s' if n > 1 else ''} from {spec.get('route_name') or 'a webhook route'}")
+    text = (f"{n} {what} {'were' if n > 1 else 'was'} not reviewed:\n"
             + "\n".join(f"- {f['title']}" for f in fires))
-    notifier.draft(k, text=clip(text, notifier.TEXT_MAX - 40), title="Webhook events not reviewed", kind="tell",
+    notifier.draft(k, text=clip(text, notifier.TEXT_MAX - 40), title="Check readings not reviewed" if what.startswith("check") else "Webhook events not reviewed", kind="tell",
                    topic=notifier.INGEST_TOPIC, notice_key=keys.ingest_dropped_notice_key(d["id"], [f["key"] for f in fires]),
                    evidence=[d["id"]], extra={"events": n}, now=now)
 

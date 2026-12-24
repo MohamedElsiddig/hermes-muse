@@ -161,7 +161,8 @@ def items(k, n, now, offered):
         if slot == "midday" and not (worth(gather(k, now), last) or brief.sections(k, now, k.tz(), slot, [], brief.since_of(k, day))):
             close(k, key, now, quiet=True)  # nothing to say: the slot is spent without waking a model
             return [], {}
-    found = {**gather(k, now), **({"focus": f} if (f := brief.focus_rows(k, now)) else {})}
+    offerable = claims.offerable(k)
+    found = {**gather(k, now), **({"focus": f} if (f := [r for r in brief.focus_rows(k, now) if offerable({"payload": {"subject": r["title"]}})]) else {})}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
                **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10,
