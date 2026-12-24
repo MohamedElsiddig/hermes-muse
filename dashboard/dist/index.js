@@ -397,7 +397,21 @@ function museTime(value, withTime) {
 }
 
 const MUSE_WEEKDAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-const MUSE_REPEATS = [['none','None'],['day','Daily'],['weekdays','Weekdays'],['week','Weekly'],['month','Monthly'],['days','Every N days']];
+const MUSE_REPEATS = [['none','None'],['day','Daily'],['weekdays','Weekdays'],['week','Weekly'],['month','Monthly'],['days','Every N days'],['spaced','Spaced review']];
+// Follow-ups (R14): a plain name per row kind, and the button words where Done, Snooze or Drop means something more exact.
+const MUSE_FOLLOWUP_KINDS = {commitment:'Commitment', open_loop:'Open loop', annual_date:'Date', suggestion:'Suggestion',
+  touch:'Keep in touch', decision:'Decision review', dated:'Travel or renewal'};
+const MUSE_FOLLOWUP_WORDS = {touch: {done:'Talked', snooze:'Snooze 1 week'}, decision: {done:'Still right', snooze:'Snooze 30 days'},
+  suggestion: {done:'Yes', drop:'No'}};
+function museFollowupLabel(kind, verb) {
+  return (MUSE_FOLLOWUP_WORDS[kind] || {})[verb] || {done:'Done', snooze:'Snooze until tomorrow', drop:'Drop'}[verb] || verb;
+}
+// A row's time: the date alone at midnight (a date's day), else date and time.
+function museWhenText(when) {
+  if (typeof when !== 'number' || !isFinite(when)) return '';
+  const d = new Date(when * 1000);
+  return museTime(when, Boolean(d.getHours() || d.getMinutes()));
+}
 // A commitment's repeat rule as words, e.g. "every Monday 9:00"; weekday, day and time are the profile's (code-derived).
 function museRepeatText(r) {
   if (!r || typeof r !== 'object') return '';
@@ -890,7 +904,14 @@ const MUSE_FEATURES = [
   ['runway', 'Deadline runway', 'A nudge 7 days and 2 days before a goal or dated commitment is due.'],
   ['drafts', 'Draft replies', 'A notice may include a reply draft. Nothing is sent until you say “send” in chat.'],
   // shown only when /settings lists the field (a Muse that has the preference)
-  ['interactive', 'Interactive assistant', 'Prepares reminders and follow-ups in the background, then opens a conversation about them.']];
+  ['interactive', 'Interactive assistant', 'Prepares reminders and follow-ups in the background, then opens a conversation about them.'],
+  // v0.9.8: no description here, the row uses the server's field description (GET /settings)
+  ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials']];
+// A server field description ("true nudges you") as a row description ("Nudges you.").
+function museSwitchDesc(schema) {
+  const t = schema && typeof schema.description === 'string' ? schema.description.trim().replace(/^true\s+/i, '') : '';
+  return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : '';
+}
 const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0])];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 // fence_hq is optional (only a Muse with the HQ device family has it), so it is not required to show the card.
@@ -1086,6 +1107,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [goalsView, setGoalsView] = React.useState('goals');
     const [dates, setDates] = React.useState(null);
     const datesToken = React.useRef(0);
+    const [followups, setFollowups] = React.useState(null);
+    const followupsToken = React.useRef(0);
     const [preview, setPreview] = React.useState(null);
     const previewToken = React.useRef(0);
     const [folds, setFolds] = React.useState({});
@@ -1495,6 +1518,51 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           setDates({identity: captured, status: 'error', items: [], total: 0, error: museErrorText(e)});
       }
     }
+    // Follow-ups: an acted row keeps its result and Undo until undo_until (kept across reloads), then the next reload drops it.
+    async function loadFollowups(cursor) {
+      const captured = manageIdentity, token = ++followupsToken.current;
+      const stale = () => followupsToken.current !== token || manageActive.current !== captured || !scope.current();
+      if (!cursor) setFollowups(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev
+        : {identity: captured, status: 'loading', items: [], results: {}, pendingRef: '', actionError: ''});
+      try {
+        const value = await fetchList('/followups', {}, cursor);
+        if (stale()) return;
+        setFollowups(prev => {
+          const old = prev && prev.identity === captured && prev.status === 'ready' ? prev : null, now = Date.now() / 1000;
+          const results = Object.fromEntries(Object.entries(old ? old.results : {}).filter(([, r]) => r.undo_until > now));
+          const fresh = cursor && old ? [...old.items, ...(value.items || []).filter(i => !old.items.some(o => o.ref === i.ref))] : value.items || [];
+          const gone = old ? old.items.filter(i => results[i.ref] && !fresh.some(x => x.ref === i.ref)) : [];
+          return {identity: captured, status: 'ready', items: [...fresh, ...gone], total: value.total ?? fresh.length, next_cursor: value.next_cursor || null,
+            results, pendingRef: '', actionError: old ? old.actionError : ''};
+        });
+      } catch (e) {
+        if (stale()) return;
+        setFollowups(prev => cursor && prev ? {...prev, actionError: museErrorText(e)}
+          : {identity: captured, status: 'error', items: [], results: {}, pendingRef: '', actionError: '', error: museErrorText(e)});
+      }
+    }
+    async function actFollowup(row, verb) {
+      if (followups && followups.pendingRef) return;
+      const captured = manageIdentity, token = followupsToken.current;
+      const stale = () => followupsToken.current !== token || manageActive.current !== captured || !scope.current();
+      setFollowups(prev => prev && {...prev, pendingRef: row.ref, actionError: ''});
+      try {
+        const value = await request('/followups/' + encodeURIComponent(row.ref), scope, {method: 'POST', body: {verb}});
+        if (stale()) return;
+        setFollowups(prev => {
+          if (!prev) return prev;
+          const results = {...prev.results};
+          if (verb === 'undo') delete results[row.ref]; else results[row.ref] = value && typeof value === 'object' ? value : {verb};
+          return {...prev, pendingRef: '', results};
+        });
+        if (verb === 'undo') loadFollowups();
+      } catch (e) {
+        if (stale()) return;
+        const status = e && typeof e.status === 'number' ? e.status : e && typeof e.statusCode === 'number' ? e.statusCode : null;
+        setFollowups(prev => prev && {...prev, pendingRef: '', actionError: museErrorText(e)});
+        if (status === 404 || status === 409) loadFollowups();  // the item changed elsewhere: show the list as it is now
+      }
+    }
     // Today's "Coming up" reads what is queued; GET /preview issues no packet.
     async function loadPreview() {
       const captured = manageIdentity, token = ++previewToken.current;
@@ -1655,10 +1723,18 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       };
     }, [itemsTab, scope.key, ready]);
     React.useEffect(() => {
-      if (tab !== 'goals' || !ready) { datesToken.current++; setDates(null); return; }
+      if (tab !== 'goals' || !ready) { datesToken.current++; followupsToken.current++; setDates(null); setFollowups(null); return; }
       loadDates();
-      return () => { datesToken.current++; };
+      loadFollowups();
+      return () => { datesToken.current++; followupsToken.current++; };
     }, [tab === 'goals', scope.key, ready]);
+    // Reload once the earliest Undo window closes, so its Undo button goes away.
+    React.useEffect(() => {
+      const ends = followups && followups.results ? Object.values(followups.results).map(r => r.undo_until).filter(t => typeof t === 'number') : [];
+      if (!ends.length) return;
+      const timer = setTimeout(() => loadFollowups(), Math.max(0, Math.min(...ends) * 1000 - Date.now()) + 250);
+      return () => clearTimeout(timer);
+    }, [followups]);
     React.useEffect(() => {
       if (tab !== 'manage' || !ready) {
         browserToken.current++;
@@ -1826,7 +1902,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         : h('p', {key:'e', className:'muse-sub'}, 'No events recorded.')];
       if (trace.events_truncated) evKids.push(h('p', {key:'t', className:'muse-sub'}, 'Older events were omitted.'));
       out.push(whySection('Recent events', ...evKids));
-      return h('div', null, ...out);
+      // R11: the plain lines (oldest first) come first; the raw fields fold under Details.
+      const lines = (Array.isArray(trace.lines) ? trace.lines : []).filter(l => typeof l === 'string' && l);
+      if (!lines.length) return h('div', null, ...out);
+      return h('div', null, whySection('What happened', h('ol', null, ...lines.map((l, i) => h('li', {key: i}, l)))),
+        h('details', {className:'muse-why-details'}, h('summary', null, 'Details'), ...out));
     };
     const whyPanel = id => {
       if (!why || why.identity !== identity || why.id !== id) return null;
@@ -1881,9 +1961,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, open loops, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
         h('p', {className:'muse-sub'}, 'Say "remind me…" in chat and the reminder is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat ("done" moves it to the next time, "drop it" ends it) and can say what to prepare: a background check readies the answer by the due time, and if it cannot you still get the plain reminder. A reminder with an exact time arrives then, even in quiet hours (you can switch that off); a day alone means 09:00, or when your waking hours start if later.'),
         h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
-        h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: a daily brief, check-ins at times you choose (Check in now asks right away), deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies. Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
+        h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: a daily brief, check-ins at times you choose (Check in now asks right away), deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies, keep in touch (a "Cadence: every 2 weeks" line on a person page), decision review (a "Review:" date under a decision), and travel and renewals noted from your mail (dates only; Muse never pays, cancels or books). Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
+        h('p', {className:'muse-sub'}, 'Follow-ups is one list of everything waiting on you, in the Goals tab: Done, Snooze or Drop, and Undo for 10 minutes. In chat, answer the numbered list in the daily brief with "1 done" or "2 and 3 drop". Say "help me keep X fresh" for a spaced review after 1, 3, 7 and 21 days.'),
+        h('p', {className:'muse-sub'}, 'A background model in Settings runs the routine background checks on another, cheaper model; chat, nightly review, research and weekly summaries keep your main model. Leave it empty to use the chat model.'),
         h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
-        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; commitments, open loops and annual dates are in the Goals tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
+        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; follow-ups, commitments, open loops and annual dates are in the Goals tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
     const noticesCard = writes => {
       const n = notices && notices.identity === manageIdentity ? notices : null;
       const canWrite = museCanWrite(writes, 'notices');
@@ -1918,6 +2000,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('span', {className:'muse-item-main'},
                 h('span', {className:'muse-row-title'}, item.title || '(untitled)'),
                 item.text && h('span', {className:'muse-item-text'}, item.text),
+                typeof item.why_line === 'string' && item.why_line && h('span', {className:'muse-row-meta'}, item.why_line),
                 ratingLabel && h('span', {className:'muse-row-meta'}, 'Rated: ' + ratingLabel),
                 h('span', {className:'muse-row-meta'}, meta)),
               h('span', {className:'muse-item-side'}, museTime(item.sent_at, true))),
@@ -2018,7 +2101,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Commitments'}, ...c.items.map(item => {
           const confirming = c.forgetConfirm === item.id;
           const dueText = item.due_at === null || item.due_at === undefined ? 'No due date' : 'Due ' + museTime(item.due_at, true);
-          const meta = [item.kind, dueText, museRepeatText(item.repeat)].filter(Boolean).join(' · ');
+          const meta = [item.kind, dueText, museRepeatText(item.repeat) || item.repeat_label].filter(Boolean).join(' · ');
           const prepare = typeof item.prepare === 'string' && item.prepare
             ? 'Prepare: ' + (item.prepare.length > 120 ? item.prepare.slice(0, 119) + '…' : item.prepare) : '';
           const rowKids = [
@@ -2099,6 +2182,42 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         })));
       }
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Open loops', 'aria-busy': loading || pending ? true : undefined}, ...kids);
+    };
+    // Follow-ups (R14): the same rows and buttons as Commitments and Open loops; the verbs come from each row.
+    const followupsCard = writes => {
+      const f = followups && followups.identity === manageIdentity ? followups : null;
+      const loading = !f || f.status === 'loading', pending = Boolean(f && f.pendingRef);
+      const canWrite = museCanWrite(writes, 'followups'), now = Date.now() / 1000;
+      const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Follow-ups')];
+      if (loading) kids.push(h('p', {key:'load', role:'status', className:'muse-sub'}, 'Loading follow-ups…'));
+      else if (f.status === 'error') kids.push(cardAlert('error', 'Could not load follow-ups.', f.error, () => loadFollowups()));
+      else {
+        if (f.actionError) kids.push(cardAlert('action', 'Could not update the follow-up.', f.actionError, null, pending));
+        if (f.items.length === 0) kids.push(h(React.Fragment, {key:'empty'}, empty('Nothing waiting on you', 'Reminders, open loops, dates and other things that wait on you appear here, soonest first.')));
+        else kids.push(h('ul', {key:'list', className:'muse-list', 'aria-label':'Follow-ups'}, ...f.items.map(item => {
+          const name = item.title || '(untitled)', result = f.results[item.ref];
+          const meta = [MUSE_FOLLOWUP_KINDS[item.kind] || String(item.kind || '').replace('_', ' '), museWhenText(item.when), item.repeat_label].filter(Boolean).join(' · ');
+          const rowKids = [h('div', {key:'head', className:'muse-item-head'},
+            h('span', {className:'muse-item-main'}, h('span', {className:'muse-row-title'}, name), h('span', {className:'muse-row-meta'}, meta)),
+            h('span', {className:'muse-item-side'}, badge(result && result.state || item.state || 'open', result && result.verb === 'done' ? 'ok' : '')))];
+          if (result) {
+            const said = result.result && result.result !== 'applied' ? 'No change.'
+              : result.verb === 'snooze' ? 'Snoozed' + (result.until ? ' until ' + museTime(result.until, true) : '') + '.'
+              : result.verb === 'drop' ? 'Dropped.' : museFollowupLabel(item.kind, result.verb) + '.';
+            rowKids.push(h('p', {key:'result', role:'status', className:'muse-row-meta'}, said));
+            if (canWrite && result.undo_until > now) rowKids.push(h('div', {key:'undo', className:'muse-item-actions'},
+              button('Undo', () => actFollowup(item, 'undo'), pending, 'secondary', {'aria-label':'Undo: ' + name})));
+          } else if (canWrite && Array.isArray(item.verbs) && item.verbs.length) rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
+            ...item.verbs.filter(v => v === 'done' || v === 'snooze' || v === 'drop').map(v => {
+              const label = museFollowupLabel(item.kind, v);
+              return button(label, () => actFollowup(item, v), pending, 'secondary', {key: v, 'aria-label': label + ': ' + name});
+            })));
+          return h('li', {key: item.ref}, h('div', {className:'muse-item'}, ...rowKids));
+        })));
+        if (f.next_cursor) kids.push(h('div', {key:'more', className:'muse-manage-actions'},
+          button('Load more', () => loadFollowups(f.next_cursor), pending, 'secondary', {'aria-label':'Load more follow-ups'})));
+      }
+      return h('section', {className:'muse-card muse-panel', 'aria-label':'Follow-ups', 'aria-busy': loading || pending ? true : undefined}, ...kids);
     };
     const checkinCard = writes => {
       if (!museCanWrite(writes, 'checkin')) return null;
@@ -2368,7 +2487,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               nextBrief && h('p', {className:'muse-sub muse-next-brief'}, 'Next brief: ' + nextBrief));
             const featuresCard = featureRows.length > 0 && h('section', {className:'muse-features', 'aria-label':'Proactive features'},
               h('h3', {className:'muse-sr'}, 'Proactive features'),
-              ...featureRows.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc, museSavedValue(prefs, name) === true)));
+              ...featureRows.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc || museSwitchDesc(fieldSchemas[name]), museSavedValue(prefs, name) === true)));
             const timedOn = !(prefs.values && prefs.values.timed_reminders_quiet_hours === false);
             const timedCard = showTimed && toggleRow('muse-timed-reminders', 'timed_reminders_quiet_hours',
               'Exact-time reminders come through during quiet hours', 'When off, reminders wait until your waking hours start.', timedOn);
@@ -2651,7 +2770,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         h('div', {role:'tabpanel', id:'muse-panel-today', 'aria-labelledby':'muse-tab-today', hidden: manageView !== 'today'}, todayNode(writes)),
         h('div', {role:'tabpanel', id:'muse-panel-settings', 'aria-labelledby':'muse-tab-settings', hidden: manageView !== 'settings'},
           settingsNode,
-          h('p', {className:'muse-sub muse-group'}, 'Commitments, open loops and annual dates are in the ',
+          h('p', {className:'muse-sub muse-group'}, 'Follow-ups, commitments, open loops and annual dates are in the ',
             h('button', {type:'button', className:'muse-link', onClick: () => { setGoalsView('commitments'); setTab('goals'); }}, 'Goals tab'), '.'),
           h('section', {id:'muse-g-tools', className:'muse-group', 'aria-labelledby':'muse-g-tools-h'},
             h('div', {className:'muse-group-head'}, h('h2', {id:'muse-g-tools-h', className:'muse-h2', tabIndex: -1}, 'Tools & help')),
@@ -2851,12 +2970,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('ul', {className:'muse-list', 'aria-label':'Closed goals'}, ...currentClosed.items.map(goalRow))),
         closedOpen && currentClosed?.next_cursor && button('Load more closed goals',()=>loadClosed(currentClosed.next_cursor),busy,'text'));
     }
-    // R14: Goals holds goals, commitments, open loops and annual dates as sub-tabs.
+    // R14: Goals holds follow-ups (first in the bar; Goals stays the view it opens on), goals, commitments, open loops and annual dates as sub-tabs.
     if (tab === 'goals' && !currentArticle) {
       const writes = manageWrites();
       const live = v => v && v.identity === manageIdentity && v.status === 'ready' ? v : null;
-      const cl = live(commitments), ll = live(loops), dl = live(dates);
-      const views = [['goals', 'Goals', counts.goals], ['commitments', 'Commitments', cl ? cl.items.filter(x => x.state === 'open').length : undefined],
+      const cl = live(commitments), ll = live(loops), dl = live(dates), fl = live(followups);
+      const views = [['followups', 'Follow-ups', fl ? fl.total : undefined], ['goals', 'Goals', counts.goals], ['commitments', 'Commitments', cl ? cl.items.filter(x => x.state === 'open').length : undefined],
         ['loops', 'Open loops', ll ? ll.items.filter(x => x.state === 'open' || x.state === 'snoozed').length : undefined], ['dates', 'Dates', dl ? dl.total : undefined]];
       const datesNode = () => {
         const d = dates && dates.identity === manageIdentity ? dates : null;
@@ -2874,7 +2993,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         })));
         return h('section', {className:'muse-card muse-panel', 'aria-label':'Annual dates'}, ...kids);
       };
-      const panel = goalsView === 'commitments' ? commitmentsCard(writes) : goalsView === 'loops' ? loopsCard(writes) : goalsView === 'dates' ? datesNode() : content;
+      const panel = goalsView === 'followups' ? followupsCard(writes) : goalsView === 'commitments' ? commitmentsCard(writes) : goalsView === 'loops' ? loopsCard(writes) : goalsView === 'dates' ? datesNode() : content;
       content = h(React.Fragment, null, seg('Goals and reminders', views, goalsView, setGoalsView, 'tab'),
         h('div', {role:'tabpanel', id:'muse-panel-' + goalsView, 'aria-labelledby':'muse-tab-' + goalsView}, panel));
     }
