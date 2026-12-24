@@ -449,6 +449,15 @@ def main(base):
           and bool(broken.get("error")) and set(broken.get("defaults", {})) == set(ui),
           {"invalid": invalid, "broken": broken})
 
+    home_reads = make_home(base, "profile-reads", {"fence_allow": ["google.gmail.search"],
+                                                   "fence_tools": [{"name": "mcp_notes_search", "jobs": ["patrol"]}, {"name": "mcp_disk_status", "jobs": ["watch"]}]})
+    with patched(home=lambda selected_profile=None: home_reads):
+        reads = client.get("/settings").json()["fence"].get("reads")
+    with patched(home=lambda selected_profile=None: home_invalid):
+        invalid_reads = client.get("/settings").json()["fence"].get("reads")
+    check("v099 GET /settings fence.reads lists the reads a check may name (the patrol's, under the saved fence), none when invalid",
+          reads == ["google.gmail.search", "mcp_notes_search"] and invalid_reads == [], {"reads": reads, "invalid": invalid_reads})
+
     def unavailable(selected_profile=None):
         raise api._host.Unavailable("profile not available")
 
