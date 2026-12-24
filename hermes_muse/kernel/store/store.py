@@ -1,5 +1,7 @@
 """Store v2: indexed entities, CAS state transitions, TTL exits and an event log (SQLite, stdlib only)."""
 import json
+import logging
+import os
 import sqlite3
 import threading
 import time
@@ -8,6 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .machines import D, MACHINES, machine
+
+log = logging.getLogger(__name__)
+_warned = []
 
 SCHEMA = 1
 EVENT_DAYS = 30
@@ -26,6 +31,16 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 
 FIELDS = [c.strip() for c in COLUMNS.split(",")]
+
+
+def sync(durable):
+    """The synchronous level; HERMES_MUSE_TEST_FAST_DB=1 (set only by the test runners) trades durability for speed."""
+    if os.environ.get("HERMES_MUSE_TEST_FAST_DB") == "1":
+        if not _warned:
+            _warned.append(1)
+            log.warning("HERMES_MUSE_TEST_FAST_DB=1: Store opens with synchronous=OFF (tests only, never set this in production)")
+        return "OFF"
+    return "FULL" if durable else "NORMAL"
 
 
 def entity(row):
@@ -103,7 +118,7 @@ class Store:
             db.execute(f"PRAGMA busy_timeout={15000 if wait is None else int(wait * 1000)}")
             if not self.readonly:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.execute(f"PRAGMA synchronous={'FULL' if durable else 'NORMAL'}")
+                db.execute(f"PRAGMA synchronous={sync(durable)}")
             db.execute("BEGIN" if self.readonly else "BEGIN IMMEDIATE")
             self._local.db = db
             yield self
