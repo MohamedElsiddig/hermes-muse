@@ -85,8 +85,13 @@ def due_list(k, today, since):
     return [e for d, e in sorted(found, key=lambda x: x[0])]
 
 
+def _stored(k):
+    """The day the switch was first seen on, or None until the tick has stored it (readers never write: a Dashboard read is read-only)."""
+    return _date(k.store.meta(META, {}).get("since") or "")
+
+
 def _since(k, now):
-    """The day the switch was first seen on, written once."""
+    """The tick's write of `_stored`, once."""
     with k.store.atomic():
         data = k.store.meta(META, {})
         if "since" not in data:
@@ -126,12 +131,12 @@ def tick(k, now):
     return int(bool(pick))
 
 
-def _listed(k, now):
-    if not touch.on(k, "decision_review"):
+def _listed(k, now, since):
+    if since is None or not touch.on(k, "decision_review"):
         return []
     saved = touch.rows_of(k, META, SUB)
     try:
-        found = due_list(k, _date(local_day(now, k.tz())), _since(k, now))
+        found = due_list(k, _date(local_day(now, k.tz())), since)
     except (OSError, ValueError) as exc:
         log.warning("Muse lists no decisions to review: %s", exc)
         return []
@@ -143,28 +148,25 @@ def _at(k, e, since):
     return datetime(d.year, d.month, d.day, tzinfo=k.tz()).timestamp()
 
 
+def _title(e):
+    return f"Decision: {clip(redact(e['show']), 80)}"
+
+
 def items(k, now):
-    since = _since(k, now) if touch.on(k, "decision_review") else None
-    return [{"ref": f"decision:{e['h']}", "kind": "decision", "title": f"Decision: {clip(redact(e['show']), 80)}", "when": _at(k, e, since),
-             "state": "due", "verbs": ["done", "snooze", "drop"]} for e in _listed(k, now)]
+    since = _stored(k)
+    return [{"ref": f"decision:{e['h']}", "kind": "decision", "title": _title(e), "when": _at(k, e, since), "state": "due",
+             "verbs": ["done", "snooze", "drop"]} for e in _listed(k, now, since)]
 
 
-def act(k, entity_id, verb, now):
-    if entity_id not in {e["h"] for e in _listed(k, now)}:
+def act(k, ref, verb, now):
+    h = touch.hash_of(ref)
+    found = next((e for e in _listed(k, now, _stored(k)) if e["h"] == h), None)
+    if found is None:
         raise ValueError("there is no such decision to review")
-    return touch.apply(k, META, SUB, entity_id, verb, now, SNOOZE_DAYS)
+    return touch.apply(k, META, SUB, h, verb, now, SNOOZE_DAYS, title=_title(found))
 
 
-def undo(k, entity_id, now):
+def undo(k, ref, now):
     if not touch.on(k, "decision_review"):
         raise ValueError("there is no such decision to review")
-    return touch.revert(k, META, SUB, entity_id, now)
-
-
-def forget(k, now):
-    """DECISIONS.md was forgotten: its review state goes and every note drafted from it is blanked."""
-    from . import records
-    with k.store.atomic():
-        k.store.set_meta(META, {key: v for key, v in k.store.meta(META, {}).items() if key != SUB})
-        for h in {ev[9:] for n in k.store.query("notice") for ev in n["payload"].get("evidence") or () if ev.startswith("decision:")}:
-            records._forget_drawn(k, f"decision:{h}", now)
+    return touch.revert(k, META, SUB, touch.hash_of(ref), now)

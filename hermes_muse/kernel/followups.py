@@ -1,12 +1,14 @@
 """Follow-ups (R14): one list over the things that wait on the user. The Store kinds stay separate; `SOURCES` maps a row's kind
 to its provider. A row is {ref, kind, title, when, state, verbs}; for the Store kinds the ref is the entity id (`commitment:<hex>`),
-for the meta kinds `<kind>:<hash>`, and `kind` is the ref's prefix. Every provider call takes the whole ref.
+for the meta kinds `<kind>:<hash>`, and `kind` is the ref's prefix. Every provider call takes the whole ref (`act(k, ref, ...)`,
+never the part after the prefix); touch and reviews strip their own `<kind>:` with `touch.hash_of`.
 
 Each provider is `items(k, now) -> [row]`, `act(k, ref, verb, now) -> result` (verb done, snooze or drop) and `undo(k, ref, now)
 -> result`. A verb a kind does not offer raises ValueError, an unknown ref KeyError. `act` writes its undo snapshot in the same
 transaction as the change (`payload.undo = {at, verb, prior}`, `meta.<name>[h].undo` for meta items); the snapshot is `prior`, the
 fields to put back, and `undo` refuses after UNDO seconds. `reopen` below is the only writer of the Undo edges. A result is
-{result, ref, verb, state, title, until (a snooze's new time), undo_until (epoch the Undo works to, absent when none)}.
+{result, ref, verb, state, title, until (a snooze's new time), undo_until (epoch the Undo works to, absent when none)}; `act` and
+`undo` here fill what a meta provider leaves out (`_full`), so every kind answers in that shape.
 The commitment, open_loop, annual_date and suggestion providers are here; touch, reviews and dated fill their own modules.
 
 Numbered replies: `parse` reads a whole-message "1 done, 2 snooze" and `reply` applies it to the refs a brief listed
@@ -23,6 +25,7 @@ from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import commitments, dated, dates, loops, notifier, reviews, suggestions, touch
 from .common import D, clip, opening, patch, preferences
+from .store import keys
 
 log = logging.getLogger(__name__)
 UNDO = 600  # seconds after a Done, Drop, Snooze or Stop in which Undo works
@@ -99,6 +102,14 @@ def _check(kind, verb):
 
 
 # -- commitment -------------------------------------------------------------------------------------
+def _reminded(k, ref, due):
+    """`reminded_at` for a restored commitment: kept while its reminder is out or on its way, else None so the tick drafts it again
+    (a Done, Drop or Snooze withdrew the unsent one)."""
+    key = keys.commitment_notice_key(ref, due["due_at"]) if due.get("due_at") is not None else None
+    live = key and any(n["natural_key"] == key for n in k.store.query("notice", state=("drafted", "scheduled", "sending", "sent", "unknown")))
+    return due.get("reminded_at") if live else None
+
+
 def _commitment_items(k, now):
     rows = []
     for e in k.store.query("commitment", state="open"):
@@ -137,9 +148,11 @@ def _commitment_undo(k, ref, now):
         p = e["payload"]
         mark = _live(e, now, ("open", "done", "dropped"))
         prior = mark.get("prior") or {}
-        closed = e["state"] != "open"
-        if closed != (mark.get("verb") in ("done", "drop") and not prior):
+        closed, verb = e["state"] != "open", mark.get("verb")
+        # a closed row undoes a done or drop (a series' last step included); an open one a snooze, or a done that advanced a series
+        if not (verb in ("done", "drop") if closed else verb == "snooze" or verb == "done" and prior):
             raise ValueError(NO_UNDO)
+        prior = {**prior, "reminded_at": _reminded(k, ref, {**p, **prior})}
         due = {**p, **prior}
         deadline = commitments._deadline(due.get("due_at"), due.get("created", now), due.get("repeat"), due.get("occurrence"), k.tz())
         if closed:
@@ -292,16 +305,34 @@ def _provider(ref):
     return provider
 
 
+STATE = {"done": "done", "snooze": "snoozed", "drop": "dropped"}  # a meta kind's state after a verb; Undo answers `UNDONE`
+UNDONE = {"touch": "overdue", "decision": "due", "dated": "upcoming"}
+
+
+def _full(ref, verb, now, out):
+    """The provider's answer in the contract shape: the meta providers (touch, decision, dated) leave out ref, state and undo_until."""
+    if "ref" in out:
+        return out
+    kind = ref.partition(":")[0]
+    full = {"result": "applied", "ref": ref, "verb": verb, "state": out.get("state") or (UNDONE[kind] if verb == "undo" else STATE[verb]),
+            "title": _title(out.get("title"))}
+    if out.get("until") is not None:
+        full["until"] = out["until"]
+    if verb != "undo":
+        full["undo_until"] = now + UNDO
+    return full
+
+
 def act(k, ref, verb, now):
     """Apply one verb (done, snooze, drop, or undo) to the follow-up `ref`; see the module doc for errors and the result."""
     if verb not in VERBS:
         raise ValueError(f"verb must be one of {', '.join(VERBS)}")
     provider = _provider(ref)
-    return provider.undo(k, ref, now) if verb == "undo" else provider.act(k, ref, verb, now)
+    return _full(ref, verb, now, provider.undo(k, ref, now) if verb == "undo" else provider.act(k, ref, verb, now))
 
 
 def undo(k, ref, now):
-    return _provider(ref).undo(k, ref, now)
+    return _full(ref, "undo", now, _provider(ref).undo(k, ref, now))
 
 
 def reopen(k, entity_id, now, *, payload, deadline=None):
@@ -340,6 +371,11 @@ def reply(k, refs, pairs, now, wait=None):
             if not 1 <= n <= len(refs):
                 raise KeyError(n)
             r = act(k, refs[n - 1], verb, now)
+            what = {"snooze": "snoozed to " + datetime.fromtimestamp(r.get("until") or now, k.tz()).strftime("%a %H:%M"),
+                    "drop": "dropped", "undo": "undone"}.get(verb, "done")
+            done.append(f"{n} {what} ({json.dumps(clip(r.get('title') or '(untitled)', SHOWN), ensure_ascii=False)})")
+            if "undo_until" in r:
+                undoable.append(f'"{n} undo"')
         except KeyError:
             skipped.append(f"{n} (no such item)")
             continue
@@ -349,12 +385,6 @@ def reply(k, refs, pairs, now, wait=None):
         except Exception as exc:  # whatever else failed, the others still apply and the line still says what happened
             log.warning("Muse follow-up %s failed: %s", verb, type(exc).__name__)
             skipped.append(f"{n} (could not be applied)")
-            continue
-        what = {"snooze": "snoozed to " + datetime.fromtimestamp(r.get("until") or now, k.tz()).strftime("%a %H:%M"),
-                "drop": "dropped", "undo": "undone"}.get(verb, "done")
-        done.append(f"{n} {what} ({json.dumps(clip(r['title'], SHOWN), ensure_ascii=False)})")
-        if "undo_until" in r:
-            undoable.append(f'"{n} undo"')
     line = "[Muse follow-ups] " + ("applied: " + "; ".join(done) if done else "nothing was applied")
     line += ". Not applied: " + "; ".join(skipped) if skipped else ""
     line += ". Undo within 10 minutes: " + ", ".join(undoable) if undoable else ""
