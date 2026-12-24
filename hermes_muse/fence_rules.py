@@ -53,6 +53,8 @@ postpone prioritize connect disconnect reconnect open pair link authorize author
 exec""".split())
 TOOL_KEYS = {"name", "jobs", "args"}
 MAX_TOOL_ARGS = 5
+# F11 check-list watch: a check only names a read the patrol may already use (see kernel.checks), so it widens nothing
+MAX_CHECKS, CHECK_NAME, CHECK_KEYS = 10, re.compile(r"[a-z0-9-]{1,40}"), {"name", "how", "hint", "every_hours", "above", "below"}
 
 
 def same(a, b):
@@ -209,6 +211,48 @@ def problem(prefs, builtins=(), hq=()):
             return f"fence_tools[{n}]" + (f".{bad[0]}" if bad[0] else ""), bad[1]
         if e["name"] in names:
             return f"fence_tools[{n}].name", f"{e['name']} is already a tool name"
+        names.add(e["name"])
+    return None
+
+
+def _limit(value):
+    return value is None or type(value) in (int, float) and abs(value) < 1e15
+
+
+def check(e):
+    """(field, problem) of the first thing wrong with one `checks` entry, or None."""
+    if not isinstance(e, dict):
+        return "", "must be an object"
+    for key in sorted(set(e) - CHECK_KEYS):
+        return key, f"is not a field; fields: {', '.join(sorted(CHECK_KEYS))}"
+    if not (isinstance(e.get("name"), str) and CHECK_NAME.fullmatch(e["name"])):
+        return "name", "must be 1-40 characters of a-z, 0-9, -"
+    if not (isinstance(e.get("how"), str) and TOOL.fullmatch(e["how"])):
+        return "how", "must be the name of a read the patrol may use (a built-in, or a command or tool you added)"
+    if not (isinstance(e.get("hint", ""), str) and len(e.get("hint", "")) <= 200):
+        return "hint", "must be text of at most 200 characters"
+    if not _int(e.get("every_hours", 24), 1, 168):
+        return "every_hours", "must be a whole number of hours from 1 to 168"
+    for field in ("above", "below"):
+        if not _limit(e.get(field)):
+            return field, "must be a number or null"
+    return None
+
+
+def checks_problem(prefs):
+    """(field, problem) of the first invalid entry of the `checks` preference, or None. Whether `how` is a read the patrol may
+    use is judged when `checks` is written (kernel.preferences.update) and each time one is offered, not here: narrowing the
+    fence later must not make the file invalid."""
+    entries = prefs.get("checks", [])
+    if not (isinstance(entries, list) and len(entries) <= MAX_CHECKS):
+        return "checks", f"must be a list of at most {MAX_CHECKS} entries"
+    names = set()
+    for n, e in enumerate(entries):
+        bad = check(e)
+        if bad:
+            return f"checks[{n}]" + (f".{bad[0]}" if bad[0] else ""), bad[1]
+        if e["name"] in names:
+            return f"checks[{n}].name", f"{e['name']} is used twice"
         names.add(e["name"])
     return None
 

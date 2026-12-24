@@ -22,7 +22,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
                        "keep_in_touch": False, "decision_review": False, "renewals": False, "travel": False, "background_model": None, "background_provider": None,
                        "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
-                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None}
+                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": []}
 # The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
 LEGACY_BRIEFING = ("brief", "checkin_enabled", "checkin_time", "checkin_days", "midday_checkin", "midday_time", "evening_lookahead",
                    "evening_time", "checkin_all_clear")
@@ -56,7 +56,7 @@ def check_preferences(prefs):
     bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
              "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
-             "keep_in_touch", "decision_review", "renewals", "travel", "briefing", "briefing_live", "briefing_all_clear")
+             "keep_in_touch", "decision_review", "renewals", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
@@ -81,7 +81,7 @@ def check_preferences(prefs):
     ok["background_provider"] = ok["background_provider"] and (prefs.get("background_provider") is None or prefs.get("background_model") is not None)
     bad = [n for n, good in ok.items() if not good]
     from .fence import BUILTINS, HQ  # imported here: fence reads these preferences
-    wrong = fence_rules.problem(prefs, BUILTINS, tuple(HQ))
+    wrong = fence_rules.problem(prefs, BUILTINS, tuple(HQ)) or fence_rules.checks_problem(prefs)
     if wrong:
         raise ValueError(f"PROACTIVE_PREFERENCES.md {wrong[0]} {wrong[1]}; notices wait until it is repaired")
     if bad:

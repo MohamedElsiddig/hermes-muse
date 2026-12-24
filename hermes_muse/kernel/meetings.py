@@ -17,6 +17,7 @@ LEAD, LAST = 75 * 60, 20 * 60      # a prep is offered from 75 to 20 minutes bef
 LONG = 30 * 60                     # an internal meeting is important from this length
 OFFERS, PER_PACKET = 2, 3          # times a prep is offered; items per patrol packet
 CAPTURE_WINDOW, KEEP = 3 * H, 12 * H  # the note goes within 3h of the end; a row lives until 12h after it
+OVERLAP, BACK_TO_BACK, BREAK, PREP_GAP = 5 * 60, 10 * 60, 3 * H, 15 * 60  # F6: overlap, "back to back" gap, longest stretch, time to prepare
 PREP_KINDS = ("brief", "plan", "finding")
 NOTE = "\u201c{}\u201d has ended. Any action items or follow-ups from it? Tell me and I'll keep track; no reply needed."
 
@@ -69,6 +70,42 @@ def observed(k, item, now):
     to = {"upcoming": "cancelled" if p["response"] == "declined" else None,
           "cancelled": None if p["response"] == "declined" else "upcoming"}[row["state"]]
     return patch(k.store, row["id"], to, reason="meeting:" + (to or "seen"), payload=p, deadline=deadline, now=now)
+
+
+def guard(k, start, end):
+    """F6 calendar guard: one line of suggestions about the visible meetings (not declined, not forgotten) that start in
+    [start, end) (epoch seconds), or None. Rules: two overlapping 5 minutes or more; three or more back to back (gaps under 10
+    minutes) or 3 hours without a break; an important meeting that another ends less than 15 minutes before. Only titles and times
+    are read; nothing is written, and no travel time is guessed (no location is kept)."""
+    try:
+        if not preferences(k.home)["calendar_guard"]:
+            return None
+    except ValueError:  # invalid preferences hold every notice anyway
+        return None
+    visible, tz = _visible(k), k.tz()
+    rows = sorted((e["payload"] for e in k.store.query("meeting", state="upcoming")
+                   if start <= e["payload"]["start"] < end and visible(e["payload"])), key=lambda p: (p["start"], p["end"], p["title"]))
+    if not rows:
+        return None
+    clock = lambda t: datetime.fromtimestamp(t, tz).strftime("%H:%M")
+    name = lambda p: "\u201c" + p["title"][:50] + "\u201d"
+    found = [f"two meetings overlap at {clock(b['start'])}: {name(a)} and {name(b)}"
+             for i, b in enumerate(rows) for a in rows[:i] if min(a["end"], b["end"]) - b["start"] >= OVERLAP]
+    runs = [rows[:1]]
+    for p in rows[1:]:
+        runs[-1].append(p) if p["start"] - max(a["end"] for a in runs[-1]) < BACK_TO_BACK else runs.append([p])
+    crowded = set()  # the later meetings of a flagged run: its line already says they leave no time
+    for run in runs:
+        last = max(a["end"] for a in run)
+        if len(run) >= 3 or last - run[0]["start"] >= BREAK:
+            found.append(f"{len(run)} meetings back to back from {clock(run[0]['start'])} to {clock(last)}" if len(run) >= 3
+                         else f"{int(last - run[0]['start']) // 3600} hours of meetings without a break from {clock(run[0]['start'])}")
+            crowded.update(id(a) for a in run[1:])
+    for i, b in enumerate(rows):
+        gap = [b["start"] - a["end"] for a in rows[:i] if a["end"] - b["start"] < OVERLAP and b["start"] - a["end"] < PREP_GAP]
+        if gap and important(b) and id(b) not in crowded:
+            found.append(f"only {max(0, int(min(gap) // 60))} min free before {name(b)} at {clock(b['start'])}")
+    return "; ".join(found[:3] + ([f"+{len(found) - 3} more"] if len(found) > 3 else [])) or None
 
 
 def items(k, now):

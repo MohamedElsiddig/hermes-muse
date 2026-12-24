@@ -44,3 +44,12 @@ replaces the picks by code and you confirm in one line; with no reply the starre
 show `Focus: <titles>` for picks still open, and the live check reads them first. Change the weekday with `preferences`
 (`briefing_weekly`); it only appears on a day a morning Briefing is sent. Once, when a focus item is something the user wants
 to practise daily, you may offer a repeating reminder for it ([goals](goals.md#follow-ups)); never repeat the offer.
+
+## Calendar guard
+
+With `calendar_guard` on (off by default; Dashboard or `preferences`), the evening Briefing (the morning one when there is no
+evening slot) ends with one `Calendar:` line about the day ahead, worked out by code from the calendar events the patrol
+already reads: two meetings that overlap by 5 minutes or more, three or more back to back (or 3 hours without a break), and an
+important meeting with less than 15 minutes free before it. These are suggestions to look at, such as "Two meetings overlap at
+14:30". Say so plainly when asked; do not offer to move anything: Muse never changes a calendar, and it keeps no locations, so it
+does not know travel time. A declined meeting is not counted. It needs a calendar source the patrol can read.

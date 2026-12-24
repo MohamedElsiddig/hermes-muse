@@ -20,7 +20,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import common, followups, loops, meetings, notifier, replies
+from . import checks, common, followups, loops, meetings, notifier, replies
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -214,15 +214,31 @@ def focus_rows(k, now):
     return out
 
 
+def _calendar(k, now, tz, slot):
+    """F6: the Calendar line of the evening Briefing (tomorrow), or of the morning one (today) when there is no evening slot."""
+    try:
+        if slot == "morning" and common.preferences(k.home)["briefing_evening"] is not None:
+            return []
+    except ValueError:  # invalid preferences hold every notice anyway
+        return []
+    day = datetime.fromtimestamp(now, tz).date() + timedelta(days=slot == "evening")
+    edge = lambda d: local_boundary(datetime.combine(d, time()), tz).timestamp()
+    line = meetings.guard(k, max(now, edge(day)) if slot == "morning" else edge(day), edge(day + timedelta(days=1)))
+    return [f"Calendar: {_label(line[0].upper() + line[1:], 400)}"] if line else []
+
+
 def sections(k, now, tz, slot, refs, since=0, weekday=None):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
     detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. The morning one adds
-    the Week block when `weekday` (`briefing_weekly`) is set."""
+    the Week block when `weekday` (`briefing_weekly`) is set. With `calendar_guard`, one Calendar line (kernel.meetings.guard)
+    ends the evening sections, or the morning ones when there is no evening slot. The morning ones end with the Checks line
+    (kernel.checks) when checks have readings."""
     if slot == "morning":
-        return _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else [])
+        lines = _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else []) + _calendar(k, now, tz, slot)
+        return lines + checks.line(k, now, bool(lines))
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
-        return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day)
+        return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day) + _calendar(k, now, tz, slot)
     from . import checkins  # checkins imports this module
     seen = checkins.told(k, now)
     return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and since < r["when"] <= now + SOON and r["ref"] not in seen)

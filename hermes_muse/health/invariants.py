@@ -227,7 +227,7 @@ def sources(store, now, disabled=()):
 
 def source_coverage(store, now):
     """Discovery is missing only after patrol submitted without registering a source."""
-    registered = any(SOURCE_ID.fullmatch(e["natural_key"]) for e in store.query("source"))
+    registered = any(SOURCE_ID.fullmatch(e["natural_key"]) and not e["natural_key"].startswith("check:") for e in store.query("source"))
     patrols = [p for p in store.query("packet", state="submitted") if p["payload"].get("job") == "patrol"]
     missing = not registered and bool(patrols)
     return item("source_coverage", "medium" if missing else "ok", int(missing), 0,
@@ -433,6 +433,28 @@ def fence_commands(home):
                 "; ".join(f"{e['name']} ({', '.join(e.get('jobs', fence_rules.COMMAND_JOBS)) or 'no job'})" for e in added)
                 or "no command or tool added by the user",
                 (), "These commands and tools run unattended on mail and web content: remove any you do not recognize")
+
+
+def checks_stale(home, store, now):
+    """Checks (the `checks` preference) with no reading for 3 x `every_hours`, counted from the last reading or, for one never read, from
+    when the patrol was first offered it. Low: the patrol may be off, the read may fail (sources_failing says so), or its read may have
+    been withdrawn from the patrol since."""
+    try:
+        todo = _fence_prefs(home).get("checks", [])
+    except Exception:  # unreadable: the preferences check says so
+        todo = []
+    rows = (store.meta("checks", {}) or {}) if store else {}
+    late = []
+    for c in todo if isinstance(todo, list) else ():
+        row = rows.get(c.get("name")) or {}
+        every = c.get("every_hours", 24) if type(c.get("every_hours", 24)) is int else 24
+        since = row.get("at") or row.get("seen")
+        if since is not None and now - since > 3 * every * H:
+            late.append(c["name"])
+    return item("checks_stale", "low" if late else "ok", len(late), 0,
+                f"{len(late)} checks have not been read for 3 times their interval: {', '.join(late)}" if late else "every check is being read on time",
+                late, "Check that the patrol job runs, that the check's read still works (see sources_failing) and is still allowed for the patrol "
+                      "(fence_allow, fence_jobs, Background job permissions); otherwise remove or change the check")
 
 
 def preferences_file(home):

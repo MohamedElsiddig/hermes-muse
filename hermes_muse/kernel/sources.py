@@ -23,6 +23,14 @@ RATE_LIMIT, NOT_CONNECTED = "rate_limit:", "not connected:"
 NOT_CONNECTED_CAP = 6 * H  # the user may connect it any time: look again the same day
 
 
+CHECK = "check:"  # a `checks` entry (kernel.checks) is a source too, but its own packet context offers it, not sources_due
+
+
+def listed(key):
+    """A source the patrol finds by itself: a valid id that is not one of the checks."""
+    return bool(SOURCE_ID.fullmatch(key)) and not key.startswith(CHECK)
+
+
 def check_id(source_id):
     source_id = str(source_id or "").strip().lower()
     if not SOURCE_ID.fullmatch(source_id):
@@ -57,7 +65,7 @@ def paused(store, now, overrides=None):
     """Failing sources still backing off: their evidence is unavailable, not empty. Soonest retry first."""
     out = []
     for e in store.query("source", state="failing"):
-        retry = SOURCE_ID.fullmatch(e["natural_key"]) and next_check(e["natural_key"], e["payload"], overrides)
+        retry = listed(e["natural_key"]) and next_check(e["natural_key"], e["payload"], overrides)
         if retry and retry > now:
             out.append({"source_id": e["natural_key"], "state": e["state"], "retry_at": retry,
                         "rate_limited": bool(e["payload"].get("rate_limited")),
@@ -67,8 +75,8 @@ def paused(store, now, overrides=None):
 
 def due(store, now, overrides=None):
     """Known (observed or configured) sources whose interval or backoff has passed, least recently checked first."""
-    states = {e["natural_key"]: e for e in store.query("source") if SOURCE_ID.fullmatch(e["natural_key"])}
-    configured = {str(k) for k in (overrides or {}) if SOURCE_ID.fullmatch(str(k))}
+    states = {e["natural_key"]: e for e in store.query("source") if listed(e["natural_key"])}
+    configured = {str(k) for k in (overrides or {}) if listed(str(k))}
     out = []
     for source_id in set(states) | configured:
         e = states.get(source_id)

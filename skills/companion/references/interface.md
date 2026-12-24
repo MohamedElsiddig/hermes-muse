@@ -112,6 +112,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `briefing_live` |  | boolean — true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run |
 | `briefing_all_clear` |  | boolean — true also sends a short note when nothing needs you; false keeps quiet days silent |
 | `briefing_weekly` |  | integer/null; 0–6 — weekday 0-6 (Monday is 0) for the weekly plan; null is off |
+| `checks` |  | array; of {name*, how*, hint, every_hours, above, below} — things the patrol reads on a schedule and compares with a limit (disk use, backup age); the patrol runs the read named by how, which must be one it is already allowed (a built-in, or a command or tool added in the Dashboard), and a reading past above or below reaches you as a notice; Muse never fixes anything |
+| `calendar_guard` |  | boolean — true adds a Calendar line to the evening Briefing (the morning one without an evening slot) naming tomorrow's overlapping meetings, long runs without a break and an important meeting with under 15 minutes to prepare; suggestions only, nothing in your calendar is changed (needs a calendar source) |
 | `meeting_prep` |  | boolean — true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice) |
 | `meeting_capture` |  | boolean — true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message |
 | `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |
@@ -301,6 +303,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 | `packet_id` | required | string; ≤200 chars — an id returned by Muse |
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
 | `items` | required | array; of {upstream_id, title*, ts, url, event, reply, dated} |
+| `measure` |  | object |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
 | `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |
 

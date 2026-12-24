@@ -157,7 +157,10 @@ def settings(home):
 
 def rules(home, job):
     """[(entry name, spec)] a `job` run may run: the enabled built-ins and user entries that list it."""
-    prefs = settings(home)
+    return rules_of(settings(home), job)
+
+
+def rules_of(prefs, job):
     keep, jobs = prefs["fence_allow"], prefs["fence_jobs"]
     return [*((n, s) for n, s in COMMANDS.items() if (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)),
             *((e["name"], user_spec(e)) for e in prefs["fence_commands"]
@@ -175,6 +178,11 @@ def hq(prefs, job):
     """The HQ device tool names a `job` run may call: none unless `fence_hq` is on; then `fence_allow` and `fence_jobs` as for any built-in."""
     keep, jobs = prefs["fence_allow"], prefs["fence_jobs"]
     return {n for n in HQ if prefs.get("fence_hq") and (keep is None or n in keep) and job in jobs.get(n, COMMAND_JOBS)}
+
+
+def reads(prefs, job="patrol"):
+    """Every command, phone, HQ and added tool name a `job` run may use under these effective preferences (a `checks` entry names one)."""
+    return {n for n, _ in rules_of(prefs, job)} | tools(prefs, job) | hq(prefs, job)
 
 
 def command(args, home, job="patrol"):

@@ -15,7 +15,7 @@ import json
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
 from .common import D, H, local_day, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -38,7 +38,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "checkin": {"type": "checkin", "period": 900, "lease": 900, "items": 1},
 }
 # Optional extra fields of an observed item and the switches that keep them (empty: dropped, as in v0.6.1).
-CAPTURE = {"event": ("meeting_prep", "meeting_capture"), "reply": ("reply_debt", "drafts"),
+CAPTURE = {"event": ("meeting_prep", "meeting_capture", "calendar_guard"), "reply": ("reply_debt", "drafts"),
            "dated": ("travel", "renewals")}
 EVENT_RESPONSES = ("accepted", "tentative", "declined", "needs_action", "none")
 REPLY_OWED = ("user", "other", "none")
@@ -243,12 +243,12 @@ def patrol_items(k, n, now, offered):
     return due_notices + due + quiet + detectors.items(k, now) + meet, {
         **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
         "rules": assignments.rule_context(k, due),
-        "sources_registered": sum(bool(keys.SOURCE_ID.fullmatch(e["natural_key"])) for e in k.store.query("source")),
+        "sources_registered": sum(sources.listed(e["natural_key"]) for e in k.store.query("source")),
         "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
         "notified": notifier.recent(k.store, now, claims.veil(k)),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
-        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now)}
+        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now), **checks.context(k, now)}
 
 
 def switches(k):
@@ -645,8 +645,9 @@ def read(k, packet_id, ref, offset=0, now=None):
     return {**page, "ref": ref}
 
 
-def observe(k, packet_id, source_id, items, limitation_code=None, error=None, now=None):
-    """Record a source check and its items (upstream IDs from the model) under packet refs o1, o2, …"""
+def observe(k, packet_id, source_id, items, limitation_code=None, error=None, now=None, measure=None):
+    """Record a source check and its items (upstream IDs from the model) under packet refs o1, o2, …. A `check:<name>` source
+    carries no items but a `measure` (kernel.checks)."""
     packet = packet_of(k, packet_id)
     if packet["payload"]["type"] != "patrol":
         raise ValueError("observe belongs to a patrol packet")
@@ -666,7 +667,10 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                       "ts": float(ts) if type(ts) in (int, float) else None})
     on = switches(k)
     extras = capture_extras(k, capture_fields(on), items, clean, now, on)  # validated before anything is written
+    reading = checks.reading(k, source_id, measure, items, error)
     state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error, now=now)
+    if reading:
+        checks.record(k, reading, now)
     try:
         table, broken = rules.load(k.home), None
     except ValueError as exc:  # Health reports it too; items are judged as if there were no rules

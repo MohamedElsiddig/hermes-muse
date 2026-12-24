@@ -919,6 +919,17 @@ and `proactive: false` do), then the row is `done`. The user's reply is an ordin
 commitments or loops. Category `meeting` is a code category: ratings never move learned quieting. Invalid preferences raise
 before a row moves.
 
+**Calendar guard (F6, v0.9.9, `calendar_guard`, default off).** With the switch on, `context.capture` lists `event` (the same
+`meeting` rows as above; counts only, no attendee names, no location). `meetings.guard(k, start, end)` reads the visible rows
+(`upcoming`, so a declined meeting is out, and never a Sensitive title or one naming a hidden person) that start in the window
+and returns one line of suggestions, or nothing. Rules: two meetings overlapping 5 minutes or more ("two meetings overlap at
+14:30: A and B"); three or more back to back (gaps under 10 minutes) or 3 hours or more without a break ("3 meetings back to
+back from 09:00 to 11:30", "3 hours of meetings without a break from 09:00"); an important meeting (D27) that another meeting
+ends less than 15 minutes before ("only 10 min free before B at 13:30", not repeated for the later meetings of a run already
+reported). Three findings at most, then "+N more". `brief.sections` appends it as `Calendar: …` to the evening Briefing
+(tomorrow) or, when `briefing_evening` is not set, to the morning one (the rest of today). No travel gaps (no location is
+kept), no calendar writes, no new notice, job or model run; a Briefing that has only a Calendar line is still a Briefing.
+
 **Privacy and forget.** The row is re-checked against the Sensitive pages whenever it is offered, answered or noted, and a
 job run reading `meeting` never sees such a title. `forget(kind=meeting)` blanks the title and upstream id, writes a
 tombstone, blanks every notice drafted from it (prep and note), clears the title, event and upstream id in patrol packets,
@@ -1146,6 +1157,28 @@ are kept three days in meta `bot_promises`, emptied by any forget. They are not 
 a loop is the user's own words and is forgotten with their message, a Muse sentence cannot be traced that way, and a code
 reminder of what Muse itself said would be a second voice for something the next turn offers back anyway. Nothing is
 sent or written outside Muse.
+
+## Check-list watch (v0.9.9, F11, `checks`, default empty)
+
+`kernel/checks.py`. The preference `checks` is a list of at most 10 entries `{name, how, hint, every_hours, above, below}` (`name`
+`[a-z0-9-]{1,40}`, unique; `hint` up to 200 characters; `every_hours` 1 to 168, default 24; `above`/`below` a number or null;
+`fence_rules.checks_problem` validates the shape). `how` is the name of a read the patrol may **already** use: a built-in command or
+phone tool, an HQ device tool while `fence_hq` is on, or an entry of `fence_commands` or `fence_tools` that lists the patrol
+(`fence.reads(prefs)`, the same rules the fence applies). `kernel.preferences.update` refuses any other name when `checks` is written,
+and a check whose read was withdrawn later is simply not offered (the file stays valid, Health reports it); so a check never widens
+what a job run may do, and chat may add one. The patrol packet gets `context.checks_due` (up to 5 checks past `every_hours`, oldest
+first: `name`, `source_id` `check:<name>`, `how`, `hint`, `above`, `below`, and `command` for a user command). The patrol runs the
+read and calls `observe` with that source id, no items and `measure = {value: number or null, text up to 200}`, or `error`; each
+check is a source, so a failing read backs off like any source (`sources.record`, Health `sources_failing`), while `sources_due`,
+`sources_paused` and `sources_registered` never list `check:` sources. `checks.record` keeps `meta.checks[name] = {at, value, text,
+state, fired, seen}`; a value past `above` or under `below` crossing from ok calls the existing `detectors.push` with source
+`check:<name>`, so the next patrol run gets one `detector` item (pushed text is untrusted) and words it (send or skip) through every
+gate. `fired` is what the patrol was last told: one event per crossing, a recovery says nothing, and a crossing that could not be
+pushed (`proactive` off or shadow, the detector full or stopped by the user) is tried again at the next reading. Muse never fixes
+anything; the skill lets the run offer a fix as a `start` card (prepare only). The morning Briefing ends with `Checks: disk-root 84
+(above 80); backup-age 30 h (ok)`: with other lines it rides along, alone it appears only when a check is outside its limit or a
+reading is older than twice its interval. Health `checks_stale` (low): no reading 3 times `every_hours` after the last one, or after
+the check was first offered. No new job, notice kind or model run.
 
 ## Dated items: travel, renewals and trials (v0.9.8, F9/F10, `travel`, `renewals`, default off)
 
@@ -1699,6 +1732,8 @@ in the same commit.
 - **Briefing**：tick 步骤 `brief`（`kernel/brief.py`，在 `dates` 之后；`checkins.tick` 在 `brief` 之后）。偏好（v0.9.9，决定 D24/Q12）：`briefing`（默认 false，总开关）、`briefing_time`（null = 觉醒窗口打开之后有内容时发，即原每日简报；否则 `HH:MM`，须落在觉醒窗口内）、`briefing_midday`/`briefing_evening`（`HH:MM` 或 null 即关）、`briefing_days`（`daily|weekdays`）、`briefing_live`（默认 true）、`briefing_all_clear`（默认 false）、`briefing_weekly`（0–6 或 null，F5，见下）；都进 `PREFERENCES_UI`，经 Dashboard 和主会话改。**旧键迁移**（`common.effective`，只读不写）：九个旧键 `brief`、`checkin_enabled`、`checkin_time`、`checkin_days`、`midday_checkin`、`midday_time`、`evening_lookahead`、`evening_time`、`checkin_all_clear` 永远有效且照旧校验；文件里没有某个新键、而有任一旧键时，该新键取 `briefing = brief or checkin_enabled`、`briefing_time = checkin_time if checkin_enabled else null`、`briefing_midday = midday_time if midday_checkin else null`、`briefing_evening = evening_time if evening_lookahead else null`、`briefing_days = checkin_days`、`briefing_live = checkin_enabled`（只有每日简报的文件仍是纯代码、零新增 token）、`briefing_all_clear = checkin_all_clear and checkin_enabled`；一个旧键都没有的文件是新文件，用默认值。第一次写任一 `briefing*` 键时，`kernel/preferences.update` 在同一次写入里先把从旧键读来的新键写出，再删掉九个旧键（未知键和正文保留；写别的键不动旧键），所以从不有两个事实源；校验错误点名正在读的新键（如 `briefing_time`）。模板头部只含新键，模板修订记入 `companion.TEMPLATE_REVISIONS`。首次设置的 helper 是 `briefing`。
 - **槽**：morning、midday（`briefing_midday`）、evening（`briefing_evening`）；`brief.started` 给出开着的槽（昨天的也算，跨午夜）：有时间的槽在其时间后 3 小时内可起草；没有时间的 morning 在用户醒着时可起草，以起草时的本地日为键（所以跨午夜的窗口两端各一条，与原每日简报一致）；evening 是为下一个活跃日的前夜。每个槽起草**一条**代码类别 Notice：topic `muse-brief`、kind `tell`、priority `ordinary`，不受 `ordinary_per_day` 约束（含 0），静默时段、`blocked_topics` 和其他门控照常；**morning 的键仍是 `brief:<本地日>`，标题 `Daily brief`，文本与原每日简报逐字相同**（升级当天已有的简报不会再发一条，`brief.mentioned` 与 `notifier.claim` 的过期检查照旧；`keys.briefing_day`），midday 为 `briefing:<本地日>:midday`、标题 `Midday update`、寿命 6 小时，evening 为 `briefing:<本地日>:evening`、标题 `Heads-up for tomorrow`、寿命 14 小时，Brief me now 见 M28。
 - **文本**（只读 Store，不读宿主、日历或来源；确定性、已脱敏、≤`notifier.TEXT_MAX`）：首行 `<标题> — <本地日>`；morning：到期的 active 目标（Goal 的 `deadline` 字段 ≤ now）、waiting 目标、7 天内已发送未回答的 kind=ask（最多 3 条）、一行带编号的 `Follow-ups`（取自 `followups.items`，最多 9 行，按 `when` 排序；通知 payload `followups` 按编号顺序记 ref，见 Follow-ups）、running/waiting 分派，以及 `reply_debt` 的两行；midday：只列 `when` 落在“上一个槽之后、4 小时内”且 2 天内没有别的通知点名的 follow-ups；evening：`when` 在明天的 follow-ups。没有内容的槽不起草（midday 无论如何），`briefing_all_clear` 为 true 时 morning/evening 发一行 `Nothing needs you.`。先读取偏好：`briefing: false` 直接返回 0（不查 Store），已有该槽 Notice 或没有内容时也返回 0（偏好无效但无内容不报错，有内容才抛错；偏好无效时只处理今天的 morning）。
+- **Calendar 行**（F6，偏好 `calendar_guard`，默认关）：`brief.sections` 在 evening（没有 `briefing_evening` 时在 morning）末尾加 `Calendar: …`，由 `meetings.guard` 从 `meeting` 行算出重叠、连续会议和重要会议前空档不足的建议；见 Meetings 一节。
+- **Checks 行**（F11，偏好 `checks`，默认空）：`brief.sections` 的 morning 末尾 `Checks: …`，列出每项检查的最新读数和状态；Briefing 已有其他内容时附带，单独只在有检查越界或读数过旧时出现；见 Check-list watch 一节。
 - **实时部分**（`briefing_live` 且 `proactive`，作业存在、启用、断路器未开）：槽开始后 `brief.due` 不起草，等 check-in 作业的答复（M28）；`checkins.submit` 起草该槽的那一条（代码部分 + `From your sources:` 部分）；20 分钟内没有答复，或作业缺失/暂停/被熔断，或 `proactive` 为 false，则 `brief.due` 发代码部分并把槽行记为 `done`（`fallback`）；晚到的答复返回 existing，不发第二条。`briefing_live` 为 false 的槽从不建行、从不唤醒作业，所以只有每日简报的用户零新增 token。不新增 cron job，由现有 `muse-deliver` 按原认领、回执和重试流程投递。
 - **周计划**（F5，v0.9.9，偏好 `briefing_weekly` 0–6 周一=0，默认 null 即关；纯代码，零模型 token，不新增 job、run 或通知）：在该星期几的 morning Briefing 文本末尾（`brief.week`，只对 morning、非 Brief me now）追加 Week 块：`Done in the last 7 days`（近 7 天 done 的承诺和目标，计数加 3 个标题）、`Slipped`（近 7 天 expired 的承诺、已逾期的 open 承诺、deadline 字段已过的 active 目标）、`Next 7 days`（按天列出 `followups.items` 与 important 且可见的 `meeting` 行）和 `Focus`：代码按“逾期承诺、14 天内到期的目标、waiting 目标、open loop”排出至多 5 个候选并编号，前 3 个预选（`*`）。候选和预选在计划日首次建文本时写入 `meta.week_focus={week, cands, refs, at}`（只有 ID 和时间；同日再建文本沿用，编号不变）。用户在自己的轮次整条消息回复 `focus 1 4 5`（`followups.parse_focus`，1–3 个不同编号，英文）时 `companion.numbered` 调 `brief.set_focus` 由代码替换 `refs`（编号越界、重复、多于 3 个或没有计划时什么都不改并提示）；无回复则预选的 3 个有效。`at` 起 7 天内，其余日子的 morning Briefing 只带 `Focus: <标题>`（仍 open、未遗忘的），实时 check-in packet 的 `context.focus`（`brief.focus_rows`，只含承诺和目标，open loop 从不进 check-in；`ref` 同 `checkins.gather`，属 `CONTEXT_LISTS`，遗忘、裁剪照旧）让模型先看这些。`briefing_days: weekdays` 时落在周末的计划日没有 morning 槽，也就没有周计划。
 

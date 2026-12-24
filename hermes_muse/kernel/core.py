@@ -47,8 +47,8 @@ class Kernel:
     def read(self, packet_id, ref, offset=0, now=None):
         return packets.read(self, packet_id, ref, offset, self._now(now))
 
-    def observe(self, packet_id, source_id, items, limitation_code=None, error=None, now=None):
-        return packets.observe(self, packet_id, source_id, items, limitation_code, error, self._now(now))
+    def observe(self, packet_id, source_id, items, limitation_code=None, error=None, now=None, measure=None):
+        return packets.observe(self, packet_id, source_id, items, limitation_code, error, self._now(now), measure)
 
     def submit(self, packet_id, results, now=None):
         return packets.submit(self, packet_id, results, self._now(now))
