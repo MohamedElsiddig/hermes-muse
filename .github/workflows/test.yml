@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python scripts/check_boundaries.py
+      - run: python scripts/check_agents_refs.py
       - run: python scripts/check_callers.py prompts templates skills after-install.md
       - run: python -m compileall -q hermes_muse dashboard scripts tests
       - run: node --test tests/page_markdown.test.mjs tests/page_actions.test.mjs

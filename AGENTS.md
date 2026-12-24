@@ -665,6 +665,7 @@ Hermes 宿主
 | 检查 | 命令 |
 |---|---|
 | 出站边界、0.3.x 模块不回归 | `python scripts/check_boundaries.py`（输出 `boundaries PASS`） |
+| 本文件（及 DESIGN.md 的 Feature mechanics 一节）引用的代码名都存在 | `python scripts/check_agents_refs.py`（输出 `agents refs PASS`） |
 | 编译 | `python -m compileall -q hermes_muse dashboard scripts tests` |
 | Dashboard 页面（先 `python ui/build.py` 重新生成 `dashboard/dist/index.js` 和 `desktop/plugin.js`） | `node --test tests/page_markdown.test.mjs tests/page_actions.test.mjs` |
 | 后台模型（D45：校验、只改 routine job、手设不覆盖、还原、宿主失败、Health、旧偏好文件） | `PYTHONPATH=<hermes-agent> <py> tests/background_model_acceptance.py` |
