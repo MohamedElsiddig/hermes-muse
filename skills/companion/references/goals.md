@@ -4,7 +4,8 @@
   `criteria` as what done looks like in the user's terms. Before creating one, check `read(kind=goal, query=…)`.
   The same title in the same conversation returns the existing goal.
 - **Commitment / reminder**: an explicit promise or "remind me" from a saved private message, captured by intake
-  (reminders respect quiet hours and daily budgets and may arrive after the exact due time). In this private
+  (one with an exact time arrives at that time, even in quiet hours unless `timed_reminders_quiet_hours` is off; a
+  date-only one comes at 09:00 within waking hours, so it may be later). In this private
   conversation the user's natural reply updates it with `muse_manage commitment_update`: "done" or "finished"
   closes it as `state=done`; "drop it" or "forget this reminder" as `state=dropped`; a snooze or new time
   ("snooze 30m", "snooze 1 hour", "tomorrow 9", "make it 10am", "remind me Friday instead") changes `due_at`

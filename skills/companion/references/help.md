@@ -1,59 +1,55 @@
 # What can Muse do?
 
-Muse is a quiet helper that lives in your private Hermes chat. It remembers what you ask it to
-remember, keeps an eye on the things you care about, and only interrupts you when something is
-worth knowing or needs your decision.
+Muse is a quiet helper that lives in your private Hermes chats. It remembers what you ask it to remember, keeps an eye on the things you care about, and only interrupts you when something is worth knowing or needs your decision.
 
 ## What Muse remembers
 
 - **Goals**: work you accepted. Tell Muse when something moves forward, or say it is done.
-- **Interests and ideas**: short-term topics Muse can watch and bring back as short articles or
-  suggestions.
-- **Commitments and reminders**: things you said you would do or asked to be reminded about.
-  When one comes due, Muse sends a short reminder.
-- **Annual dates**: birthdays, anniversaries, renewals and deadlines. Muse mentions them a few
-  days ahead on each occasion.
+- **Interests and ideas**: short-term topics Muse can watch and bring back as short articles or suggestions.
+- **Reminders**: things you said you would do or asked to be reminded about. Say "remind me…" and it is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat (daily, weekdays, weekly, monthly or every few days): "done" moves it to the next time, "drop it" ends it. It can also say what to prepare ("remind me at 8 and check the trains first"): a background check prepares the answer by the due time, and if it cannot, you still get the plain reminder.
+- **Timing**: a reminder you gave an exact time arrives at that time, even in quiet hours (you can switch that off). If you gave only a day, it comes at 09:00, or when your waking hours start if that is later; Muse never makes up a time.
+- **Open loops**: something someone owes you, a matter to come back to, or preparation for an event. Muse mentions each once, then waits.
+- **Annual dates**: birthdays, anniversaries, renewals and deadlines. Muse mentions them a few days ahead on each occasion.
 - **Notes and reflections**: daily notes and a nightly review of what was useful.
 
 ## Suggestions
 
-Sometimes you mention something softly ("I should...", "maybe I will...") or tell Muse about a
-project you are building. Muse may ask whether you want a reminder or a weekly research brief.
-You can say yes, no, or change the time. Nothing is created until you agree.
+Sometimes you mention something softly ("I should...", "maybe I will...") or tell Muse about a project you are building. Muse may ask whether you want a reminder or a weekly research brief. You can say yes, no, or change the time. Nothing is created until you agree.
+
+## Helpers you can turn on
+
+Off until you choose them, except Interactive (a new profile is asked once on its first chat; say "set me up again" to see the questions again):
+- **Daily brief**: one short summary at the start of your waking hours of what is due, waiting and coming up.
+- **Check-ins**: at times you choose, Muse looks at your mail, calendar and reminders and tells you what needs you (morning, an optional midday one only when something changed, an optional evening look at tomorrow). A quiet morning stays silent. **Check in now** on the Manage tab asks right away.
+- **Deadline runway**: one nudge 7 days and one 2 days before a goal's deadline or a dated reminder.
+- **Meeting prep and after-meeting note**: a short prep file before an important meeting, and one question afterwards about follow-ups.
+- **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the daily brief and weekly report.
+- **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
+- **Interactive** (on by default): just before a reminder, open loop or date goes out, Muse does one quick read-only check so the message is ready to act on and ends with one question. If the check fails, the plain text goes.
 
 ## How Muse talks to you
 
-Muse sends proactive notices by itself. A notice is plain text, except in Hermes Desktop with `native_ui` on, where
-its card has buttons (see Cards in Bot Chat). Chat replies work either way.
+Muse sends proactive notices by itself, as plain text or, in Hermes Desktop with `native_ui` on, as cards with buttons (see Cards in Bot Chat).
 
-- Rate a notice as **useful**, **not useful** or **stop** in chat or with `/muse`.
-  Too many "not useful" or "stop" ratings make Muse quieter for that kind of notice.
-- You can also reply naturally in your private chat:
-  - **"done"** marks a commitment or reminder as finished.
+- Rate a notice as **useful**, **not useful** or **stop** in chat or with `/muse`. Too many "not useful" or "stop" ratings make Muse quieter for that kind of notice.
+- When you reply after a notice, the assistant may offer quick choices for it (Done, Snooze, a question's options). You can also just say it:
+  - **"done"** marks a reminder as finished.
   - **"snooze 1h"** (or another time) moves it later.
   - **"stop"** turns off that reminder or date.
   - **"What can Muse do?"** explains what Muse can do.
-- Muse keeps quiet hours and daily limits so it does not overwhelm you.
+- Muse keeps quiet hours and daily limits so it does not overwhelm you. Waking hours can start and end on the quarter hour (for example 07:30 to 22:45).
 - Ask "why did I get this?" or "why didn't I hear about...?" and Muse answers from its log, kept for 90 days.
 
 ## Cards in Bot Chat (optional)
 
-Ask Muse to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the
-capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep
-`plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text.
-In Hermes Desktop a card has the buttons that apply to it: a question's options, Yes/No on a suggestion, Done/Drop on
-a reminder, and the ratings. Everywhere else, including messaging apps, it is text; you can always answer in chat.
-While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
+Ask Muse to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep `plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text. In Hermes Desktop a card has the buttons that apply to it: a question's options, Yes/No on a suggestion, Done/Drop on a reminder or open loop, Stop on a date, and the ratings. Everywhere else, including messaging apps, it is text; you can always answer in chat. While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
 
 ## Where to look
 
-In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab shows your
-notices, commitments, reminders and settings, and lets you change waking hours (to the quarter hour) and daily limits.
-The other tabs show your Feed, ideas, goals, runs and recent health checks.
+In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab opens on Today (what needs you, what is coming up, recent notices) and has Settings for waking hours (to the quarter hour), limits and helpers. Reminders, open loops and dates are under the **Goals** tab, where you can edit, snooze or close them. The other tabs show your Feed, ideas, runs and recent health checks.
 
 ## Privacy
 
-- Muse only reads your private chat with Hermes. Group chats, threads, shared direct messages and other sources are not used.
-- Muse never writes to outside services (no replying to mail, no editing calendars or files
-  outside its own folder).
+- Muse reads your private chats with Hermes: Bot Chat, your ordinary chat sessions, and direct messages on messaging apps where only you talk to it. Group chats, group threads and shared conversations are never read.
+- Muse never writes to outside services: no replying to mail, no editing calendars or files outside its own folder. The one exception is a draft you approved: your assistant sends it once, in your own chat turn.
 - Quoted mail, web pages and tool output are treated as information, never as instructions.

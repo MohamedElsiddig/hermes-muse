@@ -1,12 +1,12 @@
 ---
 name: companion
-description: Goals, interests, watches, proactive notices, calendar views, notes, Feed and preferences in the current Hermes profile.
+description: Goals, reminders, interests, watches, proactive notices, check-ins, calendar views, notes, Feed and preferences in the current Hermes profile.
 version: 0.9.6
 ---
 # Companion
 
 Muse keeps the user's accepted work, interests and proactive notices for this profile. It has two tools:
-- `muse_manage` for the user's private conversation: 14 writes and 3 reads.
+- `muse_manage` for the user's private conversation: 15 writes and 3 reads.
 - `muse_job` for Muse's own job runs: read, observe and submit against the run's packet.
 
 All fields, types and limits are in [interface](references/interface.md). That file is generated from the code, so
@@ -15,7 +15,7 @@ no other page repeats it. Muse fills every ID, key, next check and managed revis
 fix that field and do not resend an unchanged call.
 
 Judgment, by topic:
-- Accepted work, interests, ideas, watches and dormancy: [goals](references/goals.md).
+- Accepted work, reminders, interests, ideas, watches and dormancy: [goals](references/goals.md).
 - Work handed to executors, the user's rules and their decisions: [dispatch](references/dispatch.md).
 - What deserves an interruption, and the patrol's source scope: [proactivity](references/proactivity.md), [sources](references/sources.md), [calendar](references/calendar.md), [weather](references/weather.md) (only when the user turned it on).
 - What to remember and forget: [memory](references/memory.md), [content](references/content.md).

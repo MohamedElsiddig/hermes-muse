@@ -13,8 +13,12 @@ Lead with what needs the user's decision today, then what changed, then what is 
 source is stated as a gap, never as "all clear". A briefing reports; it does not create goals, notices or watches.
 
 When `brief` is enabled in preferences, Muse also sends an automatic daily brief in the waking window. Code builds it
-from the Store only (due and waiting goals, open questions, commitments and annual dates due, active assignments);
-no model, calendar or source read is involved, and it is exempt from the ordinary daily budget.
+from the Store only (due and waiting goals, open questions, commitments and annual dates due, active assignments, and
+with `reply_debt` on the replies owed for 3 days or more); no model, calendar or source read is involved, and it is
+exempt from the ordinary daily budget.
+
+Check-ins are different: with `checkin_enabled` on, a job reads the user's live sources at the times they chose and
+sends only what needs them, leaving out what the brief already covered ([proactivity](proactivity.md#check-ins)).
 
 Project research briefs ([research](research.md)) arrive as `muse-research` notices from the hourly research job;
 when the notice names a brief file (`File: <relative path>`), read it with

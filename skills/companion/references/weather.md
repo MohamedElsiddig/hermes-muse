@@ -10,7 +10,7 @@ A location is private data. Enabling the preference sends the configured place t
 
 `python3 -c "import urllib.request, json; print(json.dumps(json.loads(urllib.request.urlopen('https://api.open-meteo.com/v1/forecast?latitude=<lat>&longitude=<lon>&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,weather_code&timezone=auto&forecast_days=5').read().decode())['daily']))"`
 
-Or a local weather script/CLI the user has configured. Output: daily min/max temperature, precipitation probability/sum and WMO weather codes. Query during the patrol when an event, trip or recurring routine falls in the next 1-5 days.
+In a Muse job run shell commands are refused, so fetch the same URL with `web_extract` there; the one-liner, or a local weather script/CLI the user has configured, works only in the user's own chat. Output: daily min/max temperature, precipitation probability/sum and WMO weather codes. Query during the patrol when an event, trip or recurring routine falls in the next 1-5 days.
 
 ## When to notify
 
