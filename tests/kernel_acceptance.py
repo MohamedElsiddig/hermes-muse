@@ -19735,6 +19735,12 @@ def part_v097_minutes(base):
     check("v097 an old file without the keys behaves as today (09:00-22:00, minutes 0)",
           common.window(before) == (540, 1320) and gate(before, at(8, 59)) == at(9) and gate(before, at(9)) == at(9)
           and gate(before, at(22)) == at(9, 0, 22) and before["start_minute"] == 0 and before["end_minute"] == 0)
+    from hermes_muse.kernel import companion
+    check("v097 first-run setup: presets write minutes 0, and Keep shows HH:MM only when minutes are set",
+          all(v["start_minute"] == 0 and v["end_minute"] == 0 for v in companion.SETUP["hours"].values())
+          and companion._hours({"start_hour": 9, "end_hour": 22}) == "9-22"
+          and companion._hours({"start_hour": 7, "start_minute": 30, "end_hour": 22}) == "07:30-22:00"
+          and companion._hours({"start_hour": 7, "end_hour": 22, "end_minute": 15}) == "07:00-22:15")
     return k
 
 

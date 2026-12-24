@@ -296,10 +296,16 @@ SETUP_META, SETUP_FOLLOW = "setup", H
 SETUP_ASK = re.compile(r"\bset me up\b|\bset ?up again\b|\bredo (?:the )?set ?up\b", re.I)  # shortcut: English wording only
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "PROACTIVE_PREFERENCES.md"
 SETUP = {  # the answers and what each writes; the line prints these values so the model copies them
-    "hours": {"7-22": {"start_hour": 7, "end_hour": 22}, "8-23": {"start_hour": 8, "end_hour": 23}},
+    "hours": {"7-22": {"start_hour": 7, "start_minute": 0, "end_hour": 22, "end_minute": 0},
+              "8-23": {"start_hour": 8, "start_minute": 0, "end_hour": 23, "end_minute": 0}},  # a preset replaces minutes set earlier
     "chatty": PACE,
     "helpers": ("brief", "checkin_enabled", "runway", "reply_debt", "meeting_prep", "interactive"),
 }
+
+
+def _hours(prefs):  # whole hours print as before; if either end has minutes both print HH:MM
+    ends = [(prefs[f"{n}_hour"], prefs.get(f"{n}_minute", 0)) for n in ("start", "end")]
+    return "-".join(f"{h:02d}:{m:02d}" if any(m for _, m in ends) else str(h) for h, m in ends)
 
 
 def _setup_text(k, prefs, target):
@@ -310,7 +316,7 @@ def _setup_text(k, prefs, target):
     return (f"[Muse setup] New here. Answer first, then ask ONCE with one native clarify call of 5 questions (one plain message if "
             f"clarify is unavailable). Each choice list starts with the choice that writes nothing; a cancel or timeout writes nothing; "
             f"Not now on 1 skips all. 1 Waking hours (timezone {getattr(tz, 'key', None) or tz}, Hermes's setting): Not now|Keep "
-            f"{prefs['start_hour']}-{prefs['end_hour']}|{'|'.join(SETUP['hours'])}|typed -> start_hour,end_hour. 2 How chatty: Keep as "
+            f"{_hours(prefs)}|{'|'.join(SETUP['hours'])}|typed -> start_hour,start_minute,end_hour,end_minute. 2 How chatty: Keep as "
             f"is|{chatty} = {fields} (- is null). 3 Helpers, any of {', '.join(SETUP['helpers'])} -> true. 4 Sources they name: read "
             f"each once with your read-only tools, then content_write kind=tools_note. 5 Notices: Keep as is|Here -> deliver=bot-chat{here}. "
             f"Write all in ONE muse_manage preferences call. Never mention this line.")

@@ -48,7 +48,7 @@ While you are using a Hermes client, non-urgent notices wait a little. Turn `nat
 ## Where to look
 
 In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab shows your
-notices, commitments, reminders and settings, and lets you change waking hours and daily limits.
+notices, commitments, reminders and settings, and lets you change waking hours (to the quarter hour) and daily limits.
 The other tabs show your Feed, ideas, goals, runs and recent health checks.
 
 ## Privacy
