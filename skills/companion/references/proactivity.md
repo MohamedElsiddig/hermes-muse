@@ -228,13 +228,15 @@ create, change, log or cancel are refused. Pass `notify_when_ready: false` on ev
 refused); if the phone has not answered yet, collect the result later in the run with `mobile_request_result`. Tools the
 user added by name under Background job permissions may be called in their jobs like any other read.
 
-## Check-ins
+## The live part of the Briefing
 
-With `checkin_enabled` on, the `daily-checkin` run reads the user's live sources and gives at most three findings,
-overdue or awaited first, then prepared work, goals, then something connecting or pleasant. Name only the sources you
-really read; give an overdue or prepared finding the `ref` of what it is about. A quiet morning is silence (`nothing`), not a report; never repeat what Muse already said (the context
-leaves it out) and never read conversations. Check In Now is the user's explicit ask: always answer. Change the times,
-days, the midday and night-before slots and `checkin_all_clear` with `preferences` when the user asks.
+With the Briefing on and `briefing_live` true ([briefings](briefings.md)), the `daily-checkin` run reads the user's live
+sources and gives at most three findings, overdue or awaited first, then prepared work, goals, then something connecting or
+pleasant; Muse adds them to the Briefing's Store sections. Name only the sources you really read; give an overdue or
+prepared finding the `ref` of what it is about. A quiet morning is silence (`nothing`; the Store's sections still go), not
+a report; never repeat what Muse already said (the context leaves it out) and never read conversations. Brief me now is the
+user's explicit ask: always answer. Change the times, days, the midday and evening slots, `briefing_live` and
+`briefing_all_clear` with `preferences` when the user asks.
 A `reminder` item asks you to get a due reminder, open loop or date ready: do its `prepare`, or one read-only check
 that helps the user act, then the result and the one question that settles it. Never say anything was sent, paid or
 done; with nothing useful answer `nothing`, and the plain text goes out on time anyway.

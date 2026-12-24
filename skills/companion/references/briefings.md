@@ -12,14 +12,23 @@ A briefing the user asked for (daily or on demand) is built from reads:
 Lead with what needs the user's decision today, then what changed, then what is coming. A partial calendar or failing
 source is stated as a gap, never as "all clear". A briefing reports; it does not create goals, notices or watches.
 
-When `brief` is enabled in preferences, Muse also sends an automatic daily brief in the waking window. Code builds it
-from the Store only (due and waiting goals, open questions, commitments and annual dates due, active assignments, and
-with `reply_debt` on the replies owed for 3 days or more); no model, calendar or source read is involved, and it is
-exempt from the ordinary daily budget. Its numbered Follow-ups line lets the user answer "1 done" or "2 snooze"
+## The automatic Briefing
+
+With `briefing` on in preferences Muse sends one Briefing per slot, one message each: the morning one (`briefing_time`;
+null sends it once the waking hours have opened), an optional midday one (`briefing_midday`, only when something falls due
+within 4 hours) and an optional evening one about tomorrow (`briefing_evening`), on `briefing_days` (daily or weekdays). Code
+builds the text from the Store only (due and waiting goals, open questions, the numbered Follow-ups line, active
+assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
+hours and `blocked_topics` still apply. The Follow-ups line lets the user answer "1 done" or "2 snooze"
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
 
-Check-ins are different: with `checkin_enabled` on, a job reads the user's live sources at the times they chose and
-sends only what needs them, leaving out what the brief already covered ([proactivity](proactivity.md#check-ins)).
+With `briefing_live` on (the default for a new Briefing; a user who only had the daily brief stays code-only) the
+`daily-checkin` job reads the user's live sources first and its findings are added under "From your sources". If it does
+not answer in 20 minutes, or the job is off, the Store's part goes alone. Nothing needs the user: nothing is sent, unless
+`briefing_all_clear` is on. Change the times, days, slots, `briefing_live` and `briefing_all_clear` with `preferences` when the
+user asks; the old keys (`brief`, `checkin_*`, `midday_*`, `evening_*`) are read from older files until a Briefing setting is
+saved, which replaces them. **Brief me now** on the Manage tab is the same Briefing, asked for and answered at once
+([proactivity](proactivity.md#the-live-part-of-the-briefing)).
 
 Project research briefs ([research](research.md)) arrive as `muse-research` notices from the hourly research job;
 when the notice names a brief file (`File: <relative path>`), read it with

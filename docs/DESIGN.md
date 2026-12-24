@@ -516,8 +516,8 @@ and evidence and writes a tombstone, and forgetting a signal scrubs opportunitie
 turn. The weekly digest lists up to 5 open summaries (`id`, `title`, `area`, `benefit`, `effort`, `confidence`,
 `evidence_count`) and `why.trace` resolves an opportunity back to its packet item and stored result.
 
-Opt-in daily brief. `preferences.brief` defaults to false (the template sets `false`; existing profile files
-without the key stay off). When true, the tick step `brief` (`kernel/brief.py`, after `dates`) drafts at most one
+Opt-in Briefing (the daily brief). `preferences.briefing` defaults to false (the template sets `false`; existing profile files
+without the key stay off; the old `brief` and check-in keys are read as aliases, see M47). When true, the tick step `brief` (`kernel/brief.py`, after `dates`) drafts at most one
 notice per local day: notice key `brief:<YYYY-MM-DD>`, topic `muse-brief` (a code topic in `notifier.CODE_TOPICS`
 and Health's `deliver_stalled` tuple), kind `tell`, priority `ordinary`, title "Daily brief". It runs only inside
 the waking window `[start_hour:start_minute, end_hour:end_minute)` (circular) while no notice with that key exists in any state, and
@@ -525,7 +525,7 @@ builds its deterministic, redacted English text (at most 2000 characters) from S
 `deadline` field is due, waiting goals, sent unanswered questions from the last 7 days (at most 3), open
 commitments due before tomorrow's local midnight (marked overdue when before today), active annual dates whose
 lead day is today, and running or waiting assignments. When nothing fits it stays silent even with invalid preferences:
-preferences are read first, so a valid `brief: false` returns 0 without Store scans and invalid metadata raises only
+preferences are read first, so a valid `briefing: false` returns 0 without Store scans and invalid metadata raises only
 when there is something to draft; no model, host or calendar read, no new cron job. It is exempt from
 `ordinary_per_day` (even 0) through `notifier.topic_prefs`, used by both `schedule` and `claim`; the waking window,
 quiet-hours gate and `blocked_topics` still apply, and a delivered brief still counts toward ordinary spend for
@@ -825,39 +825,37 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `post_tool_call` records those receipts. `post_llm_call` runs a background tick and, after 5 quiet minutes, may
    wake intake (at most 3 times a day).
 
-10. **Check-ins** (`kernel/checkins.py`; off until `checkin_enabled`). The `daily-checkin` job runs every 15 minutes but code
-    decides whether a model wakes: only when a slot is due (morning at `checkin_time`; optional midday and night-before
-    slots; `checkin_days` daily or weekdays, the night-before slot looks at the next active day), the slot is not done,
-    it is within 3 hours of its start and was offered at most once before (a retry comes 30 minutes after the first
-    offer), and `proactive` is on. A midday slot with nothing due within 4 hours and nothing new since the last slot is
-    closed quietly without a packet. Each slot is once per local day; a slot not answered 185 minutes after its start is
-    never sent late and is reported by Health `checkin_missed`. The packet carries the Store's part (overdue and
-    soon-due commitments, unanswered questions, prepared work, due goals, at most three of each, titles redacted) and
-    the user's standing rules; the model reads the user's live sources with its own read-only tools (at most 10 reads)
-    and answers `send` with up to three findings (overdue first, then prepared work, goals, then connection or delight)
-    and the sources it reports having read, or `nothing`; Muse cannot confirm a read, so the text says "Sources reported" (or that none was reported). An overdue or prepared finding must carry the `ref` of its context entry, and the model's text loses any `MEDIA:` directive and any link or absolute path the packet did not hold. Code writes the text and drafts
-    one model-text `awaited` notice with its own code category `checkin` (ratings never cap or quiet it, and it does not borrow the patrol's), so the other gates apply: quiet hours, budgets, pacing and its daily cap, shadow,
-    `proactive`, the final check, the ignored-type pause. What a job run may not see (private notices, anything naming a Sensitive
+10. **The live part of the Briefing** (`kernel/checkins.py`; `briefing` on and `briefing_live`, default true, for a new Briefing; a file that
+    only had the daily brief migrates to `briefing_live: false`, so it never wakes a model). The `daily-checkin` job runs every 15 minutes but code
+    decides whether a model wakes: only when a live Briefing slot is open (morning at `briefing_time`, or when the waking hours open;
+    optional midday and evening slots; `briefing_days` daily or weekdays, the evening slot looks at the next active day), the slot is
+    not done, it is within 20 minutes of its start (counted from its first offer once offered) and was offered at most once before,
+    and `proactive` is on. A midday slot with nothing due within 4 hours and nothing new since the last slot is closed quietly
+    without a packet. Each slot is once per local day. While the run has the slot `brief.due` drafts nothing; once it answers, or the
+    20 minutes pass, or the job is missing, paused or held by the cost breaker, one notice goes out: the Store's sections (M47) and,
+    when the run answered `send`, a `From your sources:` part with up to three findings and the sources it reports having read (Muse
+    cannot confirm a read, so the text says "Sources reported", or that none was reported). A late answer is `existing`; nothing is
+    sent twice. A slot not answered 185 minutes after its start is never sent late with live findings and is reported by Health
+    `checkin_missed` (id kept; it speaks of Briefings). The packet carries the Store's part (overdue and soon-due commitments,
+    unanswered questions, prepared work, due goals, at most three of each, titles redacted) and the user's standing rules; the model reads
+    the live sources with its own read-only tools (at most 10 reads). An overdue or prepared finding must carry the `ref` of its context
+    entry so forget can reach it; model text keeps no attachment directive, no link or absolute path the packet did not hold. The
+    notice is a code-category notice (topic `muse-brief`, category `brief`; morning keeps the key `brief:<day>`), so it is not paced,
+    not rated into quieting, not held by model cooldowns, shadow or the final check and does not count toward `daily_max`; quiet hours,
+    `blocked_topics` and the other code gates apply. What a job run may not see (private notices, anything naming a Sensitive
     page, everything while the pages cannot be read) is left out of the packet, as for the patrol. A time outside the waking
-    window is refused by the preference check, naming both fields; a slot whose window crosses midnight still retries; no row
-    exists while check-ins are off or `proactive` is false, nor for a window that was over when first seen. Its topic key is per slot, so a daily check-in
-    is not held by a topic's seven-day rest. A quiet morning sends nothing unless `checkin_all_clear`.
-    Forget: what a check-in cites is blanked in its notice and removed from every check-in packet (an issued one keeps only the
-    ids it lost); a finding that still cites something forgotten or gone when the model answers is dropped, and with none
-    left the answer counts as `nothing`.
-    A scheduled check-in counts toward `daily_max` but is not held by it, by `min_gap_minutes` or by the 18:00 reserve (the
-    user chose its time); the 10-minute typing delay still applies. One that expires unsent writes a decision-log row
-    (`withdraw/expired`) and Health `checkin_missed` counts it with the slots that were never answered.
+    window is refused by the preference check, naming `briefing_time`, `briefing_midday` or `briefing_evening`; a slot whose window
+    crosses midnight is still served; no slot row exists while the live part is off or `proactive` is false, nor for a window that was
+    over when first seen. Forget: what a Briefing cites is blanked in its notice and removed from every check-in packet (an issued one
+    keeps only the ids it lost); a finding that still cites something forgotten or gone when the model answers is dropped, and with
+    none left the answer counts as `nothing`. A Briefing that expires unsent writes a decision-log row (`withdraw/expired`, category
+    `brief`) and Health `checkin_missed` counts it with the slots that were never answered.
 
-    Ownership with the other voices: the daily brief, detectors, maintenance and fade questions and reminders write
-    notices that cite goals or commitments; for 2 days a check-in leaves those out, and on a day with a brief it omits
-    all the categories the brief is made of. It never reads conversations (the look-back owns a finished chat) and takes no external action. Open loops
-    (K13-T29) are not listed in a check-in or the daily brief: each raises its own single reminder and the companion
-    line offers it when the user touches it, so listing it again would be a second voice for the same item. A check-in
-    carries no Start card (K13-T28, D20): its topic key is per slot and day, so Hide would rest nothing, "the same
-    development never again" cannot be judged for a list of up to three findings, and one instruction on three findings
-    is ambiguous; a prepared finding already points at its prepared file, and patrol and ponder `send` are where a card
-    is offered.
+    Ownership with the other voices: detectors, maintenance and fade questions and reminders write notices that cite goals or
+    commitments; for 2 days the live part leaves those out. It never reads conversations (the look-back owns a finished chat) and
+    takes no external action. Open loops (K13-T29) are not listed in a Briefing: each raises its own single reminder and the
+    companion line offers it when the user touches it. A Briefing carries no Start card (K13-T28, D20). Brief me now (the old
+    Check In Now) is the same notice asked for at once, urgent, key `briefing:now:<epoch>`.
 
     **Check In Now** (dashboard `POST /checkin`, kernel `checkins.request`) works with check-ins off: one packet for the next run
     of the job, which is woken at once. It always answers, urgent, delivered at once even at night, and neither counted in nor cut by `urgent_per_day`: findings, "Nothing needs
@@ -1620,9 +1618,9 @@ in the same commit.
 
 - **版次编辑**（`kernel/editions.py`，偏好 `edition_editor: off|shadow|on`，默认 `off`，仅主会话，需 `editions: true`；`off` 时行为与版次窗口完全一致）：窗口开门时 tick 步骤 `editions` 把最多 10 条等待中的通知记进窗口行（`on` 时 `pending → evaluating`）并唤醒 `edition-editor`，`edition` packet 带候选、自上次版次以来的有界脱敏变化和设置。模型答 `edition` schema：`verdict: deliver|silent`、`order`（至多 `bundle_max`）、`drop`（带原因）、`rewrite`。只能删减、排序、缩短：引用只能是本条目的候选；改写复用 `recheck.revised`（可以换用新措辞，只要不长于原文、不加链接、号码或附件），改过的通知使旧的终检批准和 offer 失效；终检开启时，对改写稿的复查到窗口最后 15 分钟仍未答复就发原文、不改写（`recheck.unrewrite`，超时不把它推出窗口）；`drop`/`silent` 保留 patrol 的 `patrol_seen` 记号（事件已判过，不会凭同一条目再提）；同一窗口里有 `private` 通知时拒绝改写非 private 通知。整个答复要么全部生效要么全部拒绝。`drop`/`silent` 撤回通知（`edition_drop:<原因>`）。`claim()` 是唯一读 `evaluated` 的地方：只认领保留的通知（按其顺序），`evaluating` 时本轮跳过，评估后才出现的通知顺延到下一窗口；提问（`kind=ask`，含建议完成的确认）从不进 packet，到点即发且在还有候选待编辑时不占用窗口；urgent、代码 topic、assignment 问答和 `awaited` 从不等编辑；会在 30 分钟内过期的照无版次处理。**回退为全部保留**（决定日志 `edition_editor_fallback`）：job 缺失、暂停或被熔断（`editions.editor_job`，K13-T23 的 `token_daily_max` 也接在这里）立即回退；offer 后 300s、或 20 分钟没有 run 领取、最迟窗口结束前 15 分钟回退；无效答复等同未答。回退之后、以及中途从 `shadow` 改为 `on` 时，本窗口不再等编辑。packet 提交或过期后只留候选的 ref 和正文哈希（终检 packet 同样不留正文）。Health 不计 `shadow` 下的回退。`shadow` 只记录裁决和决定日志，不改状态、不影响投递。Health `edition_editor_stalled`。
 
-### M28 流程 2 · 检查（check-in）
+### M28 流程 2 · 简报的实时部分（check-in 作业）
 
-- **检查（check-in）**（`kernel/checkins.py`，偏好 `checkin_enabled`（默认 false，总开关）、`checkin_time`（`HH:MM`，默认 09:00（落在默认觉醒窗口 09–22 内））、`checkin_days`（`daily|weekdays`）、`midday_checkin`/`midday_time`（默认关、13:00）、`evening_lookahead`/`evening_time`（默认关、20:30，次日是活跃日才发）、`checkin_all_clear`（默认 false），都仅主会话，不进 `PREFERENCES_UI`；tick 步骤 `checkins` 在 `brief` 之后、`rechecks` 之前）：`daily-checkin` 每 15 分钟的 `checkin` packet job（非 drain，`items` 1，租约 15 分钟）；代码门控：没有到点的槽、`proactive: false`、午间无事时 packet 为空，不唤醒模型。到点的槽（本地日 + 槽名，行记在 `meta.checkins`，3 天后清理）在窗口 3 小时内提供，未答最多再提供 1 次（首次 offer 30 分钟后），之后不再提供；tick 给已开始的槽建行，开始后 185 分钟仍未答的槽（含从未提供的）由 Health `checkin_missed`（low，job 缺失或暂停为 medium）报告，晚了不补发，不会有第二个早晨；定时检查在寿命内没发出而过期时，写一条决定日志（`withdraw/expired`，每条通知一次，`checkins.unsent`），Health `checkin_missed` 同样计数。节奏：定时检查计入 `daily_max`，但不被 `daily_max`、`min_gap_minutes` 和 18:00 保留额度扣住（`pacing.hold`；用户时间是自己选的），仍受用户正在输入的 10 分钟推迟约束；Check In Now 是 urgent，不受节奏限制。午间只在“4 小时内到期，或自上一个槽完成后有新增”时提供，否则该槽静默记完。packet 的 `context` 只含代码从 Store 取的引用和短标题（逾期/4 小时内到期的承诺、7 天内未答的询问、3 天内已发出且带准备件的通知、到期的目标，每类至多 3 条，`max_reads` 10，`max_findings` 3）；模型用自己的只读工具先读用户的实时来源，答 `checkin` schema：`send`（1–3 条 `findings`，类别 `overdue|prepared|goal|connection`，可带本 packet 内的 `ref`；`sources` 是它自己报告读过的来源名，Muse 无法核实，所以文本写 `Sources reported: …`，空则写 `No live source was reported.`；`overdue`/`prepared` 的 finding 必须带本 packet 内的 `ref`（遗忘才清得到），模型写的 `MEDIA:` 指令、packet 里没有的链接和绝对路径一律删除；packet 不含私密通知、提到 Sensitive 页面的内容，页面读不了时不含承诺、目标、询问（与 patrol 同一套 `claims.veil`/`offerable`））或 `nothing`。通知由代码拼文本，起草为模型类别通知（`model_text`，类型 `awaited`，topic `checkin`，通知类别是自己的代码类别 `checkin`（`notifier.TOPIC_CATEGORIES`，评分不会降噪它、也不会学到别的类别上；仍是模型文本，所以 `notifier.PACED` 里的节奏、冷却、影子照常），`topic_key` 按槽唯一，证据 `checkin:<local day>:<slot>` 加所引用的 ref，寿命 6 小时、晚间 14 小时，键 `checkin:<…>`），所以静默时段、预算、节奏、影子模式、`proactive`、终检、同类型被忽略暂停、`blocked_topics` 照常（评分降噪不适用）；模型类别的每日 `daily_max` 也计入。安静的早晨默认什么都不发，`checkin_all_clear` 为 true 才发一条简短说明。**归属**：每日简报、detector、维护/淡出询问和承诺提醒写的通知引用了某目标或承诺时，2 天内 check-in 不再把它当发现；当天已有每日简报时 check-in 不列代码已覆盖的类别（逾期、4 小时内到期、询问、目标）；check-in 从不读对话（那是回看的事），T29 的 open loops 将管聊天里提出的事。无外部动作。**Check In Now**（`checkins.request`，Dashboard `POST /checkin`，空请求体，不开偏好也能用）：作业缺失或暂停时直接报错，已有进行中的请求返回 `pending`，否则写 `meta.checkin_now` 并唤醒作业；一次性、从不自动重试；模型的答复（含 `nothing`）一律起草一条 urgent 的 `asked` 通知（`candidates.unprompted` 不算它，所以不受影子/`proactive` 撤回，也不受静默时段限制，也不占用、不受 `urgent_per_day` 限制：用户问了就立刻发，夜里也发），20 分钟（从作业领到 packet 的 offer 起算，未领到则从请求起算）没有答复则代码起草一条纯文本失败通知，偏好无效时同样会超时；返回里带 `status`（`state`、通知的状态、最后一次迁移的原因、等待到何时），`GET /checkin/status` 只读同一状态。偏好校验：启用的槽的时间必须落在觉醒窗口内，否则报错并点名 `checkin_time`（等）和 `start_hour`/`end_hour`；槽跨午夜时窗口内仍可重试，窗口已过时不建行，`proactive: false` 或总开关关闭时没有行。遗忘：通知证据带所引用的 ref，遗忘承诺、目标文件等会清空通知正文，并把该 ref 从所有检查 packet 的 `context` 清掉（`checkins.scrub`，仍 issued 的 packet 只记下被清掉的 id 在 `context.gone`），提交时引用已遗忘或不存在实体的 finding 被丢弃（`checkins.live`，都丢光则按 `nothing` 处理）；packet 提交或过期后 `context` 只留 ref。预算熔断（`token_daily_max`）照常让该作业静默，此时 Check In Now 以失败通知收尾。归属：开放事项（T29）不进检查和每日简报（各自只有一条一次性提醒，companion 在用户提到时再给，再列一遍是同一件事的第二个声音）；检查不带 Start 卡片（T28，D20：其 topic key 按槽和日，Hide 无从休息，“同一进展不再给卡”对至多三条发现无从判断，一条指令对应三条发现含糊；patrol/ponder 的 `send` 才给卡片）。
+- **简报的实时部分**（`kernel/checkins.py`，偏好 `briefing_live`（默认 true；见 M47），`briefing` 总开关；tick 步骤 `checkins` 在 `brief` 之后、`rechecks` 之前）：`daily-checkin` 每 15 分钟的 `checkin` packet job（非 drain，`items` 1，租约 15 分钟）；代码门控：没有开着的实时槽、`proactive: false`、午间无事时 packet 为空，不唤醒模型。槽由 `brief.started` 给出（`<本地日>:<槽名>`，行记在 `meta.checkins`，**只为实时槽建行**，3 天后清理）；实时槽在开始后最多等 **20 分钟**（`brief.LIVE_WAIT`，从首次 offer 起算，没 offer 过则从槽开始起算），最多 offer 2 次（租约过期后可再给一次）；等待期间 `brief.due` 不起草；回答、超过 20 分钟、作业缺失或暂停、成本断路器打开、`briefing_live` 或 `proactive` 为 false 时，由代码发 Store 部分（见 M47）。开始后 185 分钟仍未答的实时槽由 Health `checkin_missed`（id 沿用；措辞“Briefings”，low，job 缺失或暂停为 medium）报告，晚了不补发；Briefing 在寿命内没发出而过期时写一条决定日志（`withdraw/expired`，每条通知一次，`checkins.unsent`，类别 `brief`），`checkin_missed` 同样计数。packet 的 `context` 只含代码从 Store 取的引用和短标题（逾期/4 小时内到期的承诺、7 天内未答的询问、3 天内已发出且带准备件的通知、到期的目标，每类至多 3 条，`max_reads` 10，`max_findings` 3；已有通知（detector、维护/淡出询问、提醒）在 2 天内点名的目标或承诺不列，`checkins.told`）；`brief` 的“今天已有简报就不列”规则已删除（简报与实时部分是同一条通知）。模型用自己的只读工具先读用户的实时来源，答 `checkin` schema：`send`（1–3 条 `findings`，类别 `overdue|prepared|goal|connection`，可带本 packet 内的 `ref`；`sources` 是它自己报告读过的来源名，Muse 无法核实，所以文本写 `Sources reported: …`，空则写 `No live source was reported.`；`overdue`/`prepared` 的 finding 必须带本 packet 内的 `ref`（遗忘才清得到），模型写的 `MEDIA:` 指令、packet 里没有的链接和绝对路径一律删除；packet 不含私密通知、提到 Sensitive 页面的内容，页面读不了时不含承诺、目标、询问（与 patrol 同一套 `claims.veil`/`offerable`））或 `nothing`。`checkins.submit` 起草该槽的**那一条** Briefing 通知：代码部分（`brief.sections`，见 M47）后接 `From your sources:` 与各 finding、`Sources reported: …`；`nothing` 时只发代码部分；两者皆空时不发，除非 `briefing_all_clear`。它是代码类别通知（topic `muse-brief`，类别 `brief`，不再有 topic `checkin` 的通知；`checkin` 仍是保留 topic，旧 `blocked_topics` 条目仍有效但不再拦任何东西），所以不过节奏、冷却、影子、终检、评分降噪，不占 `daily_max`；静默时段、`blocked_topics`、每日预算外的其他门控照常；证据 `briefing:<本地日>:<槽名>` 加所引用的 ref。**Brief me now**（原 Check In Now；`checkins.request`，Dashboard `POST /checkin`，空请求体，不开偏好也能用）：作业缺失或暂停时直接报错，已有进行中的请求返回 `pending`，否则写 `meta.checkin_now` 并唤醒作业；一次性、从不自动重试；模型的答复（含 `nothing`）一律起草一条 urgent 的 `asked` 通知（键 `briefing:now:<请求时间>`，topic `muse-brief`，文本是早间 Briefing 的 Store 部分加实时部分，都空则 `Nothing needs you right now.`；不受影子/`proactive` 撤回，也不受静默时段限制，也不占用、不受 `urgent_per_day` 限制），20 分钟（从作业领到 packet 的 offer 起算，未领到则从请求起算）没有答复则代码起草一条纯文本失败通知（`Brief me now did not finish…`，键后缀 `:failed`），偏好无效时同样会超时；返回里带 `status`，`GET /checkin/status` 只读同一状态。遗忘：通知证据带所引用的 ref，遗忘承诺、目标文件等会清空通知正文，并把该 ref 从所有检查 packet 的 `context` 清掉（`checkins.scrub`，仍 issued 的 packet 只记下被清掉的 id 在 `context.gone`），提交时引用已遗忘或不存在实体的 finding 被丢弃（`checkins.live`，都丢光则按 `nothing` 处理）；packet 提交或过期后 `context` 只留 ref。预算熔断（`token_daily_max`）照常让该作业静默，此时 Briefing 只发代码部分，Brief me now 以失败通知收尾。开放事项（T29）不进 Briefing（各自只有一条一次性提醒）；Briefing 不带 Start 卡片（T28）。
 
 ### M29 流程 2 · 准点准备的提醒
 
@@ -1696,9 +1694,12 @@ in the same commit.
 
 - **间隔复习与练习提醒**（F12/F13，v0.9.8）：用户在聊天里说“帮我记住 X / add X to review”，助手用 `commitment_create(repeat=spaced, due_at=…, quote=…)`（默认明天 09:00，须向用户说明，从不自拟时间）；复习自测就是用户自己的 `prepare`（“quiz me from my notes”），不新增 job。步数、间隔和结束全由代码决定（见 §2.1 commitment 行），Dashboard 行带 `repeat_label`（“spaced review, step 2 of 4”）。F13 练习提醒没有代码：技能在用户定下每周计划或学习目标时提议一次“每天 <用户说的时间> 提醒”，就是 `repeat=day|weekdays` 的普通重复提醒，每次最多一条，没回应不补发。
 
-### M47 流程 2 · 每日简报
+### M47 流程 2 · Briefing（原每日简报与检查）
 
-- 每日简报：tick 步骤 `brief`（`kernel/brief.py`，在 `dates` 之后）在 `brief` 偏好为 true、本地时间处于觉醒窗口 `[start_hour, end_hour)`（可跨午夜）且当天还没有任何 `brief:<YYYY-MM-DD>` Notice 时起草一条。数据只来自 Store，不调模型、不读宿主、日历或来源：到期的 active 目标（Goal 的 `deadline` 字段 ≤ now）、waiting 目标、7 天内已发送未回答的 kind=ask（最多 3 条）、一行带编号的 `Follow-ups`（取自 `followups.items`，最多 9 行，按 `when` 排序，替换 v0.9.7 的 “Commitments due” 与 “Dates” 两行；通知 payload `followups` 按编号顺序记 ref，见下文 Follow-ups）、running/waiting 分派；先读取偏好：`brief: false` 直接返回 0（不查 Store），已有当日 Notice 或没有内容时也返回 0（偏好无效但无内容不报错，有内容才抛错）。文本是确定性、已脱敏的英文，≤2000 字（`notifier.TEXT_MAX`）；起草普通 Notice：`notice_key=brief:<YYYY-MM-DD>`、topic `muse-brief`（代码 topic，在 `notifier.CODE_TOPICS` 和 Health `deliver_stalled` 的 topic 元组里）、kind `tell`、priority `ordinary`、title `Daily brief`、无 evidence。不新增 cron job，由现有 `muse-deliver` 按原认领、回执和重试流程投递，每个本地日最多一条。
+- **Briefing**：tick 步骤 `brief`（`kernel/brief.py`，在 `dates` 之后；`checkins.tick` 在 `brief` 之后）。偏好（v0.9.9，决定 D24/Q12）：`briefing`（默认 false，总开关）、`briefing_time`（null = 觉醒窗口打开之后有内容时发，即原每日简报；否则 `HH:MM`，须落在觉醒窗口内）、`briefing_midday`/`briefing_evening`（`HH:MM` 或 null 即关）、`briefing_days`（`daily|weekdays`）、`briefing_live`（默认 true）、`briefing_all_clear`（默认 false）、`briefing_weekly`（0–6 或 null，F5 预留，本包不读）；都进 `PREFERENCES_UI`，经 Dashboard 和主会话改。**旧键迁移**（`common.effective`，只读不写）：九个旧键 `brief`、`checkin_enabled`、`checkin_time`、`checkin_days`、`midday_checkin`、`midday_time`、`evening_lookahead`、`evening_time`、`checkin_all_clear` 永远有效且照旧校验；文件里没有某个新键、而有任一旧键时，该新键取 `briefing = brief or checkin_enabled`、`briefing_time = checkin_time if checkin_enabled else null`、`briefing_midday = midday_time if midday_checkin else null`、`briefing_evening = evening_time if evening_lookahead else null`、`briefing_days = checkin_days`、`briefing_live = checkin_enabled`（只有每日简报的文件仍是纯代码、零新增 token）、`briefing_all_clear = checkin_all_clear and checkin_enabled`；一个旧键都没有的文件是新文件，用默认值。第一次写任一 `briefing*` 键时，`kernel/preferences.update` 在同一次写入里先把从旧键读来的新键写出，再删掉九个旧键（未知键和正文保留；写别的键不动旧键），所以从不有两个事实源；校验错误点名正在读的新键（如 `briefing_time`）。模板头部只含新键，模板修订记入 `companion.TEMPLATE_REVISIONS`。首次设置的 helper 是 `briefing`。
+- **槽**：morning、midday（`briefing_midday`）、evening（`briefing_evening`）；`brief.started` 给出开着的槽（昨天的也算，跨午夜）：有时间的槽在其时间后 3 小时内可起草；没有时间的 morning 在用户醒着时可起草，以起草时的本地日为键（所以跨午夜的窗口两端各一条，与原每日简报一致）；evening 是为下一个活跃日的前夜。每个槽起草**一条**代码类别 Notice：topic `muse-brief`、kind `tell`、priority `ordinary`，不受 `ordinary_per_day` 约束（含 0），静默时段、`blocked_topics` 和其他门控照常；**morning 的键仍是 `brief:<本地日>`，标题 `Daily brief`，文本与原每日简报逐字相同**（升级当天已有的简报不会再发一条，`brief.mentioned` 与 `notifier.claim` 的过期检查照旧；`keys.briefing_day`），midday 为 `briefing:<本地日>:midday`、标题 `Midday update`、寿命 6 小时，evening 为 `briefing:<本地日>:evening`、标题 `Heads-up for tomorrow`、寿命 14 小时，Brief me now 见 M28。
+- **文本**（只读 Store，不读宿主、日历或来源；确定性、已脱敏、≤`notifier.TEXT_MAX`）：首行 `<标题> — <本地日>`；morning：到期的 active 目标（Goal 的 `deadline` 字段 ≤ now）、waiting 目标、7 天内已发送未回答的 kind=ask（最多 3 条）、一行带编号的 `Follow-ups`（取自 `followups.items`，最多 9 行，按 `when` 排序；通知 payload `followups` 按编号顺序记 ref，见 Follow-ups）、running/waiting 分派，以及 `reply_debt` 的两行；midday：只列 `when` 落在“上一个槽之后、4 小时内”且 2 天内没有别的通知点名的 follow-ups；evening：`when` 在明天的 follow-ups。没有内容的槽不起草（midday 无论如何），`briefing_all_clear` 为 true 时 morning/evening 发一行 `Nothing needs you.`。先读取偏好：`briefing: false` 直接返回 0（不查 Store），已有该槽 Notice 或没有内容时也返回 0（偏好无效但无内容不报错，有内容才抛错；偏好无效时只处理今天的 morning）。
+- **实时部分**（`briefing_live` 且 `proactive`，作业存在、启用、断路器未开）：槽开始后 `brief.due` 不起草，等 check-in 作业的答复（M28）；`checkins.submit` 起草该槽的那一条（代码部分 + `From your sources:` 部分）；20 分钟内没有答复，或作业缺失/暂停/被熔断，或 `proactive` 为 false，则 `brief.due` 发代码部分并把槽行记为 `done`（`fallback`）；晚到的答复返回 existing，不发第二条。`briefing_live` 为 false 的槽从不建行、从不唤醒作业，所以只有每日简报的用户零新增 token。不新增 cron job，由现有 `muse-deliver` 按原认领、回执和重试流程投递。
 
 ### M48 流程 3 · 工作流机会
 

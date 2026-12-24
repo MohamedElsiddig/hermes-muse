@@ -88,9 +88,13 @@ Muse reads through whichever tools your Hermes has, so any app whose plugin give
 
 With `interactive` (on by default) a due reminder, open loop or annual date is checked once, read-only, shortly before it goes: the check-in job fills in the message and ends with the one question that settles it, and any failure sends the plain text as before. On a messaging route Muse asks Hermes to mirror each delivery into that chat, so a reply there ("done", "Friday") is understood. On a new profile the assistant asks about five setup questions once in chat; say "set me up again" to repeat it. `interactive: false` restores the plain behaviour.
 
+### The Briefing (0.9.9)
+
+- **Briefing** (`briefing`, off): the daily brief and the check-ins are one message per slot. The morning one (`briefing_time`, or when your waking hours open) lists what is due, waiting and coming up from Muse's own records; an optional midday one (`briefing_midday`, only when something falls due within 4 hours) and evening one about tomorrow (`briefing_evening`) follow. With `briefing_live` (on by default) the check-in job first reads your mail, calendar and reminders and adds what it found under "From your sources"; if it does not answer in 20 minutes, the Briefing goes without it. **Brief me now** on the Manage tab asks right away. Older files keep working: `brief`, `checkin_enabled` and the other seven old keys are read as the new ones until you save a Briefing setting (a file that only had the daily brief stays code-only, no model run).
+
 ### Follow-ups, reviews and the other 0.9.8 helpers
 
-- **Follow-ups** (always on): reminders, open loops, coming dates and suggestions to answer are one list on the Goals tab, with the same Done, Snooze and Drop everywhere and Undo for 10 minutes. The daily brief numbers it, so you can reply "1 done, 2 snooze".
+- **Follow-ups** (always on): reminders, open loops, coming dates and suggestions to answer are one list on the Goals tab, with the same Done, Snooze and Drop everywhere and Undo for 10 minutes. The Briefing numbers it, so you can reply "1 done, 2 snooze".
 - **Why**: "why did I get this?" or "why didn't I hear about X?" is answered in one plain sentence from Muse's decision log, also shown next to recent notices.
 - **Spaced review**: "help me keep X fresh" asks you about X after 1, 3, 7 and 21 days; for a weekly plan or learning goal Muse may offer one daily practice reminder.
 - **Keep in touch** (`keep_in_touch`, off) nudges at most once a day about a person page with a `Cadence: every 2 weeks` line; **Decision review** (`decision_review`, off) asks on a DECISIONS.md entry's `Review:` date whether it still holds and never edits the file.

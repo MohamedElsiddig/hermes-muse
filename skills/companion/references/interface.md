@@ -103,7 +103,15 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `topic_pause_after` |  | integer; 0–10 — ignored notices on one topic that pause it; 0 never pauses for this |
 | `topic_pause_days` |  | integer; 8–90 — days such a pause lasts (a delivered topic already rests 7); not_useful and stop still pause for 30 days |
 | `blocked_topics` |  | array |
-| `brief` |  | boolean |
+| `brief` |  | boolean — the old name of briefing (the Dashboard still writes it): same switch |
+| `briefing` |  | boolean — true turns on the Briefing: one message a day at the morning time (the code part: goals, questions, follow-ups, assignments) and, with briefing_live, what your live sources add; nothing is sent when nothing needs you, unless briefing_all_clear |
+| `briefing_time` |  | string/null — HH:MM profile time of the morning Briefing inside the waking hours; null sends it once the waking hours have opened and there is something to say |
+| `briefing_midday` |  | string/null — HH:MM profile time of a midday Briefing, sent only when something is due within 4 hours or changed since the last one; null is off |
+| `briefing_evening` |  | string/null — HH:MM profile time of an evening Briefing about tomorrow; null is off |
+| `briefing_days` |  | daily / weekdays — the days a Briefing is sent; the evening one is for the next such day |
+| `briefing_live` |  | boolean — true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run |
+| `briefing_all_clear` |  | boolean — true also sends a short note when nothing needs you; false keeps quiet days silent |
+| `briefing_weekly` |  | integer/null; 0–6 — weekday 0-6 (Monday is 0) for the weekly plan; null is off |
 | `meeting_prep` |  | boolean — true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice) |
 | `meeting_capture` |  | boolean — true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message |
 | `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |
@@ -130,14 +138,6 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `fence_tools` |  | array; of {name*, jobs, args} — read-only tools the user adds for job runs by exact name (they run unattended on mail and web content); names unique; a name with a write word or of a refused family (shell, code, files, memory, cron, delegation, browser, web, Muse) is refused; a name with message, todo, connection or connector in it must also contain a read word (list, get, search...) and no action word (invoke, respond, done, close...) |
 | `fence_web_jobs` |  | array — the jobs that may use the web tools (default research, feed, patrol, watch, checkin) |
 | `usage_probe` |  | boolean — true reads the model provider's own account usage (a network call, at most once in 6 hours, after a Muse job run) |
-| `checkin_enabled` |  | boolean — true turns on the check-ins below: Muse looks at your live sources at the times you set and tells you what needs you (an opt-in; nothing is sent when nothing does, unless checkin_all_clear) |
-| `checkin_time` |  | string — HH:MM profile time of the morning check-in, default 09:00 |
-| `checkin_days` |  | daily / weekdays — the days check-ins happen; the night-before heads-up is for the next such day |
-| `midday_checkin` |  | boolean — true adds a midday check-in, sent only when something is due within 4 hours or changed since the last check-in |
-| `midday_time` |  | string — HH:MM profile time of the midday check-in, default 13:00 |
-| `evening_lookahead` |  | boolean — true adds a heads-up in the evening about tomorrow (early starts, travel, weather for known plans) |
-| `evening_time` |  | string — HH:MM profile time of the night-before heads-up, default 20:30 |
-| `checkin_all_clear` |  | boolean — true also sends a short note when a check-in found nothing; false keeps quiet mornings silent |
 | `background_model` |  | string/null; ≤200 chars — Background model: the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model. |
 | `background_provider` |  | string/null; ≤200 chars — The provider of the background model, as Hermes names it (for example openrouter); empty uses your main provider. Only used together with a background model. |
 | `token_daily_max` |  | integer/null; 0–10000000 — tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit |

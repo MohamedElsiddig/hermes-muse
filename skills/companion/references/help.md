@@ -9,7 +9,7 @@ Muse is a quiet helper that lives in your private Hermes chats. It remembers wha
 - **Reminders**: things you said you would do or asked to be reminded about. Say "remind me…" and it is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat (daily, weekdays, weekly, monthly or every few days): "done" moves it to the next time, "drop it" ends it. It can also say what to prepare ("remind me at 8 and check the trains first"): a background check prepares the answer by the due time, and if it cannot, you still get the plain reminder. Say "help me keep X fresh" for a spaced review (asked after 1, 3, 7 and 21 days; done moves on, silence waits, "forgot it" starts again); for a weekly plan or learning goal Muse may offer one daily practice reminder at a time you choose.
 - **Timing**: a reminder you gave an exact time arrives at that time, even in quiet hours (you can switch that off). If you gave only a day, it comes at 09:00, or when your waking hours start if that is later; Muse never makes up a time.
 - **Open loops**: something someone owes you, a matter to come back to, or preparation for an event. Muse mentions each once, then waits.
-- **Follow-ups**: everything waiting on you is one list (numbered in the daily brief): reminders, open loops, dates, suggestions, and with those helpers on, people to keep in touch with, decisions to review, trips and renewals. Say "1 done", "1 done, 2 snooze" or "2 and 3 drop" to answer the numbers, and "1 undo" within 10 minutes to take it back.
+- **Follow-ups**: everything waiting on you is one list (numbered in the Briefing): reminders, open loops, dates, suggestions, and with those helpers on, people to keep in touch with, decisions to review, trips and renewals. Say "1 done", "1 done, 2 snooze" or "2 and 3 drop" to answer the numbers, and "1 undo" within 10 minutes to take it back.
 - **Annual dates**: birthdays, anniversaries, renewals and deadlines. Muse mentions them a few days ahead on each occasion.
 - **Notes and reflections**: daily notes and a nightly review of what was useful.
 
@@ -20,11 +20,10 @@ Sometimes you mention something softly ("I should...", "maybe I will...") or tel
 ## Helpers you can turn on
 
 Off until you choose them, except Interactive (a new profile is asked once on its first chat; say "set me up again" to see the questions again):
-- **Daily brief**: one short summary at the start of your waking hours of what is due, waiting and coming up.
-- **Check-ins**: at times you choose, Muse looks at your mail, calendar and reminders and tells you what needs you (morning, an optional midday one only when something changed, an optional evening look at tomorrow). A quiet morning stays silent. **Check in now** on the Manage tab asks right away.
+- **Briefing**: one message at the time you choose (or when your waking hours open) with what is due, waiting and coming up; add a midday one (only when something falls due) and an evening look at tomorrow. With its live part on, Muse also looks at your mail, calendar and reminders first and adds what needs you; if that takes over 20 minutes the rest goes without it. A quiet day stays silent. **Brief me now** on the Manage tab asks right away.
 - **Deadline runway**: one nudge 7 days and one 2 days before a goal's deadline or a dated reminder.
 - **Meeting prep and after-meeting note**: a short prep file before an important meeting, and one question afterwards about follow-ups.
-- **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the daily brief and weekly report.
+- **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the Briefing and weekly report.
 - **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
 - **Travel, renewals and trials** (`travel`, `renewals`): from the mail Muse already reads it notes departures, check-ins and returns, and trial ends, renewals and expiries, and reminds you ahead of each (dates only: never amounts, codes or addresses). It never pays, cancels or books.
 - **Interactive** (on by default): just before a reminder, open loop or date goes out, Muse does one quick read-only check so the message is ready to act on and ends with one question. If the check fails, the plain text goes.
