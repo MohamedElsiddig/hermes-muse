@@ -1141,9 +1141,29 @@ forgotten rows and every other kind; a test checks no other module passes reason
 ("travel", "renewals")`, so `context.capture` lists `dated` when either is on; the observe item schema has an empty `surface.DATED`
 object, and `packets.capture_extras` skips the field until WP5 validates it. **Tick steps** `dated` (after `dates`), `touch` and
 `reviews` (after `loops`) are stubs returning 0. **Provider interface** (`kernel/followups.py`): `SOURCES[kind] = Provider(items,
-act, undo)` with `items(k, now)`, `act(k, id, verb, now)` and `undo(k, id, now)`; a verb a kind does not offer raises ValueError.
+act, undo)` with `items(k, now)`, `act(k, ref, verb, now)` and `undo(k, ref, now)`; a verb a kind does not offer raises ValueError (see Follow-ups below).
 **First-run setup** compares the preferences file with every shipped template revision (`companion.TEMPLATE_REVISIONS`; append the
 new revision whenever `templates/PROACTIVE_PREFERENCES.md` changes, a test fails otherwise).
+
+## Follow-ups (v0.9.8, R14)
+
+One list over what waits on the user; the Store kinds stay separate. `followups.SOURCES` maps a kind to a provider with
+`items(k, now)`, `act(k, ref, verb, now)` and `undo(k, ref, now)`; `followups.items` merges every provider's rows
+(`{ref, kind, title, when, state, verbs}`, soonest first) and `followups.act` is the one entry that dispatches a verb (`done`,
+`snooze`, `drop`, `undo`). A Store row's ref is its entity id. The four Store providers live in `kernel/followups.py`: a
+commitment (open, due within 7 days or overdue, or undated and created in the last 14 days; Done is `commitments.close`, so a series
+advances; Snooze moves the due time to tomorrow 09:00 local, or the waking window's opening when 09:00 falls outside it), an open loop
+(live, check within 7 days, hidden-person loops never listed), an annual date (within 14 days; Done records `acked`, which stops that
+year's lead nudges, Drop removes it) and a pending suggestion (Done accepts, Drop dismisses, no Undo because accept creates rows).
+Every change writes `payload.undo = {at, verb, prior}` in its own transaction; Undo within 600 s puts `prior` back (a Done or Drop
+through `followups.reopen`, the only user of the new Store edges) and is refused after that, for a forgotten row, or without a mark.
+`records.feedback(value=undo)` takes the same path for a commitment, open loop or annual date. The **brief** replaces its
+"Commitments due" and "Dates" lines with one numbered `Follow-ups: 1 <title> (overdue); 2 <title> tomorrow; ...` line (at most 9
+rows) and stores the refs in number order as the notice's `payload.followups`; the other lines and `brief.mentioned` are unchanged.
+A **numbered reply** ("1 done", "1 done, 2 snooze", "2 and 3 drop", "1 undo") is parsed by `followups.parse` from a whole user
+message in the user's own private turn and applied to the newest Follow-ups list sent in the last 24 hours; code applies it, and
+the assistant is given one line to confirm in a sentence. It is strict English (shortcut, like the companion's reply matching).
+The Dashboard has `GET /followups` and `POST /followups/{ref}` with `{verb}`; the UI comes in a later work package.
 
 ## Ops controls, packet preview and activity
 
