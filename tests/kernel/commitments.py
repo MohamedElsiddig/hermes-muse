@@ -2299,8 +2299,9 @@ def part_brief(base):
         "Goals due: Ship report password: [REDACTED]",
         "Waiting on you: Wait on legal",
         'Open questions: "Recent A" (sent 2026-12-17); "Recent B" (sent 2026-12-18); "Recent C" (sent 2026-12-19)',
-        "Commitments due: Send overdue report (overdue); Renew badge token: [REDACTED]",
-        "Dates: Synthetic birthday: birthday in 14 days",
+        # v0.9.8 R14: one numbered line from followups.items replaces "Commitments due" and "Dates" (a date within 14 days is listed, not only a lead day)
+        "Follow-ups: 1 Send overdue report (overdue); 2 Renew badge token: [REDACTED] today; 3 Tomorrow task tomorrow; "
+        "4 Synthetic holiday: birthday in 5 days; 5 Synthetic birthday: birthday in 14 days",
         'Assignments: agent for "Work goal" (running); agent for "Wait goal" (waiting)',
     ])
     check("K4 brief with data drafts one scheduled ordinary tell notice with all sections, redacted deterministic text and ordinary_per_day=0 exemption",
@@ -2309,6 +2310,7 @@ def part_brief(base):
           and p.get("topic") == "muse-brief" and p.get("kind") == "tell" and p.get("priority") == "ordinary"
           and p.get("title") == "Daily brief" and not p.get("evidence")
           and p.get("next_eligible") == T and p.get("text") == expected_text and len(p.get("text", "")) <= notifier.TEXT_MAX
+          and len(p.get("followups") or ()) == 5 and all(r.split(":")[0] in ("commitment", "annual_date") for r in p["followups"])
           and "hunter2xyz" not in p.get("text", "") and "abcdef123456" not in p.get("text", "")
           and "[REDACTED]" in p.get("text", ""),
           {"drafted": drafted, "state": b.get("state"), "next_eligible": p.get("next_eligible"),

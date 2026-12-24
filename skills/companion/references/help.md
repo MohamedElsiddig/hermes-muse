@@ -9,6 +9,7 @@ Muse is a quiet helper that lives in your private Hermes chats. It remembers wha
 - **Reminders**: things you said you would do or asked to be reminded about. Say "remind me…" and it is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat (daily, weekdays, weekly, monthly or every few days): "done" moves it to the next time, "drop it" ends it. It can also say what to prepare ("remind me at 8 and check the trains first"): a background check prepares the answer by the due time, and if it cannot, you still get the plain reminder.
 - **Timing**: a reminder you gave an exact time arrives at that time, even in quiet hours (you can switch that off). If you gave only a day, it comes at 09:00, or when your waking hours start if that is later; Muse never makes up a time.
 - **Open loops**: something someone owes you, a matter to come back to, or preparation for an event. Muse mentions each once, then waits.
+- **Follow-ups**: everything waiting on you is one list (numbered in the daily brief). Say "1 done", "1 done, 2 snooze" or "2 and 3 drop" to answer the numbers, and "1 undo" within 10 minutes to take it back.
 - **Annual dates**: birthdays, anniversaries, renewals and deadlines. Muse mentions them a few days ahead on each occasion.
 - **Notes and reflections**: daily notes and a nightly review of what was useful.
 

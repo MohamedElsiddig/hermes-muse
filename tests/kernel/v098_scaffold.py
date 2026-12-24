@@ -115,9 +115,11 @@ def part_v098_scaffold(base):
 
     # -- the provider interface -----------------------------------------------------------------------
     want = {"commitment", "open_loop", "annual_date", "suggestion", "touch", "decision", "dated"}
-    check("v098 followups.SOURCES: seven providers with items, act and undo; the stubs list nothing and refuse every verb, a verb list is fixed",
+    stubs = [followups.SOURCES[n] for n in ("touch", "decision", "dated")]  # WP4 and WP5 fill these; WP2 filled the other four
+    check("v098 followups.SOURCES: seven providers with items, act and undo; the unfilled stubs list nothing and refuse every verb, a verb list is fixed",
           set(followups.SOURCES) == want and followups.VERBS == ("done", "snooze", "drop", "undo") and followups.UNDO == 600
-          and all(p.items(k, T0) == [] and _refused(lambda p=p: p.act(k, "x", "done", T0)) and _refused(lambda p=p: p.undo(k, "x", T0)) for p in followups.SOURCES.values())
+          and all(p.items(k, T0) == [] and _refused(lambda p=p: p.act(k, "x", "done", T0)) and _refused(lambda p=p: p.undo(k, "x", T0)) for p in stubs)
+          and all(_refused(lambda p=p: p.act(k, "x:y", "done", T0)) and _refused(lambda p=p: p.undo(k, "x:y", T0)) for p in followups.SOURCES.values())
           and followups.SOURCES["touch"].items is touch.items and followups.SOURCES["decision"].act is reviews.act and followups.SOURCES["dated"].undo is dated.undo
           and dated.TYPES["travel"][0] == "departure" and "trial_ends" in dated.TYPES["renewals"], sorted(followups.SOURCES))
 

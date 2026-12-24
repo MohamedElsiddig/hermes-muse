@@ -53,3 +53,20 @@ A project goal can carry a research track, recorded in its GOAL.md header. Set o
 or `research={every_days, hour}` (1–30); `hour` 0–23 defaults to 9 (profile time), and at most one of `weekday` or
 `every_days` is given. `research={run_now: true}` tests it now on an existing track without changing the cadence, and `research=null` stops
 the track while the goal stays. Only the user can set or change it; cron and executor turns cannot. Briefs, scheduling, testing and stopping the track and where its files live are in [research](research.md).
+
+## Follow-ups
+
+Muse keeps one list of what waits on the user: reminders, open loops, dates coming up and suggestions to answer. They stay
+separate things, but they share three words. **Done** finishes it (a repeating reminder moves to its next time, a date is
+acknowledged for the year), **Snooze** moves it to tomorrow morning, **Drop** ends it. A suggestion has Done (yes) and Drop (no)
+only, and a date has no Snooze. Use these words when you offer choices, and use the tools you already have to apply them
+(`commitment_update`, `feedback`); never show the user an id.
+
+Every Done, Snooze, Drop or Stop can be taken back for 10 minutes. If the user says "undo" or "put that back" soon after,
+call `feedback` with `value=undo` on that item; after 10 minutes it is a new request, not an undo. A suggestion that was accepted
+cannot be undone.
+
+A daily brief may carry a numbered Follow-ups line. The user can answer with the numbers: "1 done", "1 done, 2 snooze",
+"2 and 3 drop", "1 undo". Muse applies that itself, only when the whole message is numbers and verbs. When you are handed a
+`[Muse follow-ups]` line, the work is already done: confirm it in one sentence, say what could not be applied, mention Undo, and
+do not call tools for it. When you relay a brief, keep its numbers as written so a reply still lines up.

@@ -97,7 +97,7 @@ def due(k, now):
         for year in (today.year, today.year + 1):
             occ = occurrence(year, p["month"], p["day"])
             lead = (occ - today).days
-            if lead in leads:
+            if lead in leads and p.get("acked") != year:  # Done in Follow-ups: no more nudges for this occurrence
                 pending.append((e["id"], year, lead, occ))
     if not pending:
         return 0
