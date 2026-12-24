@@ -23,6 +23,8 @@ jobs:
       - run: python scripts/check_callers.py prompts templates skills after-install.md
       - run: python -m compileall -q hermes_muse dashboard scripts tests
       - run: node --test tests/page_markdown.test.mjs tests/page_actions.test.mjs
+      - name: Built bundles match ui/page.js
+        run: python ui/build.py && git diff --exit-code dashboard/dist/index.js desktop/plugin.js
       - name: Generated interface reference is current
         run: python -m hermes_muse.surface && git diff --exit-code skills/companion/references/interface.md
       - run: python tests/store_v2_acceptance.py
