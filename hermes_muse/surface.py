@@ -142,6 +142,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         evening_lookahead={**BOOL, "description": "true adds a heads-up in the evening about tomorrow (early starts, travel, weather for known plans)"},
                         evening_time={"type": "string", "description": "HH:MM profile time of the night-before heads-up, default 20:30"},
                         checkin_all_clear={**BOOL, "description": "true also sends a short note when a check-in found nothing; false keeps quiet mornings silent"},
+                        background_model=nullable(text(200, "Background model: the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.")),
+                        background_provider=nullable(text(200, "The provider of the background model, as Hermes names it (for example openrouter); empty uses your main provider. Only used together with a background model.")),
                         token_daily_max=nullable({**count(0, 10_000_000), "description": "tokens Muse's own job runs may use a day; once reached no new job run wakes the model until local midnight, except intake and the weekly report; reminders and delivery still run; null or 0 is no limit"}),
                         native_ui={**BOOL, "description": "true posts notices as cards in Bot Chat from the gateway (needs the conversation.cards grant); text delivery takes over whenever that cannot work"},
                         deliver=nullable(text(200, "route of the muse-deliver job (notices), e.g. bot-chat or telegram; applied from its next run, null keeps the job's route")),
@@ -196,7 +198,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 

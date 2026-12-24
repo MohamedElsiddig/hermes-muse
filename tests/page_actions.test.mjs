@@ -4603,3 +4603,66 @@ test('At-a-glance line shows the saved minutes: 07:30–22:15 from start_minute 
   assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:30');
   page.unmount();
 });
+
+// v0.9.8 Background model: a text row in the How much card, blank = the main model.
+test('Background model: a plain-language row, blank saves null, spaces are refused, a provider needs a model', async () => {
+  const schemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200}};
+  const puts = [];
+  const base = settingsFull({values: {background_model: null, background_provider: null}, fields: schemas, writes: Object.keys(schemas)});
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const box = inputById(tree, 'muse-pref-background_model');
+  assert.ok(box, 'the row is there');
+  assert.equal(box.props.placeholder, 'Same as chat');
+  assert.equal(box.props.value, '');
+  const row = nodes(tree).find(n => n.props.role === 'group' && n.props['aria-labelledby'] === 'muse-set-background_model');
+  assert.match(text(row), /Background model.*routine background checks.*same model as your chat.*main model/);
+  changeInput(box, 'two words');
+  tree = await page.settle();
+  assert.match(text(tree), /one word of at most 200 characters/);
+  assert.ok(buttons(tree).find(n => text(n) === 'Save').props.disabled, 'Save is off while invalid');
+  changeInput(inputById(tree, 'muse-pref-background_model'), 'bad\u0007id');
+  tree = await page.settle();
+  assert.match(text(tree), /one word of at most 200 characters/, 'a control character is refused like on the server');
+  changeInput(inputById(tree, 'muse-pref-background_model'), '');
+  changeInput(inputById(tree, 'muse-pref-background_provider'), 'openrouter');
+  tree = await page.settle();
+  assert.match(text(tree), /Set a background model first/);
+  changeInput(inputById(tree, 'muse-pref-background_model'), ' vendor/small-model ');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'vendor/small-model', background_provider: 'openrouter'}]);
+  page.unmount();
+});
+
+test('Background model: clearing a saved model sends null; an old server without the field shows no row', async () => {
+  const schemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200}};
+  const puts = [];
+  const base = settingsFull({values: {background_model: 'vendor/small-model', background_provider: null}, fields: schemas, writes: Object.keys(schemas)});
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-background_model').props.value, 'vendor/small-model');
+  changeInput(inputById(tree, 'muse-pref-background_model'), '   ');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: null}]);
+  page.unmount();
+  const old = mount(async path => path === '/settings' ? settingsFull() : api()(path), null);
+  let t2 = await old.settle();
+  await click(t2, 'Manage');
+  t2 = await old.settle();
+  assert.equal(inputById(t2, 'muse-pref-background_model'), undefined);
+  old.unmount();
+});

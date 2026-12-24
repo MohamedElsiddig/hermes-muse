@@ -358,6 +358,36 @@ def token_cap(store, now):
                 "This Hermes or model provider reports no usage: update Hermes, or set token_daily_max to null")
 
 
+def background_model(store, now):
+    """A background model is in effect (kernel.bgmodel): say when it could not be applied, or when the routine jobs
+    began failing on it. Only the first run after it was applied counts, compared with the week before."""
+    m = store.meta("background_model")
+    if not m or not (m.get("model") or m.get("failed")):
+        return []
+    jobs, since = set(m.get("jobs") or ()), m.get("since") or now
+
+    def rate(rows):
+        rows = [r for r in rows if r["payload"].get("job") in jobs and r["state"] != "running"]
+        return len(rows), sum(r["state"] in ("failed", "abandoned") for r in rows)
+
+    n, bad = rate(store.query("run", since=max(since, now - D)))
+    n0, bad0 = rate(store.query("run", since=since - 7 * D, before=since))
+    worse = n >= 4 and bad / n >= 0.5 and bad / n >= (bad0 / n0 if n0 else 0) + 0.25
+    failed = list(m.get("failed") or ())
+    level = "low" if worse or failed else "ok"
+    detail = f"{m.get('model') or 'background model'}: {bad}/{n} routine runs failed since it was applied ({bad0}/{n0} the week before)"
+    if "read" in failed:
+        detail += "; the jobs could not be read, so nothing was changed"
+    if [f for f in failed if f != "read"]:
+        detail += f"; could not be set on {', '.join(f for f in failed if f != 'read')}"
+    if m.get("hand"):
+        detail += f"; {len(m['hand'])} job(s) have a model set by hand and were left alone"
+    if m.get("cleared"):
+        detail += f"; {len(m['cleared'])} job(s) were set back to the main model by hand and stay there"
+    return [item("background_model", level, f"{bad}/{n}", "<50% failed", detail, failed,
+                 "Clear the background model in Settings to go back to the main model, or pick another")]
+
+
 def fence(store, now):
     """Tools refused to Muse's own cron runs in the last day (kernel.fence): a source the run could not read shows here.
     Approved commands that ran are listed after them, by entry name."""
@@ -491,7 +521,7 @@ def retention(store, now):
 
 
 STORE_CHECKS = (native_delivery, deadlines, signals, packets, notices, runs, goals, sources, source_coverage, findings, drains, interests,
-                assignments, circuit_breaker, token_cap,
+                assignments, circuit_breaker, token_cap, background_model,
                 shadow_forgotten, detectors, push_dropped, fence, retention, capture_skipped)
 
 

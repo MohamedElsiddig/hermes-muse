@@ -347,7 +347,8 @@ TEMPLATE_REVISIONS = (
     "a02e3090e4fb1479c0bc421936708aeabdc868967a218b9d606d4323b5f037cf",  # 0.7, 0.8
     "bffba03374a176e60f0950518ff46d793a6863483d05b429fc87ea93a85a939f",  # 0.9.0 to 0.9.6
     "eb4f3e346649993bd17c14deb650227ec225653e90582c9098cafe3f783e1c99",  # 0.9.7
-    "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8
+    "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8 (scaffold)
+    "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
 )
 
 

@@ -1114,6 +1114,25 @@ A delivery turn's `system.md` wording is static, so `interactive: false` does no
 
 Shortcuts: promises made in an automation turn are not captured; the setup phrases and the reply patterns are English only.
 
+## Background model (v0.9.8, `background_model`, default off)
+
+Preferences `background_model` and `background_provider` (both null by default; Dashboard Settings, How much, or chat). In plain words: the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.
+
+Mechanism (`kernel/bgmodel.py`, tick step `background_model`). Hermes keeps a model and a provider per cron job (two plain strings). The step
+pins them on the routine jobs only, through `host.cron.set_model` (Hermes's own `update_job`; never a hand edit of `jobs.json`): patrol
+(`proactive-watch`), intake (`memory-upkeep`), check-in (`daily-checkin`), re-check (`deliver-recheck`), edition editor (`edition-editor`)
+and Feed (`feed-pulse`). Nightly, research, ponder, weekly and watch are judgment work and keep the main model; deliver and health run no
+model. Muse sets or clears a job's model only while it is unset or equals what Muse set last (`meta.background_model.set`); a model the
+user put on a job in Hermes is left alone and listed in `hand`. Clearing the preference restores only the jobs Muse set. A host failure
+is recorded per job in `failed` and retried next tick; `set` holds only what the host accepted. Invalid preferences change nothing, and a
+`cron.ensure` refresh (install, upgrade) keeps the job's model. Validation: a non-empty string of at most 200 characters with no
+whitespace or control characters; a provider needs a model.
+
+Health `background_model` (low, present only while a model is in effect): it could not be set on a job, or at least 4 routine runs since it
+was applied failed or were abandoned at a rate of 50% or more and 25 points above the week before. The fix is to clear the setting or pick
+another model. A hand-set job is information only. If the user sets a job Muse pinned back to the main model, Muse treats that as their choice (`cleared`, like `attach_user_off`), stops setting it, and shows it in the Health detail; picking another model, or clearing and setting the preference again, ends the opt-out. A job pinned to the background model gets no fallback provider, so if that model is down the routine checks fail until it is cleared or changed, and Health shows it. Shortcut: a model pinned this way does not use Hermes's fallback provider chain
+(a pinned job never does), and the model id must belong to the provider in use; Muse cannot check that it exists.
+
 ## In-turn companion
 
 `kernel/companion.py` (K13-T27) adds to the user's own ordinary turns only: up to three open goals, commitments, open loops or

@@ -242,6 +242,15 @@ class Cron(Part):
             return bool(update_job(job_id, {"attach_to_session": bool(value)}))
 
     @tolerant(False)
+    def set_model(self, job_id, model, provider):
+        """Pin an owned job to `model` (and `provider`), or release it to follow the main model with None, None."""
+        if job_id not in self.jobs():
+            return False
+        from cron.jobs import update_job
+        with self.scope():
+            return bool(update_job(job_id, {"model": model, "provider": provider}))
+
+    @tolerant(False)
     def set_schedule(self, job_id, schedule):
         """Replace an owned job's schedule (cron expression or interval); route, pause and prompt stay."""
         if job_id not in self.jobs():

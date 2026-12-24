@@ -265,6 +265,9 @@ const MUSE_CSS = `
 /* 06B = 06A plus: a row with only a stepper puts it at the far-right edge, so every row's control ends at one x. */
 .muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:2}
 @media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:1}}
+/* 06C a text row (Background model): the box fills the control column, so it ends at the card's right content edge like the other controls. */
+.muse-delivery .muse-set-ctl>span.muse-text{grid-column:1/-1;justify-self:stretch}
+.muse-text .muse-input{width:100%;min-width:0}
 /* the stepper comes first in the DOM (tab order = desktop visual order); the phone still stacks the bar above it */
 @media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field{order:1}}
 /* 07 the hours row: one row. Two time steppers [− 07:30 +] to [− 22:00 +] end at the card's right content edge;
@@ -688,9 +691,13 @@ const MUSE_RULES = {claim_without_write:'claimed done without a write', tool_fai
 const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinary_per_day:'Everyday notices a day',
   time_sensitive_per_day:'Time-sensitive notices a day', urgent_per_day:'Urgent notices a day', blocked_topics:'Topics to keep quiet',
   daily_max:'Muse\'s own messages a day', min_gap_minutes:'Time between messages', bundle_max:'Notices in one message',
-  topic_pause_after:'Rest a topic I keep ignoring', topic_pause_days:'Days a topic rests'};
+  topic_pause_after:'Rest a topic I keep ignoring', topic_pause_days:'Days a topic rests',
+  background_model:'Background model', background_provider:'Background provider'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
-const MUSE_FIELD_HELP = {start_hour:'Outside these hours Muse holds notices until morning.',
+const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];  // free-text settings: trimmed, no spaces, blank = off
+const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
+  background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
+  start_hour:'Outside these hours Muse holds notices until morning.',
   daily_max:'Things Muse spots on its own. Your reminders, dates and the brief don\'t count.',
   min_gap_minutes:'Muse bundles what it finds and waits at least this long before the next message.',
   ordinary_per_day:'Ordinary notices, including reminders.', time_sensitive_per_day:'Things that matter today, like a payment due.',
@@ -827,6 +834,12 @@ function museParseNumber(name, schema, raw) {
   if (!Number.isSafeInteger(value) || (min !== null && value < min) || (max !== null && value > max))
     return {ok: false, error: museRangeText(schema, label)};
   return {ok: true, value};
+}
+function museParseText(name, raw) {
+  const text = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (text === '') return {ok: true, value: null};
+  if (text.length > 200 || /[\s\u0000-\u001f\u007f-\u009f]/.test(text)) return {ok: false, error: museFieldLabel(name) + ' must be one word of at most 200 characters, with no spaces or control characters.'};
+  return {ok: true, value: text};
 }
 function museDeliveryDesired(desired) {
   return Boolean(desired && typeof desired === 'object' && Object.keys(desired).some(key => !MUSE_SWITCH_FIELDS.includes(key)));
@@ -2199,7 +2212,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           const showBrief = writes.includes('brief');
           // only number and topic fields have a generic control; booleans are switches or live in their own card (fence_hq)
           const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !museFenceField(name) && writes.includes(name)
-            && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer')));
+            && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer') || MUSE_TEXT_FIELDS.includes(name)));
           const showTimed = writes.includes('timed_reminders_quiet_hours');
           const showDelivery = deliveryFields.length > 0;
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
@@ -2230,6 +2243,18 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 const dirty = !museSameTopics(draftTopics, savedTopics);
                 if (dirty) { deliveryDirty = true; deliveryChanges[name] = draftTopics.slice(); }
                 fieldInfo[name] = {kind: 'topics', schema};
+              } else if (MUSE_TEXT_FIELDS.includes(name)) {
+                const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
+                const parsed = museParseText(name, raw), saved = museSavedValue(prefs, name) || null;
+                // a provider without a model is refused by the server; say so here
+                const noModel = name === 'background_provider' && parsed.ok && parsed.value !== null
+                  && museParseText('background_model', Object.prototype.hasOwnProperty.call(draftValues, 'background_model') ? draftValues.background_model : museSavedText(prefs, 'background_model')).value === null;
+                const bad = noModel ? {ok: false, error: 'Set a background model first, or clear this.'} : parsed;
+                const changed = bad.ok ? bad.value !== saved : String(raw || '').trim() !== (saved || '');
+                if (!bad.ok) deliveryInvalid = true;
+                if (changed) deliveryDirty = true;
+                if (bad.ok && changed) deliveryChanges[name] = bad.value;
+                fieldInfo[name] = {kind: 'text', schema, raw: String(raw === null || raw === undefined ? '' : raw), parsed: bad, dirty: changed};
               } else {
                 const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
                 const parsed = museParseNumber(name, schema, raw);
@@ -2412,7 +2437,13 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
             const LIMITS = ['daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
             const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n));
-            const muchNode = name => fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
+            const textNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name],
+              h('span', {className:'muse-field muse-text'}, h('input', {id:'muse-pref-' + name, className:'muse-input', type:'text', value: fieldInfo[name].raw, maxLength: 200, disabled,
+                placeholder:'Same as chat', autoComplete:'off', spellCheck: false,
+                'aria-label': museFieldLabel(name), 'aria-invalid': fieldInfo[name].parsed.ok ? undefined : true,
+                'aria-describedby': fieldInfo[name].parsed.ok ? undefined : 'muse-pref-' + name + '-error',
+                onChange: e => updateNumberDraft(name, e.target.value)})), !fieldInfo[name].parsed.ok && fieldError(name));
+            const muchNode = name => fieldInfo[name].kind === 'text' ? textNode(name) : fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
               : LIMITS.includes(name) ? limitNode(name) : plainNode(name);
             const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length
               + Object.values(times).filter(t => t.typedBad).length;
