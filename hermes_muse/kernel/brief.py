@@ -105,13 +105,12 @@ def mentioned(k, goal, since):
 
 def next_brief(prefs, now, tz):
     """Profile-local ISO 8601 time of the next brief (seconds precision), or None when `brief` is not on.
-    Inside the waking window it is now; otherwise the next local start_hour:00, matching notifier.awake."""
+    Inside the waking window it is now; otherwise the next local window start, matching notifier.awake."""
     if prefs.get("brief") is not True:
         return None
     local = datetime.fromtimestamp(now, tz)
     if not notifier.awake(prefs, local):
-        opening = local.replace(hour=prefs["start_hour"], minute=0, second=0, microsecond=0)
-        local = opening if opening > local else opening + timedelta(days=1)
+        local = common.opening(prefs, local)
     return local.isoformat(timespec="seconds")
 
 

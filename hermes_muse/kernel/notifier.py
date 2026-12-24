@@ -26,8 +26,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..content_io import DomainError, parts
-from . import candidates
-from .common import D, H, clip, local_day, local_midnight, patch, preferences
+from . import candidates, common
+from .common import D, H, awake, clip, local_day, local_midnight, patch, preferences
 from .store import keys
 
 PRIORITIES = ("urgent", "time_sensitive", "ordinary")
@@ -139,7 +139,7 @@ def topic_prefs(prefs, topic, on_time=False):
     if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None:
         prefs = {**prefs, "ordinary_per_day": None}
     if on_time and topic == COMMITMENT_TOPIC and prefs.get("timed_reminders_quiet_hours", True):
-        prefs = {**prefs, "start_hour": 0, "end_hour": 24}
+        prefs = {**prefs, "start_hour": 0, "end_hour": 24, "start_minute": 0, "end_minute": 0}
     return prefs
 
 
@@ -228,12 +228,6 @@ def stopped(prefs, p):
     return not prefs["proactive"] and candidates.unprompted(p)
 
 
-def awake(prefs, local):
-    """Whether a profile-local datetime `local` falls in the waking window [start_hour, end_hour), circular."""
-    start, end = prefs["start_hour"], prefs["end_hour"]
-    return start <= local.hour < end if start < end else local.hour >= start or local.hour < end
-
-
 def gate(priority, prefs, at, tz, spent=0):
     """Earliest send time for `priority` from `at` (see `effective` for urgent): urgent at once; others wait for waking hours and the
     daily allowance (tomorrow when spent). None when the allowance is 0 (this priority is off)."""
@@ -245,10 +239,8 @@ def gate(priority, prefs, at, tz, spent=0):
         if limit == 0:
             return None
         local = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = prefs["start_hour"]
     if not awake(prefs, local):
-        opening = local.replace(hour=start, minute=0, second=0, microsecond=0)
-        local = opening if opening > local else opening + timedelta(days=1)
+        local = common.opening(prefs, local)
     return at if local is opened else local.timestamp()  # a datetime holds microseconds: converting `at` back can shift it
 
 

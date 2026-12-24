@@ -1,7 +1,7 @@
 """Helpers shared by the kernel business modules: CAS patch, managed-file headers, preferences, clipping."""
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .. import fence_rules
@@ -9,7 +9,7 @@ from .store import machine
 
 H, D = 3600, 86400
 PREFIX = "<!-- hermes-muse "
-DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
+DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_minute": 0, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
                        "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False, "edition_editor": "off",
@@ -53,6 +53,9 @@ def check_preferences(prefs):
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
+    for n in ("start_minute", "end_minute"):
+        ok[n] = type(prefs.get(n, 0)) is int and prefs.get(n, 0) in (0, 15, 30, 45)
+    ok["end_minute"] = ok["end_minute"] and not (prefs["end_hour"] == 24 and prefs.get("end_minute", 0))  # 24:15 is not a time
     ok["daily_max"] = prefs["daily_max"] is None or type(prefs["daily_max"]) is int and 0 <= prefs["daily_max"] <= 50
     ok.update({k: prefs[k] is None or type(prefs[k]) is int and prefs[k] >= 0 for k in ("ordinary_per_day", "time_sensitive_per_day")})
     ok["blocked_topics"] = isinstance(prefs["blocked_topics"], list) and all(isinstance(t, str) for t in prefs["blocked_topics"])
@@ -70,13 +73,34 @@ def check_preferences(prefs):
     if bad:
         raise ValueError(f"PROACTIVE_PREFERENCES.md metadata is invalid ({', '.join(bad)}); notices wait until it is repaired")
     if prefs.get("checkin_enabled"):  # a check-in outside the waking window would only ever wait for it
-        start, end = prefs["start_hour"], prefs["end_hour"]
+        start, end = window(prefs)
         for flag, name in ((None, "checkin_time"), ("midday_checkin", "midday_time"), ("evening_lookahead", "evening_time")):
-            hour = int(prefs.get(name, DEFAULT_PREFERENCES[name])[:2])
-            if (flag is None or prefs.get(flag)) and not (start <= hour < end if start < end else hour >= start or hour < end):
-                raise ValueError(f"{name} {prefs.get(name, DEFAULT_PREFERENCES[name])} is outside the waking window "
-                                 f"start_hour {start} to end_hour {end}; move the time or the window")
+            clock = prefs.get(name, DEFAULT_PREFERENCES[name])
+            if (flag is None or prefs.get(flag)) and not _inside(start, end, int(clock[:2]) * 60 + int(clock[3:])):
+                raise ValueError(f"{name} {clock} is outside the waking window "
+                                 f"{start // 60:02d}:{start % 60:02d} to {end // 60:02d}:{end % 60:02d}; move the time or the window")
     return prefs
+
+
+def window(prefs):
+    """The waking window as (start, end) minutes after local midnight; the one place start_hour/start_minute are read."""
+    return (prefs["start_hour"] * 60 + prefs.get("start_minute", 0), prefs["end_hour"] * 60 + prefs.get("end_minute", 0))
+
+
+def _inside(start, end, minute):  # circular [start, end); start == end is the whole day
+    return start <= minute < end if start < end else minute >= start or minute < end
+
+
+def awake(prefs, local):
+    """Whether a profile-local datetime falls in the waking window, to the minute."""
+    return _inside(*window(prefs), local.hour * 60 + local.minute)
+
+
+def opening(prefs, local):
+    """The next waking-window start after `local` (profile-local datetime)."""
+    start = window(prefs)[0]
+    at = local.replace(hour=start // 60, minute=start % 60, second=0, microsecond=0)
+    return at if at > local else at + timedelta(days=1)
 
 
 def preferences(home):

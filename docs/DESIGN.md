@@ -308,7 +308,7 @@ Owned jobs keep their 0.3.x cron keys so ids, user schedules, routes and pauses 
 
 The two ponder jobs start at 09:17 and 15:42 local time (`failure_deliver` is `local`) and are rescheduled once a day
 by the kernel tick step `ponder_times` (`kernel/ponder.py`): it draws a pair of cron expressions in the profile's
-waking window `[start_hour, end_hour)` (circular) at least 3 hours apart and records them in `meta.ponder_times` for
+waking window `[start_hour:start_minute, end_hour:end_minute)` (circular; minutes 0/15/30/45, default 0, `end_hour` 24 needs `end_minute` 0; every window computation goes through `common.window/awake/opening`) at least 3 hours apart and records them in `meta.ponder_times` for
 the local day. Windows shorter than 6 hours skip rescheduling; both owned jobs must exist; a failed host write stays
 `pending` for a same-day retry, and a same-day applied record whose host schedule is still `from` re-applies the
 missing key. On a new day each job's current schedule must be the default, the previous record's generated
@@ -520,7 +520,7 @@ Opt-in daily brief. `preferences.brief` defaults to false (the template sets `fa
 without the key stay off). When true, the tick step `brief` (`kernel/brief.py`, after `dates`) drafts at most one
 notice per local day: notice key `brief:<YYYY-MM-DD>`, topic `muse-brief` (a code topic in `notifier.CODE_TOPICS`
 and Health's `deliver_stalled` tuple), kind `tell`, priority `ordinary`, title "Daily brief". It runs only inside
-the waking window `[start_hour, end_hour)` (circular) while no notice with that key exists in any state, and
+the waking window `[start_hour:start_minute, end_hour:end_minute)` (circular) while no notice with that key exists in any state, and
 builds its deterministic, redacted English text (at most 2000 characters) from Store rows only: active goals whose
 `deadline` field is due, waiting goals, sent unanswered questions from the last 7 days (at most 3), open
 commitments due before tomorrow's local midnight (marked overdue when before today), active annual dates whose
@@ -1250,7 +1250,7 @@ and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /comm
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
 profile-local ISO 8601 brief time inside the waking window (seconds precision; `null` when `brief` is off,
 preferences are invalid or the clock read fails) and preferences holds
-only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `timed_reminders_quiet_hours`, `start_hour`, `end_hour`, `ordinary_per_day`,
+only UI-editable fields (`surface.PREFERENCES_UI`: `brief`, `timed_reminders_quiet_hours`, `start_hour`, `end_hour`, `start_minute`, `end_minute`, `ordinary_per_day`,
 `time_sensitive_per_day`, `urgent_per_day`, `daily_max`, `min_gap_minutes`, `bundle_max`, `blocked_topics`), plus the revision, merged values, defaults, field
 schemas derived from the action table and parseability/validity; an unavailable profile is 404. The page's Manage
 tab loads settings and offers a Daily brief switch, an Exact-time reminders switch plus a Proactive delivery card (waking hours, daily caps with

@@ -164,7 +164,7 @@ def item(k, e, prefs, now):
             "evidence_refs": p.get("evidence_refs"), "generated_at": p.get("generated_at"), "verified_at": p.get("verified_at"),
             "expires_at": e["deadline"], "offered_at": now, "delta": (seen := delta(k, p, now)), "delta_hash": candidates._hash(seen),
             "prefs": {"blocked_topics": prefs["blocked_topics"]},
-            "pacing": {name: prefs[name] for name in ("daily_max", "min_gap_minutes", "start_hour", "end_hour")}}
+            "pacing": {name: prefs[name] for name in ("daily_max", "min_gap_minutes", "start_hour", "end_hour", "start_minute", "end_minute")}}
 
 
 def items(k, n, now, offered):

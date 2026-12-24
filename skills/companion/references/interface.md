@@ -92,6 +92,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 |---|---|---|
 | `start_hour` |  | integer; 0–23 |
 | `end_hour` |  | integer; 0–24 |
+| `start_minute` |  | 0 / 15 / 30 / 45; 0–45 — minute the waking window starts/ends (with start_hour/end_hour); end_hour 24 needs 0 |
+| `end_minute` |  | 0 / 15 / 30 / 45; 0–45 — minute the waking window starts/ends (with start_hour/end_hour); end_hour 24 needs 0 |
 | `ordinary_per_day` |  | integer/null; 0–50 |
 | `time_sensitive_per_day` |  | integer/null; 0–50 |
 | `urgent_per_day` |  | integer; 0–50 — urgent notices that may skip quiet hours per day; more are sent as time_sensitive |
