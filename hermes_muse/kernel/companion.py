@@ -350,6 +350,7 @@ TEMPLATE_REVISIONS = (
     "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8 (scaffold)
     "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
     "db5647460605b53a99bb389be559b8ee6b3d0d3bf5b09a509b7afd4c91358aef",  # 0.9.9 (the Briefing keys)
+    "1abac73be6d7e1aede880b629087d495e0e5c6c25dce2adfa49f68d2c01d2578",  # 0.9.9 (calendar guard)
 )
 
 

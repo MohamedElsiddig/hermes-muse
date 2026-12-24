@@ -38,7 +38,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "checkin": {"type": "checkin", "period": 900, "lease": 900, "items": 1},
 }
 # Optional extra fields of an observed item and the switches that keep them (empty: dropped, as in v0.6.1).
-CAPTURE = {"event": ("meeting_prep", "meeting_capture"), "reply": ("reply_debt", "drafts"),
+CAPTURE = {"event": ("meeting_prep", "meeting_capture", "calendar_guard"), "reply": ("reply_debt", "drafts"),
            "dated": ("travel", "renewals")}
 EVENT_RESPONSES = ("accepted", "tentative", "declined", "needs_action", "none")
 REPLY_OWED = ("user", "other", "none")

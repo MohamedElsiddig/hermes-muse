@@ -112,6 +112,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `briefing_live` |  | boolean — true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run |
 | `briefing_all_clear` |  | boolean — true also sends a short note when nothing needs you; false keeps quiet days silent |
 | `briefing_weekly` |  | integer/null; 0–6 — weekday 0-6 (Monday is 0) for the weekly plan; null is off |
+| `calendar_guard` |  | boolean — true adds a Calendar line to the evening Briefing (the morning one without an evening slot) naming tomorrow's overlapping meetings, long runs without a break and an important meeting with under 15 minutes to prepare; suggestions only, nothing in your calendar is changed (needs a calendar source) |
 | `meeting_prep` |  | boolean — true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice) |
 | `meeting_capture` |  | boolean — true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message |
 | `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |

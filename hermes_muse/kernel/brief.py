@@ -18,7 +18,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import common, followups, notifier, replies
+from . import common, followups, meetings, notifier, replies
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -108,14 +108,28 @@ def _numbered(k, now, tz, refs, keep):
     return [f"Follow-ups: " + "; ".join(f"{n} {_label(r['title'])}{_at(r['when'], today, tz)}" for n, r in enumerate(rows, 1))] if rows else []
 
 
+def _calendar(k, now, tz, slot):
+    """F6: the Calendar line of the evening Briefing (tomorrow), or of the morning one (today) when there is no evening slot."""
+    try:
+        if slot == "morning" and common.preferences(k.home)["briefing_evening"] is not None:
+            return []
+    except ValueError:  # invalid preferences hold every notice anyway
+        return []
+    day = datetime.fromtimestamp(now, tz).date() + timedelta(days=slot == "evening")
+    edge = lambda d: local_boundary(datetime.combine(d, time()), tz).timestamp()
+    line = meetings.guard(k, max(now, edge(day)) if slot == "morning" else edge(day), edge(day + timedelta(days=1)))
+    return [f"Calendar: {_label(line[0].upper() + line[1:], 400)}"] if line else []
+
+
 def sections(k, now, tz, slot, refs, since=0):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
-    detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups."""
+    detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. With `calendar_guard`, one
+    Calendar line (kernel.meetings.guard) ends the evening sections, or the morning ones when there is no evening slot."""
     if slot == "morning":
-        return _sections(k, now, tz, refs)
+        return _sections(k, now, tz, refs) + _calendar(k, now, tz, slot)
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
-        return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day)
+        return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day) + _calendar(k, now, tz, slot)
     from . import checkins  # checkins imports this module
     seen = checkins.told(k, now)
     return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and since < r["when"] <= now + SOON and r["ref"] not in seen)
