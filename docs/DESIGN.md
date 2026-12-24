@@ -1158,6 +1158,28 @@ a loop is the user's own words and is forgotten with their message, a Muse sente
 reminder of what Muse itself said would be a second voice for something the next turn offers back anyway. Nothing is
 sent or written outside Muse.
 
+## Check-list watch (v0.9.9, F11, `checks`, default empty)
+
+`kernel/checks.py`. The preference `checks` is a list of at most 10 entries `{name, how, hint, every_hours, above, below}` (`name`
+`[a-z0-9-]{1,40}`, unique; `hint` up to 200 characters; `every_hours` 1 to 168, default 24; `above`/`below` a number or null;
+`fence_rules.checks_problem` validates the shape). `how` is the name of a read the patrol may **already** use: a built-in command or
+phone tool, an HQ device tool while `fence_hq` is on, or an entry of `fence_commands` or `fence_tools` that lists the patrol
+(`fence.reads(prefs)`, the same rules the fence applies). `kernel.preferences.update` refuses any other name when `checks` is written,
+and a check whose read was withdrawn later is simply not offered (the file stays valid, Health reports it); so a check never widens
+what a job run may do, and chat may add one. The patrol packet gets `context.checks_due` (up to 5 checks past `every_hours`, oldest
+first: `name`, `source_id` `check:<name>`, `how`, `hint`, `above`, `below`, and `command` for a user command). The patrol runs the
+read and calls `observe` with that source id, no items and `measure = {value: number or null, text up to 200}`, or `error`; each
+check is a source, so a failing read backs off like any source (`sources.record`, Health `sources_failing`), while `sources_due`,
+`sources_paused` and `sources_registered` never list `check:` sources. `checks.record` keeps `meta.checks[name] = {at, value, text,
+state, fired, seen}`; a value past `above` or under `below` crossing from ok calls the existing `detectors.push` with source
+`check:<name>`, so the next patrol run gets one `detector` item (pushed text is untrusted) and words it (send or skip) through every
+gate. `fired` is what the patrol was last told: one event per crossing, a recovery says nothing, and a crossing that could not be
+pushed (`proactive` off or shadow, the detector full or stopped by the user) is tried again at the next reading. Muse never fixes
+anything; the skill lets the run offer a fix as a `start` card (prepare only). The morning Briefing ends with `Checks: disk-root 84
+(above 80); backup-age 30 h (ok)`: with other lines it rides along, alone it appears only when a check is outside its limit or a
+reading is older than twice its interval. Health `checks_stale` (low): no reading 3 times `every_hours` after the last one, or after
+the check was first offered. No new job, notice kind or model run.
+
 ## Dated items: travel, renewals and trials (v0.9.8, F9/F10, `travel`, `renewals`, default off)
 
 One engine, `kernel/dated.py`. With a switch on, `context.capture` lists `dated` and the patrol adds `dated = {type, at, ends?}` to the
@@ -1711,6 +1733,7 @@ in the same commit.
 - **槽**：morning、midday（`briefing_midday`）、evening（`briefing_evening`）；`brief.started` 给出开着的槽（昨天的也算，跨午夜）：有时间的槽在其时间后 3 小时内可起草；没有时间的 morning 在用户醒着时可起草，以起草时的本地日为键（所以跨午夜的窗口两端各一条，与原每日简报一致）；evening 是为下一个活跃日的前夜。每个槽起草**一条**代码类别 Notice：topic `muse-brief`、kind `tell`、priority `ordinary`，不受 `ordinary_per_day` 约束（含 0），静默时段、`blocked_topics` 和其他门控照常；**morning 的键仍是 `brief:<本地日>`，标题 `Daily brief`，文本与原每日简报逐字相同**（升级当天已有的简报不会再发一条，`brief.mentioned` 与 `notifier.claim` 的过期检查照旧；`keys.briefing_day`），midday 为 `briefing:<本地日>:midday`、标题 `Midday update`、寿命 6 小时，evening 为 `briefing:<本地日>:evening`、标题 `Heads-up for tomorrow`、寿命 14 小时，Brief me now 见 M28。
 - **文本**（只读 Store，不读宿主、日历或来源；确定性、已脱敏、≤`notifier.TEXT_MAX`）：首行 `<标题> — <本地日>`；morning：到期的 active 目标（Goal 的 `deadline` 字段 ≤ now）、waiting 目标、7 天内已发送未回答的 kind=ask（最多 3 条）、一行带编号的 `Follow-ups`（取自 `followups.items`，最多 9 行，按 `when` 排序；通知 payload `followups` 按编号顺序记 ref，见 Follow-ups）、running/waiting 分派，以及 `reply_debt` 的两行；midday：只列 `when` 落在“上一个槽之后、4 小时内”且 2 天内没有别的通知点名的 follow-ups；evening：`when` 在明天的 follow-ups。没有内容的槽不起草（midday 无论如何），`briefing_all_clear` 为 true 时 morning/evening 发一行 `Nothing needs you.`。先读取偏好：`briefing: false` 直接返回 0（不查 Store），已有该槽 Notice 或没有内容时也返回 0（偏好无效但无内容不报错，有内容才抛错；偏好无效时只处理今天的 morning）。
 - **Calendar 行**（F6，偏好 `calendar_guard`，默认关）：`brief.sections` 在 evening（没有 `briefing_evening` 时在 morning）末尾加 `Calendar: …`，由 `meetings.guard` 从 `meeting` 行算出重叠、连续会议和重要会议前空档不足的建议；见 Meetings 一节。
+- **Checks 行**（F11，偏好 `checks`，默认空）：`brief.sections` 的 morning 末尾 `Checks: …`，列出每项检查的最新读数和状态；Briefing 已有其他内容时附带，单独只在有检查越界或读数过旧时出现；见 Check-list watch 一节。
 - **实时部分**（`briefing_live` 且 `proactive`，作业存在、启用、断路器未开）：槽开始后 `brief.due` 不起草，等 check-in 作业的答复（M28）；`checkins.submit` 起草该槽的那一条（代码部分 + `From your sources:` 部分）；20 分钟内没有答复，或作业缺失/暂停/被熔断，或 `proactive` 为 false，则 `brief.due` 发代码部分并把槽行记为 `done`（`fallback`）；晚到的答复返回 existing，不发第二条。`briefing_live` 为 false 的槽从不建行、从不唤醒作业，所以只有每日简报的用户零新增 token。不新增 cron job，由现有 `muse-deliver` 按原认领、回执和重试流程投递。
 
 ### M48 流程 3 · 工作流机会

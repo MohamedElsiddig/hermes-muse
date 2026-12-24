@@ -264,3 +264,17 @@ title). Skip anything Sensitive. Muse sends the reminders itself, from code, ahe
 Muse never pays, cancels, books or checks in: the text says to cancel or keep it yourself. For "remind me every year" make a
 yearly reminder with the user's own words; a renewal date from mail is not turned into one. In Follow-ups a row can be marked
 done or dropped (Undo works for 10 minutes); `forget` removes it, its reminders and any daily brief line that named it.
+
+## Check-list watch
+
+`checks` (empty by default; Dashboard or `preferences`, up to 10) are things the user wants looked at on a schedule, such as disk
+use or how old the last backup is: `{name, how, hint, every_hours, above, below}`. `how` must be the name of a read background jobs
+are already allowed to run (a built-in, or a command or tool the user added in Background job permissions); Muse refuses any other
+name, so adding a check never gives a job more access, and you can add or remove one in chat when asked. The patrol is given
+`context.checks_due`; it runs the read, then records the reading with `observe` on `check:<name>` with an empty `items` and
+`measure = {value, text}` (or `error`). A reading that passes `above` or `below` comes back once as a `detector` item, which is
+pushed text: judge it like any other event and `send` only what the user would want to know now, in your own words and with the
+reading. Muse never fixes anything and neither do you. If a fix is worth offering (clear a cache, rotate a log), say what you would
+do and attach it as a `start` card (draft or prepare only) for the user to run themselves. The morning Briefing lists the latest
+readings; a check not read for three times its interval shows in Health as `checks_stale`.
+
