@@ -297,13 +297,20 @@ const MUSE_CSS = `
 .muse-hours span.muse-limit{display:inline-flex;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
 .muse-hours span.muse-limit .muse-stepper{display:contents}
 .muse-hours span.muse-limit .muse-stepper>button,.muse-hours span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
-.muse-hours span.muse-limit .muse-stepper>.muse-input{width:4.5rem;padding:0;border:0;border-inline:1px solid var(--muse-border);background:transparent;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.muse-hours span.muse-limit .muse-stepper>.muse-input{width:auto;min-width:4.5rem;padding:0 6px;border:0;border-inline:1px solid var(--muse-border);background:transparent;color:inherit;font:inherit;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+/* the time input's picker button in the theme colour (Chrome draws it black otherwise); stays visible on phones */
+.muse-hours .muse-time input::-webkit-calendar-picker-indicator{width:16px;height:16px;margin-inline-start:4px;padding:0;cursor:pointer;opacity:.75;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6.25'/%3E%3Cpath d='M8 4.5V8l2.5 1.5'/%3E%3C/svg%3E") center/16px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5'%3E%3Ccircle cx='8' cy='8' r='6.25'/%3E%3Cpath d='M8 4.5V8l2.5 1.5'/%3E%3C/svg%3E") center/16px no-repeat}
+.muse-hours .muse-time input::-webkit-calendar-picker-indicator:hover{opacity:1}
+.muse-hours .muse-time input::-webkit-datetime-edit-fields-wrapper{padding:0}
 @media (max-width:760px){
   .muse-hours{grid-template-columns:minmax(0,1fr)}
   .muse-hours>div:first-child{padding-top:0}
   /* phone: the two boxes share the row; the time cell flexes, the 44 px buttons do not */
-  .muse-hours .muse-range{justify-content:stretch}
-  .muse-hours .muse-range>.muse-field{flex:1 1 0;min-width:0}
+  /* phone: a 12-hour clock field does not fit two to a row, so one per row: "From [box]" and "to [box]" */
+  .muse-hours .muse-range{flex-direction:column;align-items:stretch}
+  .muse-hours .muse-range>.muse-field{flex:none;min-width:0}
+  .muse-hours .muse-range>.muse-field::before{content:"From";content:"From"/"";flex:none;width:2.75rem;color:var(--muse-soft)}
+  .muse-hours .muse-range>.muse-field+.muse-field::before{width:2.75rem}
   .muse-hours .muse-range>.muse-field>span.muse-limit{flex:1 1 auto;min-width:0}
   .muse-hours span.muse-limit .muse-stepper>.muse-input{flex:1 1 auto;width:auto;min-width:3.5rem}
 }
@@ -724,9 +731,10 @@ function musePaceOf(values) {
 }
 // hours (fractions allowed) as HH:MM: 7.5 → 07:30, 24 → 24:00
 function museHour(n) { const m = Math.round(n * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
-// Typed "H:MM"/"HH:MM" → minutes of the day on the step grid (start 00:00 to 24:00 − step, end step to 24:00), else null.
+// "H:MM"/"HH:MM" (a time input's value) → minutes of the day on the step grid (start 00:00 to 24:00 − step, end step to 24:00), else null.
+// The end box's 00:00 is midnight at the end of the day, 24:00 (end_hour 24): a time input cannot show 24:00.
 function museParseTime(text, end, step) {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim()), t = m ? +m[1] * 60 + +m[2] : -1;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim()), t = !m ? -1 : end === 'end' && +m[1] === 0 && +m[2] === 0 ? 1440 : +m[1] * 60 + +m[2];
   return m && +m[2] < 60 && t % step === 0 && (end === 'start' ? t <= 1440 - step : t >= step && t <= 1440) ? t : null;
 }
 function museGapText(m) { return m === 0 ? 'no wait' : m % 60 === 0 ? m / 60 + ' h' : m + ' min'; }
@@ -2255,7 +2263,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             }
             const hasField = name => fieldInfo[name] && fieldInfo[name].kind === 'number';
             const fieldValue = name => hasField(name) && fieldInfo[name].parsed.ok ? fieldInfo[name].parsed.value : museSavedValue(prefs, name);
-            // Waking hours: one HH:MM box per end. 15-minute steps when /settings lists <end>_minute, else whole hours (older Muse).
+            // Waking hours: one time input per end. 15-minute steps when /settings lists <end>_minute, else whole hours (older Muse).
             const times = {};
             for (const end of ['start', 'end']) {
               const hour = fieldValue(end + '_hour'), q = hasField(end + '_minute'), minute = q ? fieldValue(end + '_minute') : 0;
@@ -2263,7 +2271,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               const typed = draftValues[end + '_time'], typedBad = typeof typed === 'string' && museParseTime(typed, end, step) === null;
               const parts = [end + '_hour', ...(q ? [end + '_minute'] : [])].filter(hasField);
               if (typedBad) { deliveryInvalid = true; deliveryDirty = true; }
-              times[end] = {q, step, mins, typedBad, text: typeof typed === 'string' ? typed : mins === null ? '' : museHour(mins / 60),
+              times[end] = {q, step, mins, typedBad, text: typeof typed === 'string' ? typed : mins === null ? '' : museHour(mins % 1440 / 60),
                 bad: typedBad || parts.some(n => !fieldInfo[n].parsed.ok), dirty: typedBad || parts.some(n => fieldInfo[n].dirty)};
             }
             const renderDeliveryField = name => {
@@ -2357,7 +2365,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 ...ends.filter(end => times[end].bad).map(end => h('p', {key: end + '-err', id: 'muse-pref-' + end + '-time-error', role:'alert', className:'muse-field-error'},
                   times[end].q ? 'Use HH:MM in 15-minute steps, for example 07:30.' : 'Use HH:MM in whole hours, for example 07:00.')));
             })();
-            // One box per end of the window: shows HH:MM; − and + move one step (wrapping); writes <end>_hour and, when listed, <end>_minute.
+            // One time input per end of the window; − and + move one step (wrapping); writes <end>_hour and, when listed, <end>_minute.
             function timeControl(end) {
               const t = times[end], id = 'muse-pref-' + end + '-time', hintId = id + '-hint', label = end === 'start' ? 'Start time' : 'End time';
               const lo = end === 'start' ? 0 : t.step, by = t.q ? '15 minutes' : '1 hour';
@@ -2370,13 +2378,13 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 h('span', {className:'muse-limit'},
                   h('span', {className:'muse-stepper'},
                     h('button', {type:'button', disabled, 'aria-label': label + ' ' + by + ' earlier', onClick: () => bump(-t.step)}, '−'),
-                    // shortcut: no inputMode, a numeric keypad has no ":" on phones
-                    h('input', {id, className:'muse-input', type:'text', value: t.text, disabled,
+                    // native clock field: fixed ":", digits per segment, OS picker on phones; the browser picks 12/24 h by locale, the value is HH:MM
+                    h('input', {id, className:'muse-input', type:'time', step: t.step * 60, value: t.text, disabled,
                       'aria-describedby': t.bad ? hintId + ' ' + id + '-error' : hintId, 'aria-invalid': t.bad ? true : undefined,
                       onChange: e => write(museParseTime(e.target.value, end, t.step), e.target.value),
                       onBlur: () => { if (!t.typedBad) updateValueDrafts({[end + '_time']: undefined}); }}),
                     h('button', {type:'button', disabled, 'aria-label': label + ' ' + by + ' later', onClick: () => bump(t.step)}, '+'))),
-                h('p', {id: hintId, className:'muse-field-hint'}, 'HH:MM, in ' + (t.q ? '15-minute steps' : 'whole hours') + (end === 'end' ? '; may cross midnight.' : '.')));
+                h('p', {id: hintId, className:'muse-field-hint'}, 'Type the hour and minutes, or use − and +; ' + (t.q ? '15-minute steps' : 'whole hours') + (end === 'end' ? '; 00:00 is midnight; may cross midnight.' : '.')));
             }
             // The number input stays the real control (typing, validation and errors unchanged); − and + only step it.
             function numberControl(name, off) {
