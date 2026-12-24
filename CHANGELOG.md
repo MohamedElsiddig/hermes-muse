@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.9.6 — How much settings rows line up (2026-12-24)
 - Dashboard Settings → How much rows line up (fix): each limit's No limit/Up to/Off choices are one connected bar of equal segments ending at the card's right edge (with Pace); the −/+ stepper sits to its left with its unit inside the box ("Notices in one message" now shows "notices") and is hidden, keeping its space, while No limit, Off or Never is chosen; rows without choices put the stepper at the right edge; each row shows one description (the range hint stays for screen readers); Chrome's spin arrows no longer clip the value. Phones stack the bar above the stepper. Waking hours and other screens are unchanged; saved values and the save flow are the same.
 
 # 0.9.5 — Exact-time reminders never wait for a check that has not started (2026-12-24)
