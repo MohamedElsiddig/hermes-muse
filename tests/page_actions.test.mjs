@@ -3993,6 +3993,28 @@ test('Every setting row has one control column; the stepper is off for No limit 
   page.unmount();
 });
 
+test('How much rows: stepper before the bar, idle on No limit and Off, unit for bundle_max, hint kept for screen readers', async () => {
+  const base = settingsFull({values: {ordinary_per_day: null, time_sensitive_per_day: 0, urgent_per_day: 3}});
+  const {page, tree} = await manageWith(async path => path === '/settings' ? base : api()(path));
+  const row = name => nodes(tree).find(n => n.props.className === 'muse-set' && n.props['aria-labelledby'] === 'muse-set-' + name);
+  const field = name => nodes(row(name)).find(n => n.tag === 'span' && /^muse-field\b/.test(n.props.className));
+  assert.equal(field('ordinary_per_day').props.className, 'muse-field muse-idle', 'No limit hides the stepper');
+  assert.equal(field('time_sensitive_per_day').props.className, 'muse-field muse-idle', 'Off hides the stepper');
+  assert.equal(field('urgent_per_day').props.className, 'muse-field', 'Up to shows it');
+  assert.equal(field('bundle_max').props.className, 'muse-field', 'a row without choices is never idle');
+  for (const id of ['muse-pref-start_hour', 'muse-pref-end_hour']) assert.ok(!nodes(tree).some(n => /muse-idle/.test(n.props.className || '') && nodes(n).includes(inputById(tree, id))), id + ' is never idle');
+  assert.equal(text(nodes(row('bundle_max')).find(n => n.props.className === 'muse-unit')), 'notices');
+  for (const name of ['ordinary_per_day', 'urgent_per_day', 'daily_max', 'topic_pause_after']) {
+    const all = nodes(row(name));
+    const stepper = all.findIndex(n => n.props.className === 'muse-stepper'), bar = all.findIndex(n => n.props.role === 'radiogroup');
+    assert.ok(stepper >= 0 && bar > stepper, name + ': the stepper comes before the bar, so tab order matches the layout');
+  }
+  const hint = nodes(field('urgent_per_day')).find(n => n.props.className === 'muse-field-hint');
+  assert.ok(hint && text(hint), 'the hint stays in the DOM');
+  assert.match(inputById(tree, 'muse-pref-urgent_per_day').props['aria-describedby'], new RegExp('\\b' + hint.props.id + '\\b'), 'and describes the input');
+  page.unmount();
+});
+
 test('A nested fold toggling does not open or close the fold around it', async () => {
   const {page, tree} = await fenceManage(async () => ({}));
   const outer = t => nodes(t).find(n => n.tag === 'details' && n.props.className === 'muse-disclose muse-card');
