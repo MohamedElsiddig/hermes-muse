@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, companion, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -211,9 +211,10 @@ REPLY = obj(["thread", "owed_by", "last_at"], thread=text(200, "stable thread id
             last_at={"type": "number", "description": "epoch seconds of the last message"}, name=text(80, "the other party's display name"),
             **{"with": {"type": "array", "maxItems": packets.REPLY_WITH_MAX, "items": text(packets.ADDRESS_MAX, "an address a reply would go to, no spaces")}})
 REPLY["description"] = "a mail or chat thread: owed_by says who owes the next message"
-# WP5 (F9/F10) fills the fields (type, at, ends); until then no property is defined and packets.capture_extras keeps none.
-DATED = obj([])
-DATED["description"] = "a dated item from a mail or message (a trip leg, a trial end, a renewal); only when context.capture lists dated"
+DATED = obj(["type", "at"], type=enum(*dated.ALL), at={"type": "number", "description": "epoch seconds of the moment or day it happens, within a year"},
+            ends={"type": "number", "description": "epoch seconds it ends (a trip's return), not before at"})
+DATED["description"] = ("a trip leg, a trial end, a renewal or an expiry named in a mail or message, from the type list only; dates only: never an amount, "
+                        "card number, booking code or address")
 
 JOB_ACTIONS = {
     "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",

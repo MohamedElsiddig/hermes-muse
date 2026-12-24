@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, meetings, notifier, recheck, replies, suggestions
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, lookback, loops, maintenance, meetings, notifier, recheck, replies, suggestions
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -211,13 +211,14 @@ def _forget_meeting(k, e, now):
 
 def _forget_dated(k, e, now):
     """Scrub one dated item (title and upstream id), leave its tombstone and blank every notice drafted from it. Caller holds
-    the Store transaction. WP5 (F9/F10) adds the copies in stored patrol packets."""
+    the Store transaction."""
     k.store.create("tombstone", e["natural_key"], {"kind": "dated", "at": now}, now=now)
     scrub = {"title": "", "upstream_id": None, "forgotten": True}
     if not e["payload"].get("forgotten"):
         patch(k.store, e["id"], "dismissed", expect=("upcoming",), reason="forget", payload=scrub, now=now) or \
             patch(k.store, e["id"], reason="forget", payload=scrub, now=now)
     _forget_drawn(k, e["id"], now)
+    dated.scrub_packets(k, e, now)
 
 
 def _forget_opportunity(k, e, now):

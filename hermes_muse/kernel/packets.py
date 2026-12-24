@@ -15,7 +15,7 @@ import json
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, claims, commitments, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
 from .common import D, H, local_day, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -316,8 +316,8 @@ def _reply(raw, path):
             "last_at": float(_field(raw.get("last_at"), f"{path}.last_at", "number")), "name": redact(name or "").strip()[:80], "with": list(to)}
 
 
-def capture_extras(k, fields, items, clean, now):
-    """Per observed item (same order as `clean`), the `event` and `reply` it keeps: only the fields the switches ask for, and
+def capture_extras(k, fields, items, clean, now, on):
+    """Per observed item (same order as `clean`), the `event`, `reply` and `dated` it keeps: only the fields the switches ask for, and
     never one whose words are Sensitive or name a hidden person; anything else is dropped without an error."""
     extras = [{} for _ in clean]
     if not fields:
@@ -325,11 +325,12 @@ def capture_extras(k, fields, items, clean, now):
     ok = None  # the people pages are read when the first extra is judged
     for i, (raw, item) in enumerate(zip(items, clean)):
         for field in fields:
-            if raw.get(field) is None or field == "dated":  # WP5 (F9/F10) validates `dated`; the scaffold keeps none
+            if raw.get(field) is None:
                 continue
             path = f"items[{i}].{field}"
-            value = _event(raw[field], path, now) if field == "event" else _reply(raw[field], path)
-            if value is None:
+            value = {"event": lambda: _event(raw[field], path, now), "reply": lambda: _reply(raw[field], path),
+                     "dated": lambda: dated.capture(raw[field], path, now, on)}[field]()
+            if value is None or field == "dated" and not item["upstream_id"]:  # a dated row is keyed by the source's own item id
                 continue
             words = f"{item['title']} {value.get('name', '')}".strip()
             ok = ok or claims.offerable(k)
@@ -664,7 +665,7 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                       "url": redact(str(raw["url"]))[:1000] if raw.get("url") else None,
                       "ts": float(ts) if type(ts) in (int, float) else None})
     on = switches(k)
-    extras = capture_extras(k, capture_fields(on), items, clean, now)  # validated before anything is written
+    extras = capture_extras(k, capture_fields(on), items, clean, now, on)  # validated before anything is written
     state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error, now=now)
     try:
         table, broken = rules.load(k.home), None
@@ -690,6 +691,8 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
             observed.append(item)
             if "event" in item:
                 meetings.observed(k, item, now)
+            if "dated" in item:
+                dated.observed(k, item, now)
             if "reply" in item and "reply_debt" in on:
                 replies.observed(k, item, now)
             if not duplicate:
