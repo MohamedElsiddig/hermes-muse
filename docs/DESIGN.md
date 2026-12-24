@@ -1126,6 +1126,25 @@ a loop is the user's own words and is forgotten with their message, a Muse sente
 reminder of what Muse itself said would be a second voice for something the next turn offers back anyway. Nothing is
 sent or written outside Muse.
 
+## Follow-ups scaffold (v0.9.8, WPS)
+
+The shared base the v0.9.8 features build on; with every switch off nothing in it runs or is stored, and the patrol packet, stored
+items and notices equal 0.9.7's. **Preferences** `keep_in_touch`, `decision_review`, `renewals`, `travel` (booleans, default false,
+Dashboard-editable; a file without them reads false). **Kind `dated`** (F9/F10): `upcoming -> done / dismissed / expired`, the
+deadline `at + 1d` is set by code, key `keys.dated_key(source_id, upstream_id, type)` (permanent, so a later mail about the same
+booking patches the row and a tombstone refuses re-creation), notice key `keys.dated_notice_key(id, lead)` under the code topic
+`muse-dates`, purged 30 days after it ends (`retention`), `forget(kind=dated)` blanks the title and upstream id and leaves a
+tombstone. Notice keys `keys.touch_notice_key` and `keys.decision_notice_key` (topic `muse-loops`) are ready for F7 and F8.
+**Undo edges**: `commitment` `done -> open` and `dropped -> open`, `annual_date` `removed -> active`. The only writer is
+`followups.reopen`, which refuses outside `followups.UNDO` (600 s) of the `payload.undo.at` mark the Done/Drop/Stop wrote, and refuses
+forgotten rows and every other kind; a test checks no other module passes reason `undo`. **Capture**: `packets.CAPTURE["dated"] =
+("travel", "renewals")`, so `context.capture` lists `dated` when either is on; the observe item schema has an empty `surface.DATED`
+object, and `packets.capture_extras` skips the field until WP5 validates it. **Tick steps** `dated` (after `dates`), `touch` and
+`reviews` (after `loops`) are stubs returning 0. **Provider interface** (`kernel/followups.py`): `SOURCES[kind] = Provider(items,
+act, undo)` with `items(k, now)`, `act(k, id, verb, now)` and `undo(k, id, now)`; a verb a kind does not offer raises ValueError.
+**First-run setup** compares the preferences file with every shipped template revision (`companion.TEMPLATE_REVISIONS`; append the
+new revision whenever `templates/PROACTIVE_PREFERENCES.md` changes, a test fails otherwise).
+
 ## Ops controls, packet preview and activity
 
 `kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Scan open items now asks the
