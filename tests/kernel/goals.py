@@ -2199,9 +2199,9 @@ def part_research_job(base):
     mirror_m = km.store.get("goal:" + sm_slug)["payload"]
     expected_kinds = {"signal", "goal", "notice", "watch", "interest", "idea", "feed", "source", "finding",
                       "candidate", "commitment", "annual_date", "suggestion", "opportunity", "memory_receipt",
-                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector", "open_loop", "meeting", "reply_debt"}
-    check("T28b no Store migration: 27 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
-          set(MACHINES) == expected_kinds and len(MACHINES) == 27 and "research" not in MACHINES
+                      "packet", "run", "assignment", "tombstone", "decision", "edition", "lookback", "claim", "detector", "open_loop", "meeting", "reply_debt", "dated"}
+    check("T28b no Store migration: 28 entity kinds (no research kind), SCHEMA 1 / user_version 1; research lives in the GOAL.md header only and the mirror payload has no research key",
+          set(MACHINES) == expected_kinds and len(MACHINES) == 28 and "research" not in MACHINES
           and store_module.SCHEMA == 1 and version_m == 1
           and set(kinds_m) <= expected_kinds and "research" not in kinds_m
           and set(header_m["research"]) == set(rk.META_FIELDS) and "research" not in mirror_m,
