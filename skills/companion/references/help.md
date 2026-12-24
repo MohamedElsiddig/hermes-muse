@@ -24,6 +24,7 @@ Off until you choose them, except Interactive (a new profile is asked once on it
 - **Deadline runway**: one nudge 7 days and one 2 days before a goal's deadline or a dated reminder.
 - **Meeting prep and after-meeting note**: a short prep file before an important meeting, and one question afterwards about follow-ups.
 - **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the Briefing and weekly report.
+- **Calendar guard** (`calendar_guard`): the evening Briefing (the morning one without an evening slot) adds one line when tomorrow's meetings overlap, run three or more back to back (or 3 hours with no break), or leave under 15 minutes before an important one. Suggestions only; Muse never changes your calendar.
 - **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
 - **Travel, renewals and trials** (`travel`, `renewals`): from the mail Muse already reads it notes departures, check-ins and returns, and trial ends, renewals and expiries, and reminds you ahead of each (dates only: never amounts, codes or addresses). It never pays, cancels or books.
 - **Interactive** (on by default): just before a reminder, open loop or date goes out, Muse does one quick read-only check so the message is ready to act on and ends with one question. If the check fails, the plain text goes.

@@ -33,3 +33,12 @@ saved, which replaces them. **Brief me now** on the Manage tab is the same Brief
 Project research briefs ([research](research.md)) arrive as `muse-research` notices from the hourly research job;
 when the notice names a brief file (`File: <relative path>`), read it with
 `read(kind=goal_file, id="<slug>/research-<date>.md")` and summarize it.
+
+## Calendar guard
+
+With `calendar_guard` on (off by default; Dashboard or `preferences`), the evening Briefing (the morning one when there is no
+evening slot) ends with one `Calendar:` line about the day ahead, worked out by code from the calendar events the patrol
+already reads: two meetings that overlap by 5 minutes or more, three or more back to back (or 3 hours without a break), and an
+important meeting with less than 15 minutes free before it. These are suggestions to look at, such as "Two meetings overlap at
+14:30". Say so plainly when asked; do not offer to move anything: Muse never changes a calendar, and it keeps no locations, so it
+does not know travel time. A declined meeting is not counted. It needs a calendar source the patrol can read.

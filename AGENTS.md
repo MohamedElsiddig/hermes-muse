@@ -241,6 +241,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - **Follow-ups**（R14，v0.9.8，`kernel/followups.py`，默认开，没有开关，详见 DESIGN.md §M45）：一张列表，Store 的 kind 不合并；每个动作在同一事务写撤销快照，`followups.UNDO` 内可撤销，之后、遗忘过的行或没有标记的行一律拒绝；编号回复只在 `user` 自己的轮次、整条消息严格符合 `followups.parse` 时应用，`group`/`automation`/`child`/`cron` 轮次从不解析；每日简报的编号 Follow-ups 含开放事项（检查仍不列开放事项）。
    - **间隔复习与练习提醒**（F12/F13，v0.9.8，详见 DESIGN.md §M46）：`commitment_create(repeat=spaced, …)`，步数、间隔和结束由代码决定（§2.1 commitment 行），助手从不自拟时间；F13 没有代码，只是技能提议一次普通重复提醒。
    - **Briefing**（`kernel/brief.py`，偏好 `briefing` 等，默认关，详见 DESIGN.md §M47）：morning（原每日简报，键仍是 `brief:<本地日>`）、可选 midday 与 evening 各一条代码类别通知（topic `muse-brief`）；文本只读 Store；旧键 `brief`/`checkin_*` 等九个在旧文件里作为别名读取，第一次写 `briefing*` 键时一并删除（决定 D24）；不新增 cron job，由 `muse-deliver` 投递。
+   - **日历守卫**（F6，v0.9.9，`kernel/meetings.guard`，偏好 `calendar_guard`，默认关，详见 DESIGN.md「Meetings」）：开启后 `context.capture` 列出 `event`（与会议准备共用 `meeting` 行，只存数量，不存人名和地点）；`brief.sections` 在 evening Briefing（没有 evening 槽时在 morning，看当天剩余的会议）末尾加一行 `Calendar:`，只由代码从 `meeting` 行（未拒绝、不含 Sensitive 标题）算出三种情况：重叠 ≥5 分钟、三场及以上连着开（间隔 <10 分钟）或连续 3 小时无休息、重要会议（D27）前不足 15 分钟空档；最多 3 条，只给建议，从不写日历，不算路程时间。不新增 cron job、Notice 或模型调用。
 3. **Nightly**（分批排空）：
    - 队列按顺序为：全部到期目标（不封顶，deadline 早的在前）、7 天内 `goal_hint=new` 且未提过的提案（不超过 cron 当天剩余的建目标额度，其余留到下个周期）、复盘候选；每批固定 10 条，`context.remaining` 是本批之后的剩余数；
    - 批次的条目在其 run 以 ok/degraded 结束时算作已消费，当晚不再提供；expired 批次的条目、以及 run 失败或被放弃的批次中未作答的条目会重新提供；run 结束后由 `runs.relay` 接力唤醒；

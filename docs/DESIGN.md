@@ -919,6 +919,17 @@ and `proactive: false` do), then the row is `done`. The user's reply is an ordin
 commitments or loops. Category `meeting` is a code category: ratings never move learned quieting. Invalid preferences raise
 before a row moves.
 
+**Calendar guard (F6, v0.9.9, `calendar_guard`, default off).** With the switch on, `context.capture` lists `event` (the same
+`meeting` rows as above; counts only, no attendee names, no location). `meetings.guard(k, start, end)` reads the visible rows
+(`upcoming`, so a declined meeting is out, and never a Sensitive title or one naming a hidden person) that start in the window
+and returns one line of suggestions, or nothing. Rules: two meetings overlapping 5 minutes or more ("two meetings overlap at
+14:30: A and B"); three or more back to back (gaps under 10 minutes) or 3 hours or more without a break ("3 meetings back to
+back from 09:00 to 11:30", "3 hours of meetings without a break from 09:00"); an important meeting (D27) that another meeting
+ends less than 15 minutes before ("only 10 min free before B at 13:30", not repeated for the later meetings of a run already
+reported). Three findings at most, then "+N more". `brief.sections` appends it as `Calendar: …` to the evening Briefing
+(tomorrow) or, when `briefing_evening` is not set, to the morning one (the rest of today). No travel gaps (no location is
+kept), no calendar writes, no new notice, job or model run; a Briefing that has only a Calendar line is still a Briefing.
+
 **Privacy and forget.** The row is re-checked against the Sensitive pages whenever it is offered, answered or noted, and a
 job run reading `meeting` never sees such a title. `forget(kind=meeting)` blanks the title and upstream id, writes a
 tombstone, blanks every notice drafted from it (prep and note), clears the title, event and upstream id in patrol packets,
@@ -1699,6 +1710,7 @@ in the same commit.
 - **Briefing**：tick 步骤 `brief`（`kernel/brief.py`，在 `dates` 之后；`checkins.tick` 在 `brief` 之后）。偏好（v0.9.9，决定 D24/Q12）：`briefing`（默认 false，总开关）、`briefing_time`（null = 觉醒窗口打开之后有内容时发，即原每日简报；否则 `HH:MM`，须落在觉醒窗口内）、`briefing_midday`/`briefing_evening`（`HH:MM` 或 null 即关）、`briefing_days`（`daily|weekdays`）、`briefing_live`（默认 true）、`briefing_all_clear`（默认 false）、`briefing_weekly`（0–6 或 null，F5 预留，本包不读）；都进 `PREFERENCES_UI`，经 Dashboard 和主会话改。**旧键迁移**（`common.effective`，只读不写）：九个旧键 `brief`、`checkin_enabled`、`checkin_time`、`checkin_days`、`midday_checkin`、`midday_time`、`evening_lookahead`、`evening_time`、`checkin_all_clear` 永远有效且照旧校验；文件里没有某个新键、而有任一旧键时，该新键取 `briefing = brief or checkin_enabled`、`briefing_time = checkin_time if checkin_enabled else null`、`briefing_midday = midday_time if midday_checkin else null`、`briefing_evening = evening_time if evening_lookahead else null`、`briefing_days = checkin_days`、`briefing_live = checkin_enabled`（只有每日简报的文件仍是纯代码、零新增 token）、`briefing_all_clear = checkin_all_clear and checkin_enabled`；一个旧键都没有的文件是新文件，用默认值。第一次写任一 `briefing*` 键时，`kernel/preferences.update` 在同一次写入里先把从旧键读来的新键写出，再删掉九个旧键（未知键和正文保留；写别的键不动旧键），所以从不有两个事实源；校验错误点名正在读的新键（如 `briefing_time`）。模板头部只含新键，模板修订记入 `companion.TEMPLATE_REVISIONS`。首次设置的 helper 是 `briefing`。
 - **槽**：morning、midday（`briefing_midday`）、evening（`briefing_evening`）；`brief.started` 给出开着的槽（昨天的也算，跨午夜）：有时间的槽在其时间后 3 小时内可起草；没有时间的 morning 在用户醒着时可起草，以起草时的本地日为键（所以跨午夜的窗口两端各一条，与原每日简报一致）；evening 是为下一个活跃日的前夜。每个槽起草**一条**代码类别 Notice：topic `muse-brief`、kind `tell`、priority `ordinary`，不受 `ordinary_per_day` 约束（含 0），静默时段、`blocked_topics` 和其他门控照常；**morning 的键仍是 `brief:<本地日>`，标题 `Daily brief`，文本与原每日简报逐字相同**（升级当天已有的简报不会再发一条，`brief.mentioned` 与 `notifier.claim` 的过期检查照旧；`keys.briefing_day`），midday 为 `briefing:<本地日>:midday`、标题 `Midday update`、寿命 6 小时，evening 为 `briefing:<本地日>:evening`、标题 `Heads-up for tomorrow`、寿命 14 小时，Brief me now 见 M28。
 - **文本**（只读 Store，不读宿主、日历或来源；确定性、已脱敏、≤`notifier.TEXT_MAX`）：首行 `<标题> — <本地日>`；morning：到期的 active 目标（Goal 的 `deadline` 字段 ≤ now）、waiting 目标、7 天内已发送未回答的 kind=ask（最多 3 条）、一行带编号的 `Follow-ups`（取自 `followups.items`，最多 9 行，按 `when` 排序；通知 payload `followups` 按编号顺序记 ref，见 Follow-ups）、running/waiting 分派，以及 `reply_debt` 的两行；midday：只列 `when` 落在“上一个槽之后、4 小时内”且 2 天内没有别的通知点名的 follow-ups；evening：`when` 在明天的 follow-ups。没有内容的槽不起草（midday 无论如何），`briefing_all_clear` 为 true 时 morning/evening 发一行 `Nothing needs you.`。先读取偏好：`briefing: false` 直接返回 0（不查 Store），已有该槽 Notice 或没有内容时也返回 0（偏好无效但无内容不报错，有内容才抛错；偏好无效时只处理今天的 morning）。
+- **Calendar 行**（F6，偏好 `calendar_guard`，默认关）：`brief.sections` 在 evening（没有 `briefing_evening` 时在 morning）末尾加 `Calendar: …`，由 `meetings.guard` 从 `meeting` 行算出重叠、连续会议和重要会议前空档不足的建议；见 Meetings 一节。
 - **实时部分**（`briefing_live` 且 `proactive`，作业存在、启用、断路器未开）：槽开始后 `brief.due` 不起草，等 check-in 作业的答复（M28）；`checkins.submit` 起草该槽的那一条（代码部分 + `From your sources:` 部分）；20 分钟内没有答复，或作业缺失/暂停/被熔断，或 `proactive` 为 false，则 `brief.due` 发代码部分并把槽行记为 `done`（`fallback`）；晚到的答复返回 existing，不发第二条。`briefing_live` 为 false 的槽从不建行、从不唤醒作业，所以只有每日简报的用户零新增 token。不新增 cron job，由现有 `muse-deliver` 按原认领、回执和重试流程投递。
 
 ### M48 流程 3 · 工作流机会
