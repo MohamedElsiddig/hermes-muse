@@ -33,3 +33,14 @@ saved, which replaces them. **Brief me now** on the Manage tab is the same Brief
 Project research briefs ([research](research.md)) arrive as `muse-research` notices from the hourly research job;
 when the notice names a brief file (`File: <relative path>`), read it with
 `read(kind=goal_file, id="<slug>/research-<date>.md")` and summarize it.
+
+## Weekly plan
+
+With `briefing_weekly` set to a weekday (0 to 6, Monday is 0; null is off) that day's morning Briefing adds a **Week** block,
+built by code (no model run): what was done and what slipped in the last 7 days, the next 7 days by day (follow-ups, dates and
+meetings), and **Focus**, up to 5 numbered candidates (overdue commitments, goal deadlines within 14 days, waiting goals, open
+loops) with the top 3 starred as picked. If the user answers "focus 1 4 5" (a whole message, 1 to 3 different numbers) Muse
+replaces the picks by code and you confirm in one line; with no reply the starred 3 stand. The following Briefings that week
+show `Focus: <titles>` for picks still open, and the live check reads them first. Change the weekday with `preferences`
+(`briefing_weekly`); it only appears on a day a morning Briefing is sent. Once, when a focus item is something the user wants
+to practise daily, you may offer a repeating reminder for it ([goals](goals.md#follow-ups)); never repeat the offer.

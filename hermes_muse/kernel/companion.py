@@ -13,7 +13,7 @@ import re
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, redact
-from . import claims, commitments, followups, goals, loops, notifier, people, preferences as preference_file, recheck
+from . import brief, claims, commitments, followups, goals, loops, notifier, people, preferences as preference_file, recheck
 from .common import D, H, PACE, clip, preferences
 from .store import keys
 
@@ -182,6 +182,8 @@ def numbered(k, message, now):
     """The [Muse follow-ups] line for a message that is only numbered verbs ("1 done, 2 snooze") when Muse sent a numbered
     Follow-ups list in the last 24 hours (the newest one, which `payload.followups` holds in number order); else None. The
     verbs are applied here, by code, with the hook's short Store wait."""
+    if picks := followups.parse_focus(message):  # "focus 1 4 5": the Week block's candidates, not a Follow-ups list
+        return brief.set_focus(k, picks, now, wait=recheck.HOOK_WAIT)
     pairs = followups.parse(message)
     if not pairs:
         return None
@@ -350,6 +352,7 @@ TEMPLATE_REVISIONS = (
     "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8 (scaffold)
     "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
     "db5647460605b53a99bb389be559b8ee6b3d0d3bf5b09a509b7afd4c91358aef",  # 0.9.9 (the Briefing keys)
+    "bda96115d080dd56052ca55976d1f6bf5a128bac58d6bee2959bd7be8c35f403",  # 0.9.9 (briefing_weekly described)
 )
 
 

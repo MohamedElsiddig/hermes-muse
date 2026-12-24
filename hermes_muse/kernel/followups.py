@@ -357,6 +357,15 @@ def parse(text):
     return [(int(n), verb.lower()) for numbers, verb in ONE.findall(said) for n in re.findall(r"\d+", numbers)]
 
 
+FOCUS = re.compile(r"focus\s+(\d{1,2}(?:(?:\s*,\s*|\s+and\s+|\s+)\d{1,2})*)[\s.]*", re.I)
+
+
+def parse_focus(text):
+    """[n, ...] when the whole message is "focus 1 4 5" (also "focus 1, 4 and 5"), else []; the Week block's list (brief.set_focus) answers it."""
+    said = " ".join(str(text or "").split())
+    return [int(n) for n in re.findall(r"\d+", m.group(1))] if len(said) <= 60 and (m := FOCUS.fullmatch(said)) else []
+
+
 def reply(k, refs, pairs, now, wait=None):
     """Apply a parsed numbered reply to the `refs` of the list (number n is refs[n-1]); the one line the assistant confirms.
     A busy Store (`wait` seconds) applies nothing and says so."""
