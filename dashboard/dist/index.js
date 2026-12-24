@@ -327,8 +327,8 @@ const MUSE_CSS = `
 .muse-fence>.muse-toggle-row{border-top:0}
 /* 11 Permissions save bar: the note wraps instead of the buttons; both buttons stay together
    at the right edge, as in the delivery bar. */
-.muse-fence .muse-savebar{justify-content:flex-end}
-.muse-fence .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
+:is(.muse-fence,.muse-briefing) .muse-savebar{justify-content:flex-end}
+:is(.muse-fence,.muse-briefing) .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
 /* 12 the added-commands and added-tools headings: the Add button sits at the right of its heading (actions top right). */
 .muse-fence-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:20px 0 4px}
 .muse-fence-head>h4{margin:0}
@@ -344,6 +344,21 @@ const MUSE_CSS = `
 }
 /* 14 the ops view buttons end at the same right edge (owner, open question 2). */
 .muse-panel>.muse-views{justify-content:flex-end}
+/* 15 Briefing (v0.9.9): a slot's clock box (the waking-hours box) sits under its switch, flush right; Days and Weekly plan
+   controls end at the same edge. Phone: the box and the controls take the full width. */
+.muse-hours.muse-slot{display:block;padding:0 0 12px}
+.muse-hours.muse-slot>div:first-child{padding-top:0}
+.muse-slot .muse-range>.muse-field::before{content:none}
+.muse-briefing .muse-set{grid-template-columns:minmax(0,1fr) auto}
+.muse-briefing .muse-set-ctl{justify-items:end}
+@media (max-width:760px){.muse-briefing .muse-set{grid-template-columns:minmax(0,1fr)}.muse-briefing .muse-set-ctl{justify-items:stretch}.muse-briefing .muse-set-ctl>*{width:100%}}
+/* 16 Checks (F11): a check row's Edit and Remove end at the right edge; the entry's fields and buttons span to it. */
+.muse-fence ul[aria-label=Checks]>.muse-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding-inline:0}
+.muse-fence ul[aria-label=Checks]>.muse-row>.muse-sub{margin-right:auto}
+.muse-fence ul[aria-label=Checks]>.muse-row .muse-btn{margin:0}
+.muse-fence-form[aria-label="Check entry"]>.muse-field{max-width:none}
+.muse-fence-form[aria-label="Check entry"] :is(.muse-input,.muse-select){width:100%}
+.muse-fence-form[aria-label="Check entry"]>.muse-manage-actions{justify-content:flex-end}
 .muse-disclose{border-top:1px solid var(--muse-border)}
 .muse-disclose:first-child{border-top:0}
 .muse-disclose>summary{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 0;cursor:pointer;list-style:none}
@@ -447,13 +462,13 @@ function museNextBriefText(value) {
 function museCheckinText(status) {
   const n = status && status.notice;
   switch (status && status.state) {
-    case 'requested': case 'offered': return 'Check-in requested. It is on its way and will arrive in chat.';
-    case 'failed': return 'The last check-in did not finish' + (n ? ' (a failure notice was sent).' : '.');
+    case 'requested': case 'offered': return 'Briefing requested. It is on its way and will arrive in chat.';
+    case 'failed': return 'The last Briefing did not finish' + (n ? ' (a failure notice was sent).' : '.');
     case 'done':
-      if (!n) return 'The last check-in is done.';
-      if (n.state === 'scheduled') return 'The check-in is held' + (n.reason ? ' (' + n.reason + ')' : '') + (n.until ? ' until ' + new Date(n.until * 1000).toLocaleTimeString() : '') + '.';
-      if (n.state === 'withdrawn') return 'The check-in was not delivered' + (n.reason ? ': ' + n.reason : '') + '.';
-      return 'The last check-in was ' + (n.state === 'sent' ? 'delivered' : 'queued for delivery') + '.';
+      if (!n) return 'The last Briefing is done.';
+      if (n.state === 'scheduled') return 'The Briefing is held' + (n.reason ? ' (' + n.reason + ')' : '') + (n.until ? ' until ' + new Date(n.until * 1000).toLocaleTimeString() : '') + '.';
+      if (n.state === 'withdrawn') return 'The Briefing was not delivered' + (n.reason ? ': ' + n.reason : '') + '.';
+      return 'The last Briefing was ' + (n.state === 'sent' ? 'delivered' : 'queued for delivery') + '.';
     default: return '';
   }
 }
@@ -729,7 +744,7 @@ const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];  // free-t
 const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
   background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
   start_hour:'Outside these hours Muse holds notices until morning.',
-  daily_max:'Things Muse spots on its own. Your reminders, dates and the brief don\'t count.',
+  daily_max:'Things Muse spots on its own. Your reminders, dates and the Briefing don\'t count.',
   min_gap_minutes:'Muse bundles what it finds and waits at least this long before the next message.',
   ordinary_per_day:'Ordinary notices, including reminders.', time_sensitive_per_day:'Things that matter today, like a payment due.',
   urgent_per_day:'Urgent ones may arrive during quiet hours. More than this are sent as time-sensitive.',
@@ -900,7 +915,7 @@ function museFieldHint(name, schema) {
 const MUSE_FEATURES = [
   ['meeting_prep', 'Meeting prep', 'Before an important meeting, one notice with a short prep file.'],
   ['meeting_capture', 'After-meeting note', 'After an important meeting, Muse asks for the action items.'],
-  ['reply_debt', 'Reply tracking', 'Mail you owe or are owed a reply on for 3+ days shows in the brief.'],
+  ['reply_debt', 'Reply tracking', 'Mail you owe or are owed a reply on for 3+ days shows in the Briefing.'],
   ['runway', 'Deadline runway', 'A nudge 7 days and 2 days before a goal or dated commitment is due.'],
   ['drafts', 'Draft replies', 'A notice may include a reply draft. Nothing is sent until you say “send” in chat.'],
   // shown only when /settings lists the field (a Muse that has the preference)
@@ -912,17 +927,28 @@ function museSwitchDesc(schema) {
   const t = schema && typeof schema.description === 'string' ? schema.description.trim().replace(/^true\s+/i, '') : '';
   return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : '';
 }
-const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0])];
+// v0.9.9 Briefing (R15): [field, clock label, row label, description] per slot; a slot's switch sets its time or null.
+const MUSE_BRIEFING_SLOTS = [['briefing_time', 'Morning', 'Morning at a set time', 'Off: once your waking hours start.'],
+  ['briefing_midday', 'Midday', 'Midday', 'Only when something is due within 4 hours or changed since the last one.'],
+  ['briefing_evening', 'Evening', 'Evening', 'About tomorrow, for the next Briefing day.']];
+const MUSE_BRIEFING_SWITCHES = [['briefing_live', 'Check live sources first', 'One model run reads your live sources and adds what it finds. Off: no model run, records only.'],
+  ['briefing_all_clear', 'Send when nothing needs you', 'A one-line Briefing on quiet days. Off: quiet days stay silent.'],
+  ['calendar_guard', 'Calendar guard', 'Names tomorrow\'s overlapping meetings, long runs without a break and no time to prepare for an important one. Suggestions only; your calendar is never changed.']];
+const MUSE_BRIEFING_DRAFTS = ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_days', 'briefing_weekly'];  // saved with the Briefing button
+const MUSE_BRIEFING_FIELDS = ['briefing', ...MUSE_BRIEFING_DRAFTS, 'briefing_live', 'briefing_all_clear', 'calendar_guard'];
+// Saved apart from the How much button (switches right away, the Briefing with its own button).
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 // fence_hq is optional (only a Muse with the HQ device family has it), so it is not required to show the card.
-const museFenceField = name => MUSE_FENCE_FIELDS.includes(name) || name === 'fence_hq';
+// checks (F11) name a read the patrol already has, so they are edited and saved with the permissions.
+const museFenceField = name => MUSE_FENCE_FIELDS.includes(name) || name === 'fence_hq' || name === 'checks';
 function museFenceOrder(catalog, jobs) { return catalog.jobs.filter(j => (jobs || []).includes(j)); }
 function museFenceInitial(prefs, catalog) {
   const names = catalog.builtins.map(b => b.name), allow = museSavedValue(prefs, 'fence_allow');
   const saved = museSavedValue(prefs, 'fence_jobs'), jobs = {};
   for (const name of names) jobs[name] = museFenceOrder(catalog, saved && Array.isArray(saved[name]) ? saved[name] : catalog.command_jobs);
-  const commands = museSavedValue(prefs, 'fence_commands'), web = museSavedValue(prefs, 'fence_web_jobs'), tools = museSavedValue(prefs, 'fence_tools');
-  return {on: museSavedValue(prefs, 'fence') !== false, hq: museSavedValue(prefs, 'fence_hq') === true, allow: Array.isArray(allow) ? names.filter(n => allow.includes(n)) : names, jobs,
+  const commands = museSavedValue(prefs, 'fence_commands'), web = museSavedValue(prefs, 'fence_web_jobs'), tools = museSavedValue(prefs, 'fence_tools'), checks = museSavedValue(prefs, 'checks');
+  return {checks: Array.isArray(checks) ? checks.map(c => ({...c})) : [], checkForm: null, on: museSavedValue(prefs, 'fence') !== false, hq: museSavedValue(prefs, 'fence_hq') === true, allow: Array.isArray(allow) ? names.filter(n => allow.includes(n)) : names, jobs,
     commands: Array.isArray(commands) ? commands.map(c => ({...c})) : [], tools: Array.isArray(tools) ? tools.map(t => ({...t})) : [],
     web: museFenceOrder(catalog, Array.isArray(web) ? web : catalog.web_jobs), form: null, toolForm: null};
 }
@@ -940,7 +966,28 @@ function museFenceChanges(draft, prefs, catalog) {
   }
   if (!same(draft.commands, initial.commands)) changes.fence_commands = draft.commands;
   if (!same(draft.web, initial.web)) changes.fence_web_jobs = draft.web;
+  if (!same(draft.checks, initial.checks)) changes.checks = draft.checks;
   return changes;
+}
+function museCheckForm(c) {
+  const e = c || {}, num = v => typeof v === 'number' ? String(v) : '';
+  return {name: e.name || '', how: e.how || '', hint: e.hint || '', every: String(e.every_hours ?? 24), above: num(e.above), below: num(e.below), error: null};
+}
+// One check entry from its form, with the server's rules (fence_rules.check); `taken` holds the other checks' names.
+function museCheckParse(f, taken) {
+  const name = f.name.trim(), bad = (field, message) => ({error: {field: 'check-' + field, message}});
+  if (!/^[a-z0-9-]{1,40}$/.test(name)) return bad('name', 'Name must be 1-40 characters of a-z, 0-9, -.');
+  if (taken.includes(name)) return bad('name', name + ' is used twice; pick another name.');
+  if (!f.how) return bad('how', 'Choose a read the patrol may use (a built-in, or a command or tool you added).');
+  if (f.hint.trim().length > 200) return bad('hint', 'What to read must be text of at most 200 characters.');
+  if (!/^\d+$/.test(f.every.trim()) || +f.every < 1 || +f.every > 168) return bad('every', 'Every must be a whole number of hours from 1 to 168.');
+  const limit = {};
+  for (const k of ['above', 'below']) {
+    const t = f[k].trim(), v = Number(t);
+    if (t !== '' && !(isFinite(v) && Math.abs(v) < 1e15)) return bad(k, (k === 'above' ? 'Above' : 'Below') + ' must be a number, or empty for no limit.');
+    limit[k] = t === '' ? null : v;
+  }
+  return {entry: {name, how: f.how, hint: f.hint.trim(), every_hours: +f.every, ...limit}};
 }
 function museFenceForm(entry, catalog) {
   const e = entry || {};
@@ -1077,6 +1124,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const ideaDismissToken = React.useRef(0);
     const [settings, setSettings] = React.useState(null);
     const [fenceState, setFenceState] = React.useState(null);
+    const [briefState, setBriefState] = React.useState(null);  // unsaved Briefing times, days and weekly plan
     const settingsToken = React.useRef(0);
     const savingSettings = React.useRef(false);
     const [capabilitiesWrites, setCapabilitiesWrites] = React.useState(null);
@@ -1961,8 +2009,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, open loops, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
         h('p', {className:'muse-sub'}, 'Say "remind me…" in chat and the reminder is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat ("done" moves it to the next time, "drop it" ends it) and can say what to prepare: a background check readies the answer by the due time, and if it cannot you still get the plain reminder. A reminder with an exact time arrives then, even in quiet hours (you can switch that off); a day alone means 09:00, or when your waking hours start if later.'),
         h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
-        h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: a daily brief, check-ins at times you choose (Check in now asks right away), deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies, keep in touch (a "Cadence: every 2 weeks" line on a person page), decision review (a "Review:" date under a decision), and travel and renewals noted from your mail (dates only; Muse never pays, cancels or books). Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
-        h('p', {className:'muse-sub'}, 'Follow-ups is one list of everything waiting on you, in the Goals tab: Done, Snooze or Drop, and Undo for 10 minutes. In chat, answer the numbered list in the daily brief with "1 done" or "2 and 3 drop". Say "help me keep X fresh" for a spaced review after 1, 3, 7 and 21 days.'),
+        h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: the Briefing, one message in the morning with what needs you, and if you like at midday and in the evening, with a weekly plan and a calendar guard (Brief me now asks right away); checks the patrol reads on a schedule, such as disk use; deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies, keep in touch (a "Cadence: every 2 weeks" line on a person page), decision review (a "Review:" date under a decision), and travel and renewals noted from your mail (dates only; Muse never pays, cancels or books). Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
+        h('p', {className:'muse-sub'}, 'Follow-ups is one list of everything waiting on you, in the Goals tab: Done, Snooze or Drop, and Undo for 10 minutes. In chat, answer the numbered list in the Briefing with "1 done" or "2 and 3 drop". Say "help me keep X fresh" for a spaced review after 1, 3, 7 and 21 days.'),
         h('p', {className:'muse-sub'}, 'A background model in Settings runs the routine background checks on another, cheaper model; chat, nightly review, research and weekly summaries keep your main model. Leave it empty to use the chat model.'),
         h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
         h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; follow-ups, commitments, open loops and annual dates are in the Goals tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
@@ -2222,12 +2270,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const checkinCard = writes => {
       if (!museCanWrite(writes, 'checkin')) return null;
       const c = checkin && checkin.identity === manageIdentity ? checkin : {pending: false, status: null, error: ''};
-      const kids = [button('Check in now', askCheckin, c.pending, 'primary', {key:'action', 'aria-label':'Check in now', 'aria-describedby':'muse-checkin-desc'}),
+      const kids = [button('Brief me now', askCheckin, c.pending, 'primary', {key:'action', 'aria-label':'Brief me now', 'aria-describedby':'muse-checkin-desc'}),
         h('p', {key:'text', id:'muse-checkin-desc', className:'muse-small'}, 'Muse checks your records and live sources now. The answer arrives in chat, even at night.')];
       const line = museCheckinText(c.status);
       if (line) kids.push(h('p', {key:'status', role:'status', className:'muse-small'}, line));
-      if (c.error) kids.push(cardAlert('error', 'Could not ask for a check-in.', c.error, askCheckin, c.pending));
-      return h('section', {key:'checkin', className:'muse-summary-checkin', 'aria-label':'Check in now', 'aria-busy': c.pending ? true : undefined}, ...kids);
+      if (c.error) kids.push(cardAlert('error', 'Could not ask for a Briefing.', c.error, askCheckin, c.pending));
+      return h('section', {key:'checkin', className:'muse-summary-checkin', 'aria-label':'Brief me now', 'aria-busy': c.pending ? true : undefined}, ...kids);
     };
     const learningCard = writes => {
       if (!museCanWrite(writes, 'learning')) return null;
@@ -2345,7 +2393,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             button('Retry', () => loadSettings()), true);
         } else {
           const fieldSchemas = prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
-          const showBrief = writes.includes('brief');
+          const canEdit = name => writes.includes(name) && Boolean(fieldSchemas[name]);
+          const showBriefing = canEdit('briefing');
+          const showBrief = !showBriefing && writes.includes('brief');  // a Muse before the Briefing keeps its Daily brief switch
           // only number and topic fields have a generic control; booleans are switches or live in their own card (fence_hq)
           const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !museFenceField(name) && writes.includes(name)
             && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer') || MUSE_TEXT_FIELDS.includes(name)));
@@ -2354,7 +2404,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
           const showFence = Boolean(fenceCatalog) && MUSE_FENCE_FIELDS.every(name => writes.includes(name) && fieldSchemas[name]);
           const featureRows = MUSE_FEATURES.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
-          if (showBrief || showTimed || showDelivery || showFence || featureRows.length) {
+          if (showBriefing || showBrief || showTimed || showDelivery || showFence || featureRows.length) {
             const brief = !!(prefs.values && prefs.values.brief === true);
             const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
             const descId = 'muse-brief-desc';
@@ -2466,7 +2516,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const desired = settingsCurrent.desired || {};
             const desiredKeys = Object.keys(desired);
             const alertAt = settingsCurrent.stale ? 'top' : !settingsCurrent.saveError ? '' :
-              desiredKeys.some(museFenceField) ? 'fence' : desiredKeys.some(k => !MUSE_SWITCH_FIELDS.includes(k)) ? 'delivery' : 'top';
+              desiredKeys.some(museFenceField) ? 'fence' : desiredKeys.some(k => MUSE_BRIEFING_FIELDS.includes(k)) ? 'briefing' : desiredKeys.some(k => !MUSE_SWITCH_FIELDS.includes(k)) ? 'delivery' : 'top';
             const alertNode = where => alertAt === where ? alerts : null;
             const stateLine = (name, on) => {
               const busy = settingsCurrent.saving && desired[name] !== undefined, flash = savedFlash === name;
@@ -2475,13 +2525,13 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               busy ? 'Saving…'
                 : flash ? [icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})], {key:'i'}), 'Saved · ' + (on ? 'On' : 'Off')] : (on ? 'On' : 'Off'));
             };
-            const toggleRow = (id, name, label, desc, on, extra) => h('div', {key: name, className:'muse-toggle-row'},
+            const toggleRow = (id, name, label, desc, on, extra, to = Boolean) => h('div', {key: name, className:'muse-toggle-row'},
               h('label', {className:'muse-toggle'},
                 h('span', {className:'muse-set-label'}, label),
                 h('span', {id: id + '-desc', className:'muse-help'}, desc),
                 stateLine(name, on),
                 h('input', {id, type:'checkbox', role:'switch', checked: on, disabled, 'aria-describedby': id + '-desc',
-                  onChange: e => saveSettings({[name]: Boolean(e.target.checked)})})), extra);
+                  onChange: e => saveSettings({[name]: to(e.target.checked)})})), extra);
             const nextBrief = brief && museNextBriefText(data.next_brief);
             const briefCard = showBrief && toggleRow('muse-brief', 'brief', 'Daily brief', 'A short daily brief each morning in your waking hours.', brief,
               nextBrief && h('p', {className:'muse-sub muse-next-brief'}, 'Next brief: ' + nextBrief));
@@ -2497,6 +2547,65 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('div', {className:'muse-set-ctl'}, control), after);
             const fieldError = name => h('p', {key: name + '-err', id: 'muse-pref-' + name + '-error', role:'alert', className:'muse-field-error'}, fieldInfo[name].parsed.error);
             const noneRaw = name => museIsNullable(fieldInfo[name].schema) ? '' : '0';
+            let briefingCard = null;
+            if (showBriefing) {
+              // A draft entry lives while the value it was staged against is unchanged (a switch saved here keeps the others).
+              const saved = n => museSavedValue(prefs, n), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+              const mine = briefState && briefState.key === settingsCurrent.identity ? briefState : null;
+              const bd = mine ? Object.fromEntries(Object.entries(mine.values).filter(([n]) => same(mine.saved[n], saved(n)))) : {};
+              const setBrief = patch => setBriefState({key: settingsCurrent.identity, saved: Object.fromEntries(MUSE_BRIEFING_DRAFTS.map(n => [n, saved(n)])), values: {...bd, ...patch}});
+              const num = n => typeof saved(n) === 'number' ? saved(n) : 0, win = [num('start_hour') * 60 + num('start_minute'), num('end_hour') * 60 + num('end_minute')];
+              const inside = t => win[0] === win[1] || (win[0] < win[1] ? t >= win[0] && t < win[1] : t >= win[0] || t < win[1]);  // common._inside
+              const changes = {}, errors = {};
+              for (const [name] of MUSE_BRIEFING_SLOTS) {
+                if (!canEdit(name) || typeof saved(name) !== 'string') continue;
+                const text = name in bd ? bd[name] : saved(name), t = museParseTime(text, 'start', 15);
+                // the server refuses a slot outside the waking window only while the Briefing is on (common.check_preferences)
+                errors[name] = t === null ? 'Use HH:MM in 15-minute steps, for example 07:30.' : saved('briefing') === true && !inside(t)
+                  ? museHour(t / 60) + ' is outside the waking window ' + museHour(win[0] / 60) + ' to ' + museHour(win[1] / 60) + '; move the time or the window.' : '';
+                if (t !== null && museHour(t / 60) !== saved(name)) changes[name] = museHour(t / 60);
+              }
+              for (const name of ['briefing_days', 'briefing_weekly']) if (canEdit(name) && name in bd && !same(bd[name], saved(name))) changes[name] = bd[name];
+              const bad = Object.values(errors).filter(Boolean).length, dirty = Object.keys(changes).length + bad > 0;
+              // a switched-on slot starts at its usual time, or the window's start when that is outside it
+              const slotStart = name => { const t = museParseTime({briefing_midday: '13:00', briefing_evening: '20:30'}[name] || '', 'start', 15);
+                return t !== null && inside(t) ? museHour(t / 60) : museHour(win[0] % 1440 / 60); };
+              const clock = (name, label) => {
+                const id = 'muse-' + name + '-clock', text = name in bd ? bd[name] : saved(name), t = museParseTime(text, 'start', 15);
+                const bump = d => setBrief({[name]: museHour(((((t === null ? win[0] : t) + d) % 1440) + 1440) % 1440 / 60)});
+                return h('div', {className:'muse-hours muse-slot'}, h('div', {className:'muse-range'},
+                  h('span', {className:'muse-field muse-time'},
+                    h('label', {htmlFor: id, className:'muse-sr'}, label + ' time'),
+                    h('span', {className:'muse-limit'}, h('span', {className:'muse-stepper'},
+                      h('button', {type:'button', disabled, 'aria-label': label + ' time 15 minutes earlier', onClick: () => bump(-15)}, '−'),
+                      h('input', {id, className:'muse-input', type:'time', step: 900, value: text, disabled,
+                        'aria-invalid': errors[name] ? true : undefined, 'aria-describedby': errors[name] ? id + '-error' : undefined,
+                        onChange: e => setBrief({[name]: e.target.value})}),
+                      h('button', {type:'button', disabled, 'aria-label': label + ' time 15 minutes later', onClick: () => bump(15)}, '+'))))),
+                  errors[name] && h('p', {id: id + '-error', role:'alert', className:'muse-field-error'}, errors[name]));
+              };
+              const nextBriefing = saved('briefing') === true && museNextBriefText(data.next_brief);
+              const days = 'briefing_days' in bd ? bd.briefing_days : saved('briefing_days'), weekly = 'briefing_weekly' in bd ? bd.briefing_weekly : saved('briefing_weekly');
+              briefingCard = h('section', {className:'muse-briefing', 'aria-label':'Briefing'},
+                h('div', {className:'muse-card'},
+                  toggleRow('muse-briefing', 'briefing', 'Briefing', 'One message with what needs you: goals, questions, follow-ups and what your sources add. Nothing is sent when nothing needs you.',
+                    saved('briefing') === true, nextBriefing && h('p', {className:'muse-sub muse-next-brief'}, 'Next Briefing: ' + nextBriefing)),
+                  ...MUSE_BRIEFING_SLOTS.filter(([name]) => canEdit(name)).map(([name, short, label, desc]) => toggleRow('muse-' + name, name, label, desc,
+                    typeof saved(name) === 'string', typeof saved(name) === 'string' && clock(name, short), on => on ? slotStart(name) : null)),
+                  canEdit('briefing_days') && setRow('briefing_days', 'Days', 'The evening Briefing is about the next such day.',
+                    seg('Briefing days', [['daily', 'Every day'], ['weekdays', 'Weekdays']], days, v => setBrief({briefing_days: v}), 'radio', disabled)),
+                  canEdit('briefing_weekly') && setRow('briefing_weekly', 'Weekly plan', 'That morning\'s Briefing adds a Week block: done, slipped, the next 7 days and three things to focus on.',
+                    h('select', {id:'muse-briefing-weekly', className:'muse-select', value: weekly === null || weekly === undefined ? '' : String(weekly), disabled, 'aria-label':'Weekly plan day',
+                      onChange: e => setBrief({briefing_weekly: e.target.value === '' ? null : Number(e.target.value)})},
+                      h('option', {value: ''}, 'Off'), ...MUSE_WEEKDAYS.map((d, i) => h('option', {key: d, value: String(i)}, d)))),
+                  ...MUSE_BRIEFING_SWITCHES.filter(([name]) => canEdit(name)).map(([name, label, desc]) => toggleRow('muse-' + name, name, label, desc, saved(name) === true))),
+                alertNode('briefing'),
+                MUSE_BRIEFING_DRAFTS.some(canEdit) && h('div', {className:'muse-savebar' + (dirty ? ' dirty' : '')},
+                  h('span', {className:'muse-help'}, 'Times, days and the weekly plan save with this button. Switches save right away.'),
+                  dirty && badge('Unsaved Briefing changes', 'warn', {role:'status'}),
+                  button('Discard Briefing changes', () => setBriefState(null), disabled || !dirty),
+                  button('Save Briefing', () => saveSettings(changes), disabled || bad > 0 || !Object.keys(changes).length, 'primary')));
+            }
             const ends = ['start', 'end'].filter(end => hasField(end + '_hour'));
             const hoursNode = ends.length > 0 && (() => {
               // while a box is invalid the day bar and overnight note show the saved window, never a stale draft
@@ -2598,7 +2707,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               // A draft outlives revision bumps (a switch saved on this page) only while the fence fields it was staged against are
               // unchanged; if chat or another tab changed any of them, it is dropped so it can never re-widen them.
               const key = settingsCurrent.identity;
-              const base = JSON.stringify([...MUSE_FENCE_FIELDS, 'fence_hq'].map(n => museSavedValue(prefs, n)));
+              const base = JSON.stringify([...MUSE_FENCE_FIELDS, 'fence_hq', 'checks'].map(n => museSavedValue(prefs, n)));
               const mine = fenceState && fenceState.key === key ? fenceState : null;
               const fenceStale = Boolean(mine && mine.base !== base);
               const fd = mine && !fenceStale ? mine.draft : museFenceInitial(prefs, fenceCatalog);
@@ -2613,8 +2722,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('input', {type:'checkbox', checked: jobs.includes(job), disabled, 'aria-label': legend + ': ' + job,
                     onChange: () => onChange(museFenceOrder(fenceCatalog, toggle(jobs, job)))}), ' ' + job)));
               const fieldError = name => form.error && form.error.field === name ? form.error : null;
-              const formField = (name, label, hint, control) => {
-                const id = 'muse-fence-' + name, err = fieldError(name);
+              const formField = (name, label, hint, control, err = fieldError(name)) => {
+                const id = 'muse-fence-' + name;
                 return h('div', {key: name, className:'muse-field'},
                   h('label', {htmlFor: id, className:'muse-field-label'}, label),
                   control(id, hint ? id + '-hint' + (err ? ' ' + id + '-error' : '') : (err ? id + '-error' : undefined), Boolean(err)),
@@ -2728,6 +2837,44 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                     if (error || parsed.error) { setFence({toolForm: {...toolForm, error: error || parsed.error}}); return; }
                     setFence({tools: [...fd.tools, {name, jobs: toolForm.jobs, ...(Object.keys(parsed.args).length ? {args: parsed.args} : {})}], toolForm: null});
                   }, disabled, 'primary'), button('Cancel tool', () => setFence({toolForm: null}), disabled))),
+                // F11 checks: `how` is one of the reads the patrol may use under the SAVED permissions (GET /settings fence.reads)
+                // shortcut: a command or tool added in this unsaved draft is not offered until saved; offer the draft's too if users ask.
+                ...(canEdit('checks') ? (() => {
+                  const reads = Array.isArray(fenceCatalog.reads) ? fenceCatalog.reads : [], cf = fd.checkForm;
+                  const setCheck = patch => setFence({checkForm: {...cf, ...patch, error: null}});
+                  const err = name => cf && cf.error && cf.error.field === name ? cf.error : null;
+                  const input = (name, key, label, hint, extra) => formField(name, label, hint, (id, describedBy, invalid) =>
+                    h('input', {id, className:'muse-input', type:'text', value: cf[key], disabled, ref: key === 'name' ? focusRef('fence:check') : undefined, ...extra,
+                      'aria-describedby': describedBy, 'aria-invalid': invalid ? true : undefined, onChange: e => setCheck({[key]: e.target.value})}), err(name));
+                  const saveCheck = () => {
+                    const parsed = museCheckParse(cf, fd.checks.filter((c, i) => i !== cf.edit).map(c => c.name));
+                    if (parsed.error) { setFence({checkForm: {...cf, error: parsed.error}}); return; }
+                    setFence({checks: cf.edit === undefined ? [...fd.checks, parsed.entry] : fd.checks.map((c, i) => i === cf.edit ? parsed.entry : c), checkForm: null});
+                  };
+                  return [
+                    h('div', {key:'ch', className:'muse-fence-head'}, h('h4', null, 'Checks'),
+                      !cf && button('Add check', () => setFence({checkForm: museCheckForm(null)}), disabled || fd.checks.length >= 10)),
+                    h('p', {key:'cd', className:'muse-sub'}, 'Things the patrol reads on a schedule, such as disk use, with a read it may already use. A reading past a limit reaches you as a notice; Muse never fixes anything. Up to 10.'),
+                    fd.checks.length === 0 ? h('p', {key:'cn', className:'muse-sub'}, 'No checks.') :
+                      h('ul', {key:'cl', className:'muse-list', 'aria-label':'Checks'}, ...fd.checks.map((c, i) => h('li', {key: c.name, className:'muse-row'},
+                        h('strong', null, breakable(c.name)), ' ', h('code', null, breakable(c.how)),
+                        h('span', {className:'muse-sub'}, ' · every ' + (c.every_hours ?? 24) + ' h' + (typeof c.above === 'number' ? ' · above ' + c.above : '')
+                          + (typeof c.below === 'number' ? ' · below ' + c.below : '') + (reads.includes(c.how) ? '' : ' · its read is not allowed now, so it is skipped')),
+                        button('Edit', () => setFence({checkForm: {...museCheckForm(c), edit: i}}), disabled, 'secondary', {'aria-label':'Edit check ' + c.name}),
+                        button('Remove', () => setFence({checks: fd.checks.filter((x, j) => j !== i), checkForm: null}), disabled, 'secondary', {'aria-label':'Remove check ' + c.name})))),
+                    cf && h('div', {key:'cf', className:'muse-fence-form', role:'group', 'aria-label':'Check entry'},
+                      input('check-name', 'name', 'Name', 'Letters a-z, digits and -, for example disk-root.'),
+                      formField('check-how', 'Read', reads.length ? 'A read the patrol may use; add more above and save first.' : 'The patrol may use no read yet: add a command or tool above and save first.',
+                        (id, describedBy, invalid) => h('select', {id, className:'muse-select', value: cf.how, disabled, 'aria-describedby': describedBy,
+                          'aria-invalid': invalid ? true : undefined, onChange: e => setCheck({how: e.target.value})},
+                          h('option', {value: ''}, 'Choose a read'), ...[...new Set([...reads, ...(cf.how ? [cf.how] : [])])].map(r => h('option', {key: r, value: r}, r))), err('check-how')),
+                      input('check-hint', 'hint', 'What to read', 'At most 200 characters, for example percent used on /.', {maxLength: 200}),
+                      input('check-every', 'every', 'Every (hours)', 'A whole number from 1 to 168.', {inputMode: 'numeric'}),
+                      input('check-above', 'above', 'Tell me above', 'A number, or empty for no limit.', {inputMode: 'decimal'}),
+                      input('check-below', 'below', 'Tell me below', 'A number, or empty for no limit.', {inputMode: 'decimal'}),
+                      h('div', {className:'muse-manage-actions'}, button(cf.edit === undefined ? 'Add to checks' : 'Update check', saveCheck, disabled, 'primary'),
+                        button('Cancel check', () => setFence({checkForm: null}), disabled)))];
+                })() : []),
                 refused.length ? h('div', null,
                   h('h4', null, 'Refused recently'),
                   h('p', {className:'muse-sub'}, 'Tools your background jobs called in the last 7 days that Muse refused. Allow one only if it only reads; this fills the form above and saves nothing until you save.'),
@@ -2749,6 +2896,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('div', {className:'muse-group-head'}, h('h2', {id: 'muse-g-' + id + '-h', className:'muse-h2', tabIndex: -1}, title), help && h('span', {className:'muse-small'}, help)), ...kids);
             const groups = [
               (hoursNode || briefCard || timedCard) && ['when', 'When Muse reaches you', '', h('div', {key:'c', className:'muse-card'}, hoursNode, briefCard, timedCard)],
+              briefingCard && ['briefing', 'Briefing', 'Switches save right away', briefingCard],
               deliveryCard && ['much', 'How much', '', deliveryCard],
               featureRows.length > 0 && ['own', 'What Muse does on its own', 'Switches save right away', h('div', {key:'c', className:'muse-card'}, featuresCard)],
               fenceCard && ['access', 'What background jobs may use', '', fenceCard],
@@ -2781,7 +2929,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const node = globalThis.document && globalThis.document.getElementById('muse-g-' + id + '-h');
       if (node) { node.scrollIntoView({block:'start'}); node.focus(); }
     };
-    // R1: one line on how Muse reaches you, what comes next, health, and Check in now.
+    // R1: one line on how Muse reaches you, what comes next, health, and Brief me now.
     const summaryCard = (writes, data) => {
       const prefs = data && data.preferences && data.preferences.valid ? data.preferences : null;
       const kids = [];
@@ -2792,7 +2940,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         const line = [first, t.featuresTotal ? t.featuresOn + ' of ' + t.featuresTotal + ' features on' : ''].filter(Boolean).join(' · ');
         const next = values.brief === true && museNextBriefText(data.next_brief);
         kids.push(h('div', {key:'main'}, line && h('p', {className:'muse-summary-line'}, line + '.'),
-          next && h('p', {className:'muse-help muse-summary-next'}, 'Next brief ' + next + '.'), healthChip()));
+          next && h('p', {className:'muse-help muse-summary-next'}, 'Next Briefing ' + next + '.'), healthChip()));
       } else kids.push(h('div', {key:'main'}, healthChip()));
       kids.push(checkinCard(writes));
       if (health && health.available !== false && (health.level === 'medium' || health.level === 'high')) {
@@ -2841,7 +2989,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const settingsData = settings && settings.identity === manageIdentity && settings.status === 'ready' ? settings.data : null;
       const nextBrief = settingsData && settingsData.preferences && museSavedValue(settingsData.preferences, 'brief') === true && museNextBriefText(settingsData.next_brief);
       const coming = [
-        nextBrief && ['brief', 'Daily brief', nextBrief],
+        nextBrief && ['brief', 'Briefing', nextBrief],
         waiting && waiting.notices > 0 && ['wait', plural(waiting.notices, 'notice') + ' waiting to send', 'Sent when quiet hours, limits and pacing allow.'],
         resting.length > 0 && ['rest', plural(resting.length, 'topic') + ' resting', resting.map(t => t.topic).join(', ')],
       ].filter(Boolean);

@@ -1397,7 +1397,15 @@ shows an Unsaved changes badge, Discard resets drafts, and Save sends only chang
 When brief is on and `next_brief` is present, the Daily brief card shows a plain `Next brief: YYYY-MM-DD HH:MM`
 line; a save response that carries `next_brief` updates it and one that omits it keeps the current line.
 A 409 conflict shows Changed elsewhere with Reload (which clears drafts), and invalid or unparseable preferences
-never render guessed controls. Below the settings card the Manage tab has a Recent notices card (sent
+never render guessed controls. Since 0.9.9 a Muse whose `/settings` lists `briefing` gets a Briefing group instead of the Daily brief switch: the
+Briefing switch (with `Next Briefing: …`), Morning at a set time, Midday and Evening (each a switch that writes the slot's
+`HH:MM` or null, and, when on, the waking-hours clock box with 15-minute steps; a time outside the waking window is refused on
+the row while the Briefing is on, as the server does), Days, Weekly plan (Off or a weekday), and switches for live sources,
+the all-clear and the calendar guard. Switches save right away; times, days and the weekly plan save with the group's own
+button. Only `briefing*` and `calendar_guard` keys are written; the server still reads the old keys as aliases. Check In Now
+is Brief me now (same `POST /checkin`). Background job permissions gains a Checks editor (up to 10, add, edit, remove; `how`
+is a select of `GET /settings` `fence.reads`, the reads the patrol may use under the saved fence; the server's rules are
+shown inline) saved with Save permissions. Below the settings card the Manage tab has a Recent notices card (sent
 model-category rows rateable Useful / Not useful / Stop with an inline stop confirm; code-category rows
 read-only; a rated row shows plain `Rated: Useful` / `Rated: Not useful` / `Rated: Stopped` text), a Commitments
 card (Done / Drop, an inline Forget confirm, optional finished fold via `state=all`), a Learned quieting card
