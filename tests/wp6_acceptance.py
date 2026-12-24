@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import closing
 from types import SimpleNamespace
@@ -621,7 +622,7 @@ def part_hooks(home, ids):
           {"after": after_dismiss, "dismissed": dismissed})
 
     # T15: read-only hint lines for open commitments due today / reminded in the last day and annual dates on a lead day.
-    from datetime import timedelta, timezone
+    from datetime import timedelta
     from hermes_muse import hooks as hook_module
     from hermes_muse.kernel import commitments as hook_commitments, dates as hook_dates
     from hermes_muse.kernel.common import patch as hook_patch
@@ -1128,7 +1129,7 @@ def part_v07_drafts(base):
                        [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron")])
     adapter = HostAdapter(home)
     k = Kernel(home, adapter=adapter)
-    now = time.time()
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()  # inside the waking window, whatever the wall clock
     made = deck.check_draft({"channel": "email", "to": ["ana@example.test"], "subject": "Re: Lease"}, "Hi Ana, signing Thursday.",
                             {"reply": {"with": ["ana@example.test"]}}, "Ana asked for the lease")
     n = notifier.draft(k, text="Ana asked for the lease", title="Lease", upstream_id="wp6-v07-draft", topic="lease", extra={"card": {"draft": made}}, now=now)
@@ -1180,7 +1181,7 @@ def part_v07_buttons(base):
         db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
                        [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
     k = Kernel(home, adapter=HostAdapter(home))
-    now = time.time()
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()  # inside the waking window, whatever the wall clock
     n = notifier.draft(k, text="Which host should I use", title="Host", upstream_id="wp6-v07-ask", topic="hosting", kind="ask",
                        options=["Wait", "Retry"], recommendation="Retry", now=now)
     for e in notifier.claim(k, {"id": "v07-deliver", "deliver": "bot-chat"}, "wp6-v07-buttons", now + 1):
