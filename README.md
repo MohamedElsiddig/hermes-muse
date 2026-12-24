@@ -94,6 +94,7 @@ With `interactive` (on by default) a due reminder, open loop or annual date is c
 
 ### Follow-ups, reviews and the other 0.9.8 helpers
 
+- **Calendar guard** (`calendar_guard`, off): the evening Briefing (the morning one if you have no evening slot) gets one Calendar line about tomorrow: meetings that overlap, three or more back to back or three hours without a break, and an important meeting with under 15 minutes free before it. Suggestions only; your calendar is never changed.
 - **Follow-ups** (always on): reminders, open loops, coming dates and suggestions to answer are one list on the Goals tab, with the same Done, Snooze and Drop everywhere and Undo for 10 minutes. The Briefing numbers it, so you can reply "1 done, 2 snooze".
 - **Why**: "why did I get this?" or "why didn't I hear about X?" is answered in one plain sentence from Muse's decision log, also shown next to recent notices.
 - **Spaced review**: "help me keep X fresh" asks you about X after 1, 3, 7 and 21 days; for a weekly plan or learning goal Muse may offer one daily practice reminder.
