@@ -426,9 +426,9 @@ def _refusal(k, e, job, now, counts=PREP_COUNTS, cap=PREP_DAILY):
 
 
 def _expired(p, prep, now):
-    """Whether the wait for a prepared run is over: for an exact-time reminder the due time when no packet has offered it, else
-    PREP_ON_TIME_GRACE after the due time; for any other, 20 minutes
-    after the packet offered it, or an hour after the request while no packet has (several prepared reminders queue, one per period)."""
+    """Whether the wait for a prepared run is over. Exact-time reminder: at the due time if no packet has taken it (state
+    `requested`), PREP_ON_TIME_GRACE after it once offered. Any other: PREP_TIMEOUT after the packet offered it, or PREP_QUEUE
+    after the request while none has (several prepared reminders queue, one per period)."""
     if p.get("timed"):
         return now - p["due_at"] >= (PREP_ON_TIME_GRACE if prep.get("state") == "offered" else 0)
     return now - prep["offered_at"] >= PREP_TIMEOUT if prep.get("offered_at") else now - prep["at"] >= PREP_QUEUE

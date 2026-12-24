@@ -473,7 +473,7 @@ def _until(k, q, now):
 def prep_tick(k, now):
     """Tick step `prep`: a waiting prepared run past its `until` falls back; with `interactive` on (and `proactive`), each
     scheduled code `tell` notice of PREP_TOPICS that becomes eligible within 15 minutes gets one request (state `requested`,
-    `until` = 5 minutes on for an exact-time one, else 20) and the check-in job is woken once. A refusal (job off, cost
+    `until` = the due time for an exact-time one (due + 120 s once a run has taken it, `offer_notice`), else 20 minutes on) and the check-in job is woken once. A refusal (job off, cost
     breaker, daily cap, a Sensitive person) leaves the plain text. Returns how many notices moved."""
     n, timed_out = 0, False
     scheduled = k.store.query("notice", state="scheduled")
