@@ -1,8 +1,10 @@
 """Why: a read-only trace of a notice, packet item or any entity back to its packet, rule annotation,
 stored result and current live notice. Never writes, never reads preferences."""
 import json
+from datetime import datetime, timezone
 
 from . import candidates, notifier
+from .common import local_day
 from .store import keys
 
 EVENTS, LIMIT = 20, 12000
@@ -17,20 +19,75 @@ def _number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def decisions(store, since=0):
-    """The decision log (kernel.candidates) newest first: ids, enums and numbers only, never text."""
+# One plain sentence per reason (R11). {at} is " until 18:00" (or "" when the row has no time); no notice text ever goes in.
+SAY = {
+    "no_evidence": "Not sent: it had no evidence behind it", "expired": "Not sent: it was out of date",
+    "duplicate": "Not sent: you already heard about this", "below_threshold": "Not sent: it did not seem important enough",
+    "no_decision_value": "Not sent: there was nothing for you to decide", "interest_closed": "Withdrawn: you stopped following that interest",
+    "learned_quiet": "Not sent: you rated this kind of notice stop or not useful", "topic_blocked": "Not sent: the topic is blocked in your settings",
+    "priority_off": "Not sent: notices of this priority are off in your settings", "brief_stale": "Held back: the daily brief was out of date",
+    "evidence_stale": "Held back: its evidence got too old to send as it was", "quiet_hours": "Held for quiet hours{at}",
+    "budget": "Held{at}: today's limit for this kind of notice is reached", "cooldown": "Held{at}: a similar notice went out recently",
+    "withdrawn": "Withdrawn before it was sent", "private_context_wrong_channel": "Not sent: it is private and this route is not a private chat",
+    "daily_max": "Held{at}: today's limit of proactive notices is reached", "reserve": "Held{at}: the rest of today is kept for later",
+    "min_gap": "Held{at}: too soon after the last notice", "active_user": "Held{at}: you were typing",
+    "presence_active": "Held{at}: you were busy in the app", "urgent_bypass": "Sent now: it was urgent",
+    "cooldown_active": "Held{at}: this topic is resting after a recent notice", "already_offered_ignored": "Held{at}: a question on this topic is still unanswered",
+    "proactive_off": "Not sent: proactive notices are off", "recheck_pending": "Held{at}: being double-checked before sending",
+    "recheck_approved": "Checked again and approved", "recheck_revised": "Checked again and reworded", "recheck_suppressed": "Not sent: the last check found it no longer needed",
+    "recheck_deferred": "Held{at}: the last check moved it later", "recheck_uncited": "Held{at}: the check had no evidence for dropping it",
+    "recheck_timeout": "Held{at}: the last check took too long", "recheck_fallback": "Sent without the last check: it did not finish in time",
+    "artifact_missing": "Sent without its attachment: the file was missing or changed", "open_question": "Held{at}: another question is still waiting for your answer",
+    "shadow": "Not sent: shadow mode is on", "edition_window": "Held for the next batch window{at}", "lookback_daily_cap": "Not sent: one look-back per chat per day",
+    "edition_drop": "Left out of the batch by the editor", "edition_rewrite": "Shortened by the editor",
+    "edition_editor_fallback": "Sent unedited: the editor did not answer in time", "detector_skip": "Not sent: judged not worth telling you",
+    "detector_dropped": "Dropped: nobody answered it in time", "native_unavailable": "Sent as text: the app card could not be shown",
+    "native_duplicate": "The app card had already been shown", "native_unknown": "Unclear whether the app card was shown; not resent",
+    "draft_approved": "Draft approved by you", "draft_declined": "Draft declined by you", "draft_edited": "Draft edited by you",
+    "draft_expired": "Draft expired unsent", "meeting_skip": "Not sent: you were in a meeting", "runway_absorbed": "Folded into an earlier heads-up",
+    "prep_late": "The prepared answer came too late; the plain reminder stood",
+    "prep_fallback:timeout": "Sent as the plain reminder: the check took too long", "prep_fallback:not_started": "Sent as the plain reminder: the check never started",
+    "prep_fallback:empty": "Sent as the plain reminder: the check found nothing to add", "prep_fallback:job_off": "Sent as the plain reminder: the check-in job is off",
+    "prep_fallback:circuit": "Sent as the plain reminder: background jobs are paused for today", "prep_fallback:cap": "Sent as the plain reminder: today's limit of checks is reached",
+    "prep_fallback:veiled": "Sent as the plain reminder: it touches a private page", "prep_fallback:claim": "Sent as the plain reminder: the answer claimed something it could not have done",
+    "prep_fallback:error": "Sent as the plain reminder: the check failed",
+}
+
+
+def say(row, tz=timezone.utc):
+    """One plain sentence for a decision (a decision row or payload): from `reason` and `until` only, so it can carry no
+    notice text and is safe for forgotten and private items. An unknown reason gets a generic line, never an invented one."""
+    until, at = row.get("until"), ""
+    if _number(until):
+        t = datetime.fromtimestamp(until, tz)
+        same = _number(row.get("at")) and local_day(until, tz) == local_day(row["at"], tz)
+        at = " until " + t.strftime("%H:%M" if same else "%Y-%m-%d %H:%M")
+    return SAY.get(row.get("reason"), "Decision recorded; no plain reason is available").format(at=at)
+
+
+def decisions(store, since=0, tz=timezone.utc):
+    """The decision log (kernel.candidates) newest first: ids, enums, numbers and the plain `line`, never notice text."""
     rows = []
     for e in store.query("decision", state="logged", since=since):
         p = e["payload"]
         if p.get("at", 0) < since:
             continue
-        row = {"id": e["id"], **{f: p.get(f) for f in ("subject", "stage", "reason", "verdict", "category", "at")}}
+        row = {"id": e["id"], **{f: p.get(f) for f in ("subject", "stage", "reason", "verdict", "category", "at")}, "line": say(p, tz)}
         if _number(p.get("score")):
             row["score"] = p["score"]
         if parts := {n: v for n, v in (p.get("components") or {}).items() if n in candidates.COMPONENTS and _number(v)}:
             row["components"] = parts
         rows.append(row)
     return sorted(rows, key=lambda r: (-(r["at"] or 0), r["id"]))
+
+
+def latest_lines(store, since, tz=timezone.utc):
+    """{notice id: plain line of its newest decision} for the list of SENT notices, in one pass. A hold or withdrawal is
+    stale once the notice went out, so only a decision that describes a send (verdict sent or fallback) is shown."""
+    newest = {}
+    for r in reversed(decisions(store, since, tz)):  # oldest first, so the newest wins
+        newest[r["subject"]] = r
+    return {sid: r["line"] for sid, r in newest.items() if r["verdict"] in ("sent", "fallback")}
 
 
 def _forgotten(store, p):
@@ -151,7 +208,7 @@ def _packet_item(packet, ref):
     return None
 
 
-def _entity(store, e, now, live, view):
+def _entity(store, e, now, live, view, tz):
     p, eid = e["payload"], e["id"]
     history = store.events(eid)
     origin = p.get("origin") if isinstance(p.get("origin"), dict) else None
@@ -182,7 +239,7 @@ def _entity(store, e, now, live, view):
             "origin": origin, **{f: p.get(f) for f in GATE_FIELDS if not (gone and f in TEXT_FIELDS)},
             "supersedes": p.get("supersedes"), "superseded_by": superseded_by,
             "keys": [] if gone else list(p.get("keys") or []),
-            "decisions": candidates.decisions_of(store, eid)[-EVENTS:],
+            "decisions": (log := candidates.decisions_of(store, eid)[-EVENTS:]), "lines": [say(d, tz) for d in log],
             "packet": _packet_summary(packet) if packet else None,
             "item": _annotation(item) if item else None, "result": result, "live_notice": live_notice}
 
@@ -200,7 +257,7 @@ def _packet(store, packet_id, ref, now, live, view):
             "live_notice": _live_from_origin(live, store, view, now, item, result)}
 
 
-def trace(store, now, *, entity_id=None, packet_id=None, ref=None, view=lambda e: e):
+def trace(store, now, *, entity_id=None, packet_id=None, ref=None, view=lambda e: e, tz=timezone.utc):
     """Read-only trace by entity id, or by a packet and one of its item refs. `view` (claims.veil) for job runs."""
     if entity_id:
         if packet_id or ref:
@@ -208,7 +265,7 @@ def trace(store, now, *, entity_id=None, packet_id=None, ref=None, view=lambda e
         e = store.get(entity_id)
         if not e:
             raise KeyError(f"unknown entity {entity_id!r}")
-        return _bounded(_entity(store, e, now, notifier.events(store, now), view))
+        return _bounded(_entity(store, e, now, notifier.events(store, now), view, tz))
     if packet_id and ref:
         return _bounded(_packet(store, packet_id, ref, now, notifier.events(store, now), view))
     if packet_id or ref:

@@ -658,11 +658,11 @@ class Surface:
                     raise bad("data.id", "cannot be combined with packet_id/ref for kind=trace")
                 if not (packet_id and ref):
                     raise bad("data.ref" if packet_id else "data.packet_id", "is required with the other selector for kind=trace")
-                return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref, view=view)
+                return why.trace(self.k.store, self.now(), packet_id=packet_id, ref=ref, view=view, tz=self.k.tz())
             if not d.get("id"):
                 raise bad("data.id", "is required for kind=trace (or pass packet_id and ref)")
-            out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view)
-            return out if user else {f: v for f, v in out.items() if f != "decisions"}
+            out = why.trace(self.k.store, self.now(), entity_id=d["id"], view=view, tz=self.k.tz())
+            return out if user else {f: v for f, v in out.items() if f not in ("decisions", "lines")}
         if kind in CONTENT:
             return self.read_content(kind, d, user)
         store, offset = self.k.store, d.get("offset", 0)
@@ -688,7 +688,7 @@ class Surface:
                 out["links"] = assignments.links(self.k, e)
             return out
         if kind == "decision":
-            rows = [r for r in why.decisions(store)
+            rows = [r for r in why.decisions(store, tz=self.k.tz())
                     if not query or any(query in str(r[f]).casefold() for f in ("stage", "reason", "category"))]
         elif kind == "candidate":
             rows = [row(e) for e in store.query("candidate", state="logged")

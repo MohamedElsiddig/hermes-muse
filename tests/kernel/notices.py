@@ -462,7 +462,7 @@ def part_why_not(base):
                    notice_key="src:why-2", model_text=True, now=T0 + 1)
     view = views.Views(home)
     rows = view.decisions(now=T0 + 2)["items"]
-    allowed = {"id", "subject", "stage", "reason", "verdict", "category", "at", "score", "components"}
+    allowed = {"id", "subject", "stage", "reason", "verdict", "category", "at", "score", "components", "line"}
     check("K13-T20 rows are newest first, bounded and carry no notice text",
           len(rows) == 2 and rows[1]["subject"] == muted["id"] and rows[1]["reason"] == "topic_blocked"
           and all(set(r) <= allowed for r in rows) and "Secretword" not in json.dumps(rows)

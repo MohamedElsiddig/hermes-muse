@@ -913,7 +913,7 @@ def main(base):
 
     # -- T10b: GET /notices and POST /notices/{id}/feedback ------------------------------
     now = time.time()
-    notice_keys = {"id", "state", "kind", "priority", "topic", "category", "rateable", "rating", "sent_at", "title", "text"}
+    notice_keys = {"id", "state", "kind", "priority", "topic", "category", "rateable", "rating", "sent_at", "title", "text", "why_line"}
     home_n, kn = seed_home(base, "profile-notices", now)
     n_old = make_sent(kn, now - 20 * 86400, "src:old", text="old body", title="Old")
     n_forgot = make_sent(kn, now - 4 * 86400, "src:forgot", text="forgot body", title="Forgot")
