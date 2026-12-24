@@ -43,3 +43,15 @@ Forgetting: on the user's request, `forget` removes what Muse holds:
   again by a job run, and Muse's derived maintenance summaries are deleted with any forget.
 Native memory is forgotten with the native memory tool. Say exactly what was removed and what remains, for example
 the original conversation, which Hermes keeps.
+
+## Keep in touch and decision review
+
+Two helpers the user can turn on; both only read what the user wrote and each sends at most one note a day.
+- **Keep in touch** (`keep_in_touch`): a person page may carry a `Cadence: every 2 weeks` line (also weekly, monthly; 3 to 365 days; group pages are
+  not read). When the user has not mentioned that person, tapped "talked", or edited the page for longer than that, Muse nudges once and offers an open loop
+  with them as a way in. Add or change the line with `content_write` in the user's own turn. A Sensitive page is never used. "Talked", Snooze and Drop
+  in the follow-ups list tell Muse how it went; do not ask the user to repeat that.
+- **Decision review** (`decision_review`): an entry in DECISIONS.md with a `Review: YYYY-MM-DD` line is asked about on that day ("Still right?"). With the
+  switch on, a decision written afterwards is also asked about 30 days after its date; older entries never are. When the user says it still holds, nothing
+  changes; when it does not, update DECISIONS.md yourself through `content_write kind=decisions`, in the user's words, never from a job run. When you record
+  a decision the user wants revisited, add its `Review:` line.

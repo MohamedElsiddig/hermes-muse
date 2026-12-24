@@ -26,6 +26,8 @@ Off until you choose them, except Interactive (a new profile is asked once on it
 - **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the daily brief and weekly report.
 - **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
 - **Interactive** (on by default): just before a reminder, open loop or date goes out, Muse does one quick read-only check so the message is ready to act on and ends with one question. If the check fails, the plain text goes.
+- **Keep in touch**: give a person page a `Cadence: every 2 weeks` line and Muse nudges you, at most once a day, when you have not mentioned or talked to them for longer.
+- **Decision review**: add `Review: YYYY-MM-DD` under a decision in DECISIONS.md and Muse asks on that day whether it still holds (with the switch on, new decisions are asked about after 30 days); it never edits the file.
 
 ## How Muse talks to you
 
