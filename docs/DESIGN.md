@@ -680,7 +680,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    sentence, `line` (v0.9.8, `why.say`: one English template per `candidates.REASONS` value, filled only from the
    decision's `until` as profile-local `HH:MM`, with the date on another day; no notice text, so forgotten and private
    items are safe; an unknown reason gets a generic line). `why.trace` gains `lines` (user only, like `decisions`), and
-   `GET /notices` rows gain `why_line` (the newest decision's line). A test fails when a reason has no template. Forgetting a commitment, annual date,
+   `GET /notices` rows gain `why_line` (the newest decision's line, only when it describes a send; never a stale hold). A test fails when a reason has no template. Forgetting a commitment, annual date,
    suggestion, interest, Feed article or signal also blanks the notices drafted from it, delivered ones too, and the
    daily briefs that listed it; ids, states and decisions stay. Job runs and delegated tasks see only ids, enums and
    times of private notices and of those naming a Sensitive page or carrying a private claim. The two exceptions are the `recheck` and

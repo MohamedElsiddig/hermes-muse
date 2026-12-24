@@ -82,11 +82,12 @@ def decisions(store, since=0, tz=timezone.utc):
 
 
 def latest_lines(store, since, tz=timezone.utc):
-    """{notice id: the plain line of its newest decision} for the notices list, in one pass."""
-    out = {}
+    """{notice id: plain line of its newest decision} for the list of SENT notices, in one pass. A hold or withdrawal is
+    stale once the notice went out, so only a decision that describes a send (verdict sent or fallback) is shown."""
+    newest = {}
     for r in reversed(decisions(store, since, tz)):  # oldest first, so the newest wins
-        out[r["subject"]] = r["line"]
-    return out
+        newest[r["subject"]] = r
+    return {sid: r["line"] for sid, r in newest.items() if r["verdict"] in ("sent", "fallback")}
 
 
 def _forgotten(store, p):

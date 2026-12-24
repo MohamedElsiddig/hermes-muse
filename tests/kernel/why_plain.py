@@ -44,7 +44,13 @@ def part_why_plain(base):
           all("line" in r for r in views.decisions(days=3650, now=T0 + 200)["items"]), None)
     sent = k.store.create("notice", "src:why2", {"text": "hello", "title": "Hi", "priority": "ordinary", "topic": "t", "kind": "tell",
                                                   "generation": 0, "sent_at": T0}, state="sent", now=T0)
+    held = k.store.create("notice", "src:why3", {"text": "x", "title": "H", "priority": "ordinary", "topic": "t", "kind": "tell",
+                                                  "generation": 0, "sent_at": T0}, state="sent", now=T0)
+    candidates.record_decision(k.store, k.store.get(held["id"]), stage="schedule", reason="quiet_hours", verdict="held", now=T0, tz=tz, until=T0 + H)
     candidates.record_decision(k.store, k.store.get(sent["id"]), stage="claim", reason="urgent_bypass", verdict="sent", now=T0, tz=tz)
     shown = {r["id"]: r for r in views.notices(now=T0 + 200)["items"]}
-    check("R11 Recent notices rows carry `why_line` from the newest decision (None when none was logged)",
+    check("R11 Recent notices rows carry `why_line` from the newest decision (None when none was logged or the newest is a hold)",
           shown[sent["id"]]["why_line"] == "Sent now: it was urgent", shown)
+    check("R11 a sent notice never shows a stale hold: newest decision a hold gives null, only send-type decisions show",
+          shown[held["id"]]["why_line"] is None, shown[held["id"]])
+    return k
