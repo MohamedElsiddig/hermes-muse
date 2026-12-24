@@ -1,4 +1,6 @@
 # Unreleased
+
+# 0.9.5 — Exact-time reminders never wait for a check that has not started (2026-12-24)
 - Exact-time reminders no longer wait for a prepared run that has not started (fix): a reminder whose prep was requested but never offered to the check-in job (a busy day queues prepared reminders one per run) was held until due + 5 minutes and went out late. Now an exact-time reminder falls back to its plain text at the first tick at or after its due time (decision `prep_fallback:not_started`, listed in Health `reminder_prep`), waits at most `PREP_ON_TIME_GRACE` = 120 s past it when a run has taken it, and gets no first offer to a run at or after the due time (an offered one may be re-offered until due + 120 s). Both paths (notice prep and the v0.8.1 `prepare` rows) follow it; the fallback wakes deliver once. Non-exact reminders keep their 20-minute wait, `interactive: false` is unchanged.
 
 # 0.9.4 — Moved reminders on time, reminder offer not hidden by shared labels, Fence hq setting fix (2026-12-24)
