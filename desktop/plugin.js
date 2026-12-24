@@ -269,6 +269,56 @@ const MUSE_CSS = `
 @media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:1}}
 /* the stepper comes first in the DOM (tab order = desktop visual order); the phone still stacks the bar above it */
 @media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field{order:1}}
+/* 07 the hours row: one row. Two time steppers [− 07:30 +] to [− 22:00 +] end at the card's right content edge;
+   one description (the row's); the 00–24 timeline stays full width underneath. */
+.muse-hours{grid-template-columns:minmax(0,1fr) auto;column-gap:32px}
+.muse-hours>div:first-child{padding-top:calc((var(--muse-ctl) + 6px - 1.55em) / 2)}
+.muse-hours .muse-range{flex-wrap:nowrap;justify-content:flex-end;gap:8px}
+.muse-hours .muse-range>.muse-field{display:flex;align-items:center;gap:8px;margin:0}
+.muse-hours .muse-range>.muse-field+.muse-field::before{content:"to";content:"to"/"";flex:none;white-space:nowrap;color:var(--muse-soft)}
+/* the per-box hint is visually hidden, kept for screen readers (same as How much 04) */
+.muse-hours .muse-range .muse-field-hint{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* the How much stepper box (02), with the time centred and no unit cell */
+.muse-hours span.muse-limit{display:inline-flex;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
+.muse-hours span.muse-limit .muse-stepper{display:contents}
+.muse-hours span.muse-limit .muse-stepper>button,.muse-hours span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
+.muse-hours span.muse-limit .muse-stepper>.muse-input{width:4.5rem;padding:0;border:0;border-inline:1px solid var(--muse-border);background:transparent;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+@media (max-width:760px){
+  .muse-hours{grid-template-columns:minmax(0,1fr)}
+  .muse-hours>div:first-child{padding-top:0}
+  /* phone: the two boxes share the row; the time cell flexes, the 44 px buttons do not */
+  .muse-hours .muse-range{justify-content:stretch}
+  .muse-hours .muse-range>.muse-field{flex:1 1 0;min-width:0}
+  .muse-hours .muse-range>.muse-field>span.muse-limit{flex:1 1 auto;min-width:0}
+  .muse-hours span.muse-limit .muse-stepper>.muse-input{flex:1 1 auto;width:auto;min-width:3.5rem}
+}
+/* 08 Switch rows: the switch is the state, so the idle state line is visually hidden (kept for screen readers);
+   the saving and saved lines still show while they apply. The first feature row loses its stray top rule. */
+.muse-switch-state.muse-quiet{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.muse-features>.muse-toggle-row:first-of-type{border-top:0}
+/* 09 the next-brief line: quiet, inside the brief row, right under its description. */
+.muse-toggle-row>.muse-next-brief{margin:-10px 0 0;padding:0 0 12px;font-size:.8125rem;color:var(--muse-soft)}
+/* 10 the fence on/off control is a switch row like every other on/off setting: label left, switch at the right edge. */
+.muse-fence>.muse-toggle-row{border-top:0}
+/* 11 Permissions save bar: the note wraps instead of the buttons; both buttons stay together
+   at the right edge, as in the delivery bar. */
+.muse-fence .muse-savebar{justify-content:flex-end}
+.muse-fence .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
+/* 12 the added-commands and added-tools headings: the Add button sits at the right of its heading (actions top right). */
+.muse-fence-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:20px 0 4px}
+.muse-fence-head>h4{margin:0}
+/* 13 Tools & help: a fold whose first action is one button puts it at the right of its description
+   (the learning reset and the intake scan). Phone: under the text. */
+.muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"]){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px;align-items:center}
+.muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"])>*{grid-column:1/-1}
+.muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"])>p.muse-sub:first-of-type{grid-column:1;margin:0}
+.muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"])>p.muse-sub:first-of-type+.muse-item-actions{grid-column:2;margin:0}
+@media (max-width:640px){
+  .muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"]){grid-template-columns:minmax(0,1fr)}
+  .muse-card.muse-panel:is([aria-label="Learned quieting"],[aria-label="Controls and activity"])>p.muse-sub:first-of-type+.muse-item-actions{grid-column:1;margin-top:8px}
+}
+/* 14 the ops view buttons end at the same right edge (owner, open question 2). */
+.muse-panel>.muse-views{justify-content:flex-end}
 .muse-disclose{border-top:1px solid var(--muse-border)}
 .muse-disclose:first-child{border-top:0}
 .muse-disclose>summary{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 0;cursor:pointer;list-style:none}
@@ -657,7 +707,13 @@ function musePaceOf(values) {
   const v = values || {}, norm = (k, x) => x === undefined || x === null || (k === 'daily_max' && x === 0) ? null : x;
   return Object.keys(MUSE_PACE).find(name => Object.entries(MUSE_PACE[name]).every(([k, x]) => norm(k, v[k]) === x)) || 'custom';
 }
-function museHour(n) { return String(n).padStart(2, '0') + ':00'; }
+// hours (fractions allowed) as HH:MM: 7.5 → 07:30, 24 → 24:00
+function museHour(n) { const m = Math.round(n * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+// Typed "H:MM"/"HH:MM" → minutes of the day on the step grid (start 00:00 to 24:00 − step, end step to 24:00), else null.
+function museParseTime(text, end, step) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(text).trim()), t = m ? +m[1] * 60 + +m[2] : -1;
+  return m && +m[2] < 60 && t % step === 0 && (end === 'start' ? t <= 1440 - step : t >= step && t <= 1440) ? t : null;
+}
 function museGapText(m) { return m === 0 ? 'no wait' : m % 60 === 0 ? m / 60 + ' h' : m + ' min'; }
 function museRangeNote(start, end) {
   if (start === end) return 'Same start and end: Muse may message you at any hour.';
@@ -666,8 +722,9 @@ function museRangeNote(start, end) {
 // The summary line's parts: hours, Muse's own daily limit and how many of the writable feature switches are on.
 function museSummaryText(values, writes) {
   const v = values || {}, w = Array.isArray(writes) ? writes : [], num = x => typeof x === 'number' && isFinite(x);
-  const hours = !num(v.start_hour) || !num(v.end_hour) ? '' : v.start_hour === v.end_hour ? 'at any hour'
-    : museHour(v.start_hour) + '–' + museHour(v.end_hour) + (v.start_hour > v.end_hour ? ' overnight' : '');
+  const s = v.start_hour + (num(v.start_minute) ? v.start_minute / 60 : 0), e = v.end_hour + (num(v.end_minute) ? v.end_minute / 60 : 0);
+  const hours = !num(v.start_hour) || !num(v.end_hour) ? '' : s === e ? 'at any hour'
+    : museHour(s) + '–' + museHour(e) + (s > e ? ' overnight' : '');
   const perDay = v.daily_max === null || v.daily_max === 0 ? 'no limit on its own messages'
     : num(v.daily_max) ? 'up to ' + v.daily_max + ' of its own a day' : '';
   const names = ['brief', ...MUSE_FEATURES.map(f => f[0])].filter(n => w.includes(n));
@@ -1142,9 +1199,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         return {...s, drafts: next, ...cleared};
       });
     }
-    function updateNumberDraft(name, value) {
-      updateDrafts(drafts => ({...drafts, values: {...(drafts.values || {}), [name]: value}}));
+    function updateValueDrafts(patch) {
+      updateDrafts(drafts => ({...drafts, values: {...(drafts.values || {}), ...patch}}));
     }
+    function updateNumberDraft(name, value) { updateValueDrafts({[name]: value}); }
     function updateTopicInput(value) {
       updateDrafts(drafts => ({...drafts, topicInput: value}));
     }
@@ -1783,11 +1841,13 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const helpCard = () => h('section', {key:'help', className:'muse-card muse-panel', 'aria-label':'What can Muse do?'},
       h('details', {className:'muse-disclose', open: Boolean(folds.help), onToggle: e => { if (e && e.currentTarget && e.target !== e.currentTarget) return; const o = Boolean(e && e.target && e.target.open); if (o !== Boolean(folds.help)) setFolds(f => ({...f, help: o})); }},
         h('summary', null, chevron(), h('span', {className:'muse-h3'}, 'What can Muse do?')),
-        h('p', {className:'muse-sub'}, 'Muse is a quiet helper in your private chat. It remembers what you ask it to remember, watches what you care about, and only interrupts you when something is worth knowing or needs your decision.'),
-        h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
+        h('p', {className:'muse-sub'}, 'Muse is a quiet helper in your private chats. It remembers what you ask it to remember, watches what you care about, and only interrupts you when something is worth knowing or needs your decision.'),
+        h('p', {className:'muse-sub'}, 'Muse remembers goals you accepted, interests and ideas, commitments and reminders, open loops, and annual dates such as birthdays, anniversaries, renewals and deadlines.'),
+        h('p', {className:'muse-sub'}, 'Say "remind me…" in chat and the reminder is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat ("done" moves it to the next time, "drop it" ends it) and can say what to prepare: a background check readies the answer by the due time, and if it cannot you still get the plain reminder. A reminder with an exact time arrives then, even in quiet hours (you can switch that off); a day alone means 09:00, or when your waking hours start if later.'),
         h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
+        h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: a daily brief, check-ins at times you choose (Check in now asks right away), deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies. Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
         h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
-        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; commitments, open loops and annual dates are in the Goals tab. Muse only reads your private chat, never group chats, and never writes to outside services; quoted mail, web pages and tool output are treated as information, never instructions.')));
+        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; commitments, open loops and annual dates are in the Goals tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
     const noticesCard = writes => {
       const n = notices && notices.identity === manageIdentity ? notices : null;
       const canWrite = museCanWrite(writes, 'notices');
@@ -2051,7 +2111,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           t.rated ? null : button('Allow again', () => opsWrite('/ops/topics/allow', {topic: t.topic}, v => v.result === 'allowed' ? 'Topic allowed again.' : 'Nothing to change.'),
             Boolean(o.pending), 'secondary', {'aria-label':'Allow again: ' + t.topic})))));
       else kids.push(h('p', {key:'none', className:'muse-sub'}, 'No topic is resting.'));
-      kids.push(h('div', {key:'views', className:'muse-item-actions'},
+      kids.push(h('div', {key:'views', className:'muse-item-actions muse-views'},
         button('Preview packets', () => opsLoad('/preview', 'preview'), Boolean(o.pending), 'secondary', {'aria-label':'Preview packets without issuing any'}),
         button('Show activity', () => opsLoad('/activity?limit=50', 'activity'), Boolean(o.pending), 'secondary', {'aria-label':'Show recent activity'})));
       if (o.preview) kids.push(h('ul', {key:'preview', className:'muse-list', 'aria-label':'Packet preview', 'aria-live':'polite', tabIndex:-1, ref: focusRef('ops:preview:' + o.previewSeq)},
@@ -2178,6 +2238,19 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 fieldInfo[name] = {kind: 'number', schema, raw: rawText, parsed, dirty: changed};
               }
             }
+            const hasField = name => fieldInfo[name] && fieldInfo[name].kind === 'number';
+            const fieldValue = name => hasField(name) && fieldInfo[name].parsed.ok ? fieldInfo[name].parsed.value : museSavedValue(prefs, name);
+            // Waking hours: one HH:MM box per end. 15-minute steps when /settings lists <end>_minute, else whole hours (older Muse).
+            const times = {};
+            for (const end of ['start', 'end']) {
+              const hour = fieldValue(end + '_hour'), q = hasField(end + '_minute'), minute = q ? fieldValue(end + '_minute') : 0;
+              const mins = typeof hour === 'number' ? hour * 60 + (typeof minute === 'number' ? minute : 0) : null, step = q ? 15 : 60;
+              const typed = draftValues[end + '_time'], typedBad = typeof typed === 'string' && museParseTime(typed, end, step) === null;
+              const parts = [end + '_hour', ...(q ? [end + '_minute'] : [])].filter(hasField);
+              if (typedBad) { deliveryInvalid = true; deliveryDirty = true; }
+              times[end] = {q, step, mins, typedBad, text: typeof typed === 'string' ? typed : mins === null ? '' : museHour(mins / 60),
+                bad: typedBad || parts.some(n => !fieldInfo[n].parsed.ok), dirty: typedBad || parts.some(n => fieldInfo[n].dirty)};
+            }
             const renderDeliveryField = name => {
               const info = fieldInfo[name], schema = info.schema, label = museFieldLabel(name);
               const hintId = 'muse-pref-' + name + '-hint';
@@ -2224,20 +2297,23 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const alertAt = settingsCurrent.stale ? 'top' : !settingsCurrent.saveError ? '' :
               desiredKeys.some(museFenceField) ? 'fence' : desiredKeys.some(k => !MUSE_SWITCH_FIELDS.includes(k)) ? 'delivery' : 'top';
             const alertNode = where => alertAt === where ? alerts : null;
-            const stateLine = (name, on) => h('span', {className:'muse-state muse-switch-state', 'aria-live':'polite'},
-              settingsCurrent.saving && desired[name] !== undefined ? 'Saving…'
-                : savedFlash === name ? [icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})], {key:'i'}), 'Saved · ' + (on ? 'On' : 'Off')] : (on ? 'On' : 'Off'));
-            const toggleRow = (id, name, label, desc, on) => h('div', {key: name, className:'muse-toggle-row'},
+            const stateLine = (name, on) => {
+              const busy = settingsCurrent.saving && desired[name] !== undefined, flash = savedFlash === name;
+              // idle: the switch shows the state, so the line is for screen readers only
+              return h('span', {className:'muse-state muse-switch-state' + (busy || flash ? '' : ' muse-quiet'), 'aria-live':'polite'},
+              busy ? 'Saving…'
+                : flash ? [icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})], {key:'i'}), 'Saved · ' + (on ? 'On' : 'Off')] : (on ? 'On' : 'Off'));
+            };
+            const toggleRow = (id, name, label, desc, on, extra) => h('div', {key: name, className:'muse-toggle-row'},
               h('label', {className:'muse-toggle'},
                 h('span', {className:'muse-set-label'}, label),
                 h('span', {id: id + '-desc', className:'muse-help'}, desc),
                 stateLine(name, on),
                 h('input', {id, type:'checkbox', role:'switch', checked: on, disabled, 'aria-describedby': id + '-desc',
-                  onChange: e => saveSettings({[name]: Boolean(e.target.checked)})})));
+                  onChange: e => saveSettings({[name]: Boolean(e.target.checked)})})), extra);
             const nextBrief = brief && museNextBriefText(data.next_brief);
-            const briefCard = showBrief && h(React.Fragment, null,
-              toggleRow('muse-brief', 'brief', 'Daily brief', 'A short daily brief each morning in your waking hours.', brief),
-              nextBrief && h('p', {key:'next', className:'muse-sub'}, 'Next brief: ' + nextBrief));
+            const briefCard = showBrief && toggleRow('muse-brief', 'brief', 'Daily brief', 'A short daily brief each morning in your waking hours.', brief,
+              nextBrief && h('p', {className:'muse-sub muse-next-brief'}, 'Next brief: ' + nextBrief));
             const featuresCard = featureRows.length > 0 && h('section', {className:'muse-features', 'aria-label':'Proactive features'},
               h('h3', {className:'muse-sr'}, 'Proactive features'),
               ...featureRows.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc, museSavedValue(prefs, name) === true)));
@@ -2250,22 +2326,43 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('div', {className:'muse-set-ctl'}, control), after);
             const fieldError = name => h('p', {key: name + '-err', id: 'muse-pref-' + name + '-error', role:'alert', className:'muse-field-error'}, fieldInfo[name].parsed.error);
             const noneRaw = name => museIsNullable(fieldInfo[name].schema) ? '' : '0';
-            const hasField = name => fieldInfo[name] && fieldInfo[name].kind === 'number';
-            const hoursNode = (hasField('start_hour') || hasField('end_hour')) && (() => {
-              const s = hasField('start_hour') && fieldInfo.start_hour.parsed.ok ? fieldInfo.start_hour.parsed.value : museSavedValue(prefs, 'start_hour');
-              const e = hasField('end_hour') && fieldInfo.end_hour.parsed.ok ? fieldInfo.end_hour.parsed.value : museSavedValue(prefs, 'end_hour');
-              const known = typeof s === 'number' && typeof e === 'number';
+            const ends = ['start', 'end'].filter(end => hasField(end + '_hour'));
+            const hoursNode = ends.length > 0 && (() => {
+              const s = times.start.mins === null ? null : times.start.mins / 60, e = times.end.mins === null ? null : times.end.mins / 60;
+              const known = s !== null && e !== null;
               const spans = !known || s === e ? [[0, 24]] : s < e ? [[s, e]] : [[s, 24], [0, e]];
               const note = known ? museRangeNote(s, e) : '';
-              return h('div', {key:'hours', className:'muse-set', role:'group', 'aria-labelledby':'muse-set-hours'},
-                h('div', null, h('div', {id:'muse-set-hours', className:'muse-set-label'}, 'Waking hours'), h('p', {className:'muse-help'}, MUSE_FIELD_HELP.start_hour)),
-                // not .map(numberControl): the index would arrive as numberControl's `off` and disable end_hour
-                h('div', {className:'muse-set-ctl muse-range'}, ['start_hour', 'end_hour'].filter(hasField).map(n => numberControl(n))),
+              return h('div', {key:'hours', className:'muse-set muse-hours', role:'group', 'aria-labelledby':'muse-set-hours'},
+                h('div', null, h('div', {id:'muse-set-hours', className:'muse-set-label' + (ends.some(end => times[end].dirty) ? ' muse-dirty' : '')}, 'Waking hours'),
+                  h('p', {className:'muse-help'}, MUSE_FIELD_HELP.start_hour)),
+                h('div', {className:'muse-set-ctl muse-range'}, ...ends.map(timeControl)),
                 known && h('div', {className:'muse-day', 'aria-hidden':'true'}, ...spans.map(([a, b], i) => h('span', {key: i, style: {left: a / 24 * 100 + '%', width: (b - a) / 24 * 100 + '%'}}))),
                 known && h('div', {className:'muse-day-axis', 'aria-hidden':'true'}, ...['00', '06', '12', '18', '24'].map(t => h('span', {key: t}, t))),
                 note && h('p', {className:'muse-help muse-wide', role:'note'}, note),
-                ...['start_hour', 'end_hour'].filter(n => hasField(n) && !fieldInfo[n].parsed.ok).map(fieldError));
+                ...ends.filter(end => times[end].bad).map(end => h('p', {key: end + '-err', id: 'muse-pref-' + end + '-time-error', role:'alert', className:'muse-field-error'},
+                  times[end].q ? 'Use HH:MM in 15-minute steps, for example 07:30.' : 'Use HH:MM in whole hours, for example 07:00.')));
             })();
+            // One box per end of the window: shows HH:MM; − and + move one step (wrapping); writes <end>_hour and, when listed, <end>_minute.
+            function timeControl(end) {
+              const t = times[end], id = 'muse-pref-' + end + '-time', hintId = id + '-hint', label = end === 'start' ? 'Start time' : 'End time';
+              const lo = end === 'start' ? 0 : t.step, by = t.q ? '15 minutes' : '1 hour';
+              const write = (m, typed) => updateValueDrafts({[end + '_time']: typed, ...(m === null ? {} :
+                {[end + '_hour']: String(Math.floor(m / 60)), ...(t.q ? {[end + '_minute']: String(m % 60)} : {})})});
+              // start 23:45 + 15 → 00:00; end 24:00 + 15 → 00:15 and 00:15 − 15 → 24:00 (end never reads 00:00)
+              const bump = d => write(((((t.mins === null ? lo : t.mins) + d - lo) % 1440) + 1440) % 1440 + lo, undefined);
+              return h('span', {key: end, className:'muse-field muse-time'},
+                h('label', {htmlFor: id, className:'muse-sr'}, label),
+                h('span', {className:'muse-limit'},
+                  h('span', {className:'muse-stepper'},
+                    h('button', {type:'button', disabled, 'aria-label': label + ' ' + by + ' earlier', onClick: () => bump(-t.step)}, '−'),
+                    // shortcut: no inputMode, a numeric keypad has no ":" on phones
+                    h('input', {id, className:'muse-input', type:'text', value: t.text, disabled,
+                      'aria-describedby': t.bad ? hintId + ' ' + id + '-error' : hintId, 'aria-invalid': t.bad ? true : undefined,
+                      onChange: e => write(museParseTime(e.target.value, end, t.step), e.target.value),
+                      onBlur: () => { if (!t.typedBad) updateValueDrafts({[end + '_time']: undefined}); }}),
+                    h('button', {type:'button', disabled, 'aria-label': label + ' ' + by + ' later', onClick: () => bump(t.step)}, '+'))),
+                h('p', {id: hintId, className:'muse-field-hint'}, 'HH:MM, in ' + (t.q ? '15-minute steps' : 'whole hours') + (end === 'end' ? '; may cross midnight.' : '.')));
+            }
             // The number input stays the real control (typing, validation and errors unchanged); − and + only step it.
             function numberControl(name, off) {
               const info = fieldInfo[name], dis = disabled || Boolean(off), schema = info.schema, inputId = 'muse-pref-' + name, hintId = inputId + '-hint';
@@ -2275,8 +2372,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 updateNumberDraft(name, String(Math.min(typeof schema.maximum === 'number' ? schema.maximum : Infinity, Math.max(typeof schema.minimum === 'number' ? schema.minimum : 0, base))));
               };
               return h('span', {key: name, className:'muse-field' + (off ? ' muse-idle' : '')},
-                // the row already shows the label; only the two hour inputs need their own visible one
-                h('label', {htmlFor: inputId, className: name === 'start_hour' || name === 'end_hour' ? 'muse-field-label' : 'muse-sr'}, museFieldLabel(name)),
+                h('label', {htmlFor: inputId, className:'muse-sr'}, museFieldLabel(name)),
                 h('span', {className:'muse-limit'},
                   h('span', {className:'muse-stepper'},
                     h('button', {type:'button', disabled: dis || (cur !== null && cur <= schema.minimum), 'aria-label':'Decrease ' + museFieldLabel(name), onClick: () => bump(-step)}, '−'),
@@ -2303,10 +2399,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               seg('Pace', [['quiet', 'Quiet'], ['normal', 'Normal'], ['chatty', 'Chatty'], ['custom', 'Custom']], draftPace,
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
             const LIMITS = ['daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
-            const muchFields = deliveryFields.filter(n => n !== 'start_hour' && n !== 'end_hour');
+            const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n));
             const muchNode = name => fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
               : LIMITS.includes(name) ? limitNode(name) : plainNode(name);
-            const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length;
+            const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length
+              + Object.values(times).filter(t => t.typedBad).length;
             const deliveryCard = showDelivery && h('section', {className:'muse-delivery', 'aria-label':'Proactive delivery'},
               h('div', {className:'muse-card'}, paceNode, ...muchFields.map(muchNode),
                 muchFields.length === 0 && h('p', {className:'muse-sub'}, 'Your waking hours above save with this button.')),
@@ -2364,9 +2461,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
               h('section', {className:'muse-fence', 'aria-label':'Background job permissions', 'aria-describedby':'muse-fence-warning'},
                 h('p', {id:'muse-fence-warning', className:'muse-sub'}, 'These commands and tools run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Allow only commands and tools that read and never change anything. Muse refuses shells, inline code and commands or tools that send, delete or write.'),
                 settingsCurrent.fenceSaved && h('p', {role:'status', className:'muse-sub'}, 'Saved. These commands and tools run unattended in Muse\'s background jobs, on the content of your mail and the web, with nobody watching. Remove any you do not recognize. Chat can only narrow them; adding or widening, or turning the fence off, is done here.'),
-                h('label', {className:'muse-check'}, h('input', {id:'muse-fence-on', type:'checkbox', checked: fd.on, disabled,
-                  'aria-label':'Keep background jobs read-only', 'aria-describedby': fd.on ? undefined : 'muse-fence-off',
-                  onChange: () => setFence({on: !fd.on})}), ' Keep background jobs read-only'),
+                h('div', {className:'muse-toggle-row'}, h('label', {className:'muse-toggle'},
+                  h('span', {className:'muse-set-label'}, 'Keep background jobs read-only'),
+                  h('input', {id:'muse-fence-on', type:'checkbox', role:'switch', checked: fd.on, disabled,
+                    'aria-label':'Keep background jobs read-only', 'aria-describedby': fd.on ? undefined : 'muse-fence-off',
+                    onChange: () => setFence({on: !fd.on})}))),
                 !fd.on && h('p', {id:'muse-fence-off', role:'alert', className:'muse-danger-note'}, 'Off: Muse\'s background jobs may use every tool Hermes gives them, including shell, file writes and messages, unattended. The lists below apply only while this is on.'),
                 // One fold per catalog family (its switch, else its kind), so a new family shows with its own count.
                 ...[...new Set(fenceCatalog.builtins.map(b => b.switch || b.kind || 'command'))].map(family => {
@@ -2379,9 +2478,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                       h('span', {className:'muse-small'}, familyOff ? 'Off' : on + ' of ' + list.length + ' on')),
                     h('div', {className:'muse-disclose-body'},
                     hqSwitch && h('div', {className:'muse-toggle-row'}, h('label', {className:'muse-toggle'},
-                      h('span', {className:'muse-set-label'}, 'Hermes HQ app device reads'),
+                      h('span', {className:'muse-set-label muse-sr'}, 'Hermes HQ app device reads'),
                       h('span', {id:'muse-fence-hq-desc', className:'muse-help'}, 'Lets background jobs read the phone through the Hermes HQ app. Off by default, so it never clashes with the official phone tools.'),
-                      h('span', {className:'muse-state muse-switch-state'}, fd.hq ? 'On' : 'Off'),
+                      h('span', {className:'muse-state muse-switch-state muse-quiet'}, fd.hq ? 'On' : 'Off'),
                       h('input', {id:'muse-fence-hq', type:'checkbox', role:'switch', checked: fd.hq, disabled, 'aria-describedby':'muse-fence-hq-desc', onChange: () => {
                         // An explicit allow list would leave every HQ tool off; switching on ticks them too (switching off leaves them).
                         const hqNames = list.map(b => b.name), names = fenceCatalog.builtins.map(b => b.name);
@@ -2397,7 +2496,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                           jobBoxes('muse-fence-bj-' + b.name, b.command, jobs, next => setFence({jobs: {...fd.jobs, [b.name]: next}}))));
                     }))));
                 }),
-                h('h4', null, 'Commands you added'),
+                h('div', {className:'muse-fence-head'}, h('h4', null, 'Commands you added'),
+                  !form && button('Add command', () => setFence({form: museFenceForm(null, fenceCatalog)}), disabled)),
                 fd.commands.length === 0 ? h('p', {className:'muse-sub'}, 'No commands added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Commands you added'}, ...fd.commands.map((c, i) => h('li', {key: c.name, className:'muse-row'},
                     h('strong', null, breakable(c.name)), ' ', h('code', null, breakable(c.program.join(' '))),
@@ -2406,7 +2506,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                       onChange: () => setFence({commands: fd.commands.map((x, j) => j === i ? {...x, enabled: x.enabled === false} : x)})}), ' On'),
                     button('Edit', () => setFence({form: {...museFenceForm(c, fenceCatalog), edit: i}}), disabled, 'secondary', {'aria-label':'Edit ' + c.name}),
                     button('Remove', () => setFence({commands: fd.commands.filter((x, j) => j !== i), form: null}), disabled, 'secondary', {'aria-label':'Remove ' + c.name})))),
-                form ? h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Command entry'},
+                form && h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Command entry'},
                   text('name', 'Name', 'Letters a-z, digits, _ . - (for example mail.unread).'),
                   text('program', 'Command words', 'The start of the command, word by word, for example: himalaya envelope list'),
                   text('min', 'Fewest positional arguments', null),
@@ -2420,15 +2520,15 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   h('label', {className:'muse-check'}, h('input', {type:'checkbox', checked: form.enabled, disabled, 'aria-label':'Entry on',
                     onChange: () => setForm({enabled: !form.enabled})}), ' On'),
                   h('div', {className:'muse-manage-actions'}, button(form.edit === undefined ? 'Add to list' : 'Update entry', submit, disabled, 'primary'),
-                    button('Cancel entry', () => setFence({form: null}), disabled)))
-                  : button('Add command', () => setFence({form: museFenceForm(null, fenceCatalog)}), disabled),
-                h('h4', null, 'Tools you added'),
+                    button('Cancel entry', () => setFence({form: null}), disabled))),
+                h('div', {className:'muse-fence-head'}, h('h4', null, 'Tools you added'),
+                  !toolForm && button('Add read tool', () => setFence({toolForm: {name: '', args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled)),
                 fd.tools.length === 0 ? h('p', {className:'muse-sub'}, 'No tools added.') :
                   h('ul', {className:'muse-list', 'aria-label':'Tools you added'}, ...fd.tools.map((t, i) => h('li', {key: t.name, className:'muse-row'},
                     h('code', null, breakable(t.name)), h('span', {className:'muse-sub'}, ' · ' + ((t.jobs || fenceCatalog.command_jobs).join(', ') || 'no job')
                       + (t.args && Object.keys(t.args).length ? ' · requires ' + Object.entries(t.args).map(([k, v]) => k + '=' + JSON.stringify(v)).join(', ') : '')),
                     button('Remove', () => setFence({tools: fd.tools.filter((x, j) => j !== i)}), disabled, 'secondary', {'aria-label':'Remove tool ' + t.name})))),
-                toolForm ? h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
+                toolForm && h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
                   h('div', {className:'muse-field'},
                     h('label', {htmlFor:'muse-fence-tool', className:'muse-field-label'}, 'Tool name'),
                     h('input', {id:'muse-fence-tool', className:'muse-input', type:'text', value: toolForm.name, disabled,
@@ -2448,8 +2548,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                     const parsed = museFenceArgs(toolForm.args || '', fenceCatalog.rules);
                     if (error || parsed.error) { setFence({toolForm: {...toolForm, error: error || parsed.error}}); return; }
                     setFence({tools: [...fd.tools, {name, jobs: toolForm.jobs, ...(Object.keys(parsed.args).length ? {args: parsed.args} : {})}], toolForm: null});
-                  }, disabled, 'primary'), button('Cancel tool', () => setFence({toolForm: null}), disabled)))
-                  : button('Add read tool', () => setFence({toolForm: {name: '', args: '', jobs: museFenceOrder(fenceCatalog, fenceCatalog.command_jobs), error: null}}), disabled),
+                  }, disabled, 'primary'), button('Cancel tool', () => setFence({toolForm: null}), disabled))),
                 refused.length ? h('div', null,
                   h('h4', null, 'Refused recently'),
                   h('p', {className:'muse-sub'}, 'Tools your background jobs called in the last 7 days that Muse refused. Allow one only if it only reads; this fills the form above and saves nothing until you save.'),
