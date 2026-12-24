@@ -4389,13 +4389,13 @@ test('Typed 7:30 saves start_hour and start_minute; 7:20 shows the field error a
   const {page, tree} = await minuteManage({}, puts);
   changeInput(inputById(tree, 'muse-pref-start-time'), '7:20');
   let t = await page.settle();
+  inputById(t, 'muse-pref-start-time').props.onBlur(); // the error shows once the box is left
+  t = await page.settle();
   const bad = inputById(t, 'muse-pref-start-time');
   assert.equal(bad.props['aria-invalid'], true);
   assert.match(bad.props['aria-describedby'], /muse-pref-start-time-error/);
   assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in 15-minute steps, for example 07:30.');
   assert.equal(saveButton(t).props.disabled, true, 'Save is off while the time is invalid');
-  bad.props.onBlur();
-  t = await page.settle();
   assert.equal(inputById(t, 'muse-pref-start-time').props.value, '7:20', 'blur keeps an invalid entry for fixing');
   changeInput(inputById(t, 'muse-pref-start-time'), '7:30');
   t = await page.settle();
@@ -4421,6 +4421,8 @@ test('Without minute fields in /settings the boxes show HH:00, step one hour and
   assert.equal(buttonIn(tree, 'Start time 15 minutes later'), undefined);
   changeInput(inputById(tree, 'muse-pref-start-time'), '7:30');
   let t = await page.settle();
+  inputById(t, 'muse-pref-start-time').props.onBlur(); // the error shows once the box is left
+  t = await page.settle();
   assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in whole hours, for example 07:00.');
   assert.equal(saveButton(t).props.disabled, true);
   await click(t, 'Start time 1 hour later');
@@ -4458,6 +4460,8 @@ test('Setting the end to 00:00 saves end_hour 24 and end_minute 0; an off-grid 0
   const {page, tree} = await minuteManage({end_hour: 22, end_minute: 15}, puts);
   changeInput(inputById(tree, 'muse-pref-start-time'), '07:20');
   let t = await page.settle();
+  inputById(t, 'muse-pref-start-time').props.onBlur();
+  t = await page.settle();
   assert.equal(inputById(t, 'muse-pref-start-time').props.value, '07:20', 'kept as picked');
   assert.equal(inputById(t, 'muse-pref-start-time').props['aria-invalid'], true);
   assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in 15-minute steps, for example 07:30.');
@@ -4486,6 +4490,55 @@ test('Without minute fields the time inputs step 3600 and − and + wrap by the 
   await click(t, 'End time 1 hour earlier');
   t = await page.settle();
   assert.equal(inputById(t, 'muse-pref-end-time').props.value, '00:00', 'back to midnight (24:00)');
+  page.unmount();
+});
+
+test('Mid-edit the time error waits for blur while Save is already off; editing again hides it until the next blur', async () => {
+  const {page, tree} = await minuteManage({});
+  changeInput(inputById(tree, 'muse-pref-start-time'), ''); // a time input reports '' while a segment is incomplete
+  let t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props['aria-invalid'], undefined, 'no error mid-edit');
+  assert.equal(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error'), undefined);
+  assert.equal(saveButton(t).props.disabled, true, 'Save is off while incomplete');
+  inputById(t, 'muse-pref-start-time').props.onBlur();
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props['aria-invalid'], true, 'shown after blur');
+  assert.ok(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error'));
+  changeInput(inputById(t, 'muse-pref-start-time'), '07:2');
+  t = await page.settle();
+  assert.equal(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error'), undefined, 'hidden again while editing');
+  assert.equal(saveButton(t).props.disabled, true);
+  page.unmount();
+});
+
+test('While a time box is invalid the day bar and overnight note show the saved window, not the last draft', async () => {
+  const {page, tree} = await minuteManage({start_hour: 22, end_hour: 6});
+  const note = t => text(nodes(t).find(n => n.props.role === 'note') || {children: []});
+  const bar = t => nodes(t).find(n => n.props.className === 'muse-day').children.map(c => c.props.style.left + '/' + c.props.style.width).join(' ');
+  const savedBar = bar(tree);
+  assert.equal(note(tree), 'Overnight: 22:00 tonight to 06:00 tomorrow.');
+  changeInput(inputById(tree, 'muse-pref-start-time'), '23:00');
+  let t = await page.settle();
+  assert.equal(note(t), 'Overnight: 23:00 tonight to 06:00 tomorrow.', 'a valid draft is previewed');
+  changeInput(inputById(t, 'muse-pref-start-time'), '');
+  t = await page.settle();
+  assert.equal(note(t), 'Overnight: 22:00 tonight to 06:00 tomorrow.', 'not the stale 23:00 draft');
+  assert.equal(bar(t), savedBar);
+  page.unmount();
+});
+
+test('Add command and Add read tool move focus to the first field of the form they open', async () => {
+  const {page, tree} = await fenceManage(async () => ({}));
+  await click(tree, 'Add command');
+  let t = await page.settle();
+  let focused = false;
+  inputById(t, 'muse-fence-name').props.ref({focus: () => { focused = true; }});
+  assert.ok(focused, 'command name field takes focus');
+  await click(t, 'Add read tool');
+  t = await page.settle();
+  focused = false;
+  inputById(t, 'muse-fence-tool').props.ref({focus: () => { focused = true; }});
+  assert.ok(focused, 'tool name field takes focus');
   page.unmount();
 });
 
