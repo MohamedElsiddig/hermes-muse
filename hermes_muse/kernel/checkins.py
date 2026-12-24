@@ -39,7 +39,7 @@ MISSED_AFTER, KEEP, TRIES = 185 * 60, 3 * D, 2
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
 MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, brief.SOON
 TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
-CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
+CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
@@ -161,7 +161,7 @@ def items(k, n, now, offered):
         if slot == "midday" and not (worth(gather(k, now), last) or brief.sections(k, now, k.tz(), slot, [], brief.since_of(k, day))):
             close(k, key, now, quiet=True)  # nothing to say: the slot is spent without waking a model
             return [], {}
-    found = gather(k, now)
+    found = {**gather(k, now), **({"focus": f} if (f := brief.focus_rows(k, now)) else {})}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
                **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10,
@@ -302,7 +302,8 @@ def submit(k, i, r, now):
         out = {"result": "nothing"}
         day = local_day(now, k.tz()) if asked else key.split(":")[0]
         refs = []  # the Briefing's own sections; Brief me now is the full morning view
-        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day))
+        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
+                               None if asked else prefs["briefing_weekly"])
         found = live_lines(findings, sources) if verdict == "send" else []
         if lines or found or asked or prefs["briefing_all_clear"]:
             quiet = "Nothing needs you right now." if asked else f"Nothing needs you. {reported(sources)}"

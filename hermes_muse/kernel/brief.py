@@ -14,11 +14,13 @@ are read first: a valid `briefing: false` returns 0 without querying the Store, 
 or an empty Briefing returns 0 even when metadata is invalid (the error is raised only when there is
 something to draft).
 """
+import json
+import sqlite3
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import common, followups, notifier, replies
+from . import common, followups, loops, meetings, notifier, replies
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -27,6 +29,8 @@ ASK_LIMIT = 3
 LABEL_MAX = 120
 FOLLOWUPS = 9  # rows of the numbered Follow-ups line
 META, WINDOW, LIVE_WAIT, SOON = "checkins", 3 * H, 20 * 60, 4 * H  # slot rows (live slots only), how long a set-time slot may be drafted, the wait for the live run
+WEEK, AHEAD, SOON_GOAL, CANDIDATES, PICKS, TITLES, FOCUS = 7 * D, 7, 14 * D, 5, 3, 3, "week_focus"  # the F5 Week block; FOCUS is its meta key
+FOCUS_OPEN = {"commitment": ("open",), "goal": ("active", "waiting"), "open_loop": loops.OPEN}
 SLOTS = {  # name -> (time preference, title, notice life; None = the default)
     "morning": ("briefing_time", "Daily brief", None),
     "midday": ("briefing_midday", "Midday update", 6 * H),
@@ -108,11 +112,114 @@ def _numbered(k, now, tz, refs, keep):
     return [f"Follow-ups: " + "; ".join(f"{n} {_label(r['title'])}{_at(r['when'], today, tz)}" for n, r in enumerate(rows, 1))] if rows else []
 
 
-def sections(k, now, tz, slot, refs, since=0):
+def live_focus(k, ref):
+    """(entity, title) of a Focus pick that is still open and not forgotten, else None."""
+    e = k.store.get(ref)
+    if e is None or e["payload"].get("forgotten") or e["state"] not in FOCUS_OPEN.get(e["kind"], ()):
+        return None
+    return e, _label(e["payload"].get("what") or e["payload"].get("title") or "(untitled)")
+
+
+def _tally(heading, titles):
+    n = len(titles)
+    return [f"{heading}: {n} ({'; '.join(titles[:TITLES])}{f'; +{n - TITLES} more' if n > TITLES else ''})"] if n else []
+
+
+def _recent(k, kind, state, now):
+    return [_label(e["payload"].get("what") or e["payload"].get("title") or "(untitled)")
+            for e in k.store.query(kind, state=state, since=now - WEEK) if not e["payload"].get("forgotten")]
+
+
+def _ahead(k, now, tz, today):
+    """"Next 7 days": per day the follow-ups, dated items and annual dates falling on it, and (with meeting rows) the important meetings."""
+    days, visible = {}, meetings._visible(k)
+    for r in followups.items(k, now):
+        if r["when"] is not None:
+            days.setdefault(datetime.fromtimestamp(r["when"], tz).date(), []).append(_label(r["title"]))
+    for e in sorted(k.store.query("meeting", state="upcoming"), key=lambda e: e["payload"]["start"]):
+        p = e["payload"]
+        if meetings.important(p) and visible(p):
+            days.setdefault(datetime.fromtimestamp(p["start"], tz).date(), []).append(f"{_label(p['title'])} (meeting)")
+    rows = [f"{d:%a %d %b}: " + ", ".join(t[:TITLES] + ([f"+{len(t) - TITLES}"] if len(t) > TITLES else []))
+            for d, t in sorted(days.items()) if today <= d < today + timedelta(days=AHEAD)]
+    return ["Next 7 days: " + "; ".join(rows)] if rows else []
+
+
+def _candidates(k, now, overdue):
+    """Up to 5 refs to focus on, in this order: overdue commitments, goal deadlines within 14 days, waiting goals, open loops."""
+    near = sorted((e for e in k.store.query("goal", state=("active", "waiting"))
+                   if e["payload"].get("deadline") is not None and e["payload"]["deadline"] <= now + SOON_GOAL),
+                  key=lambda e: (e["payload"]["deadline"], e["id"]))
+    waiting = sorted(k.store.query("goal", state="waiting"), key=lambda e: e["id"])
+    refs = [e["id"] for e in overdue + near + waiting] + [r["ref"] for r in followups.items(k, now) if r["kind"] == "open_loop"]
+    return [r for r in dict.fromkeys(refs) if live_focus(k, r)][:CANDIDATES]
+
+
+def week(k, now, tz, weekday):
+    """The Week block of the morning Briefing (F5, code only): on `weekday` (Monday = 0) what was done and slipped in the last 7 days,
+    the next 7 days and the numbered Focus candidates, the first PICKS pre-picked (*); on the other days of that week only the
+    Focus titles. The candidates are written once per plan day to meta `week_focus` {week, cands, refs, at}, so the numbers the
+    user answers ("focus 1 4 5", set_focus) are the numbers the notice showed however often the text is built."""
+    today = datetime.fromtimestamp(now, tz).date()
+    meta = k.store.meta(FOCUS) or {}
+    if today.weekday() != weekday:
+        picks = [live_focus(k, r) for r in meta.get("refs", ())] if now < meta.get("at", 0) + WEEK else []
+        return ["Focus: " + "; ".join(p[1] for p in picks if p)] if any(picks) else []
+    overdue = sorted((e for e in k.store.query("commitment", state="open")
+                      if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now and not e["payload"].get("forgotten")),
+                     key=lambda e: (e["payload"]["due_at"], e["id"]))
+    past = [_label(e["payload"].get("title") or "(untitled)") for e in k.store.query("goal", state="active")
+            if e["payload"].get("deadline") is not None and e["payload"]["deadline"] <= now]
+    if meta.get("week") != today.isoformat():
+        cands = _candidates(k, now, overdue)
+        meta = {"week": today.isoformat(), "cands": cands, "refs": cands[:PICKS], "at": now}
+        k.store.set_meta(FOCUS, meta)
+    focus = [(n, live_focus(k, r)) for n, r in enumerate(meta["cands"], 1)]
+    return [*_tally("Done in the last 7 days", _recent(k, "commitment", "done", now) + _recent(k, "goal", "done", now)),
+            *_tally("Slipped", _recent(k, "commitment", "expired", now) + [_label(e["payload"].get("what")) for e in overdue] + past),
+            *_ahead(k, now, tz, today),
+            *(['Focus (reply "focus 1 4 5" to change; * is picked): ' + "; ".join(f"{'*' if r in meta['refs'] else ''}{n} {p[1]}" for (n, p), r
+                                                                                  in zip(focus, meta["cands"]) if p)]
+              if any(p for _, p in focus) else [])]
+
+
+def set_focus(k, numbers, now, wait=None):
+    """The one [Muse follow-ups] line for "focus 1 4 5" (followups.parse_focus): 1 to PICKS different numbers of the current plan's
+    candidates replace the picks. Applied by code in the user's own turn."""
+    try:
+        with k.store.atomic(wait=wait):
+            meta = k.store.meta(FOCUS) or {}
+            if not meta.get("cands") or now >= meta.get("at", 0) + WEEK:
+                return "[Muse follow-ups] There is no weekly plan to set a focus on. Tell the user in one line."
+            if not 1 <= len(numbers) <= PICKS or len(set(numbers)) != len(numbers) or not all(1 <= n <= len(meta["cands"]) for n in numbers):
+                return (f"[Muse follow-ups] A focus is 1 to {PICKS} different numbers from the Week block's list (1 to {len(meta['cands'])}). "
+                        "Nothing changed; tell the user in one line.")
+            refs = [meta["cands"][n - 1] for n in numbers]
+            k.store.set_meta(FOCUS, {**meta, "refs": refs})
+    except sqlite3.OperationalError:
+        return "[Muse follow-ups] Muse was busy, so nothing was applied. Tell the user in one line and ask them to send it again."
+    titles = [p[1] for p in (live_focus(k, r) for r in refs) if p]
+    return "[Muse follow-ups] Focus set: " + "; ".join(json.dumps(t[:80], ensure_ascii=False) for t in titles) + ". Confirm in one line; do not call tools for these."
+
+
+def focus_rows(k, now):
+    """The live Focus picks as check-in context rows {ref, title}; refs follow checkins.gather (a commitment `commitment:<id>`, a goal its slug).
+    An open loop is never offered to a check-in (open loops are the companion's), so it is left out here though the Week block lists it."""
+    meta = k.store.meta(FOCUS) or {}
+    out = []
+    for r in meta.get("refs", ()) if now < meta.get("at", 0) + WEEK else ():
+        if (found := live_focus(k, r)) and found[0]["kind"] != "open_loop":
+            e, title = found
+            out.append({"ref": f"commitment:{e['id']}" if e["kind"] == "commitment" else e["natural_key"], "title": title})
+    return out
+
+
+def sections(k, now, tz, slot, refs, since=0, weekday=None):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
-    detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups."""
+    detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. The morning one adds
+    the Week block when `weekday` (`briefing_weekly`) is set."""
     if slot == "morning":
-        return _sections(k, now, tz, refs)
+        return _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else [])
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
         return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day)
@@ -228,7 +335,7 @@ def due(k, now):
         if prefs and _wants_live(k, prefs, now) and now < (row.get("offered_at") or start) + LIVE_WAIT:
             continue  # the live run has the slot; its answer (or the 20 minutes) decides
         refs = []
-        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0)
+        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0, prefs and prefs["briefing_weekly"])
         if not lines and (name == "midday" or not (prefs and prefs["briefing_all_clear"])):
             continue
         if prefs is None:
