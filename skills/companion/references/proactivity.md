@@ -140,7 +140,7 @@ may raise one notice for a real development. When such a notice comes back as du
 
 Explicit commitments and reminders the user stated in private messages are captured by intake, and code drafts
 their reminder notices (topic `muse-commitment`, ordinary priority, kind `tell`) at the due time. One the user gave
-an exact time goes out then, even in quiet hours unless `timed_reminders_quiet_hours` is off; a date-only one waits
+an exact time goes out then, even in quiet hours unless `timed_reminders_quiet_hours` is off (a trip's departure and check-in-opens reminders count as timed); a date-only one waits
 for waking hours. With `runway` on, a dated one also gets a heads-up 7 and 2 days ahead. Patrol neither re-checks
 nor reuses that topic.
 
@@ -261,4 +261,4 @@ a card number, a booking or confirmation code or an address (the schema refuses 
 title). Skip anything Sensitive. Muse sends the reminders itself, from code, ahead of the date; patrol does not write them.
 Muse never pays, cancels, books or checks in: the text says to cancel or keep it yourself. For "remind me every year" make a
 yearly reminder with the user's own words; a renewal date from mail is not turned into one. In Follow-ups a row can be marked
-done or dropped (Undo works for 10 minutes); `forget` removes it and its reminders.
+done or dropped (Undo works for 10 minutes); `forget` removes it, its reminders and any daily brief line that named it.
