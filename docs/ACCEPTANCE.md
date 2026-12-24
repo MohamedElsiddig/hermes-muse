@@ -14,7 +14,8 @@ their native parts print `SKIP`.
 | Dashboard and Desktop page (after `python ui/build.py`) | `node --test tests/page_markdown.test.mjs tests/page_actions.test.mjs` |
 | Generated interface is current | `python -m hermes_muse.surface && git diff --exit-code skills/companion/references/interface.md` |
 | Store v2, migration, rollback (SKIP-able; needs tags `v0.3.1`, `v0.3.16`) | `python tests/store_v2_acceptance.py` |
-| Kernel (SKIP-able) | `PYTHONPATH=<hermes-agent> <py> tests/kernel_acceptance.py` |
+| Kernel (SKIP-able; the parts live in `tests/kernel/*.py`, the runner takes part names, e.g. `tests/kernel_acceptance.py fence`) | `PYTHONPATH=<hermes-agent> <py> tests/kernel_acceptance.py` |
+| Built bundles match `ui/page.js` (CI) | `python ui/build.py && git diff --exit-code dashboard/dist/index.js desktop/plugin.js` |
 | Model surface S1–S11 (SKIP-able) | `PYTHONPATH=<hermes-agent> <py> tests/surface_acceptance.py` |
 | Health | `PYTHONPATH=<hermes-agent> <py> tests/health_acceptance.py` |
 | Install, hooks, views, cutover and rollback | `PYTHONPATH=<hermes-agent> <py> tests/wp6_acceptance.py` |

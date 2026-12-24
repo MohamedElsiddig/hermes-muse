@@ -589,7 +589,7 @@ Hermes 宿主
 
 **新增或修改实体、状态**：
 1. 在 `kernel/store/machines.py` 定义状态、边、TTL、exit 和 dedupe；natural_key 的派生写进 `keys.py`。
-2. 在 `tests/kernel_acceptance.py`（状态机与 TTL）或 `tests/store_v2_acceptance.py`（迁移与回滚）补用例。
+2. 在 `tests/kernel/` 下对应功能的文件（状态机与 TTL 见 `tests/kernel/store.py` 和各功能文件；入口仍是 `tests/kernel_acceptance.py`）或 `tests/store_v2_acceptance.py`（迁移与回滚）补用例。
 3. 涉及 v1 数据时，同步修改 `migrate.py` 的映射和 reason code。如果回滚后旧版会因此重复处理，还要改 `bridge.py`。
 4. exit 为空，或需要告警时，在 `health/invariants.py` 加检查，测试数据用 kernel 函数产生。
 5. 更新第 2.1 节的表。
@@ -658,7 +658,8 @@ Hermes 宿主
 | 编译 | `python -m compileall -q hermes_muse dashboard scripts tests` |
 | Dashboard 页面（先 `python ui/build.py` 重新生成 `dashboard/dist/index.js` 和 `desktop/plugin.js`） | `node --test tests/page_markdown.test.mjs tests/page_actions.test.mjs` |
 | Store v2、迁移、回滚（A1/A2/A3/A5/A12） | `python tests/store_v2_acceptance.py`（需要 git tag `v0.3.1`、`v0.3.16`） |
-| 内核（A3/A5/A10） | `PYTHONPATH=<hermes-agent> <py> tests/kernel_acceptance.py` |
+| 内核（A3/A5/A10；各 part 在 `tests/kernel/*.py`，共享辅助在 `tests/kernel/_common.py`，`kernel_acceptance.py` 是入口，可带 part 名只跑一部分，如 `… tests/kernel_acceptance.py fence`；测试入口设 `HERMES_MUSE_TEST_FAST_DB=1`（Store `synchronous=OFF`，只给测试用，生产从不设，设了会记一条 warning；设 `0` 用生产的持久化级别）） | `PYTHONPATH=<hermes-agent> <py> tests/kernel_acceptance.py` |
+| Dashboard 构建产物与 `ui/page.js` 一致（CI） | `python ui/build.py && git diff --exit-code dashboard/dist/index.js desktop/plugin.js` |
 | 主动通知决定的离线评测（合成场景，无模型，不评判模型措辞与打分） | `PYTHONPATH=<hermes-agent> <py> tests/proactivity_eval.py` |
 | 模型面（S1–S11，含“只在 kernel 写入”） | `PYTHONPATH=<hermes-agent> <py> tests/surface_acceptance.py` |
 | Health（A3/A4/A7–A10） | `PYTHONPATH=<hermes-agent> <py> tests/health_acceptance.py` |

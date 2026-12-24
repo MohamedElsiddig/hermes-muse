@@ -18,7 +18,7 @@ waits itself.
 
 Store reads outside a mutation use a separate read-only snapshot connection and do not reserve the
 writer slot; reads inside a write keep transaction visibility. Covered by
-`part_store_concurrency` in `tests/kernel_acceptance.py`. Reassess on upstream updates; retire it
+`part_store_concurrency` in `tests/kernel/store.py`. Reassess on upstream updates; retire it
 when upstream provides equivalent read concurrency.
 
 ## Workflow opportunity follow-ups
@@ -26,7 +26,7 @@ when upstream provides equivalent read concurrency.
 K8 workflow opportunity fixes: forgetting an opportunity clears its stored feedback note, legacy
 findings without a recorded creation time stay outside the 30-day window, evidence refs use entity
 ids, and trigger subjects are casefolded with collapsed whitespace before grouping and keying.
-Covered by `part_opportunities` in `tests/kernel_acceptance.py` and the K8 cases in
+Covered by `part_opportunities` in `tests/kernel/goals.py` and the K8 cases in
 `tests/surface_acceptance.py`. Reassess on upstream updates; retire when upstream carries the same
 fixes.
 
