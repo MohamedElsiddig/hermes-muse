@@ -2622,7 +2622,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const prefs = data && data.preferences && data.preferences.valid ? data.preferences : null;
       const kids = [];
       if (prefs) {
-        const values = Object.fromEntries(['start_hour', 'end_hour', 'daily_max', 'brief', ...MUSE_FEATURES.map(f => f[0])].map(k => [k, museSavedValue(prefs, k)]));
+        const values = Object.fromEntries(['start_hour', 'start_minute', 'end_hour', 'end_minute', 'daily_max', 'brief', ...MUSE_FEATURES.map(f => f[0])].map(k => [k, museSavedValue(prefs, k)]));
         const t = museSummaryText(values, writes);
         const first = [t.hours && 'Muse reaches you ' + t.hours, t.perDay].filter(Boolean).join(', ');
         const line = [first, t.featuresTotal ? t.featuresOn + ' of ' + t.featuresTotal + ' features on' : ''].filter(Boolean).join(' · ');

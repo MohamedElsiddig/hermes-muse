@@ -4349,7 +4349,8 @@ test('A permissions draft is dropped with a notice when chat narrowed a fence fi
 });
 
 // Settings round 3: quarter-hour waking hours, quiet switch state lines, Next brief in its row, the fence switch and Add buttons.
-const minuteSchemas = {...deliverySchemas, start_minute: {type: 'integer', minimum: 0, maximum: 45}, end_minute: {type: 'integer', minimum: 0, maximum: 45}};
+const QUARTER = {type: 'integer', minimum: 0, maximum: 45, enum: [0, 15, 30, 45], description: 'minute the waking window starts/ends (with start_hour/end_hour); end_hour 24 needs 0'};
+const minuteSchemas = {...deliverySchemas, start_minute: QUARTER, end_minute: QUARTER}; // exact shape of surface.preferences_fields()
 const minuteSettings = (values = {}, revision = 'r1') => settingsFull({values: {start_minute: 0, end_minute: 0, ...values}, revision, fields: minuteSchemas, writes: Object.keys(minuteSchemas)});
 const minuteManage = async (values, puts = []) => manageWith(async (path, scope, opts) => {
   if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(minuteSettings(values).preferences, opts.body, 'r2')}; }
@@ -4483,5 +4484,12 @@ test('Keep background jobs read-only is a switch that is still a checkbox; Add b
   await click(tree, 'Add command');
   const t = await page.settle();
   assert.equal(buttonIn(t, 'Add command'), undefined, 'the open form replaces the button');
+  page.unmount();
+});
+
+test('At-a-glance line shows the saved minutes: 07:30–22:15 from start_minute 30 and end_minute 15', async () => {
+  const {page, tree} = await minuteManage({start_hour: 7, start_minute: 30, end_hour: 22, end_minute: 15});
+  assert.match(text(manageCardByLabel(tree, 'Muse at a glance')), /Muse reaches you 07:30–22:15/);
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:30');
   page.unmount();
 });
