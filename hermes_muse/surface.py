@@ -46,6 +46,7 @@ def count(low, high):
     return {"type": "integer", "minimum": low, "maximum": high}
 
 
+QUARTER = {**count(0, 45), "enum": [0, 15, 30, 45], "description": "minute the waking window starts/ends (with start_hour/end_hour); end_hour 24 needs 0"}
 RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hour=count(0, 23), run_now=BOOL),
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
@@ -90,7 +91,7 @@ MAIN = {  # action: (kind, summary, data schema)
                  obj(["title"], title=text(200), rationale=text(2000), goal_id=ID, expires=TIME,
                      sources={"type": "array", "items": text(1000), "maxItems": 20})),
     "preferences": ("write", "Change proactive preferences; pause_jobs=true pauses every Muse job (after installation_prepare and the user's confirmation); reset_learning=true clears learned notice-rating history.",
-                    obj([], start_hour=count(0, 23), end_hour=count(0, 24), ordinary_per_day=nullable(count(0, 50)),
+                    obj([], start_hour=count(0, 23), end_hour=count(0, 24), start_minute=QUARTER, end_minute=QUARTER, ordinary_per_day=nullable(count(0, 50)),
                         time_sensitive_per_day=nullable(count(0, 50)),
                         urgent_per_day={**count(0, 50), "description": "urgent notices that may skip quiet hours per day; more are sent as time_sensitive"},
                         daily_max=nullable({**count(0, 50), "description": "notices Muse raises on its own per day; reminders, dates, the brief and health do not count; null or 0 is no limit"}),
@@ -191,7 +192,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -269,7 +270,7 @@ def check(schema, value, path):
     if value is None:
         return
     if "enum" in schema and value not in schema["enum"]:
-        raise bad(path, f"must be one of {', '.join(schema['enum'])}, got {json.dumps(value, ensure_ascii=False)[:80]}")
+        raise bad(path, f"must be one of {', '.join(map(str, schema['enum']))}, got {json.dumps(value, ensure_ascii=False)[:80]}")
     if isinstance(value, str) and len(value) > schema.get("maxLength", len(value)):
         raise bad(path, f"is {len(value)} characters; at most {schema['maxLength']}")
     if type(value) in (int, float) and not schema.get("minimum", value) <= value <= schema.get("maximum", value):
@@ -788,7 +789,7 @@ def register(ctx, kernel):
 def describe(schema):
     kinds = schema.get("type")
     kind = "|".join(kinds) if isinstance(kinds, list) else kinds or "any"
-    bits = [" / ".join(schema["enum"])] if "enum" in schema else [kind]
+    bits = [" / ".join(map(str, schema["enum"]))] if "enum" in schema else [kind]
     if "maxLength" in schema:
         bits.append(f"≤{schema['maxLength']} chars")
     if "minimum" in schema:

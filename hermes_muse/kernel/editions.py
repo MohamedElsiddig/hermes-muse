@@ -272,7 +272,7 @@ def items(k, n, now, offered):
         item = {"kind": "edition", "ref": row["id"], "window": row["natural_key"].split(":")[2],
                 "candidates": [candidate(e) for e in rows], "delta": delta, "recent_deliveries": sent,
                 "recent_feedback": rated}
-        settings = {name: prefs[name] for name in ("blocked_topics", "daily_max", "min_gap_minutes", "start_hour", "end_hour")}
+        settings = {name: prefs[name] for name in ("blocked_topics", "daily_max", "min_gap_minutes", "start_hour", "end_hour", "start_minute", "end_minute")}
         return [item], {"standing_rules": recheck.standing_rules(k), "settings": settings, "bundle_max": prefs["bundle_max"]}
     return [], {}
 

@@ -19659,6 +19659,91 @@ def part_v09_fence_hq(base):
     return k
 
 
+def part_v097_minutes(base):
+    """v0.9.7: waking hours on the quarter hour; every window computation goes through common.window/awake/opening."""
+    from hermes_muse import surface
+    from hermes_muse.content_io import DomainError
+    from hermes_muse.kernel import brief, commitments
+    at = lambda h, m=0, day=21: datetime(2026, 12, day, h, m, tzinfo=UTC).timestamp()
+    clock = [at(7, 20)]
+    k = Kernel(make_home(base, {"start_hour": 7, "start_minute": 30, "end_hour": 22, "end_minute": 15, "brief": True}),
+               adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+    prefs = notifier.preferences(k.home)
+    gate = lambda pr, t: notifier.gate("ordinary", pr, t, UTC)
+    check("v097 07:30 start: a notice at 07:20 waits until 07:30; 07:30 and 22:14 go at once; 22:15 waits until tomorrow 07:30",
+          gate(prefs, at(7, 20)) == at(7, 30) and gate(prefs, at(7, 30)) == at(7, 30) and gate(prefs, at(22, 14)) == at(22, 14)
+          and gate(prefs, at(22, 15)) == at(7, 30, 22), [gate(prefs, at(7, 20)), gate(prefs, at(22, 15))])
+    night = {**prefs, "start_hour": 22, "start_minute": 30, "end_hour": 6, "end_minute": 15}
+    inside = [notifier.awake(night, datetime.fromtimestamp(at(h, m), UTC)) for h, m in ((22, 29), (22, 30), (23, 0), (3, 0), (6, 14), (6, 15), (12, 0))]
+    check("v097 a window crossing midnight with minutes (22:30-06:15): edges are to the minute; midday waits until 22:30",
+          inside == [False, True, True, True, True, False, False] and gate(night, at(12)) == at(22, 30) and gate(night, at(6, 15)) == at(22, 30),
+          inside)
+    check("v097 next_brief respects 07:30 (waits at 07:20, now at 07:30, tomorrow after 22:15)",
+          brief.next_brief(prefs, at(7, 20), UTC) == "2026-12-21T07:30:00+00:00" and brief.next_brief(prefs, at(7, 31), UTC) == "2026-12-21T07:31:00+00:00"
+          and brief.next_brief(prefs, at(22, 15), UTC) == "2026-12-22T07:30:00+00:00")
+    commitments.add(k, "sig:v097-brief", what="Synthetic task", due_at=at(18), now=clock[0])
+    early = brief.due(k, at(7, 20))
+    on_time = brief.due(k, at(7, 35))
+    check("v097 the daily brief is not drafted at 07:20 and is drafted at 07:35 with a 07:30 start", early == 0 and on_time == 1, (early, on_time))
+    base_pref = {**common.DEFAULT_PREFERENCES, "start_hour": 7, "start_minute": 30, "checkin_enabled": True}
+    for time_, ok in (("07:15", False), ("07:29", False), ("07:30", True), ("21:59", True), ("22:00", False)):
+        try:
+            common.check_preferences({**base_pref, "checkin_time": time_})
+            passed = True
+        except ValueError as exc:
+            passed = not ("checkin_time" in str(exc) and "07:30" in str(exc))  # False when it names the field and the window
+        check(f"v097 check-in {time_} with a 07:30 start is {'accepted' if ok else 'rejected naming checkin_time'}", passed == ok, time_)
+    try:
+        common.check_preferences({**base_pref, "end_minute": 15, "evening_lookahead": True, "evening_time": "22:15"})
+        evening = "accepted"
+    except ValueError as exc:
+        evening = str(exc)
+    check("v097 an evening slot at the closing minute (end 22:15) is outside the window", "evening_time" in evening, evening)
+    bad = []
+    for change in ({"start_minute": 10}, {"end_minute": "30"}, {"start_minute": True}, {"end_minute": 60}, {"end_hour": 24, "end_minute": 15}):
+        try:
+            common.check_preferences({**common.DEFAULT_PREFERENCES, **change})
+            bad.append(("accepted", change))
+        except ValueError as exc:
+            if not any(n in str(exc) for n in change if n.endswith("minute")):
+                bad.append((str(exc), change))
+    for change in ({"start_minute": 10}, {"end_minute": 7}):
+        try:
+            surface.check_preferences_changes(change)
+            bad.append(("surface accepted", change))
+        except DomainError as exc:
+            if exc.details.get("field") != next(iter(change)):
+                bad.append((str(exc), change))
+    check("v097 invalid minute values are rejected with the field named (metadata check and surface)", not bad, bad)
+    ok24 = common.check_preferences({**common.DEFAULT_PREFERENCES, "end_hour": 24, "end_minute": 0, "start_minute": 45})
+    check("v097 end_hour 24 with end_minute 0 is valid; minutes are in defaults and the Dashboard field list",
+          ok24 and common.DEFAULT_PREFERENCES["start_minute"] == 0 and {"start_minute", "end_minute"} <= set(surface.PREFERENCES_UI)
+          and "start_minute" in surface.preferences_fields())
+    pair = ponder.pick({"start_hour": 7, "start_minute": 30, "end_hour": 22, "end_minute": 15}, rng=lambda n: 0)
+    wrap = [ponder.pick(night, rng=lambda n, v=v: n - 1 if v else 0) for v in (0, 1)]
+    rnd = [ponder.pick({"start_hour": 22, "start_minute": 30, "end_hour": 6, "end_minute": 15}) for _ in range(200)]
+    minute_of = lambda e: (lambda f: int(f[1]) * 60 + int(f[0]))(e.split()[:2])
+    in_night = all(notifier.awake(night, datetime(2026, 12, 21, *divmod(minute_of(e), 60), tzinfo=UTC)) and True
+                   for r in rnd for e in r.values())
+    check("v097 ponder still works: pair starts at 07:30 and is 3h apart; a 22:30-06:15 window keeps both times inside; 5h45m window keeps defaults",
+          pair == {"ponder-1": "30 7 * * *", "ponder-2": "30 10 * * *"} and all(wrap) and in_night
+          and ponder.pick({"start_hour": 9, "start_minute": 30, "end_hour": 15, "end_minute": 15}) is None
+          and ponder.pick({"start_hour": 9, "start_minute": 15, "end_hour": 15, "end_minute": 15}) is not None, (pair, wrap))
+    old = make_home(base / "old", None)
+    (old / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"start_hour": 9, "end_hour": 22} -->\n', encoding="utf-8")
+    before = notifier.preferences(old)
+    check("v097 an old file without the keys behaves as today (09:00-22:00, minutes 0)",
+          common.window(before) == (540, 1320) and gate(before, at(8, 59)) == at(9) and gate(before, at(9)) == at(9)
+          and gate(before, at(22)) == at(9, 0, 22) and before["start_minute"] == 0 and before["end_minute"] == 0)
+    from hermes_muse.kernel import companion
+    check("v097 first-run setup: presets write minutes 0, and Keep shows HH:MM only when minutes are set",
+          all(v["start_minute"] == 0 and v["end_minute"] == 0 for v in companion.SETUP["hours"].values())
+          and companion._hours({"start_hour": 9, "end_hour": 22}) == "9-22"
+          and companion._hours({"start_hour": 7, "start_minute": 30, "end_hour": 22}) == "07:30-22:00"
+          and companion._hours({"start_hour": 7, "end_hour": 22, "end_minute": 15}) == "07:00-22:15")
+    return k
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-kernel-") as temporary:
         base = Path(temporary).resolve()
@@ -19674,7 +19759,7 @@ def main():
                            ("claims", part_claims), ("claims_review", part_claims_review), ("provenance", part_provenance), ("provenance_review", part_provenance_review), ("cooldowns", part_cooldowns), ("recheck", part_recheck), ("usage", part_usage), ("artifacts", part_artifacts), ("w1_review", part_w1_review), ("editions", part_editions), ("editions_off", part_editions_off), ("editor", part_editor), ("lookback", part_lookback), ("ui", part_ui), ("cards", part_cards), ("cards_gates", part_cards_gates),
                            ("funnel", part_funnel), ("funnel_review", part_funnel_review),
                            ("guard_people", part_guard_people), ("w2_together", part_w2_together), ("upkeep_areas", part_upkeep_areas),
-                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v093_timed", part_v093_timed), ("v09_fence_hq", part_v09_fence_hq)):
+                           ("detectors", part_detectors), ("ingest", part_ingest), ("fence", part_fence), ("fence_switch", part_fence_switch), ("loops", part_loops), ("checkins", part_checkins), ("deck", part_deck), ("companion", part_companion), ("timed_reminders", part_timed_reminders), ("ops", part_ops), ("speed", part_speed), ("growth", part_growth), ("privacy", part_privacy), ("v07_scaffold", part_v07_scaffold), ("v07_runway", part_v07_runway), ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons), ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data), ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v093_timed", part_v093_timed), ("v09_fence_hq", part_v09_fence_hq), ("v097_minutes", part_v097_minutes)):
             (base / name).mkdir()
             result = part(base / name)
             kernels.append(result[0] if isinstance(result, tuple) else result)

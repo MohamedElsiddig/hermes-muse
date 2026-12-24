@@ -19,13 +19,15 @@ MIN_WINDOW = 360  # minutes; shorter windows keep the default schedule
 def _window(prefs):
     if not isinstance(prefs, dict):
         return None
-    start, end = prefs.get("start_hour"), prefs.get("end_hour")
-    if type(start) is not int or type(end) is not int:
+    hours = prefs.get("start_hour"), prefs.get("end_hour")
+    if any(type(h) is not int for h in hours):
         return None
-    if not (0 <= start <= 23 and 0 <= end <= 24) or start == end:
+    if not (0 <= hours[0] <= 23 and 0 <= hours[1] <= 24):
         return None
-    length = (end - start) * 60 if end > start else (24 - start + end) * 60
-    return start, length
+    start, end = common.window(prefs)
+    if start == end:
+        return None
+    return start, end - start if end > start else end - start + 1440
 
 
 def pick(prefs, rng=secrets.randbelow):
@@ -39,7 +41,7 @@ def pick(prefs, rng=secrets.randbelow):
     second = first + MIN_GAP + rng(length - first - MIN_GAP)
     out = []
     for offset in (first, second):
-        hour, minute = divmod((start * 60 + offset) % 1440, 60)
+        hour, minute = divmod((start + offset) % 1440, 60)
         out.append(f"{minute} {hour} * * *")
     return dict(zip(PONDER_KEYS, out))
 
