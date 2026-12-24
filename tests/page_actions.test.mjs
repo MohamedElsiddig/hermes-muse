@@ -1935,16 +1935,16 @@ test('Check in now: shows the status read on entry, POSTs an empty body once whi
   let tree = await page.settle();
   await click(tree, 'Manage');
   tree = await page.settle();
-  const card = () => manageCardByLabel(tree, 'Check in now');
+  const card = () => manageCardByLabel(tree, 'Brief me now');
   assert.ok(card(), 'the card shows with the checkin write capability');
   assert.equal(nodes(card()).some(n => n.props.role === 'status'), false, 'idle shows no status line');
-  click(card(), 'Check in now');
-  click(card(), 'Check in now');
+  click(card(), 'Brief me now');
+  click(card(), 'Brief me now');
   tree = await page.settle();
   assert.equal(posts, 1, 'a second click while pending sends nothing');
   assert.deepEqual(lastOptions, {method: 'POST'}, 'an empty body, not {}');
   assert.equal(card().props['aria-busy'], true);
-  assert.equal(buttonIn(card(), 'Check in now').props.disabled, true);
+  assert.equal(buttonIn(card(), 'Brief me now').props.disabled, true);
   held.resolve({ok: true, result: 'requested', status: {state: 'requested'}});
   await flush();
   tree = await page.settle();
@@ -1963,7 +1963,7 @@ test('Check in now: shows the status read on entry, POSTs an empty body once whi
     let t = await again.settle();
     await click(t, 'Manage');
     t = await again.settle();
-    assert.match(text(nodes(manageCardByLabel(t, 'Check in now')).find(n => n.props.role === 'status')), expected);
+    assert.match(text(nodes(manageCardByLabel(t, 'Brief me now')).find(n => n.props.role === 'status')), expected);
     again.unmount();
   }
 
@@ -1973,7 +1973,7 @@ test('Check in now: shows the status read on entry, POSTs an empty body once whi
   tree = await bad.settle();
   await click(tree, 'Manage');
   tree = await bad.settle();
-  click(card(), 'Check in now');
+  click(card(), 'Brief me now');
   await flush();
   tree = await bad.settle();
   assert.match(text(alerts(card()).at(-1)), /paused/);
@@ -1983,7 +1983,7 @@ test('Check in now: shows the status read on entry, POSTs an empty body once whi
   tree = await none.settle();
   await click(tree, 'Manage');
   tree = await none.settle();
-  assert.equal(manageCardByLabel(tree, 'Check in now'), undefined, 'no capability, no card');
+  assert.equal(manageCardByLabel(tree, 'Brief me now'), undefined, 'no capability, no card');
   none.unmount();
 });
 
@@ -2015,7 +2015,7 @@ test('Controls card: wake buttons POST empty bodies once, Allow again posts the 
   assert.ok(buttonIn(card(), 'Allow again').props['aria-label'] === 'Allow again: visa');
   assert.equal(buttons(card()).filter(b => text(b) === 'Allow again').length, 1, 'a rated topic has no Allow again');
   assert.match(text(card()), /stopped one rests until .* because you rated it/);
-  assert.equal(buttons(card()).filter(b => text(b) === 'Check in now').length, 0, 'Check in now is the check-in card only');
+  assert.equal(buttons(card()).filter(b => text(b) === 'Brief me now').length, 0, 'Brief me now is the summary card only');
   click(card(), 'Scan open items now');
   click(card(), 'Scan open items now');
   tree = await page.settle();
@@ -2938,7 +2938,7 @@ test('Manage renders an expanded static help card "What can Muse do?" without ca
   const shown = text(card);
   for (const part of ['goals', 'commitments', 'reminders', 'annual dates', 'research brief', 'Useful',
     'Not useful', 'Stop', '"done"', '"snooze 1h"', '"stop"', 'Manage tab', 'private chat', 'group chats',
-    'remind me', 'Want a reminder?', 'repeat', 'prepare', 'exact time', 'quiet hours', 'daily brief', 'check-ins', 'Check in now',
+    'remind me', 'Want a reminder?', 'repeat', 'prepare', 'exact time', 'quiet hours', 'the Briefing', 'Brief me now', 'weekly plan', 'calendar guard', 'checks the patrol reads',
     'deadline runway', 'meeting prep', 'reply tracking', 'draft replies', 'Interactive', 'set me up again', 'draft you approved'])
     assert.ok(shown.includes(part), part);
   assert.ok(!shown.includes('and never writes to outside services; quoted'), 'the old absolute sentence is gone');
@@ -4162,7 +4162,7 @@ test('Summary: one line on reach and features, Check in now posts /checkin, and 
   assert.match(text(summary), /Muse reaches you 09:00–22:00, up to 3 of its own a day · 0 of 1 features on\./);
   assert.match(text(summary), /Fix: Turn it back on in Settings\./);
   assert.equal(manageCardByLabel(tree, 'Muse health'), undefined, 'no second health panel on Manage');
-  await click(manageCardByLabel(tree, 'Check in now'), 'Check in now');
+  await click(manageCardByLabel(tree, 'Brief me now'), 'Brief me now');
   await page.settle();
   assert.ok(calls.some(c => c.path === '/checkin' && c.opts && c.opts.method === 'POST'));
   page.unmount();
@@ -4892,4 +4892,210 @@ test('Help card covers follow-ups, keep in touch, decision review, travel, renew
     'Review:', 'travel and renewals', 'spaced review', 'background model'])
     assert.ok(shown.includes(part), part);
   page.unmount();
+});
+
+// v0.9.9 WP13: the Briefing group (new briefing* keys only), Brief me now and the checks editor.
+const briefingSchemas = {...deliverySchemas, briefing: {type: 'boolean'}, briefing_time: {type: ['string', 'null']}, briefing_midday: {type: ['string', 'null']},
+  briefing_evening: {type: ['string', 'null']}, briefing_days: {type: 'string', enum: ['daily', 'weekdays']}, briefing_live: {type: 'boolean'},
+  briefing_all_clear: {type: 'boolean'}, briefing_weekly: {type: ['integer', 'null'], minimum: 0, maximum: 6}, calendar_guard: {type: 'boolean'},
+  checks: {type: 'array', maxItems: 10}};
+const briefingValues = {briefing: false, briefing_time: null, briefing_midday: null, briefing_evening: null, briefing_days: 'daily',
+  briefing_live: true, briefing_all_clear: false, briefing_weekly: null, calendar_guard: false, checks: []};
+async function briefingManage(values = {}, extra = {}) {
+  const puts = [];
+  let base = settingsFull({values: {...briefingValues, ...values}, fields: briefingSchemas, writes: Object.keys(briefingSchemas)});
+  base = {...base, ...extra};
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); base = {...base, preferences: savedPrefs(base.preferences, opts.body, 'r' + (puts.length + 1))}; return {preferences: base.preferences}; }
+    if (path === '/settings') return base;
+    return api()(path);
+  };
+  const {page, tree} = await manageWith(request);
+  return {page, tree, puts};
+}
+const briefingCard = tree => manageCardByLabel(tree, 'Briefing');
+const briefingSave = tree => buttons(briefingCard(tree)).find(b => text(b) === 'Save Briefing');
+
+test('Briefing group replaces the Daily brief switch, writes only briefing* keys and keeps every briefing field out of How much', async () => {
+  const {page, tree, puts} = await briefingManage({briefing: true}, {next_brief: '2026-12-25T08:00:00+01:00'});
+  const card = briefingCard(tree);
+  assert.ok(card, 'the Briefing group renders');
+  assert.equal(inputById(tree, 'muse-brief'), undefined, 'no Daily brief switch next to it');
+  assert.ok(nodes(manageCard(tree)).some(n => n.tag === 'nav' && text(n).includes('Briefing')), 'a jump link');
+  assert.match(text(card), /Next Briefing: 2026-12-25 08:00/);
+  for (const name of ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_live', 'briefing_all_clear', 'calendar_guard'])
+    assert.equal(inputById(tree, 'muse-' + name).props.role, 'switch', name);
+  const much = manageCardByLabel(tree, 'Proactive delivery');
+  assert.ok(!/Briefing (weekly|time|days)|Checks|Calendar guard/i.test(text(much)), 'no briefing or checks row in How much: ' + text(much));
+  assert.equal(nodes(tree).filter(n => n.props.id === 'muse-pref-briefing_weekly' || n.props.id === 'muse-pref-checks-input').length, 0);
+  assert.equal(inputById(tree, 'muse-briefing-time-clock'), undefined, 'a slot that is off shows no clock');
+  inputById(tree, 'muse-briefing').props.onChange({target: {checked: false}});
+  await page.settle();
+  inputById(await page.settle(), 'muse-briefing_midday').props.onChange({target: {checked: true}});
+  await page.settle();
+  inputById(await page.settle(), 'muse-calendar_guard').props.onChange({target: {checked: true}});
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', briefing: false}, {expected_revision: 'r2', briefing_midday: '13:00'}, {expected_revision: 'r3', calendar_guard: true}],
+    'switches save right away, and only the new keys');
+  const after = await page.settle();
+  assert.equal(inputById(after, 'muse-briefing_midday-clock').props.value, '13:00', 'the switched-on slot shows its clock');
+  assert.equal(inputById(after, 'muse-briefing_midday-clock').props.type, 'time');
+  assert.equal(inputById(after, 'muse-briefing_midday-clock').props.step, 900);
+  inputById(after, 'muse-briefing_midday').props.onChange({target: {checked: false}});
+  await page.settle();
+  assert.deepEqual(puts.at(-1), {expected_revision: 'r4', briefing_midday: null}, 'off writes null');
+  page.unmount();
+});
+
+test('Briefing slot switch: an outside usual time starts at the waking window; a Muse without the Briefing keeps Daily brief', async () => {
+  const early = await briefingManage({start_hour: 14, end_hour: 22});
+  inputById(early.tree, 'muse-briefing_midday').props.onChange({target: {checked: true}});
+  await early.page.settle();
+  assert.deepEqual(early.puts, [{expected_revision: 'r1', briefing_midday: '14:00'}], '13:00 is outside 14–22, so the window start');
+  early.page.unmount();
+  const old = await manageWith(async path => path === '/settings' ? settingsFull() : api()(path));
+  assert.equal(briefingCard(old.tree), undefined);
+  assert.ok(inputById(old.tree, 'muse-brief'), 'an older Muse keeps its Daily brief switch');
+  old.page.unmount();
+});
+
+test('Briefing times, days and weekly plan save with one button; bad and outside times show the server\'s rule and block Save', async () => {
+  const {page, puts} = await briefingManage({briefing: true, briefing_time: '08:00', briefing_evening: '20:30'});
+  let tree = await page.settle();
+  assert.equal(briefingSave(tree).props.disabled, true, 'nothing to save yet');
+  click(briefingCard(tree), 'Morning time 15 minutes later');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-briefing_time-clock').props.value, '08:15');
+  changeInput(inputById(tree, 'muse-briefing_time-clock'), '08:10');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-briefing_time-clock').props['aria-invalid'], true);
+  assert.match(text(briefingCard(tree)), /Use HH:MM in 15-minute steps, for example 07:30\./);
+  assert.equal(briefingSave(tree).props.disabled, true);
+  changeInput(inputById(tree, 'muse-briefing_time-clock'), '07:00');
+  tree = await page.settle();
+  assert.match(text(briefingCard(tree)), /07:00 is outside the waking window 09:00 to 22:00; move the time or the window\./);
+  assert.equal(briefingSave(tree).props.disabled, true);
+  changeInput(inputById(tree, 'muse-briefing_time-clock'), '9:30');
+  tree = await page.settle();
+  click(briefingCard(tree), 'Evening time 15 minutes earlier');
+  tree = await page.settle();
+  click(briefingCard(tree), 'Weekdays');
+  tree = await page.settle();
+  nodes(tree).find(n => n.props.id === 'muse-briefing-weekly').props.onChange({target: {value: '0'}});
+  tree = await page.settle();
+  assert.equal(alerts(briefingCard(tree)).length, 0);
+  assert.ok(nodes(briefingCard(tree)).some(n => n.props.role === 'status' && text(n) === 'Unsaved Briefing changes'));
+  click(briefingCard(tree), 'Save Briefing');
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', briefing_time: '09:30', briefing_evening: '20:15', briefing_days: 'weekdays', briefing_weekly: 0}]);
+  assert.equal(briefingSave(tree).props.disabled, true, 'saved values are the new baseline');
+  assert.equal(inputById(tree, 'muse-briefing_time-clock').props.value, '09:30');
+  page.unmount();
+});
+
+test('Briefing drafts: the outside-window rule applies only while the Briefing is on, a switch save keeps the draft, Discard drops it', async () => {
+  const {page, puts} = await briefingManage({briefing_time: '08:00'});
+  let tree = await page.settle();
+  changeInput(inputById(tree, 'muse-briefing_time-clock'), '07:00');
+  tree = await page.settle();
+  assert.equal(alerts(briefingCard(tree)).length, 0, 'the server accepts any slot time while the Briefing is off');
+  inputById(tree, 'muse-calendar_guard').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-briefing_time-clock').props.value, '07:00', 'a switch save keeps the unsaved time');
+  click(briefingCard(tree), 'Save Briefing');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', calendar_guard: true}, {expected_revision: 'r2', briefing_time: '07:00'}]);
+  click(briefingCard(await page.settle()), 'Weekdays');
+  tree = await page.settle();
+  click(briefingCard(tree), 'Discard Briefing changes');
+  tree = await page.settle();
+  assert.equal(nodes(briefingCard(tree)).find(n => n.props.role === 'radio' && text(n) === 'Every day').props['aria-checked'], true);
+  assert.equal(puts.length, 2);
+  page.unmount();
+});
+
+const checksCatalog = {...fenceCatalog, reads: ['himalaya.account.list', 'reminders.status']};
+async function checksManage(values = {}) {
+  const puts = [];
+  const schemas = {...fenceSchemas, checks: {type: 'array', maxItems: 10}};
+  const base = settingsFull({values: {...fenceValues, checks: [], ...values}, fields: schemas, writes: Object.keys(schemas)});
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    if (path === '/settings') return {...base, fence: checksCatalog};
+    return api()(path);
+  };
+  const {page, tree} = await manageWith(request);
+  return {page, tree, puts};
+}
+const fenceCard = tree => manageCardByLabel(tree, 'Background job permissions');
+const checkRow = (tree, name) => nodes(nodes(fenceCard(tree)).find(n => n.tag === 'ul' && n.props['aria-label'] === 'Checks')).find(n => n.tag === 'li' && text(n).includes(name));
+const checkError = tree => text(alerts(fenceCard(tree)).at(-1) || {children: []});
+
+test('Checks editor: add with the server\'s rules, a select of the allowed reads, then Save permissions writes checks', async () => {
+  const {page, puts} = await checksManage();
+  let tree = await page.settle();
+  assert.match(text(fenceCard(tree)), /No checks\./);
+  click(fenceCard(tree), 'Add check');
+  tree = await page.settle();
+  const select = nodes(tree).find(n => n.props.id === 'muse-fence-check-how');
+  assert.equal(select.tag, 'select');
+  assert.deepEqual(nodes(select).filter(n => n.tag === 'option').map(n => n.props.value), ['', 'himalaya.account.list', 'reminders.status']);
+  for (const [field, value, error] of [
+    ['muse-fence-check-name', 'Disk Root', /Name must be 1-40 characters of a-z, 0-9, -\./],
+    ['muse-fence-check-name', 'disk-root', /Choose a read the patrol may use/],
+  ]) {
+    tree = await fill(page, field, value);
+    click(fenceCard(tree), 'Add to checks');
+    tree = await page.settle();
+    assert.match(checkError(tree), error);
+  }
+  nodes(tree).find(n => n.props.id === 'muse-fence-check-how').props.onChange({target: {value: 'reminders.status'}});
+  for (const [field, value, error] of [
+    ['muse-fence-check-every', '0', /Every must be a whole number of hours from 1 to 168\./],
+    ['muse-fence-check-every', '6', null],
+    ['muse-fence-check-above', 'lots', /Above must be a number, or empty for no limit\./],
+  ]) {
+    tree = await fill(page, field, value);
+    if (!error) continue;
+    click(fenceCard(tree), 'Add to checks');
+    tree = await page.settle();
+    assert.match(checkError(tree), error);
+    assert.equal(inputById(tree, field).props['aria-invalid'], true);
+  }
+  tree = await fill(page, 'muse-fence-check-above', '80');
+  tree = await fill(page, 'muse-fence-check-hint', 'percent used on /');
+  click(fenceCard(tree), 'Add to checks');
+  tree = await page.settle();
+  assert.match(text(checkRow(tree, 'disk-root')), /reminders\.status · every 6 h · above 80/);
+  click(fenceCard(tree), 'Save permissions');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', checks: [{name: 'disk-root', how: 'reminders.status', hint: 'percent used on /', every_hours: 6, above: 80, below: null}]}]);
+  page.unmount();
+});
+
+test('Checks editor: edit, a used name, remove, a withdrawn read and the 10-check limit', async () => {
+  const two = [{name: 'disk-root', how: 'reminders.status', every_hours: 24, above: 90}, {name: 'backup-age', how: 'gone.read', below: 1}];
+  const {page, puts} = await checksManage({checks: two});
+  let tree = await page.settle();
+  assert.match(text(checkRow(tree, 'backup-age')), /below 1 · its read is not allowed now, so it is skipped/);
+  click(fenceCard(tree), 'Edit check backup-age');
+  tree = await page.settle();
+  assert.ok(nodes(nodes(tree).find(n => n.props.id === 'muse-fence-check-how')).some(n => n.tag === 'option' && n.props.value === 'gone.read'), 'its current read stays choosable');
+  tree = await fill(page, 'muse-fence-check-name', 'disk-root');
+  click(fenceCard(tree), 'Update check');
+  tree = await page.settle();
+  assert.match(checkError(tree), /disk-root is used twice/);
+  tree = await fill(page, 'muse-fence-check-name', 'backup-age');
+  tree = await fill(page, 'muse-fence-check-below', '');
+  click(fenceCard(tree), 'Update check');
+  tree = await page.settle();
+  click(fenceCard(tree), 'Remove check disk-root');
+  tree = await page.settle();
+  click(fenceCard(tree), 'Save permissions');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', checks: [{name: 'backup-age', how: 'gone.read', hint: '', every_hours: 24, above: null, below: null}]}]);
+  page.unmount();
+  const full = await checksManage({checks: Array.from({length: 10}, (_, i) => ({name: 'c' + i, how: 'reminders.status'}))});
+  assert.equal(buttonIn(fenceCard(full.tree), 'Add check').props.disabled, true, 'at most 10');
+  full.page.unmount();
 });
