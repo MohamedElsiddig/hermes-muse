@@ -138,7 +138,7 @@ def topic_prefs(prefs, topic, on_time=False):
     `on_time` (a reminder the user gave an exact time) opens the waking window: quiet hours do not hold it."""
     if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None:
         prefs = {**prefs, "ordinary_per_day": None}
-    if on_time and topic == COMMITMENT_TOPIC and prefs.get("timed_reminders_quiet_hours", True):
+    if on_time and topic in (COMMITMENT_TOPIC, DATES_TOPIC) and prefs.get("timed_reminders_quiet_hours", True):
         prefs = {**prefs, "start_hour": 0, "end_hour": 24, "start_minute": 0, "end_minute": 0}
     return prefs
 

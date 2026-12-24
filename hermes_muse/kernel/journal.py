@@ -13,7 +13,7 @@ VERDICTS = ("duplicate", "send", "skip", "withdraw", "supersede", "dispatch", "f
 WHY_MAX = 200
 LIMITS = {"notice_key": 500, "title": 200, "source_id": 100, "upstream_id": 500, "why": 200, "do": 100,
           "rule": 100, "topic": 100}
-OBSERVED_TEXT = ("title", "upstream_id", "url", "event", "reply")
+OBSERVED_TEXT = ("title", "upstream_id", "url", "event", "reply", "dated")
 SCRUB = ("notice_key", "title", "source_id", "upstream_id", "why", "rule", "topic")
 SEARCH = ("title", "upstream_id", "notice_key", "why")
 FIELDS = ("notice_key", "title", "source_id", "upstream_id", "verdict", "why", "do", "rule", "topic", "at", "origin")

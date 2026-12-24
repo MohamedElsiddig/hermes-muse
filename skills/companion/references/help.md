@@ -26,6 +26,7 @@ Off until you choose them, except Interactive (a new profile is asked once on it
 - **Meeting prep and after-meeting note**: a short prep file before an important meeting, and one question afterwards about follow-ups.
 - **Reply debt**: mail threads where you owe a reply, or are owed one, for 3 days or more, listed in the daily brief and weekly report.
 - **Drafts**: a notice about a message may come with a ready reply. Nothing is sent unless you say send in your own chat.
+- **Travel, renewals and trials** (`travel`, `renewals`): from the mail Muse already reads it notes departures, check-ins and returns, and trial ends, renewals and expiries, and reminds you ahead of each (dates only: never amounts, codes or addresses). It never pays, cancels or books.
 - **Interactive** (on by default): just before a reminder, open loop or date goes out, Muse does one quick read-only check so the message is ready to act on and ends with one question. If the check fails, the plain text goes.
 
 ## How Muse talks to you
