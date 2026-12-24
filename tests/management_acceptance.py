@@ -1252,6 +1252,35 @@ def main(base):
           and dropped_l.json()["state"] == "dropped" and after_f.json()["items"] == [],
           [snoozed_f.text, undone_f.text, done_f.text, twice_f.text, dropped_l.text])
 
+    # every provider kind through the route: the ref the list hands out is the one POST takes, and the answer has the contract's shape
+    sys.path.insert(0, str(PROJECT / "tests"))
+    from _followups_seed import PREFS as SEED_PREFS, seed_all
+    home_k = make_home(base, "profile-followups-kinds", SEED_PREFS)
+    kk = api._kernel_mod.Kernel(home_k, adapter=StubHost(lambda: now), clock=lambda: now)
+    kinds = seed_all(kk, now)
+    outcomes = {}
+    with patched(home=lambda selected_profile=None: home_k, write_home=lambda: home_k, authorize=lambda request: None):
+        listed_k = client.get("/followups", params={"limit": "50"}).json()["items"]
+        for kind, rs in kinds.items():
+            ref = rs[0]
+            offered = next(r["verbs"] for r in listed_k if r["ref"] == ref)
+            for verb in offered:
+                if kind == "suggestion":
+                    ref = rs[0 if verb == "done" else 1]
+                done_r = client.post(f"/followups/{ref}", json={"verb": verb})
+                undo_r = client.post(f"/followups/{ref}", json={"verb": "undo"})
+                outcomes[(kind, verb)] = (done_r, undo_r)
+    def shaped(r, ref, verb):
+        j = r.json()
+        return (r.status_code == 200 and j.get("result") == "applied" and j.get("ref") == ref and j.get("verb") == verb
+                and j.get("state") and j.get("title") and ("undo_until" in j) == (verb != "undo"))
+    check("R14 POST /followups/{ref} for every provider kind (commitment, open loop, date, suggestion, person, decision, trip): the listed ref works, the answer has ref, verb, state, title and undo_until, and Undo answers too",
+          set(kinds) == set(api._followups.SOURCES) and all(
+              (r[0].status_code == 200 and r[0].json()["ref"] and r[0].json()["verb"] == verb and r[0].json().get("title") and r[0].json().get("state")
+               and (r[1].status_code == 409 if kind == "suggestion" else shaped(r[1], r[0].json()["ref"], "undo") and shaped(r[0], r[0].json()["ref"], verb)))
+              for (kind, verb), r in outcomes.items()),
+          {"/".join(key): (r[0].status_code, r[0].text, r[1].status_code, r[1].text) for key, r in outcomes.items()})
+
     home_all, ka = seed_home(base, "profile-commitments-all", now)
     o1 = api._commitments.add(ka, "sig:o1", what="Open one", due_at=now + 50, now=now - 20)
     o2 = api._commitments.add(ka, "sig:o2", what="Open two", due_at=None, now=now - 10)

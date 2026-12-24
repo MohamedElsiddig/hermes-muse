@@ -88,27 +88,27 @@ def part_v098_touch(base):
     check("v098 touch items: a row per overdue page with ref touch:<h>, kind touch and the three verbs, never a veiled page",
           {r["ref"] for r in rows} == {f"touch:{ana}", f"touch:{ben}"} and all(r["verbs"] == ["done", "snooze", "drop"] and r["kind"] == "touch" for r in rows)
           and "Cora" not in json.dumps(rows), rows)
-    snoozed = touch.act(k, ana, "snooze", T0 + 2 * D)
+    snoozed = touch.act(k, f"touch:{ana}", "snooze", T0 + 2 * D)
     row = k.store.meta("touch")[ana]
     check("v098 touch snooze: 7 days, the Undo snapshot in the same write, the row leaves the list",
           row["snooze_until"] == T0 + 9 * D and row["undo"]["verb"] == "snooze" and row["undo"]["prior"]["snooze_until"] is None
           and all(r["ref"] != f"touch:{ana}" for r in touch.items(k, T0 + 2 * D)) and snoozed["verb"] == "snooze", row)
-    touch.undo(k, ana, T0 + 2 * D + touch_undo())
+    touch.undo(k, f"touch:{ana}", T0 + 2 * D + touch_undo())
     check("v098 touch undo within 10 minutes restores the row; the mark is cleared; a second undo is refused",
           "snooze_until" not in k.store.meta("touch")[ana] and "undo" not in k.store.meta("touch")[ana]
-          and any(r["ref"] == f"touch:{ana}" for r in touch.items(k, T0 + 2 * D)) and _refused(lambda: touch.undo(k, ana, T0 + 2 * D)), None)
-    touch.act(k, ana, "drop", T0 + 2 * D)
+          and any(r["ref"] == f"touch:{ana}" for r in touch.items(k, T0 + 2 * D)) and _refused(lambda: touch.undo(k, f"touch:{ana}", T0 + 2 * D)), None)
+    touch.act(k, f"touch:{ana}", "drop", T0 + 2 * D)
     check("v098 touch undo after 10 minutes is refused with the shared wording; drop stops the page",
-          touch.NO_UNDO in _msg(lambda: touch.undo(k, ana, T0 + 2 * D + 601)) and k.store.meta("touch")[ana]["stopped"] is True
+          touch.NO_UNDO in _msg(lambda: touch.undo(k, f"touch:{ana}", T0 + 2 * D + 601)) and k.store.meta("touch")[ana]["stopped"] is True
           and all(r["ref"] != f"touch:{ana}" for r in touch.items(k, T0 + 2 * D)), None)
-    touch.undo(k, ana, T0 + 2 * D + 5)
-    touch.act(k, ana, "done", T0 + 2 * D + 10)
+    touch.undo(k, f"touch:{ana}", T0 + 2 * D + 5)
+    touch.act(k, f"touch:{ana}", "done", T0 + 2 * D + 10)
     check("v098 touch done (\"talked\") makes now the last contact: the page is no longer overdue; undo brings it back",
           all(r["page"]["name"] != "Ana" for r in touch.overdue(k, T0 + 2 * D + 20)), None)
-    touch.undo(k, ana, T0 + 2 * D + 30)
+    touch.undo(k, f"touch:{ana}", T0 + 2 * D + 30)
     check("v098 touch: an unknown id, a verb a kind does not offer and a wrong verb are refused",
-          _refused(lambda: touch.act(k, "nope", "done", T0)) and _refused(lambda: touch.act(k, ana, "undo", T0 + 2 * D))
-          and _refused(lambda: touch.act(k, ana, "bogus", T0 + 2 * D)), None)
+          _refused(lambda: touch.act(k, "touch:nope", "done", T0)) and _refused(lambda: touch.act(k, f"touch:{ana}", "undo", T0 + 2 * D))
+          and _refused(lambda: touch.act(k, f"touch:{ana}", "bogus", T0 + 2 * D)), None)
     check("v098 touch: the provider registered in followups is this module's", followups.SOURCES["touch"].act is touch.act, None)
 
     # -- other sources of last contact, hidden pages ---------------------------------------------------
@@ -200,7 +200,7 @@ def part_v098_reviews(base):
           and sent[0]["payload"]["evidence"] == [f"decision:{es[2]['h']}"], sent[0]["natural_key"])
     check("v098 reviews: once a day; DECISIONS.md is byte-identical", reviews.tick(k, T0 + 60) == 0 and path.read_bytes() == before, None)
 
-    reviews.act(k, es[2]["h"], "done", T0 + 60)
+    reviews.act(k, f'decision:{es[2]["h"]}', "done", T0 + 60)
     day = [T0 + 31 * D]
     clock[0] = day[0]
     check("v098 reviews: 30 days after its first date an entry written after the switch is due (the answered one is not asked again)",
@@ -213,20 +213,20 @@ def part_v098_reviews(base):
     ref = es[3]["h"]
     check("v098 reviews items: due entries with ref decision:<h>, kind decision and three verbs",
           {r["ref"] for r in listed} == {f"decision:{ref}"} and all(r["verbs"] == ["done", "snooze", "drop"] for r in listed), listed)
-    reviews.act(k, ref, "snooze", day[0] + D)
+    reviews.act(k, f"decision:{ref}", "snooze", day[0] + D)
     row = k.store.meta("reviews")["rows"][ref]
     check("v098 reviews snooze: 30 days, undo snapshot; listed no more", row["snooze_until"] == day[0] + 31 * D and row["undo"]["prior"]["snooze_until"] is None
           and all(r["ref"] != f"decision:{ref}" for r in reviews.items(k, day[0] + D)), row)
-    reviews.undo(k, ref, day[0] + D + 100)
-    reviews.act(k, ref, "done", day[0] + D + 200)
+    reviews.undo(k, f"decision:{ref}", day[0] + D + 100)
+    reviews.act(k, f"decision:{ref}", "done", day[0] + D + 200)
     check("v098 reviews done (kept): no further review; undo restores it; undo after 10 minutes refused",
           all(r["ref"] != f"decision:{ref}" for r in reviews.items(k, day[0] + D + 300)) and
-          (reviews.undo(k, ref, day[0] + D + 250) or True) and any(r["ref"] == f"decision:{ref}" for r in reviews.items(k, day[0] + D + 300))
-          and _refused(lambda: reviews.undo(k, ref, day[0] + D + 250 + 700)), None)
-    reviews.act(k, ref, "drop", day[0] + D + 400)
+          (reviews.undo(k, f"decision:{ref}", day[0] + D + 250) or True) and any(r["ref"] == f"decision:{ref}" for r in reviews.items(k, day[0] + D + 300))
+          and _refused(lambda: reviews.undo(k, f"decision:{ref}", day[0] + D + 250 + 700)), None)
+    reviews.act(k, f"decision:{ref}", "drop", day[0] + D + 400)
     check("v098 reviews drop stops asking; an unknown hash and a wrong verb are refused",
-          all(r["ref"] != f"decision:{ref}" for r in reviews.items(k, day[0] + D + 500)) and _refused(lambda: reviews.act(k, "nope", "done", day[0]))
-          and _refused(lambda: reviews.act(k, es[2]["h"], "undo", day[0] + D)), None)
+          all(r["ref"] != f"decision:{ref}" for r in reviews.items(k, day[0] + D + 500)) and _refused(lambda: reviews.act(k, "decision:nope", "done", day[0]))
+          and _refused(lambda: reviews.act(k, f'decision:{es[2]["h"]}', "undo", day[0] + D)), None)
     check("v098 reviews: the provider registered in followups is this module's", followups.SOURCES["decision"].items is reviews.items, None)
 
     # -- edits, privacy ------------------------------------------------------------------------------
@@ -248,16 +248,8 @@ def part_v098_reviews(base):
     check("v098 reviews: a people folder that cannot be listed asks nothing and leaves the day open",
           reviews.tick(k5, T0) == 0 and "day" not in k5.store.meta("reviews") and reviews.items(k5, T0) == [], None)
 
-    # -- forget ---------------------------------------------------------------------------------------
-    k4 = Kernel(make_home(base / "forget", {"decision_review": True}), adapter=host, clock=lambda: clock[0])
-    (k4.home / "muse" / "DECISIONS.md").write_text(head + "- 2026-10-03 Plain entry.\n  Review: 2026-10-10\n")
-    k4_text = reviews.tick(k4, T0)
-    note = next(iter(k4.store.query("notice")))
-    records.forget_content(k4, "DECISIONS.md", revision_of(k4.home / "muse" / "DECISIONS.md"), now=T0 + 60)
-    after = k4.store.get(note["id"])["payload"]
-    check("v098 reviews forget: DECISIONS.md forgotten blanks its notices and drops the review rows", k4_text == 1 and after.get("forgotten") and not after.get("text")
-          and "rows" not in k4.store.meta("reviews"), after)
-    return k4
+    # DECISIONS.md is not in surface.FORGETTABLE, so there is no review forget to test
+    return k
 
 
 def keys_decision(h, day):
