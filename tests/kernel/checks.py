@@ -211,6 +211,18 @@ def part_checks(base):
     check("F11 Health checks_stale: the one that was read goes stale 3 x its interval (72 h) after its last reading",
           invariants.checks_stale(k.home, k.store, T0 + 71 * H)["evidence"] == ["inbox-labels"]
           and invariants.checks_stale(k.home, k.store, T0 + 73 * H)["evidence"] == ["disk-root", "inbox-labels"], None)
+    d = detectors.unreviewed(k, {"id": "detector:c", "payload": {"spec": {"source_id": "check:disk-root"}}}, [{"key": "a", "title": "Check disk-root: 91"}], T0)
+    note = [e["payload"] for e in k.store.query("notice") if "readings" in (e["payload"].get("title") or "")]
+    check("F11 an unreviewed check reading is worded as a check, not a webhook",
+          note and note[0]["text"].startswith("1 check reading from disk-root was not reviewed") and "webhook" not in note[0]["text"], note)
+    # -- a limit cleared after a crossing: the Briefing line reads ok instead of breaking it
+    k2, clock2 = world({"checks": [DISK]})
+    read(k2, "disk-root", 91, now=T0)
+    check("F11 the line shows the crossing while the limit stands", "above 80" in "".join(checks.line(k2, T0, True)), checks.line(k2, T0, True))
+    cleared = {**DISK, "above": None}
+    kernel_preferences.update(k2.home, {"checks": [cleared]}, expected_revision=kernel_preferences.snapshot(k2.home)["revision"])
+    got = checks.line(k2, T0, True)
+    check("F11 the line survives a limit cleared after a crossing (reads ok, no error)", got and "(ok" in got[0], got)
     return k
 
 

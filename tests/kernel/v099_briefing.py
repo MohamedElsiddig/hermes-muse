@@ -53,13 +53,19 @@ def part_v099_briefing(base):
                                                                  ("daily", "weekdays"), (False, True)):
         stored = {"brief": brief_on, "checkin_enabled": on, "checkin_time": "08:30", "checkin_days": days, "midday_checkin": mid,
                   "midday_time": "13:15", "evening_lookahead": eve, "evening_time": "20:45", "checkin_all_clear": clear}
-        want = {"briefing": brief_on or on, "briefing_time": "08:30" if on else None, "briefing_midday": "13:15" if mid else None,
-                "briefing_evening": "20:45" if eve else None, "briefing_days": days, "briefing_live": on, "briefing_all_clear": clear and on}
+        want = {"briefing": brief_on or on, "briefing_time": "08:30" if on else None, "briefing_midday": "13:15" if mid and on else None,
+                "briefing_evening": "20:45" if eve and on else None, "briefing_days": days, "briefing_live": on, "briefing_all_clear": clear and on}
         got = effective(stored)
         if {n: got[n] for n in want} != want:
             bad.append((stored, {n: got[n] for n in want}))
     check("v099 key migration: all 64 x 2 x 2 combinations of the nine legacy keys give briefing, time, midday, evening, days, live and all-clear "
           "as the design table says (a brief-only file is code-only: live is off)", not bad, bad[:1])
+    left = {"brief": True, "checkin_enabled": False, "evening_lookahead": True, "evening_time": "23:30", "midday_checkin": True, "midday_time": "03:00"}
+    got = effective(left)
+    check("v099 a brief-only file with leftover evening/midday keys stays valid and gets no midday or evening slot (they ride on check-ins being on)",
+          got["briefing_midday"] is None and got["briefing_evening"] is None and not _refuses(lambda: check_preferences(got)), got)
+    check("v099 a brief-only file with leftover keys loads through preferences() and has only the morning slot",
+          _loads(base, left), None)
     check("v099 a file with none of the legacy keys is new: plain defaults (live on), and a new key it has wins over a legacy one",
           effective({"briefing": True})["briefing_live"] is True and effective({"briefing": True})["briefing_time"] is None
           and effective({"briefing_live": False, "checkin_enabled": True})["briefing_live"] is False
@@ -305,3 +311,10 @@ def _refuses(fn, text=""):
     except Exception as exc:  # noqa: BLE001 - the refusal may be a ValueError or a DomainError
         return text in str(exc)
     return False
+
+
+def _loads(base, stored):
+    from hermes_muse.kernel.common import preferences
+    (base / "leftover").mkdir()
+    prefs = preferences(make_home(base / "leftover", stored))
+    return prefs["briefing"] is True and prefs["briefing_midday"] is None and prefs["briefing_evening"] is None

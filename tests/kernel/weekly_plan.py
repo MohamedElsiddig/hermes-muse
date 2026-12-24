@@ -77,7 +77,7 @@ def part_v099_weekly(base):
     check("v099 weekly: a reply that is not whole-message `focus` is not handled here, and `1 done` still goes to the Follow-ups list",
           companion.numbered(k, "I will focus 1 4 5", day + 10 * H) is None and companion.numbered(k, "1 done", day + 10 * H) is None, None)
     fresh, fclock, fhost = world("noplan", {"briefing_weekly": 3})
-    check("v099 weekly: with no plan `focus` says so and writes nothing", "no weekly plan" in companion.numbered(fresh, "focus 1", day + 8 * H)
+    check("v099 weekly: with no plan `focus` is only a sentence (no hint) and writes nothing", companion.numbered(fresh, "focus 1", day + 8 * H) is None
           and fresh.store.meta("week_focus") is None, None)
 
     # -- the rest of the week ------------------------------------------------------------------------------------------------
@@ -125,4 +125,25 @@ def part_v099_weekly(base):
           and "focus" in checkins.CONTEXT_LISTS and checkins.clipped({"context": ctx})["focus"] == [{"ref": r["ref"]} for r in ctx["focus"]], ctx)
     check("v099 weekly live: a focus ref is a context ref a finding may cite and `live` knows (commitment, goal)",
           ctx.get("focus") and all(checkins.live(lv, r["ref"]) for r in ctx["focus"]), None)
+    # -- review fixes: a Sensitive title never reaches the run, forget drops the pick -----------------------------------------------
+    from hermes_muse.kernel import records
+    now = day + 1 * D + 9 * H
+    sv, sclock, _ = world("sens", {"briefing_weekly": 3, "briefing_live": True, "briefing_time": "08:00"}, job=True)
+    fill(sv)
+    at(sv, sclock, 8)
+    sv.submit((g := sv.build_packet("checkin"))["id"], [{"slot_ref": g["items"][0]["ref"], "verdict": "nothing"}])
+    page = sv.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "bank.md").write_text("# Bank Teller\nSensitive: yes\n", encoding="utf-8")
+    sclock[0] = day + 1 * D + 8 * H
+    sv.tick()
+    rows = (sv.build_packet("checkin").get("context") or {}).get("focus", [])
+    check("v099 weekly live: a focus title naming a Sensitive page's person is left out of the run's context",
+          len(rows) == 2 and all("bank" not in r["title"].lower() for r in rows), rows)
+    ref = next(r["ref"] for r in brief.focus_rows(lv, now) if r["ref"].startswith("commitment:"))
+    gone = ref.split(":", 1)[1]
+    records.forget(lv, lv.store.get(gone), now=now)
+    check("v099 weekly forget: the forgotten commitment is no longer a Focus pick (IDs only) and the other picks stay",
+          gone not in lv.store.meta("week_focus")["refs"] and len(lv.store.meta("week_focus")["refs"]) == 2
+          and all(r["ref"] != ref for r in brief.focus_rows(lv, now)), lv.store.meta("week_focus"))
     return lv
