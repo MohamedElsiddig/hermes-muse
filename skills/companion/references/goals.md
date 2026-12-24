@@ -56,14 +56,17 @@ the track while the goal stays. Only the user can set or change it; cron and exe
 
 ## Follow-ups
 
-Muse keeps one list of what waits on the user: reminders, open loops, dates coming up and suggestions to answer. They stay
-separate things, but they share three words. **Done** finishes it (a repeating reminder moves to its next time, a date is
-acknowledged for the year), **Snooze** moves it to tomorrow morning, **Drop** ends it. A suggestion has Done (yes) and Drop (no)
-only, and a date has no Snooze. Use these words when you offer choices, and use the tools you already have to apply them
+Muse keeps one list of what waits on the user: reminders, open loops, dates coming up and suggestions to answer, and, when
+those helpers are on, people to keep in touch with, decisions due for review ([memory](memory.md#keep-in-touch-and-decision-review))
+and trips, renewals and trials ([proactivity](proactivity.md#travel-renewals-and-trials)). They stay separate things, but they share
+three words. **Done** finishes it (a repeating reminder moves to its next time, a date is acknowledged for the year, a person was
+talked to, a decision still holds), **Snooze** moves it later (tomorrow morning; a person 7 days, a decision 30), **Drop** ends it.
+A suggestion has Done (yes) and Drop (no) only, and a date or a trip or renewal has no Snooze. Use these words when you offer choices, and use the tools you already have to apply them
 (`commitment_update`, `feedback`); never show the user an id.
 
 Every Done, Snooze, Drop or Stop can be taken back for 10 minutes. If the user says "undo" or "put that back" soon after,
-call `feedback` with `value=undo` on that item; after 10 minutes it is a new request, not an undo. A suggestion that was accepted
+call `feedback` with `value=undo` on that item (a reminder, open loop or date; a person, decision or trip row is undone from the
+numbered reply or the Dashboard); after 10 minutes it is a new request, not an undo. A suggestion that was accepted
 cannot be undone.
 
 A daily brief may carry a numbered Follow-ups line. The user can answer with the numbers: "1 done", "1 done, 2 snooze",

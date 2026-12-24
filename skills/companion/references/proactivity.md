@@ -187,6 +187,7 @@ relationship, and never leaves the private conversation. A page the user marks `
 their own messages, goals and review items may still name that person: treat those with the same care. Filtering is by
 line and listed name, so the line after one that names them is not removed.
 Maintenance summaries are Muse's own notes: they never ask for approval and never offer actions.
+Keep-in-touch nudges come from code, from the user's own `Cadence:` lines ([memory](memory.md#keep-in-touch-and-decision-review)); patrol does not write them.
 
 ## User feedback
 
