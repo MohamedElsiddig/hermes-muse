@@ -16,9 +16,10 @@ EVERY = H
 CHUNK = 500  # rows per transaction
 PURGE = {"packet": ("submitted", "expired"), "run": ("ok", "degraded", "failed", "abandoned"), "candidate": ("expired",),
          "edition": ("delivered", "silent", "skipped_missed"), "lookback": ("done", "silent", "superseded", "expired"),
-         "decision": ("expired",), "meeting": ("done",), "reply_debt": ("expired",)}
-# seconds an ended row stays; the rest wait KEEP. meeting and reply_debt hold titles, so they go sooner
-AFTER = {"decision": 0, "meeting": 30 * D, "reply_debt": 30 * D}
+         "decision": ("expired",), "meeting": ("done",), "reply_debt": ("expired",),
+         "dated": ("done", "dismissed", "expired")}
+# seconds an ended row stays; the rest wait KEEP. meeting, reply_debt and dated hold titles, so they go sooner
+AFTER = {"decision": 0, "meeting": 30 * D, "reply_debt": 30 * D, "dated": 30 * D}
 BLANKED = ("withdrawn", "expired")  # notice states whose text goes
 
 

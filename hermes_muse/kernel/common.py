@@ -19,7 +19,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
                        "timed_reminders_quiet_hours": True, "meeting_prep": False, "meeting_capture": False, "reply_debt": False,
-                       "runway": False, "drafts": False, "interactive": True, "fence_hq": False}
+                       "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
+                       "keep_in_touch": False, "decision_review": False, "renewals": False, "travel": False}
 # "How chatty" presets (decision D39): the one table the first-run setup and the Dashboard's preset buttons share.
 PACE = {"Quiet": {"daily_max": 1, "min_gap_minutes": 240, "bundle_max": 2, "ordinary_per_day": 5, "time_sensitive_per_day": 2, "urgent_per_day": 1},
         "Normal": {"daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2},
@@ -49,7 +50,8 @@ def check_preferences(prefs):
               ("bundle_max", 1, 5), ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90))
     bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
              "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
-             "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq")
+             "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
+             "keep_in_touch", "decision_review", "renewals", "travel")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}

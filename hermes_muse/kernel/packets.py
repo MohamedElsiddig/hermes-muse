@@ -38,7 +38,8 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
     "checkin": {"type": "checkin", "period": 900, "lease": 900, "items": 1},
 }
 # Optional extra fields of an observed item and the switches that keep them (empty: dropped, as in v0.6.1).
-CAPTURE = {"event": ("meeting_prep", "meeting_capture"), "reply": ("reply_debt", "drafts")}
+CAPTURE = {"event": ("meeting_prep", "meeting_capture"), "reply": ("reply_debt", "drafts"),
+           "dated": ("travel", "renewals")}
 EVENT_RESPONSES = ("accepted", "tentative", "declined", "needs_action", "none")
 REPLY_OWED = ("user", "other", "none")
 REPLY_WITH_MAX, ADDRESS_MAX = 10, 320
@@ -324,7 +325,7 @@ def capture_extras(k, fields, items, clean, now):
     ok = None  # the people pages are read when the first extra is judged
     for i, (raw, item) in enumerate(zip(items, clean)):
         for field in fields:
-            if raw.get(field) is None:
+            if raw.get(field) is None or field == "dated":  # WP5 (F9/F10) validates `dated`; the scaffold keeps none
                 continue
             path = f"items[{i}].{field}"
             value = _event(raw[field], path, now) if field == "event" else _reply(raw[field], path)

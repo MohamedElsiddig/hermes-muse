@@ -71,7 +71,8 @@ MACHINES = {
     # Why a notice was held, dropped or claimed (kernel.candidates); ids, enums and numbers only.
     "decision": Machine("logged", {"logged": (90 * D, "expired")}, edges({"logged": "expired"})),
     # A user commitment or reminder from an intake message; deadline is code-set (due + 7d, else created + 14d).
-    "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired"})),
+    # done/dropped -> open exist only for followups.reopen (Undo within 10 minutes, reason `undo`).
+    "commitment": Machine("open", {"open": (None, "expired")}, edges({"open": "done dropped expired", "done": "open", "dropped": "open"})),
     # Something still hanging (kernel.loops); open is dropped by its code-set deadline, snoozed reopens by its own.
     "open_loop": Machine("open", {"open": (30 * D, "dropped"), "snoozed": (None, "open")},
                          edges({"open": "snoozed resolved dropped", "snoozed": "open resolved dropped",
@@ -81,7 +82,8 @@ MACHINES = {
     "claim": Machine("active", {}, edges({"active": "superseded retracted", "superseded": "active retracted",
                                           "retracted": "active"})),
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
-    "annual_date": Machine("active", {}, edges({"active": "removed"})),
+    # removed -> active exists only for followups.reopen (Undo within 10 minutes).
+    "annual_date": Machine("active", {}, edges({"active": "removed", "removed": "active"})),
     # A soft commitment or described project awaiting the user's yes/no; one notice, 7 days, then expired.
     "suggestion": Machine("pending", {"pending": (7 * D, "expired")}, edges({"pending": "accepted dismissed expired"})),
     # A code-mined workflow improvement suggestion judged in nightly; expires after 30 days if left open.
@@ -100,6 +102,9 @@ MACHINES = {
     # one is `cancelled` until the same deadline, then `done` too, so only `done` (an end state) is ever purged.
     "meeting": Machine("upcoming", {"upcoming": (None, "done"), "cancelled": (None, "done")},
                        edges({"upcoming": "done cancelled", "cancelled": "upcoming done"})),
+    # A dated item a source mentioned: a trip leg, a trial end, a renewal or an expiry (kernel.dated); deadline = at + 1d (code-set,
+    # moved when a later mail reschedules it). The ended states are purged after 30 days.
+    "dated": Machine("upcoming", {"upcoming": (None, "expired")}, edges({"upcoming": "done dismissed expired"})),
     # A mail thread someone owes a reply on (kernel.replies): `open` is code-set to last seen + 7d (a thread the patrol stops seeing
     # expires), `closed` (answered) to closed + 30d. `expired` is an end state: a thread seen again after it is a new row.
     "reply_debt": Machine("open", {"open": (None, "expired"), "closed": (None, "expired")},

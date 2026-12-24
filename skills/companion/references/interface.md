@@ -109,6 +109,10 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `reply_debt` |  | boolean — true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread) |
 | `runway` |  | boolean — true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment |
 | `interactive` |  | boolean — true (default) prepares due reminders, open loops and dates with one read-only check before they go, and lets a reply to a delivery in a messaging chat continue as a conversation; false sends the plain text as before |
+| `keep_in_touch` |  | boolean — true nudges you at most once a day about a person page with a Cadence: line you have not mentioned for longer than that |
+| `decision_review` |  | boolean — true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds |
+| `renewals` |  | boolean — true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription |
+| `travel` |  | boolean — true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them |
 | `fence_hq` |  | boolean — true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard |
 | `drafts` |  | boolean — true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn |
 | `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window |
@@ -194,7 +198,7 @@ Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop / meeting / reply_debt |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop / meeting / reply_debt / dated |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -245,7 +249,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / meeting / reply_debt / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / meeting / reply_debt / dated / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -294,7 +298,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 |---|---|---|
 | `packet_id` | required | string; ≤200 chars — an id returned by Muse |
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
-| `items` | required | array; of {upstream_id, title*, ts, url, event, reply} |
+| `items` | required | array; of {upstream_id, title*, ts, url, event, reply, dated} |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
 | `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |
 

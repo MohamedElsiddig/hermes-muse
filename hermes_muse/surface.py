@@ -51,7 +51,7 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop", "meeting", "reply_debt")
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop", "meeting", "reply_debt", "dated")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -66,7 +66,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop", "meeting", "reply_debt")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop", "meeting", "reply_debt", "dated")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -106,6 +106,10 @@ MAIN = {  # action: (kind, summary, data schema)
                         reply_debt={**BOOL, "description": "true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread)"},
                         runway={**BOOL, "description": "true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment"},
                         interactive={**BOOL, "description": "true (default) prepares due reminders, open loops and dates with one read-only check before they go, and lets a reply to a delivery in a messaging chat continue as a conversation; false sends the plain text as before"},
+                        keep_in_touch={**BOOL, "description": "true nudges you at most once a day about a person page with a Cadence: line you have not mentioned for longer than that"},
+                        decision_review={**BOOL, "description": "true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds"},
+                        renewals={**BOOL, "description": "true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription"},
+                        travel={**BOOL, "description": "true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them"},
                         fence_hq={**BOOL, "description": "true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard"},
                         drafts={**BOOL, "description": "true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn"},
                         timed_reminders_quiet_hours={**BOOL, "description": "true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window"},
@@ -192,7 +196,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "brief", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -207,6 +211,9 @@ REPLY = obj(["thread", "owed_by", "last_at"], thread=text(200, "stable thread id
             last_at={"type": "number", "description": "epoch seconds of the last message"}, name=text(80, "the other party's display name"),
             **{"with": {"type": "array", "maxItems": packets.REPLY_WITH_MAX, "items": text(packets.ADDRESS_MAX, "an address a reply would go to, no spaces")}})
 REPLY["description"] = "a mail or chat thread: owed_by says who owes the next message"
+# WP5 (F9/F10) fills the fields (type, at, ends); until then no property is defined and packets.capture_extras keeps none.
+DATED = obj([])
+DATED["description"] = "a dated item from a mail or message (a trip leg, a trial end, a renewal); only when context.capture lists dated"
 
 JOB_ACTIONS = {
     "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",
@@ -217,7 +224,7 @@ JOB_ACTIONS = {
                     items={"type": "array", "maxItems": packets.OBSERVE_MAX, "items": obj(
                         ["title"], upstream_id=text(500, "message-id, event id+revision, reminder id or URL"),
                         title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000),
-                        event=EVENT, reply=REPLY)},
+                        event=EVENT, reply=REPLY, dated=DATED)},
                     limitation_code=text(64, "a stable code when the source could only be read partly"),
                     error=text(300, "the source could not be read; start with rate_limit: when the provider throttles you"))),
     "submit": ("write", "Results for packet items, one per item; the packet's schema lists the shapes. Idempotent per item.",
@@ -658,7 +665,7 @@ class Surface:
         store, offset = self.k.store, d.get("offset", 0)
         # a job run's notices are proactive: it never sees a claim about a person on a Sensitive page
         shown = claims.offerable(self.k) if kind == "claim" and call.get("kind") != "user" else lambda e: True
-        if kind in ("meeting", "reply_debt") and call.get("kind") != "user":  # words that name a hidden person, or are Sensitive, are not for a job run
+        if kind in ("meeting", "reply_debt", "dated") and call.get("kind") != "user":  # words that name a hidden person, or are Sensitive, are not for a job run
             fields, ok = ("title", "name") if kind == "reply_debt" else ("title",), claims.offerable(self.k)
 
             def shown(e):

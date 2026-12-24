@@ -10,11 +10,9 @@ shortcut: relevance is shared words and the patterns are English; match on meani
 """
 import json
 import re
-from pathlib import Path
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, redact
-from ..content_io import revision
 from . import claims, commitments, goals, loops, notifier, people, preferences as preference_file, recheck
 from .common import D, H, PACE, clip, preferences
 from .store import keys
@@ -294,7 +292,6 @@ def forget(store):
 # -- first-run setup (R10): one [Muse setup] line on a fresh profile's first user turn, answered in chat -------------------
 SETUP_META, SETUP_FOLLOW = "setup", H
 SETUP_ASK = re.compile(r"\bset me up\b|\bset ?up again\b|\bredo (?:the )?set ?up\b", re.I)  # shortcut: English wording only
-TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "PROACTIVE_PREFERENCES.md"
 SETUP = {  # the answers and what each writes; the line prints these values so the model copies them
     "hours": {"7-22": {"start_hour": 7, "start_minute": 0, "end_hour": 22, "end_minute": 0},
               "8-23": {"start_hour": 8, "start_minute": 0, "end_hour": 23, "end_minute": 0}},  # a preset replaces minutes set earlier
@@ -326,13 +323,23 @@ SETUP_FOLLOW_TEXT = ("[Muse setup] If the user typed answers to the setup questi
                      "with the values asked before; otherwise write nothing and do not ask again.")
 
 
+# sha256 of PROACTIVE_PREFERENCES.md as each release shipped it (v0.5.0 onward, one per change). A profile that still holds ANY of
+# them was never edited, so editing the template must not drop first-run setup for it: append the new revision with every template
+# change (the test checks the current file is listed).
+TEMPLATE_REVISIONS = (
+    "af8b47bd23bac4392ffbea9581948c42400d1d65a239751f32c1d59e655b66fe",  # 0.5
+    "2139f4a504a9ef5db781cfb5f71af395b1c7d4b0eb994bed26967f3251df3cae",  # 0.6
+    "a02e3090e4fb1479c0bc421936708aeabdc868967a218b9d606d4323b5f037cf",  # 0.7, 0.8
+    "bffba03374a176e60f0950518ff46d793a6863483d05b429fc87ea93a85a939f",  # 0.9.0 to 0.9.6
+    "eb4f3e346649993bd17c14deb650227ec225653e90582c9098cafe3f783e1c99",  # 0.9.7
+    "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8
+)
+
+
 def _fresh(k, snap):
-    """A profile never set up and never used: its preferences file is absent or still the template, and no signal, notice or goal exists."""
-    try:
-        template = revision(TEMPLATE.read_bytes())
-    except OSError:
-        template = None
-    return (snap["revision"] in ("absent", template)
+    """A profile never set up and never used: its preferences file is absent or still a template as shipped by any release, and no
+    signal, notice or goal exists."""
+    return (snap["revision"] in ("absent", *TEMPLATE_REVISIONS)
             and not any(k.store.query(kind, limit=1) for kind in ("signal", "notice", "goal")))
 
 

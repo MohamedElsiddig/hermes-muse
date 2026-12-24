@@ -209,6 +209,17 @@ def _forget_meeting(k, e, now):
     meetings.scrub_packets(k, e, now)
 
 
+def _forget_dated(k, e, now):
+    """Scrub one dated item (title and upstream id), leave its tombstone and blank every notice drafted from it. Caller holds
+    the Store transaction. WP5 (F9/F10) adds the copies in stored patrol packets."""
+    k.store.create("tombstone", e["natural_key"], {"kind": "dated", "at": now}, now=now)
+    scrub = {"title": "", "upstream_id": None, "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(k.store, e["id"], "dismissed", expect=("upcoming",), reason="forget", payload=scrub, now=now) or \
+            patch(k.store, e["id"], reason="forget", payload=scrub, now=now)
+    _forget_drawn(k, e["id"], now)
+
+
 def _forget_opportunity(k, e, now):
     """Scrub one workflow opportunity (open -> dismissed, terminal rows patched in place) and leave its tombstone;
     nothing was ever sent for it. Caller holds the Store transaction."""
@@ -236,6 +247,10 @@ def forget(k, e, *, now):
         with store.atomic():
             _forget_meeting(k, e, now)
         artifacts.forget_files(k, [n for n in store.query("notice") if e["id"] in (n["payload"].get("evidence") or ())], now)
+        return {"result": "forgotten", "id": e["id"]}
+    if kind == "dated":
+        with store.atomic():
+            _forget_dated(k, e, now)
         return {"result": "forgotten", "id": e["id"]}
     if kind == "commitment":
         with store.atomic():

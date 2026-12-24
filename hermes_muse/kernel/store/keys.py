@@ -92,6 +92,24 @@ def meeting_notice_key(entity_id, outcome):
     return f"{entity_id}:{outcome}"
 
 
+def dated_key(source_id, upstream_id, type_):
+    """One dated row per source, upstream item and type: a later mail about the same booking patches `at`."""
+    return "dated:" + hashlib.sha256(f"{source_id}|{upstream_id}|{type_}".encode()).hexdigest()[:24]
+
+
+def dated_notice_key(entity_id, lead):
+    """The reminder of a dated row at one lead; the entity id already reads `dated:<hex>`."""
+    return f"{entity_id}:{lead}"
+
+
+def touch_notice_key(page_hash, local_day):
+    return f"touch:{page_hash}:{local_day}"
+
+
+def decision_notice_key(entry_hash, local_day):
+    return f"decision:{entry_hash}:{local_day}"
+
+
 def reply_key(source_id, thread):
     return "reply:" + hashlib.sha256(f"{source_id}|{thread}".encode()).hexdigest()[:24]
 
