@@ -1113,7 +1113,7 @@ test('Proactive delivery Save sends only changed fields with the shared revision
   tree = await page.settle();
   const start = inputById(tree, 'muse-pref-start-time');
   assert.ok(start, 'start time box is rendered');
-  assert.equal(start.props.type, 'text', 'a time box: HH:MM, typed or stepped');
+  assert.equal(start.props.type, 'time', 'a native clock field: fixed colon, digits per segment');
   assert.equal(start.props.value, '09:00');
   const label = nodes(tree).find(n => n.tag === 'label' && n.props.htmlFor === 'muse-pref-start-time');
   assert.ok(label && /Start time/.test(text(label)), 'every input is labelled');
@@ -4362,7 +4362,7 @@ test('Waking hours step 15 minutes and wrap: start 23:45 â†’ 00:00, end 24:00 â†
   const puts = [];
   const {page, tree} = await minuteManage({start_hour: 23, start_minute: 45, end_hour: 24}, puts);
   assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '23:45');
-  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '24:00');
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '00:00', 'end 24:00 shows as 00:00 (a time input has no 24:00)');
   for (const n of ['start_minute', 'end_minute']) assert.equal(nodes(tree).filter(x => x.props.id === 'muse-pref-' + n || x.props.id === 'muse-set-' + n).length, 0, n + ' has no row of its own');
   await click(tree, 'Start time 15 minutes later');
   let t = await page.settle();
@@ -4372,7 +4372,7 @@ test('Waking hours step 15 minutes and wrap: start 23:45 â†’ 00:00, end 24:00 â†
   assert.equal(inputById(t, 'muse-pref-end-time').props.value, '00:15');
   await click(t, 'End time 15 minutes earlier');
   t = await page.settle();
-  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '24:00');
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '00:00');
   await click(t, 'Start time 15 minutes earlier');
   t = await page.settle();
   assert.equal(inputById(t, 'muse-pref-start-time').props.value, '23:45', 'back where it started');
@@ -4429,6 +4429,63 @@ test('Without minute fields in /settings the boxes show HH:00, step one hour and
   await click(t, 'Save');
   await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 10}], 'no minute field is sent');
+  page.unmount();
+});
+
+test('Time inputs: type=time with step 900, HH:MM values, end 00:00 means 24:00 and an unchanged end 24 sends nothing', async () => {
+  const puts = [];
+  const {page, tree} = await minuteManage({start_hour: 7, start_minute: 30, end_hour: 24}, puts);
+  for (const id of ['muse-pref-start-time', 'muse-pref-end-time']) {
+    assert.equal(inputById(tree, id).props.type, 'time', id);
+    assert.equal(inputById(tree, id).props.step, 900, id + ' steps 15 minutes');
+  }
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.value, '07:30');
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.value, '00:00');
+  assert.match(text(nodes(tree).find(n => n.props.id === 'muse-pref-end-time-hint')), /00:00 is midnight/);
+  changeInput(inputById(tree, 'muse-pref-end-time'), '00:00');
+  let t = await page.settle();
+  assert.equal(saveButton(t).props.disabled, true, 'picking the same midnight is no change');
+  changeInput(inputById(t, 'muse-pref-start-time'), '08:15');
+  t = await page.settle();
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', start_hour: 8, start_minute: 15}], 'end_hour 24 is not sent');
+  page.unmount();
+});
+
+test('Setting the end to 00:00 saves end_hour 24 and end_minute 0; an off-grid 07:20 is an error, not snapped', async () => {
+  const puts = [];
+  const {page, tree} = await minuteManage({end_hour: 22, end_minute: 15}, puts);
+  changeInput(inputById(tree, 'muse-pref-start-time'), '07:20');
+  let t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '07:20', 'kept as picked');
+  assert.equal(inputById(t, 'muse-pref-start-time').props['aria-invalid'], true);
+  assert.equal(text(nodes(t).find(n => n.props.id === 'muse-pref-start-time-error')), 'Use HH:MM in 15-minute steps, for example 07:30.');
+  assert.equal(saveButton(t).props.disabled, true);
+  changeInput(inputById(t, 'muse-pref-start-time'), '09:00');
+  t = await page.settle();
+  changeInput(inputById(t, 'muse-pref-end-time'), '00:00');
+  t = await page.settle();
+  assert.equal(saveButton(t).props.disabled, false);
+  await click(t, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', end_hour: 24, end_minute: 0}]);
+  page.unmount();
+});
+
+test('Without minute fields the time inputs step 3600 and âˆ’ and + wrap by the hour', async () => {
+  const {page, tree} = await manageWith(async path => path === '/settings' ? settingsFull({values: {start_hour: 23, end_hour: 24}}) : api()(path));
+  assert.equal(inputById(tree, 'muse-pref-start-time').props.step, 3600);
+  assert.equal(inputById(tree, 'muse-pref-end-time').props.step, 3600);
+  await click(tree, 'Start time 1 hour later');
+  let t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-start-time').props.value, '00:00');
+  await click(t, 'End time 1 hour later');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '01:00');
+  await click(t, 'End time 1 hour earlier');
+  t = await page.settle();
+  assert.equal(inputById(t, 'muse-pref-end-time').props.value, '00:00', 'back to midnight (24:00)');
   page.unmount();
 });
 
