@@ -2249,13 +2249,17 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             // Waking hours: one time input per end. 15-minute steps when /settings lists <end>_minute, else whole hours (older Muse).
             const times = {};
             for (const end of ['start', 'end']) {
-              const hour = fieldValue(end + '_hour'), q = hasField(end + '_minute'), minute = q ? fieldValue(end + '_minute') : 0;
-              const mins = typeof hour === 'number' ? hour * 60 + (typeof minute === 'number' ? minute : 0) : null, step = q ? 15 : 60;
+              const q = hasField(end + '_minute'), step = q ? 15 : 60;
+              const minsOf = get => { const hour = get(end + '_hour'), minute = q ? get(end + '_minute') : 0;
+                return typeof hour === 'number' ? hour * 60 + (typeof minute === 'number' ? minute : 0) : null; };
+              const mins = minsOf(fieldValue), saved = minsOf(n => museSavedValue(prefs, n));
               const typed = draftValues[end + '_time'], typedBad = typeof typed === 'string' && museParseTime(typed, end, step) === null;
               const parts = [end + '_hour', ...(q ? [end + '_minute'] : [])].filter(hasField);
               if (typedBad) { deliveryInvalid = true; deliveryDirty = true; }
-              times[end] = {q, step, mins, typedBad, text: typeof typed === 'string' ? typed : mins === null ? '' : museHour(mins % 1440 / 60),
-                bad: typedBad || parts.some(n => !fieldInfo[n].parsed.ok), dirty: typedBad || parts.some(n => fieldInfo[n].dirty)};
+              const broken = typedBad || parts.some(n => !fieldInfo[n].parsed.ok);
+              // a typed error shows once the box is left (a time input reports '' mid-edit); Save is off either way
+              times[end] = {q, step, mins, saved, typedBad, broken, text: typeof typed === 'string' ? typed : mins === null ? '' : museHour(mins % 1440 / 60),
+                bad: broken && (!typedBad || draftValues[end + '_shown'] === true), dirty: typedBad || parts.some(n => fieldInfo[n].dirty)};
             }
             const renderDeliveryField = name => {
               const info = fieldInfo[name], schema = info.schema, label = museFieldLabel(name);
@@ -2334,7 +2338,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const noneRaw = name => museIsNullable(fieldInfo[name].schema) ? '' : '0';
             const ends = ['start', 'end'].filter(end => hasField(end + '_hour'));
             const hoursNode = ends.length > 0 && (() => {
-              const s = times.start.mins === null ? null : times.start.mins / 60, e = times.end.mins === null ? null : times.end.mins / 60;
+              // while a box is invalid the day bar and overnight note show the saved window, never a stale draft
+              const at = end => { const t = times[end], m = ends.some(x => times[x].broken) ? t.saved : t.mins; return m === null ? null : m / 60; };
+              const s = at('start'), e = at('end');
               const known = s !== null && e !== null;
               const spans = !known || s === e ? [[0, 24]] : s < e ? [[s, e]] : [[s, 24], [0, e]];
               const note = known ? museRangeNote(s, e) : '';
@@ -2352,7 +2358,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             function timeControl(end) {
               const t = times[end], id = 'muse-pref-' + end + '-time', hintId = id + '-hint', label = end === 'start' ? 'Start time' : 'End time';
               const lo = end === 'start' ? 0 : t.step, by = t.q ? '15 minutes' : '1 hour';
-              const write = (m, typed) => updateValueDrafts({[end + '_time']: typed, ...(m === null ? {} :
+              const write = (m, typed) => updateValueDrafts({[end + '_time']: typed, [end + '_shown']: undefined, ...(m === null ? {} :
                 {[end + '_hour']: String(Math.floor(m / 60)), ...(t.q ? {[end + '_minute']: String(m % 60)} : {})})});
               // start 23:45 + 15 → 00:00; end 24:00 + 15 → 00:15 and 00:15 − 15 → 24:00 (end never reads 00:00)
               const bump = d => write(((((t.mins === null ? lo : t.mins) + d - lo) % 1440) + 1440) % 1440 + lo, undefined);
@@ -2365,7 +2371,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                     h('input', {id, className:'muse-input', type:'time', step: t.step * 60, value: t.text, disabled,
                       'aria-describedby': t.bad ? hintId + ' ' + id + '-error' : hintId, 'aria-invalid': t.bad ? true : undefined,
                       onChange: e => write(museParseTime(e.target.value, end, t.step), e.target.value),
-                      onBlur: () => { if (!t.typedBad) updateValueDrafts({[end + '_time']: undefined}); }}),
+                      onBlur: () => updateValueDrafts(t.typedBad ? {[end + '_shown']: true} : {[end + '_time']: undefined})}),
                     h('button', {type:'button', disabled, 'aria-label': label + ' ' + by + ' later', onClick: () => bump(t.step)}, '+'))),
                 h('p', {id: hintId, className:'muse-field-hint'}, 'Type the hour and minutes, or use − and +; ' + (t.q ? '15-minute steps' : 'whole hours') + (end === 'end' ? '; 00:00 is midnight; may cross midnight.' : '.')));
             }
@@ -2449,7 +2455,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                   err && h('p', {id: id + '-error', role:'alert', className:'muse-field-error'}, err.message));
               };
               const text = (name, label, hint) => formField(name, label, hint, (id, describedBy, invalid) =>
-                h('input', {id, className:'muse-input', type:'text', value: form[name], disabled,
+                h('input', {id, className:'muse-input', type:'text', value: form[name], disabled, ref: name === 'name' ? focusRef('fence:form') : undefined,
                   'aria-describedby': describedBy, 'aria-invalid': invalid ? true : undefined, onChange: e => setForm({[name]: e.target.value})}));
               const taken = [...fenceCatalog.builtins.map(b => b.name), ...fd.commands.filter((c, i) => i !== form?.edit).map(c => c.name)];
               const submit = () => {
@@ -2537,7 +2543,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 toolForm && h('div', {className:'muse-fence-form', role:'group', 'aria-label':'Tool entry'},
                   h('div', {className:'muse-field'},
                     h('label', {htmlFor:'muse-fence-tool', className:'muse-field-label'}, 'Tool name'),
-                    h('input', {id:'muse-fence-tool', className:'muse-input', type:'text', value: toolForm.name, disabled,
+                    h('input', {id:'muse-fence-tool', className:'muse-input', type:'text', value: toolForm.name, disabled, ref: focusRef('fence:tool'),
                       'aria-describedby': 'muse-fence-tool-hint' + (toolForm.error ? ' muse-fence-tool-error' : ''), 'aria-invalid': toolForm.error ? true : undefined,
                       onChange: e => setFence({toolForm: {...toolForm, name: e.target.value, error: null}})}),
                     h('p', {id:'muse-fence-tool-hint', className:'muse-field-hint'}, 'The exact name of a tool that only reads, for example mcp_notes_search.'),
