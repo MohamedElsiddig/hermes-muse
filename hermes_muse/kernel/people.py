@@ -29,6 +29,9 @@ LINE = (r"^(?:[^\w\n]|_)*(?:(?:\d+[.)]|[xX]\])(?:[^\w\n]|_)*)*{}[^\w\n:：]*"  #
         r"(?:[(（][^()（）\n]*[)）][^\w\n:：]*)?[:：][*_ \t]*(.*)$")  # "Sensitive (health): yes"
 ALIASES = re.compile(LINE.format("aliases"), re.I)
 SENSITIVE = re.compile(LINE.format("sensitive"), re.I)
+CADENCE = re.compile(LINE.format("cadence"), re.I)
+EVERY = re.compile(r"every\s+(?:(\d{1,3})\s*)?(day|week|month)s?|(weekly)|(monthly)", re.I)
+CADENCE_DAYS = {"day": 1, "week": 7, "month": 30}
 ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 HEADED = re.compile(  # any "## Sensitive ..." heading, or an "## Aliases" one
     r"^[ \t]*#+[ \t*_]*(?:(sensitive)\b.*|(aliases)[ \t*_]*(?:[(（][^()（）\n]*[)）])?[ \t*_#:：]*)$", re.I)
@@ -96,6 +99,17 @@ def inline(lines):
             yield f"sensitive: {(told and told[1].strip()) or (item[1] if item else below).strip()}"
         else:  # a list is read by aliases() itself
             yield f"aliases: {'' if item or below.startswith('#') else below.strip()}"
+
+
+def cadence(text):
+    """Days between contacts from a page's `Cadence: every 2 weeks` (also weekly, monthly), 3 to 365; None for anything else."""
+    for line in text.splitlines():
+        found = CADENCE.match(line)
+        every = found and EVERY.fullmatch(found[1].strip(" \t*_.`\"'"))
+        if every:
+            days = 7 if every[3] else 30 if every[4] else int(every[1] or 1) * CADENCE_DAYS[every[2].lower()]
+            if 3 <= days <= 365:
+                return days
 
 
 def page_of(files, kind, rel):

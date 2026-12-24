@@ -1216,6 +1216,22 @@ message in the user's own private turn and applied to the newest Follow-ups list
 the assistant is given one line to confirm in a sentence. It is strict English (shortcut, like the companion's reply matching).
 The Dashboard has `GET /followups` and `POST /followups/{ref}` with `{verb}`; the UI comes in a later work package.
 
+## Keep in touch and decision review (v0.9.8, WP4)
+
+Both are off by default and run one tick step each, at most one note a day, as ordinary code `tell` notices under topic `muse-loops` through
+every existing gate (pacing, cooldowns, shadow, quiet hours, `proactive`, token cap); no new cron job and no new voice. With `interactive` on the existing
+prep gives either note one read-only check. **Keep in touch** (`keep_in_touch`, `kernel/touch.py`): a person page with a `Cadence:` line
+(`people.cadence`; groups are not read) is overdue when the newest of the user's last private message naming it (searched back twice the cadence,
+at most 180 days and 2000 signals), their "talked" tap and the page file's last edit is older than the cadence; code reads no mail or calendar.
+The most overdue page that is not Sensitive, unreadable, snoozed, stopped, already waiting in a note or nudged in the last 7 days gets
+`It's been about 3 weeks since you last mentioned Ana (you wanted every 2 weeks). Something to open with: <open loop with that counterparty>.`
+(key `touch:<page hash>:<day>`). **Decision review** (`decision_review`, `kernel/reviews.py`): an entry of DECISIONS.md (a list item, or a `##` block
+with no list) is due on its `Review: YYYY-MM-DD` line, or 30 days after its first date when that date is on or after the day the switch was first seen on
+(`meta.reviews.since`), so old entries are never asked all at once; the oldest due entry that is not Sensitive gets
+`On 2026-11-20 you decided: "<first 160 characters>". Still right?` (key `decision:<hash>:<day>`; an edited entry is a new hash). The file is never edited.
+Both feed the Follow-ups list (`touch:` and `decision:` rows: Done, Snooze 7 or 30 days, Drop, with Undo inside 10 minutes from `meta.touch[h].undo` /
+`meta.reviews.rows[h].undo`). Forgetting a page or DECISIONS.md deletes the state and blanks the notices drafted from it.
+
 ## Ops controls, packet preview and activity
 
 `kernel/ops.py` (K13-T30): the Manage tab has a Controls and activity card. Scan open items now asks the
