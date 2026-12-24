@@ -123,7 +123,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `travel` |  | boolean — true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them |
 | `fence_hq` |  | boolean — true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard |
 | `drafts` |  | boolean — true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn |
-| `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours; false makes every reminder wait for the waking window |
+| `timed_reminders_quiet_hours` |  | boolean — true (default) sends a reminder you gave an exact time at that time, even in quiet hours (a trip's departure and check-in-opens reminders count as timed); false makes every reminder wait for the waking window |
 | `recheck` |  | off / shadow / on — a second check of the notices Muse wrote before they are sent: shadow only logs what it would do |
 | `shadow` |  | boolean — true runs the notices Muse raises on its own without sending them; the count of what it withheld is an upper bound on what it would send (cooldowns, budgets and bundles are not applied). Reminders, dates, health and work you asked for still arrive |
 | `proactive` |  | boolean — false stops the notices Muse raises on its own; reminders, dates, health and work you asked for still arrive |

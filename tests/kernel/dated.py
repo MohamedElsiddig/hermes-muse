@@ -146,7 +146,7 @@ def part_v098_dated(base):
     listed = dated.items(k9, T0)
     row9 = next(r for r in rows(k9) if r["payload"]["title"] == "Gym trial")
     check("v098 dated.items: upcoming within 14 days only, row shape {ref, kind, title, when, state, verbs}, snooze not offered",
-          len(listed) == 1 and listed[0] == {"ref": f"dated:{row9['id']}", "kind": "dated", "title": "Gym trial", "when": T0 + 3 * D, "state": "upcoming",
+          len(listed) == 1 and listed[0] == {"ref": row9['id'], "kind": "dated", "title": "Gym trial", "when": T0 + 3 * D, "state": "upcoming",
                                               "verbs": ["done", "drop"]} and followups.SOURCES["dated"].items is dated.items, listed)
     dated.tick(k9, T0 + D + 1)  # the 2-day lead
     pending = notices(k9)

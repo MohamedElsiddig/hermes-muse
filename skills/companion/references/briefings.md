@@ -17,8 +17,8 @@ source is stated as a gap, never as "all clear". A briefing reports; it does not
 With `briefing` on in preferences Muse sends one Briefing per slot, one message each: the morning one (`briefing_time`;
 null sends it once the waking hours have opened), an optional midday one (`briefing_midday`, only when something falls due
 within 4 hours) and an optional evening one about tomorrow (`briefing_evening`), on `briefing_days` (daily or weekdays). Code
-builds the text from the Store only (due and waiting goals, open questions, the numbered Follow-ups line, active
-assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
+builds the text from the Store only (due and waiting goals, open questions, the numbered Follow-ups line of commitments, open loops,
+annual dates and suggestions, active assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
 hours and `blocked_topics` still apply. The Follow-ups line lets the user answer "1 done" or "2 snooze"
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
 

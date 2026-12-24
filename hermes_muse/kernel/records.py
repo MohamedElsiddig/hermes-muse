@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, recheck, replies, reviews, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, recheck, replies, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -219,7 +219,7 @@ def _forget_dated(k, e, now):
     if not e["payload"].get("forgotten"):
         patch(k.store, e["id"], "dismissed", expect=("upcoming",), reason="forget", payload=scrub, now=now) or \
             patch(k.store, e["id"], reason="forget", payload=scrub, now=now)
-    _forget_drawn(k, e["id"], now)
+    _forget_drawn(k, e["id"], now, brief._label(e["payload"].get("title")))
     dated.scrub_packets(k, e, now)
 
 
@@ -331,15 +331,13 @@ def forget_content(k, rel, expected_revision, *, now):
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive
+        touch.forget(k, rel, now)  # also before it: it reads the page's name, and a failure leaves the file for a retry
     with lock(k):
         Files(k.home).unlink(rel, expected_revision)
         if rel.startswith(artifacts.FOLDER + "/"):
             deck.void(k, rel, now)  # a draft card built on this file can no longer be approved
     if page:
         k.store.create("tombstone", keys.page_key(rel), {"kind": "note", "at": now}, now=now)
-        touch.forget(k, rel, now)
-    if rel == "DECISIONS.md":
-        reviews.forget(k, now)
 
 
 def page_forgotten(k, rel):

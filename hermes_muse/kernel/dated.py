@@ -156,12 +156,12 @@ def tick(k, now):
 
 
 def items(k, now):
-    """Follow-ups rows: upcoming items within 14 days."""
+    """Follow-ups rows: upcoming items within 14 days; the ref is the entity id (`dated:<hex>`)."""
     try:
         rows = _rows(k, now)
     except ValueError:  # invalid preferences hold every notice anyway
         return []
-    return [{"ref": f"dated:{e['id']}", "kind": "dated", "title": e["payload"]["title"], "when": e["payload"]["at"], "state": "upcoming",
+    return [{"ref": e["id"], "kind": "dated", "title": e["payload"]["title"], "when": e["payload"]["at"], "state": "upcoming",
              "verbs": ["done", "drop"]} for e in sorted(rows, key=lambda e: (e["payload"]["at"], e["id"])) if e["payload"]["at"] <= now + WITHIN]
 
 
@@ -183,7 +183,7 @@ def act(k, entity_id, verb, now):
             raise ValueError("this item is already handled")
         patch(k.store, entity_id, reason=f"dated:{verb}", payload={"handled": {"verb": verb, "at": now}}, now=now)
         withdraw_notices(k, entity_id, f"dated:{verb}", now)
-    return {"result": "recorded", "id": entity_id, "verb": verb}
+    return {"result": "recorded", "id": entity_id, "verb": verb, "title": e["payload"]["title"]}
 
 
 def undo(k, entity_id, now):
@@ -195,7 +195,7 @@ def undo(k, entity_id, now):
         if e["state"] != "upcoming" or not mark or not 0 <= now - mark["at"] <= UNDO:
             raise ValueError("there is no change from the last 10 minutes to undo")
         patch(k.store, entity_id, reason="dated:undo", payload={"handled": None}, now=now)
-    return {"result": "restored", "id": entity_id, "state": "upcoming"}
+    return {"result": "restored", "id": entity_id, "state": "upcoming", "title": e["payload"]["title"]}
 
 
 def scrub_packets(k, e, now):

@@ -58,16 +58,21 @@ def resting(row, now):
     return bool(row.get("stopped") or (row.get("snooze_until") or 0) > now or now - (row.get("nudged_at") or 0) < NUDGE_REST)
 
 
-def apply(k, meta, sub, h, verb, now, days):
-    """Done, Snooze or Drop on one row, with the Undo snapshot written in the same transaction."""
+def hash_of(ref):
+    """The hash in a Follow-ups ref (`touch:<h>`, `decision:<h>`); kernel.followups hands the whole ref to every provider."""
+    return str(ref).partition(":")[2]
+
+
+def apply(k, meta, sub, h, verb, now, days, title=""):
+    """Done, Snooze or Drop on one row, with the Undo snapshot (and the shown `title`, which Undo answers with) written in the same transaction."""
     if verb not in ("done", "snooze", "drop"):
         raise ValueError("this follow-up offers done, snooze or drop")
 
     def change(row):
         prior = {f: row.get(f) for f in FIELDS}
         row.update({"done": {"done_at": now, "snooze_until": None}, "snooze": {"snooze_until": now + days * D}, "drop": {"stopped": True}}[verb])
-        row["undo"] = {"at": now, "verb": verb, "prior": prior}
-        return {"result": "recorded", "verb": verb, "until": row.get("snooze_until")}
+        row["undo"] = {"at": now, "verb": verb, "prior": prior, "title": title}
+        return {"result": "recorded", "verb": verb, "until": row.get("snooze_until") if verb == "snooze" else None, "title": title}
     return edit(k, meta, sub, h, change)
 
 
@@ -81,7 +86,7 @@ def revert(k, meta, sub, h, now):
         for f, v in u["prior"].items():
             row.pop(f, None) if v is None else row.__setitem__(f, v)
         row.pop("undo")
-        return {"result": "restored", "verb": u["verb"]}
+        return {"result": "restored", "verb": u["verb"], "title": u.get("title")}
     return edit(k, meta, sub, h, change)
 
 
@@ -91,7 +96,9 @@ def overdue(k, now):
     mine = [(p, d) for p in people.pages(k) if p["kind"] == "person" and not p["private"] and (d := people.cadence(p["text"]))]
     if not mine:
         return []
-    heard = sorted(((e["payload"]["created"], people.fold(e["payload"]["excerpt"])) for e in k.store.query("signal", since=now - SIGNAL_DAYS * D)
+    # shortcut: the SIGNALS newest by state_since stand for the newest by creation (a signal disposed late can rank higher), so one call
+    # reads at most SIGNALS rows; upgrade to a per-tick cache in meta if that ordering ever matters.
+    heard = sorted(((e["payload"]["created"], people.fold(e["payload"]["excerpt"])) for e in k.store.query("signal", since=now - SIGNAL_DAYS * D, limit=SIGNALS)
                     if e["payload"].get("excerpt") and (e["payload"].get("created") or 0) >= now - SIGNAL_DAYS * D), reverse=True)[:SIGNALS]
     saved, out = k.store.meta(META, {}), []
     for p, days in mine:
@@ -110,6 +117,10 @@ def overdue(k, now):
 
 def _name(page):
     return clip(redact(page["name"]), 100)
+
+
+def _title(r):
+    return f"Keep in touch with {_name(r['page'])}"
 
 
 def _text(k, r):
@@ -153,29 +164,32 @@ def items(k, now):
         log.warning("Muse lists no people to keep in touch with: %s", exc)
         return []
     saved = k.store.meta(META, {})
-    return [{"ref": f"touch:{r['h']}", "kind": "touch", "title": f"Keep in touch with {_name(r['page'])}", "when": r["due"], "state": "overdue",
+    return [{"ref": f"touch:{r['h']}", "kind": "touch", "title": _title(r), "when": r["due"], "state": "overdue",
              "verbs": ["done", "snooze", "drop"]}
             for r in found if not ((row := saved.get(r["h"]) or {}).get("stopped") or (row.get("snooze_until") or 0) > now)]
 
 
-def act(k, entity_id, verb, now):
-    if not _on(k) or entity_id not in {r["h"] for r in overdue(k, now)}:
+def act(k, ref, verb, now):
+    h = hash_of(ref)
+    found = next((r for r in overdue(k, now) if r["h"] == h), None) if _on(k) else None
+    if found is None:
         raise ValueError("there is no such person to keep in touch with")
-    return apply(k, META, None, entity_id, verb, now, SNOOZE_DAYS)
+    return apply(k, META, None, h, verb, now, SNOOZE_DAYS, title=_title(found))
 
 
-def undo(k, entity_id, now):
+def undo(k, ref, now):
     if not _on(k):
         raise ValueError("there is no such person to keep in touch with")
-    return revert(k, META, None, entity_id, now)
+    return revert(k, META, None, hash_of(ref), now)
 
 
 def forget(k, rel, now):
-    """A forgotten page: its state goes, and the notices drafted about it are blanked. Caller holds no Store transaction."""
-    from . import records
+    """A forgotten page: its state goes, and the notices and daily briefs that named it are blanked. Caller holds no Store transaction."""
+    from . import brief, records
     h = keys.page_key(rel)[5:]
+    page = next((p for p in people.pages(k) if p["rel"] == rel), None)  # the file is still there: forget_content calls this before the unlink
     with k.store.atomic():
         data = k.store.meta(META, {})
         if data.pop(h, None) is not None:
             k.store.set_meta(META, data)
-        records._forget_drawn(k, f"touch:{h}", now)
+        records._forget_drawn(k, f"touch:{h}", now, brief._label(_title({"page": page})) if page and not page["private"] else "")
