@@ -35,7 +35,7 @@ from kernel.why_plain import part_why_plain  # noqa: E402
 from kernel.touch_reviews import part_v098_reviews, part_v098_touch  # noqa: E402
 from kernel.spaced import part_v098_spaced  # noqa: E402
 from kernel.v099_briefing import part_v099_briefing  # noqa: E402
-from kernel.calendar_guard import part_calendar_guard  # noqa: E402
+from kernel.v099_guard import part_calendar_guard  # noqa: E402
 from kernel.checks import part_checks  # noqa: E402
 from kernel.weekly_plan import part_v099_weekly  # noqa: E402
 from kernel.final import a3_a10, part_native  # noqa: E402
