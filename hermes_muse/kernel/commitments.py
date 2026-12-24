@@ -36,7 +36,8 @@ KEEP = 7 * D
 UNDATED = 14 * D
 UNSET = object()
 PREPARE_MAX = 500
-REPEATS = ("day", "weekdays", "week", "month", "days")
+REPEATS = ("day", "weekdays", "week", "month", "days", "spaced")
+SPACED = (1, 3, 7, 21)  # spaced review: days between reviews; repeat.step (code-derived, from 0) indexes the gap that led to the current one
 OUTPUTS = ("answer", "file", "draft")
 EVERY_DAYS = (2, 30)
 GRACE = 12 * H  # a due occurrence still fires this late (min(half the period, 12h): every period is a day or more)
@@ -86,7 +87,7 @@ def _step(day, repeat):
     if every == "month":
         year, month = day.year + day.month // 12, day.month % 12 + 1
         return date(year, month, min(repeat["day"], monthrange(year, month)[1]))
-    day += timedelta(days=repeat["n"] if every == "days" else 7 if every == "week" else 1)
+    day += timedelta(days=SPACED[repeat["step"]] if every == "spaced" else repeat["n"] if every == "days" else 7 if every == "week" else 1)
     while every == "weekdays" and day.weekday() >= 5:
         day += timedelta(days=1)
     return day
@@ -134,7 +135,7 @@ def extras(raw, due_at, tz):
             raise ValueError("every_days applies only to repeat=days")
         local = datetime.fromtimestamp(due_at, tz)
         out["repeat"] = {"every": every, **({"n": n} if every == "days" else {}), "weekday": local.weekday(),
-                         "day": local.day, "at": local.strftime("%H:%M")}
+                         "day": local.day, "at": local.strftime("%H:%M"), **({"step": 0} if every == "spaced" else {})}
         out["occurrence"], out["occurrences"] = due_at, 0
     return out
 
@@ -251,14 +252,22 @@ def extras_update(k, p, due, prepare, repeat, every_days, output):
     return {f: v for f, v in fields.items() if p.get(f) != v}
 
 
-def advance(k, e, after, reason, now, at=None):
+def last_step(repeat):
+    return repeat["every"] == "spaced" and repeat["step"] >= len(SPACED) - 1
+
+
+def advance(k, e, after, reason, now, at=None, *, remembered=False):
     """Move a repeating commitment to `at`, else its next occurrence after `after` (inside the caller's transaction):
-    the reminder and prepared run are re-armed, the old occurrence's unsent notices are withdrawn."""
-    p, tz = e["payload"], k.tz()
-    at = at or next_due(p["occurrence"], p["repeat"], max(after, p["occurrence"]), tz)
-    moved = patch(k.store, e["id"], reason=reason, now=now, deadline=_deadline(at, p["created"], p["repeat"], at, tz),
+    the reminder and prepared run are re-armed, the old occurrence's unsent notices are withdrawn. `remembered` (a spaced
+    review marked Done) moves to the next step and counts the gap from now; silence keeps the step."""
+    p, tz, repeat = e["payload"], k.tz(), e["payload"]["repeat"]
+    if remembered:
+        repeat = {**repeat, "step": repeat["step"] + 1}
+        at = next_due(now, repeat, now, tz)
+    at = at or next_due(p["occurrence"], repeat, max(after, p["occurrence"]), tz)
+    moved = patch(k.store, e["id"], reason=reason, now=now, deadline=_deadline(at, p["created"], repeat, at, tz),
                   payload={"occurrence": at, "due_at": at, "reminded_at": None, "prep": None, "no_prep": None,
-                           "occurrences": p.get("occurrences", 0) + 1})
+                           "occurrences": p.get("occurrences", 0) + 1, **({"repeat": repeat} if remembered else {})})
     withdraw_notices(k, e["id"], reason, now)
     return moved
 
@@ -307,9 +316,11 @@ def close(k, entity_id, state, now):
             raise KeyError(f"unknown commitment {entity_id!r}")
         if e["state"] != "open":
             raise ValueError(f"commitment is {e['state']}, not open")
-        if state == "done" and e["payload"].get("repeat"):
-            # an occurrence that is not due yet stays: a second tap or a replay must not skip a reminder
-            return e if e["payload"]["occurrence"] > now else advance(k, e, now, "commitment:done", now)
+        repeat = e["payload"].get("repeat")
+        if state == "done" and repeat and e["payload"]["occurrence"] > now:
+            return e  # an occurrence that is not due yet stays: a second tap or a replay must not skip a reminder
+        if state == "done" and repeat and not last_step(repeat):  # the last spaced review closes the series like a plain Done
+            return advance(k, e, now, "commitment:done", now, remembered=repeat["every"] == "spaced")
         moved = patch(k.store, entity_id, state, expect=("open",), reason=f"commitment:{state}", now=now)
         if moved:
             withdraw_notices(k, entity_id, f"commitment:{state}", now)
