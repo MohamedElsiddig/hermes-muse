@@ -30,7 +30,7 @@ NEEDS_DECISION = ("prepared", "goal", "followup")
 TEXTS = {"claim": 300, "rationale": 300, "novelty_basis": 300, "decision_needed": 200, "urgent_reason": 200}
 FIELDS = ("type", "freshness", "score", *TEXTS)
 STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow", "editor", "draft", "prepare")
-PREP_WHY = ("timeout", "empty", "job_off", "circuit", "cap", "veiled", "claim", "error")  # why a prepared reminder went out as the plain one
+PREP_WHY = ("timeout", "not_started", "empty", "job_off", "circuit", "cap", "veiled", "claim", "error")  # why a prepared reminder went out as the plain one
 REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",

@@ -50,7 +50,7 @@ CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
-PREP_NEAR, PREP_ON_TIME, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 5 * 60, 120, 2  # requested this close to eligibility; the wait for an exact-time one; messages of context
+PREP_NEAR, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 120, 2  # requested this close to eligibility; messages of context
 
 
 def rows(k):
@@ -459,14 +459,15 @@ _wake_deliver = commitments.wake_deliver  # a notice that fell back to the plain
 
 
 def _until(k, q, now):
-    """End of the wait for a prepared run: an exact-time reminder waits until PREP_ON_TIME past its due time, however early it was
-    requested or late it was drafted; any other notice waits PREP_TIMEOUT from the request."""
+    """End of the wait for a prepared run: an exact-time reminder waits until its due time (offer_notice extends it by
+    PREP_ON_TIME_GRACE once a run has taken it), however early it was requested or late it was drafted; any other notice
+    waits PREP_TIMEOUT from the request."""
     if not q.get("on_time"):
         return now + commitments.PREP_TIMEOUT
     ref = next((r.split(":", 1)[1] for r in q.get("evidence") or [] if r.startswith("commitment:")), None)
     c = k.store.get(ref) if ref else None
     due = (c["payload"].get("due_at") if c else None) or q.get("next_eligible") or now
-    return due + PREP_ON_TIME
+    return due
 
 
 def prep_tick(k, now):
@@ -482,9 +483,10 @@ def prep_tick(k, now):
             with k.store.atomic():
                 cur = k.store.get(e["id"])
                 if cur["state"] == "scheduled" and (cur["payload"].get("prep") or {}).get("state") in ("requested", "offered"):
-                    _fallback(k, cur, "timeout", now)
+                    q = cur["payload"]
+                    _fallback(k, cur, "not_started" if q.get("on_time") and q["prep"]["state"] == "requested" else "timeout", now)
                     n += 1
-                    timed_out = True
+                    timed_out = timed_out or q.get("due_woken") != now  # wake_due (same tick) has already woken deliver for it
     if timed_out:
         _wake_deliver(k)
     try:
@@ -549,7 +551,8 @@ def offer_notice(k, i, now):
         e = k.store.get(i["notice"])
         prep = (e or {"payload": {}})["payload"].get("prep")
         if prep and prep["state"] in ("requested", "offered"):
-            patch(k.store, e["id"], reason="prep:offered", now=now, payload={"prep": {**prep, "state": "offered", "tries": prep["tries"] + 1, "offered_at": now}})
+            until = {"until": _until(k, e["payload"], now) + commitments.PREP_ON_TIME_GRACE} if e["payload"].get("on_time") else {}
+            patch(k.store, e["id"], reason="prep:offered", now=now, payload={"prep": {**prep, "state": "offered", "tries": prep["tries"] + 1, "offered_at": now, **until}})
 
 
 def prepared(k, i, r, now):

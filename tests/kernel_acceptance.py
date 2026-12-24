@@ -18564,7 +18564,7 @@ def part_v081_prepare(base):
 
     # -- request, wake, offer, answer -----------------------------------------------------------------
     k, clock, host = world("answer")
-    e = row(k, "p:1", timed=True)
+    e = row(k, "p:1")  # v0.9.5: a row first seen past its due time cannot be prepared on time, so the exact-time case lives in the e:/t: rows below
     check("v081 more than 20 minutes before the due time nothing is requested and no job is woken", commitments.due(k, T0 - 60 - 21 * 60) == 0 and host.woken == []
           and payload(k, e).get("prep") is None, None)
     commitments.due(k, T0)
@@ -18592,7 +18592,7 @@ def part_v081_prepare(base):
     check("v081 send makes exactly one notice (v0.7 key, topic, priority, title, on_time) and sets reminded_at with it",
           out.get("result") == "prepared" and len(n) == 1 and n[0]["natural_key"] == store_keys.commitment_notice_key(e["id"], T0 - 60)
           and n[0]["payload"]["topic"] == notifier.COMMITMENT_TOPIC and n[0]["payload"]["priority"] == "ordinary"
-          and n[0]["payload"]["title"] == "Reminder" and n[0]["payload"]["on_time"] is True and n[0]["payload"]["prepared"] is True
+          and n[0]["payload"]["title"] == "Reminder" and not n[0]["payload"].get("on_time") and n[0]["payload"]["prepared"] is True
           and n[0]["payload"]["evidence"] == [f"commitment:{e['id']}"] and payload(k, e)["reminded_at"] == T0 + 120
           and payload(k, e)["prep"]["state"] == "done" and payload(k, e)["prep"]["notice"] == n[0]["id"] and payload(k, e)["prep_fails"] == 0,
           [out, n and n[0]["payload"]])
@@ -18721,7 +18721,7 @@ def part_v081_prepare(base):
     fails = payload(k, e)["prep_fails"]
     found = invariants.reminder_prep(k.store, {"enabled": True}, T0 + 7 * H)
     check("v081 prep_fails counts fallbacks in a row; at 3 Health reports medium with the commitment id, and the low count otherwise",
-          fails >= 3 and found["level"] == "medium" and e["id"] in found["evidence"] and "timeout" in found["detail"], [fails, found])
+          fails >= 3 and found["level"] == "medium" and e["id"] in found["evidence"] and "not_started" in found["detail"], [fails, found])
 
     # -- outputs ---------------------------------------------------------------------------------------------
     brief = {"kind": "brief", "title": "Digest", "body": "- one https://a.example.test/x\n- two MEDIA:/etc/passwd", "decision_needed": "Anything to change?"}
@@ -18851,11 +18851,11 @@ def part_v081_prepare(base):
     k, clock, host = world("early_none")
     e = row(k, "e:3", due=due_at, timed=True)
     commitments.due(k, due_at - 20 * 60)
-    commitments.due(k, due_at + 299)
+    commitments.due(k, due_at - 1)
     quiet = notes(k, e) == []
-    commitments.due(k, due_at + 300)
-    check("v081 an exact-time reminder nobody answered goes out plain 5 minutes after the due time, never before",
-          quiet and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "timeout" and notes(k, e)[0]["payload"]["text"] == plain_text, None)
+    commitments.due(k, due_at)
+    check("v095 an exact-time reminder no run ever took goes out plain at its due time (not_started), never before",
+          quiet and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "not_started" and notes(k, e)[0]["payload"]["text"] == plain_text, None)
     k, clock, host = world("early_nothing")
     e = row(k, "e:4", due=due_at)
     commitments.due(k, due_at - 20 * 60)
@@ -18930,19 +18930,25 @@ def part_v081_prepare(base):
     check("v081 an offered request falls back 20 minutes after its offer and a queued one after an hour (timeout), one notice each",
           [payload(k, r)["prep"]["why"] for r in pair] == ["timeout", "timeout"] and all(len(notes(k, r)) == 1 for r in pair), None)
     k, clock, host = world("punctual")
-    e = row(k, "t:1", timed=True)  # due at T0 - 60
+    e = row(k, "t:1", timed=True)  # due at T0 - 60, first seen past it
     commitments.due(k, T0)
-    commitments.due(k, T0 + 239)
+    check("v095 an exact-time reminder first seen past its due time falls back at once (not_started), one notice",
+          len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "not_started", payload(k, e).get("prep"))
+    k, clock, host = world("punctual_offered")
+    e = row(k, "t:3", due=T0 + 300, timed=True)
+    commitments.due(k, T0)
+    offer(k, clock, T0 + 60)
+    commitments.due(k, T0 + 300 + 119)
     early = notes(k, e) == []
-    commitments.due(k, T0 + 240)
-    check("v081 an exact-time reminder falls back 5 minutes after its due time, offered or not (timeout)",
+    commitments.due(k, T0 + 300 + 120)
+    check("v095 an exact-time reminder whose run took it waits 120 s past the due time, not before, then falls back (timeout)",
           early and len(notes(k, e)) == 1 and payload(k, e)["prep"]["why"] == "timeout", payload(k, e).get("prep"))
     k, clock, host = world("punctual_late")
-    e = row(k, "t:2", timed=True)
+    e = row(k, "t:2", due=T0 + 300, timed=True)
     commitments.due(k, T0)
     pk, item = offer(k, clock, T0 + 60)
-    late = reply(k, pk, item, text="Too late to be on time.", at=T0 + 260)
-    check("v081 an answer that arrives over 5 minutes after an exact-time reminder's due time gives the plain reminder (timeout), once",
+    late = reply(k, pk, item, text="Too late to be on time.", at=T0 + 300 + 120)
+    check("v081 an answer that arrives 120 s after an exact-time reminder's due time gives the plain reminder (timeout), once",
           late.get("why") == "timeout" and len(notes(k, e)) == 1 and notes(k, e)[0]["payload"]["text"] == plain_text
           and k.build_packet("checkin", T0 + 1200)["id"] is None, late)
 
@@ -18991,7 +18997,7 @@ def part_v081_prepare(base):
     cur = payload(k, series)
     check("v081 a prepared series whose occurrence lapsed past GRACE is advanced by rollover: no request, no wake, no notice",
           cur["due_at"] > T0 and cur.get("prep") is None and host.woken == [] and notes(k, series) == [], [cur["due_at"], cur.get("prep")])
-    commitments.due(k, cur["due_at"] + 1)
+    commitments.due(k, cur["due_at"] - 60)  # v0.9.5: requested ahead of the due time (one first seen at it falls back at once)
     first_prep = payload(k, series)["prep"]
     check("v081 the next occurrence then requests its own run (prep.due is that occurrence)",
           first_prep["due"] == cur["due_at"] and first_prep["state"] == "requested" and host.woken == ["job-checkin"], first_prep)
@@ -19081,15 +19087,48 @@ def part_v09_interactive(base):
     k, clock, host = world("timed")
     n = reminder(k, timed=True, due=T0)
     checkins.prep_tick(k, T0)
-    check("v09 an exact-time reminder is held 5 minutes (300 s), not 20", get(k, n)["prep"]["until"] == T0 + 300, get(k, n)["prep"])
-    held = claim(k, T0 + 299, "t1") == []
+    check("v095 a reminder due now is not requested (no run could start before its due time) and is claimable with its code text",
+          "prep" not in get(k, n) and [x["id"] for x in claim(k, T0, "t0")] == [n["id"]], get(k, n).get("prep"))
+    k, clock, host = world("timed_ahead")
+    n = reminder(k, timed=True, due=T0 + 600)
+    checkins.prep_tick(k, T0 + 400)
+    check("v095 an exact-time reminder due in 200 s waits until its due time", get(k, n)["prep"]["until"] == T0 + 600, get(k, n)["prep"])
+    held = claim(k, T0 + 599, "t1") == []
     host.woken.clear()
-    k.tick(T0 + 300)  # a deliver run ticks first: the unanswered request becomes a logged timeout, then the claim goes
-    check("v09 held at 299 s; at 300 s the tick logs the timeout fallback and the notice is claimed with the code text",
-          held and get(k, n)["prep"]["state"] == "fallback" and get(k, n)["prep"]["why"] == "timeout"
-          and "prep_fallback:timeout" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])]
-          and [x["id"] for x in claim(k, T0 + 300, "t2")] == [n["id"]], get(k, n)["prep"])
-    check("v09 the timeout wakes muse-deliver once, so an exact-time reminder is at most 5 minutes late plus the claim", host.woken.count("job-deliver") == 1, host.woken)
+    k.tick(T0 + 600)  # a deliver run ticks first: the request no run took becomes a logged not_started fallback, then the claim goes
+    check("v095 held at due - 1 s; at the due time the tick logs the not_started fallback and the notice is claimed with the code text",
+          held and get(k, n)["prep"]["state"] == "fallback" and get(k, n)["prep"]["why"] == "not_started"
+          and "prep_fallback:not_started" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])]
+          and [x["id"] for x in claim(k, T0 + 600, "t2")] == [n["id"]], get(k, n)["prep"])
+    check("v095 the fallback wakes muse-deliver once", host.woken.count("job-deliver") == 1, host.woken)
+    k, clock, host = world("timed_offered")
+    n = reminder(k, timed=True, due=T0 + 600)
+    plain = get(k, n)["text"]
+    checkins.prep_tick(k, T0 + 400)
+    pk, item = offer(k, clock, T0 + 450)
+    check("v095 once a run took it, it waits until due + 120 s", get(k, n)["prep"]["state"] == "offered" and get(k, n)["prep"]["until"] == T0 + 600 + 120, get(k, n)["prep"])
+    k.tick(T0 + 600 + 119)
+    held = claim(k, T0 + 600 + 119, "o1") == []
+    k.tick(T0 + 600 + 120)
+    check("v095 held to due + 119 s, released at due + 120 s with the code text (timeout)",
+          held and get(k, n)["prep"]["why"] == "timeout" and [x["id"] for x in claim(k, T0 + 600 + 120, "o2")] == [n["id"]], get(k, n)["prep"])
+    late = reply(k, pk, item, text="Too late.", at=T0 + 600 + 130)
+    check("v095 a late answer after the fallback is prep_late and the text stays",
+          late.get("result") == "existing" and get(k, n)["text"] == plain and "prep_late" in [d["reason"] for d in candidates.decisions_of(k.store, n["id"])], late)
+    k, clock, host = world("timed_answered")
+    n = reminder(k, timed=True, due=T0 + 600)
+    checkins.prep_tick(k, T0 + 400)
+    pk, item = offer(k, clock, T0 + 450)
+    reply(k, pk, item, text="Prepared early.", at=T0 + 500)
+    k.tick(T0 + 600)
+    check("v095 an answer before the due time goes out prepared at the due time",
+          get(k, n)["prepared"] is True and "Prepared early." in get(k, n)["text"] and claim(k, T0 + 599, "a1") == []
+          and [x["id"] for x in claim(k, T0 + 600, "a2")] == [n["id"]], get(k, n))
+    k, clock, host = world("untimed_20")
+    n = reminder(k)
+    checkins.prep_tick(k, T0)
+    check("v095 a reminder that is not exact-time keeps its 20-minute wait", get(k, n)["prep"]["until"] == T0 + 1200
+          and claim(k, T0 + 1199, "u1") == [], get(k, n)["prep"])
 
     # -- the run's answer ------------------------------------------------------------------------------
     k, clock, host = world("answer")
@@ -19321,10 +19360,10 @@ def part_v092_prep(base):
     e = row(k, "w:1", T0 + 600, prepare="list my open goals")
     commitments.due(k, T0 + 600 - 60)  # requested ahead of the due time
     host.woken.clear()
-    commitments.due(k, T0 + 600 + 300)  # the exact-time wait is over: the plain reminder
+    commitments.due(k, T0 + 600)  # v0.9.5: no run took it, so at the due time the plain reminder goes (was due + 300)
     check("v092 a prepare reminder that falls back at its timeout wakes muse-deliver exactly once, and is drafted",
           host.woken.count("job-deliver") == 1 and notice(k, e)["payload"]["prepared"] == "fallback", host.woken)
-    commitments.due(k, T0 + 600 + 310)
+    commitments.due(k, T0 + 600 + 10)
     check("v092 a replayed tick does not wake deliver again", host.woken.count("job-deliver") == 1, host.woken)
 
     # -- a timed notice drafted late waits only until its due time + 300 s -------------------------------------
@@ -19340,14 +19379,14 @@ def part_v092_prep(base):
     n2 = notice(k, e2)
     checkins.prep_tick(k, T0)
     p2 = prep(k, n2)
-    check("v092 a timed notice 100 s past due is requested with until = due + 300 (200 s from now)", p2.get("until") == T0 - 100 + 300, p2)
+    check("v092 a timed notice 100 s past due is not requested (v0.9.5: no run could start before its due time) and goes as written", p2 == {}, p2)
     early = checkins._until(k, k.store.get(n2["id"])["payload"], T0 - 400)  # requested before the due time
-    check("v092 a request made before the due time waits until due + 300 s, not now + 300 s", early == T0 - 100 + 300, early)
+    check("v092 a request made before the due time waits until the due time, not now + 300 s (v0.9.5; was due + 300)", early == T0 - 100, early)
     e3 = row(k, "l:3", T0 - 250)
     commitments.due(k, T0)
     n3 = notice(k, e3)
     checkins.prep_tick(k, T0)
-    check("v092 a timed notice with under 120 s left before due + 300 s is not requested and goes as written",
+    check("v092 a timed notice past its due time is not requested and goes as written",
           prep(k, n3) == {} and k.store.get(n3["id"])["payload"].get("prepared") is None, prep(k, n3))
     e4 = row(k, "l:4", T0 + 400, timed=False)
     commitments.due(k, T0 + 400)
@@ -19357,27 +19396,27 @@ def part_v092_prep(base):
 
     # -- a failed check-in run frees its packet; the reminder is offered again, then falls back --------------------
     k, clock, host = world("rerun")
-    e = row(k, "r:1", T0 + 100, prepare="list my open goals")
-    commitments.due(k, T0 + 90)
-    clock[0] = T0 + 100
-    pk = k.build_packet("checkin", T0 + 100)
+    e = row(k, "r:1", T0 + 600, prepare="list my open goals")
+    commitments.due(k, T0 + 590)
+    clock[0] = T0 + 595
+    pk = k.build_packet("checkin", T0 + 595)
     run = k.start_run("checkin", job_id="job-checkin", execution_id="x-fail", packet_id=pk["id"])
     host.outcomes["x-fail"] = {"status": "failed"}
-    clock[0] = T0 + 130
+    clock[0] = T0 + 596
     runs.check(k, clock[0])
     check("v092 a failed check-in run expires its issued packet at once and wakes the job for a second offer",
           k.store.get(pk["id"])["state"] == "expired" and host.woken.count("job-checkin") >= 2
           and commitments.prep_item(k, clock[0]) is not None, [k.store.get(pk["id"])["state"], host.woken])
-    again = k.build_packet("checkin", T0 + 140)
+    again = k.build_packet("checkin", T0 + 597)
     check("v092 the next packet offers the same reminder (try 2)", again["id"] != pk["id"] and again["items"]
           and again["items"][0]["commitment"] == e["id"] and k.store.get(e["id"])["payload"]["prep"]["tries"] == 2, again["items"])
     k.start_run("checkin", job_id="job-checkin", execution_id="x-fail2", packet_id=again["id"])
     host.outcomes["x-fail2"] = {"status": "failed"}
-    runs.check(k, T0 + 150)
-    check("v092 after the second failure it is not offered a third time", commitments.prep_item(k, T0 + 150) is None
-          and k.build_packet("checkin", T0 + 160)["items"] == [], None)
-    commitments.due(k, T0 + 100 + 300)  # the exact-time wait is over: the plain reminder went
-    late = commitments.prepared(k, again["items"][0], {"verdict": "send", "text": "late"}, T0 + 400)
+    runs.check(k, T0 + 598)
+    check("v092 after the second failure it is not offered a third time", commitments.prep_item(k, T0 + 598) is None
+          and k.build_packet("checkin", T0 + 599)["items"] == [], None)
+    commitments.due(k, T0 + 600 + 120)  # offered, so the run had until due + 120 s: now the plain reminder went
+    late = commitments.prepared(k, again["items"][0], {"verdict": "send", "text": "late"}, T0 + 730)
     check("v092 a late answer after the fallback is existing and makes no second notice",
           late == {"result": "existing"} and len([n for n in k.store.query("notice") if f"commitment:{e['id']}" in (n["payload"].get("evidence") or ())]) == 1, late)
 
@@ -19421,8 +19460,8 @@ def part_v093_timed(base):
           and k.store.get(e["id"])["payload"]["reminded_at"] == T0, p)
     checkins.prep_tick(k, T0)
     prep = k.store.get(n["id"])["payload"].get("prep") or {}
-    check("v093 its prep is requested before the due time and waits until due + 300 s", prep.get("state") == "requested"
-          and prep.get("until") == due + 300 and "job-checkin" in host.woken, prep)
+    check("v093 its prep is requested before the due time and waits until the due time (v0.9.5; was due + 300 s)", prep.get("state") == "requested"
+          and prep.get("until") == due and "job-checkin" in host.woken, prep)
     check("v093 nothing is claimed before the due time", notifier.claim(k, host.cron.job("deliver"), "x-early", T0 + 300) == [])
     host.woken.clear()
     commitments.due(k, T0 + 300)
@@ -19506,7 +19545,7 @@ def part_v093_timed(base):
     n = notice(k, e)
     prep = k.store.get(n["id"])["payload"].get("prep") or {}
     check("v094 a far-ahead edit still gets its prep requested before the due time", prep.get("state") == "requested"
-          and prep.get("until") == T0 + 3 * H + 300 and notifier.claim(k, host.cron.job("deliver"), "far-early", t) == [], prep)
+          and prep.get("until") == T0 + 3 * H and notifier.claim(k, host.cron.job("deliver"), "far-early", t) == [], prep)
     commitments.update(k, e["id"], due_at=t + 300, timed=True, now=t + 60)
     check("v094 a last-minute edit sets no_prep", k.store.get(e["id"])["payload"].get("no_prep") is True, None)
     commitments.update(k, e["id"], due_at=t + 3 * H, timed=True, now=t + 120)

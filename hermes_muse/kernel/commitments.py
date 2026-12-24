@@ -43,7 +43,7 @@ GRACE = 12 * H  # a due occurrence still fires this late (min(half the period, 1
 EXTRA_FIELDS = ("prepare", "repeat", "every_days", "output")
 # The prepared run at fire time (v0.8.1): the check-in job runs `prepare` and its answer becomes the reminder text.
 PREP_JOB, PREP_TIMEOUT, PREP_DAILY, PREP_COUNTS = "daily-checkin", 20 * 60, 12, "prep_counts"
-PREP_QUEUE, PREP_PUNCTUAL = 60 * 60, 5 * 60  # a request not yet offered waits up to an hour; an exact-time reminder is never over 5 minutes late
+PREP_QUEUE, PREP_ON_TIME_GRACE = 60 * 60, 120  # a request not yet offered waits up to an hour; an exact-time reminder never waits for a run that has not started, and at most 2 minutes for one that has
 NOTICE_LEAD = 15 * 60  # an exact-time reminder is drafted this long before it is due (held until then), so prep can start early
 PREP_LEAD = 20 * 60  # the run is requested this long before the due time, so an answer is ready when it is due
 PREP_LEASE, PREP_TRIES = 15 * 60, 2
@@ -426,10 +426,11 @@ def _refusal(k, e, job, now, counts=PREP_COUNTS, cap=PREP_DAILY):
 
 
 def _expired(p, prep, now):
-    """Whether the wait for a prepared run is over: 5 minutes after the due time for an exact-time reminder, else 20 minutes
+    """Whether the wait for a prepared run is over: for an exact-time reminder the due time when no packet has offered it, else
+    PREP_ON_TIME_GRACE after the due time; for any other, 20 minutes
     after the packet offered it, or an hour after the request while no packet has (several prepared reminders queue, one per period)."""
     if p.get("timed"):
-        return now - p["due_at"] >= PREP_PUNCTUAL
+        return now - p["due_at"] >= (PREP_ON_TIME_GRACE if prep.get("state") == "offered" else 0)
     return now - prep["offered_at"] >= PREP_TIMEOUT if prep.get("offered_at") else now - prep["at"] >= PREP_QUEUE
 
 
@@ -442,10 +443,13 @@ def fire(k, e, now):
             return int(bool(_finish(k, e, prep["outcome"], now))), None
         if prep.get("state") in ("requested", "offered") and not _expired(p, prep, now):
             return 0, None
-        return int(bool(fallback(k, e, "timeout" if prep.get("state") in ("requested", "offered") else "error", None, now))), None
+        why = ("not_started" if p.get("timed") and prep["state"] == "requested" else "timeout") if prep.get("state") in ("requested", "offered") else "error"
+        return int(bool(fallback(k, e, why, None, now))), None
     job = k.adapter.cron.job(PREP_JOB)
     if (why := _refusal(k, e, job, now)):
         return int(bool(fallback(k, e, why, None, now))), None
+    if p.get("timed") and p["due_at"] <= now:  # first seen at or past an exact time: no run can start before it, so the plain reminder goes now
+        return int(bool(fallback(k, e, "not_started", None, now))), None
     _record(k, e, now)
     return 0, job
 
@@ -485,7 +489,7 @@ def prep_item(k, now):
     for e in k.store.query("commitment", state="open"):
         p, prep = e["payload"], e["payload"].get("prep") or {}
         if (p.get("prepare") and p.get("reminded_at") is None and prep.get("due") == p.get("due_at")
-                and not (p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL)
+                and not (p.get("timed") and _expired(p, prep, now))
                 and (prep["state"] == "requested" or prep["state"] == "offered" and prep["tries"] < PREP_TRIES
                      and reoffer(k, prep, now))):
             rows.append(e)
@@ -621,7 +625,7 @@ def _prepared(k, i, r, now):
                 or e["payload"].get("reminded_at") is not None or held.get("state") == "ready" and held.get("due") == i["due"]):
             return _late(k, e, i, now) if e else {"result": "existing"}
         p = e["payload"]
-        if p.get("timed") and now - p["due_at"] >= PREP_PUNCTUAL:  # too late for an exact-time reminder: the plain one goes now
+        if p.get("timed") and now - p["due_at"] >= PREP_ON_TIME_GRACE:  # too late for an exact-time reminder: the plain one goes now
             return fallback(k, e, "timeout", blocked, now)
         output = p.get("output") or "answer"
         text = _clean(r.get("text"), PREP_TEXT, budget) if verdict == "send" else ""

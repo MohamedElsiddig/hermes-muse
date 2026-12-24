@@ -616,6 +616,7 @@ REMINDER_FIX = {  # by the most common reason a prepared reminder went out plain
              "reword the instruction so it only reads and summarizes",
     "circuit": "The cost breaker or token cap holds the check-in job (see circuit_breaker); prepared runs resume when it lifts",
 }
+REMINDER_FIX["not_started"] = "The check-in job had not started on it by the due time (a busy day queues prepared reminders, one per run); the plain reminder went out on time. Run muse-daily-checkin more often or reduce prepared reminders"
 REMINDER_FIX["timeout"] = REMINDER_FIX["error"] = REMINDER_FIX["empty"] = REMINDER_FIX["job_off"]
 
 
