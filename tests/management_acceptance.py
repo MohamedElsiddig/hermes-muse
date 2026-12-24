@@ -327,13 +327,13 @@ def main(base):
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
+                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the fourteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the fifteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -1208,6 +1208,49 @@ def main(base):
           and twice.status_code == 409 and forgot.json().get("result") == "forgotten" and gone.status_code == 404
           and after_l.json()["items"] == [] and resolved.headers.get("cache-control") == "no-store",
           [listed_l.text, [r.text for r in bad_l], snoozed.text, edited.text, resolved.text, twice.text, reopened.text, forgot.text])
+
+    # -- v0.9.8 R14: GET /followups and POST /followups/{ref} ----------------------------------------
+    home_f, kf = seed_home(base, "profile-followups", now)
+    fc = api._commitments.add(kf, "sig:f1", what="Call the bank", quote="private quote", due_at=now + 3600, now=now)
+    fl = api._loops.add(kf, "sig:f2", kind="follow_up", what="Ask Sam", quote="private words", now=now)[0]
+    home_nof = make_home(base, "profile-followups-nodb", {})
+    with patched(home=lambda selected_profile=None: home_f, write_home=lambda: home_f, authorize=lambda request: None):
+        listed_f = client.get("/followups")
+        paged_f = client.get("/followups", params={"limit": "1"})
+        bad_limit = client.get("/followups", params={"limit": "0"})
+        url_f = f"/followups/{fc['id']}"
+        bad_f = [client.post(url_f, json=body) for body in ({}, {"verb": "later"}, {"verb": "done", "x": 1}, {"verb": 3})]
+        huge_f = client.post(url_f, content=b"a" * 33000)
+        refused_f = client.post(f"/followups/{fc['id']}", json={"verb": "undo"})
+        gone_f = client.post("/followups/commitment:nope", json={"verb": "done"})
+        kind_f = client.post("/followups/nothing:x", json={"verb": "done"})
+        snoozed_f = client.post(url_f, json={"verb": "snooze"})
+        undone_f = client.post(url_f, json={"verb": "undo"})
+        done_f = client.post(url_f, json={"verb": "done"})
+        twice_f = client.post(url_f, json={"verb": "done"})
+        dropped_l = client.post(f"/followups/{fl['id']}", json={"verb": "drop"})
+        after_f = client.get("/followups")
+    with patched(home=lambda selected_profile=None: home_nof, write_home=lambda: home_nof, authorize=lambda request: None):
+        empty_f, post_nodb = client.get("/followups"), client.post("/followups/commitment:x", json={"verb": "done"})
+    check("R14 GET /followups lists the rows soonest first with ref, kind, title, when, state and verbs, pages, redacts, and shows no quote",
+          listed_f.status_code == 200 and listed_f.headers.get("cache-control") is None
+          and [(r["ref"], r["kind"], r["title"], r["verbs"]) for r in listed_f.json()["items"]]
+          == [(fc["id"], "commitment", "Call the bank", ["done", "snooze", "drop"]), (fl["id"], "open_loop", "Ask Sam", ["done", "snooze", "drop"])]
+          and set(listed_f.json()["items"][0]) == {"ref", "kind", "title", "when", "state", "verbs"} and "private" not in listed_f.text
+          and paged_f.json()["next_cursor"] == "1" and bad_limit.status_code == 400
+          and empty_f.status_code == 200 and empty_f.json()["items"] == [] and not (home_nof / "muse" / "state-v2.db").exists(),
+          [listed_f.text, paged_f.text, empty_f.text])
+    check("R14 POST /followups/{ref} validates the body (one field, a known verb, 32 KiB), 404s an unknown ref or kind or a missing db, 409s a refused verb, always no-store",
+          [r.status_code for r in bad_f] == [400] * 4 and huge_f.status_code == 413 and refused_f.status_code == 409
+          and gone_f.status_code == 404 and kind_f.status_code == 404 and post_nodb.status_code == 404
+          and all(r.headers.get("cache-control") == "no-store" for r in (*bad_f, huge_f, refused_f, gone_f, kind_f, post_nodb, snoozed_f, twice_f)),
+          [[r.status_code for r in bad_f], huge_f.status_code, refused_f.text, gone_f.text, kind_f.text, post_nodb.text])
+    check("R14 POST /followups/{ref}: snooze, undo, done, a repeated done (409), drop; the result carries the state and how long Undo works; the done row leaves the list",
+          [r.status_code for r in (snoozed_f, undone_f, done_f, twice_f, dropped_l)] == [200, 200, 200, 409, 200]
+          and snoozed_f.json()["result"] == "applied" and snoozed_f.json().get("until") and snoozed_f.json()["undo_until"] > time.time() - 5
+          and undone_f.json()["state"] == "open" and "undo_until" not in undone_f.json() and done_f.json()["state"] == "done"
+          and dropped_l.json()["state"] == "dropped" and after_f.json()["items"] == [],
+          [snoozed_f.text, undone_f.text, done_f.text, twice_f.text, dropped_l.text])
 
     home_all, ka = seed_home(base, "profile-commitments-all", now)
     o1 = api._commitments.add(ka, "sig:o1", what="Open one", due_at=now + 50, now=now - 20)

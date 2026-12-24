@@ -918,7 +918,7 @@ def part_views(home):
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                       ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST")}
+                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST")}
 
     def route_methods_ok():
         return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes
