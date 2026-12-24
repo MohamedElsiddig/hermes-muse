@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 from hermes_muse import surface  # noqa: E402
 from hermes_muse.content_io import DomainError  # noqa: E402
 from hermes_muse.health import invariants  # noqa: E402
+from hermes_muse.host.cron import PREFIX  # noqa: E402
 from hermes_muse.kernel import Kernel, bgmodel, common, preferences, runs  # noqa: E402
 
 T0, H, D = 1_800_000_000.0, 3600, 86400
@@ -33,12 +34,11 @@ class FakeCron:
     """The slice of host.cron the step uses; keeps jobs by cron key like Hermes keeps model/provider per job."""
 
     def __init__(self, keys):
-        self.jobs = {k: {"id": f"job-{k}", "model": None, "provider": None} for k in keys}
-        self.calls, self.fail = [], False
+        self.jobs = {k: {"id": f"job-{k}", "script": f"{PREFIX}{k}.py", "model": None, "provider": None} for k in keys}
+        self.calls, self.fail, self.unreadable = [], False, False
 
-    def job(self, key):
-        j = self.jobs.get(key)
-        return dict(j) if j else None
+    def table(self):  # host.cron.jobs(): by id; {} is what a failed read gives
+        return {} if self.unreadable else {j["id"]: dict(j) for j in self.jobs.values()}
 
     def set_model(self, job_id, model, provider):
         self.calls.append((job_id, model, provider))
@@ -63,7 +63,7 @@ def world(base, name, prefs=None, write=True):
             "<!-- hermes-muse " + json.dumps({"start_hour": 9, "end_hour": 22, **(prefs or {})}) + " -->\n# Preferences\n", encoding="utf-8")
     cron = FakeCron(ALL)
     clock = [T0]
-    k = Kernel(home, adapter=SimpleNamespace(cron=cron), clock=lambda: clock[0])
+    k = Kernel(home, adapter=SimpleNamespace(cron=SimpleNamespace(jobs=cron.table, set_model=lambda *a: cron.set_model(*a))), clock=lambda: clock[0])
     return k, cron, clock
 
 
@@ -120,12 +120,12 @@ def validation(base):
     check("PUT /preferences accepts a model and a null provider", passed)
     text = surface.MAIN["preferences"][2]["properties"]["background_model"]["description"]
     check("the description is plain language and says what stays on the main model",
-          "routine background checks" in text and "same model as your chat" in text and "Health will say so" in text
+          "routine background checks" in text and "same model as your chat" in text and "Health warns if these checks start failing" in text and "re-checking and grouping notices" in text
           and "nightly review, research and weekly summaries always use your main model" in text, text)
     template = (ROOT / "templates" / "PROACTIVE_PREFERENCES.md").read_text(encoding="utf-8")
     header = common.header(template)
     check("the template lists both keys as null with the same wording", header["background_model"] is None and header["background_provider"] is None
-          and "routine background checks" in template and "Health will say so" in template)
+          and "routine background checks" in template and "Health warns if these checks start failing" in template)
 
 
 def applying(base):
@@ -284,6 +284,51 @@ def old_file(base):
     check("surface and interface list it", "background_model" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"))
 
 
+def review_fixes(base):
+    # 1: the pin Muse last set is for another model than the one wanted now: the unset job gets the new one
+    k, cron, clock = world(base, "stale", {"background_model": "vendor/small"})
+    bgmodel.tick(k, T0)
+    cron.jobs["memory-upkeep"].update(model=None)
+    setp(k, background_model="vendor/new")
+    bgmodel.tick(k, T0 + 60)
+    check("an unset job whose last pin was another model is not read as cleared", cron.model("memory-upkeep") == ["vendor/new", None]
+          and meta(k)["cleared"] == [], meta(k))
+    # 2: an unreadable host changes nothing and Health says so; absent jobs are not an error
+    k, cron, clock = world(base, "read", {"background_model": "vendor/small"})
+    cron.jobs["feed-pulse"].update(model="user/own")
+    bgmodel.tick(k, T0)
+    before = meta(k)
+    cron.unreadable = True
+    cron.calls.clear()
+    bgmodel.tick(k, T0 + 60)
+    after = meta(k)
+    check("a failed job read changes no job, keeps hand and set, and records failed read",
+          cron.calls == [] and after["hand"] == before["hand"] == ["job-feed-pulse"] and after["set"] == before["set"] and after["failed"] == ["read"], after)
+    item = invariants.background_model(k.store, T0 + H)[0]
+    check("Health shows the read failure as low", item["level"] == "low" and "could not be read" in item["detail"] and "set on read" not in item["detail"], item)
+    cron.unreadable = False
+    bgmodel.tick(k, T0 + 120)
+    check("the next readable tick clears it", meta(k)["failed"] == [] and meta(k)["hand"] == ["job-feed-pulse"], meta(k))
+    k, cron, clock = world(base, "read-first", {"background_model": "vendor/small"})
+    cron.unreadable = True
+    bgmodel.tick(k, T0)
+    check("a first tick on an unreadable host records only the failure", cron.calls == [] and meta(k)["failed"] == ["read"] and meta(k)["set"] == {}, meta(k))
+    # 3: a pin whose job is gone is dropped
+    k, cron, clock = world(base, "gone", {"background_model": "vendor/small"})
+    bgmodel.tick(k, T0)
+    del cron.jobs["daily-checkin"]
+    bgmodel.tick(k, T0 + 60)
+    check("a deleted job leaves the set record", "job-daily-checkin" not in meta(k)["set"] and len(meta(k)["set"]) == 5, meta(k))
+    # 4: no "None:" when the model is null (releasing failed with the preference off)
+    k, cron, clock = world(base, "nonemodel", {"background_model": "vendor/small"})
+    bgmodel.tick(k, T0)
+    setp(k, background_model=None)
+    cron.fail = True  # releasing the jobs fails: the record stays, with no model in it
+    bgmodel.tick(k, T0 + 60)
+    detail = invariants.background_model(k.store, T0 + H)[0]["detail"]
+    check("Health detail never prints None", "None" not in detail and detail.startswith("background model:"), detail)
+
+
 def native(base):
     try:
         import cron.jobs  # noqa: F401
@@ -328,7 +373,7 @@ def native(base):
 def main():
     with tempfile.TemporaryDirectory(prefix="muse-bgmodel-") as temporary:
         base = Path(temporary).resolve()
-        for part in (validation, applying, hand_set, failures, health, old_file, native):
+        for part in (validation, applying, hand_set, failures, health, review_fixes, old_file, native):
             part(base)
     print(f"RESULT {'FAIL ' + ','.join(FAILED) if FAILED else 'PASS'}")
     return 1 if FAILED else 0

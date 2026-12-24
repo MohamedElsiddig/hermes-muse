@@ -712,7 +712,7 @@ const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinar
   background_model:'Background model', background_provider:'Background provider'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
 const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];  // free-text settings: trimmed, no spaces, blank = off
-const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health will say so. Chat, nightly review, research and weekly summaries always use your main model.',
+const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
   background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
   start_hour:'Outside these hours Muse holds notices until morning.',
   daily_max:'Things Muse spots on its own. Your reminders, dates and the brief don\'t count.',
@@ -855,7 +855,7 @@ function museParseNumber(name, schema, raw) {
 function museParseText(name, raw) {
   const text = String(raw === null || raw === undefined ? '' : raw).trim();
   if (text === '') return {ok: true, value: null};
-  if (text.length > 200 || /\s/.test(text)) return {ok: false, error: museFieldLabel(name) + ' must be one word of at most 200 characters, with no spaces.'};
+  if (text.length > 200 || /[\s\u0000-\u001f\u007f-\u009f]/.test(text)) return {ok: false, error: museFieldLabel(name) + ' must be one word of at most 200 characters, with no spaces or control characters.'};
   return {ok: true, value: text};
 }
 function museDeliveryDesired(desired) {

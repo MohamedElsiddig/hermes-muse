@@ -1116,7 +1116,7 @@ Shortcuts: promises made in an automation turn are not captured; the setup phras
 
 ## Background model (v0.9.8, `background_model`, default off)
 
-Preferences `background_model` and `background_provider` (both null by default; Dashboard Settings, How much, or chat). In plain words: the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health will say so. Chat, nightly review, research and weekly summaries always use your main model.
+Preferences `background_model` and `background_provider` (both null by default; Dashboard Settings, How much, or chat). In plain words: the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.
 
 Mechanism (`kernel/bgmodel.py`, tick step `background_model`). Hermes keeps a model and a provider per cron job (two plain strings). The step
 pins them on the routine jobs only, through `host.cron.set_model` (Hermes's own `update_job`; never a hand edit of `jobs.json`): patrol

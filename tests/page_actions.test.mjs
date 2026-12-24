@@ -4626,6 +4626,9 @@ test('Background model: a plain-language row, blank saves null, spaces are refus
   tree = await page.settle();
   assert.match(text(tree), /one word of at most 200 characters/);
   assert.ok(buttons(tree).find(n => text(n) === 'Save').props.disabled, 'Save is off while invalid');
+  changeInput(inputById(tree, 'muse-pref-background_model'), 'bad\u0007id');
+  tree = await page.settle();
+  assert.match(text(tree), /one word of at most 200 characters/, 'a control character is refused like on the server');
   changeInput(inputById(tree, 'muse-pref-background_model'), '');
   changeInput(inputById(tree, 'muse-pref-background_provider'), 'openrouter');
   tree = await page.settle();

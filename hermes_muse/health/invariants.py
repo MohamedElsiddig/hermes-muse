@@ -375,9 +375,11 @@ def background_model(store, now):
     worse = n >= 4 and bad / n >= 0.5 and bad / n >= (bad0 / n0 if n0 else 0) + 0.25
     failed = list(m.get("failed") or ())
     level = "low" if worse or failed else "ok"
-    detail = f"{m['model']}: {bad}/{n} routine runs failed since it was applied ({bad0}/{n0} the week before)"
-    if failed:
-        detail += f"; could not be set on {', '.join(failed)}"
+    detail = f"{m.get('model') or 'background model'}: {bad}/{n} routine runs failed since it was applied ({bad0}/{n0} the week before)"
+    if "read" in failed:
+        detail += "; the jobs could not be read, so nothing was changed"
+    if [f for f in failed if f != "read"]:
+        detail += f"; could not be set on {', '.join(f for f in failed if f != 'read')}"
     if m.get("hand"):
         detail += f"; {len(m['hand'])} job(s) have a model set by hand and were left alone"
     if m.get("cleared"):
