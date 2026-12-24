@@ -666,7 +666,7 @@ def main():
         check("H v0.8.1 reminder_prep: silent with nothing prepared; medium when a prepared row waits and the job is missing or paused; "
               "medium at 3 fallbacks in a row naming the commitment; low for a fallback in the last day, counted by why",
               quiet["level"] == "ok" and waiting["level"] == "medium" and paused["level"] == "medium" and fails["level"] == "medium"
-              and row["id"] in fails["evidence"] and low["level"] == "low" and "timeout" in low["detail"] and low["fix"], [quiet, waiting, fails, low])
+              and row["id"] in fails["evidence"] and low["level"] == "low" and "not_started" in low["detail"] and low["fix"], [quiet, waiting, fails, low])
 
         # -- an old 0.3.16 store, migrated, reproduces its stuck watermark and duplicate sends -----
         from store_v2_acceptance import NOW, sample
