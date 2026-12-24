@@ -99,6 +99,21 @@ def part_v098_refs(base):
         for n in redrafted:  # leave the row clean for the next verb: send nothing, just close the notice
             notifier.withdraw(k, n["id"], reason="test", now=clock[0] + 4, by_code=True)
         patch(k.store, r["id"], reason="test", payload={"reminded_at": None, "due_at": T0 + 20 * 60}, now=clock[0] + 5)
+
+    # a reminder whose delivery ended unknown is never redrafted by Undo: that could resend it
+    r = commitments.add(k, "chat:remind2", what="Call the bank", due_at=T0 + 20 * 60, now=T0)
+    clock[0] = T0 + 25 * 60 + 400
+    commitments.due(k, clock[0])
+    n = next(n for n in k.store.query("notice", state=notifier.UNSENT) if f"commitment:{r['id']}" in (n["payload"].get("evidence") or ()))
+    for to in ("sending", "unknown", "closed_unknown"):
+        cur = k.store.get(n["id"])
+        k.store.transition(n["id"], to, state=cur["state"], version=cur["version"], reason="test", now=clock[0])
+    followups.act(k, r["id"], "done", clock[0] + 1)
+    followups.act(k, r["id"], "undo", clock[0] + 2)
+    commitments.due(k, clock[0] + 3)
+    mine = [x for x in k.store.query("notice") if f"commitment:{r['id']}" in (x["payload"].get("evidence") or ())]
+    check("v098 refs: Undo after a closed_unknown reminder keeps reminded_at and drafts nothing new",
+          len(mine) == 1 and k.store.get(r["id"])["payload"].get("reminded_at") is not None, [x["state"] for x in mine])
     return k
 
 

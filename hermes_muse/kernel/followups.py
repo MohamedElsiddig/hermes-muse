@@ -103,11 +103,11 @@ def _check(kind, verb):
 
 # -- commitment -------------------------------------------------------------------------------------
 def _reminded(k, ref, due):
-    """`reminded_at` for a restored commitment: kept while its reminder is out or on its way, else None so the tick drafts it again
-    (a Done, Drop or Snooze withdrew the unsent one)."""
+    """`reminded_at` for a restored commitment: kept unless its reminder was withdrawn, expired or superseded unsent (a Done, Drop
+    or Snooze withdrew it), so the tick drafts it again. Any other state, an unknown or failed delivery included, is never redrafted."""
     key = keys.commitment_notice_key(ref, due["due_at"]) if due.get("due_at") is not None else None
-    live = key and any(n["natural_key"] == key for n in k.store.query("notice", state=("drafted", "scheduled", "sending", "sent", "unknown")))
-    return due.get("reminded_at") if live else None
+    gone = key and k.store.query("notice", natural_key=key)
+    return None if gone and all(n["state"] in ("withdrawn", "expired", "superseded") for n in gone) else due.get("reminded_at")
 
 
 def _commitment_items(k, now):
