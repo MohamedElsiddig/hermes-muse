@@ -106,12 +106,12 @@ def part_v098_scaffold(base):
     on = Kernel(make_home(base / "on", {"travel": True}), adapter=host, clock=lambda: T0)
     po = on.build_packet("patrol", T0)
     res = on.observe(po["id"], "mail:work", [{"title": "Flight", "upstream_id": "m1", "dated": {"type": "departure", "at": T0 + D}}], now=T0)
-    check("v098 scaffold: an item with `dated` is accepted by observe with the switch on and keeps nothing yet (WP5 adds the check)",
-          len(res["items"]) == 1 and "dated" not in on.store.get(po["id"])["payload"]["observed"][0], res)
+    check("v098 an item with `dated` is accepted by observe with the switch on and keeps the validated object (the dated part covers the rest)",
+          len(res["items"]) == 1 and on.store.get(po["id"])["payload"]["observed"][0]["dated"] == {"type": "departure", "at": T0 + D}, res)
     report = off.tick(T0 + 5)
-    check("v098 tick registers the steps touch, reviews and dated (stubs: 0) and none failed",
+    check("v098 tick registers the steps touch, reviews and dated (nothing to do: 0) and none failed",
           all(report.get(n) == 0 for n in ("touch", "reviews", "dated")) and "errors" not in report, report)
-    check("v098 the packet schema carries an (empty) `dated` object on observe items", "dated" in surface.JOB_ACTIONS["observe"][2]["properties"]["items"]["items"]["properties"], None)
+    check("v098 the packet schema carries a `dated` object on observe items", "dated" in surface.JOB_ACTIONS["observe"][2]["properties"]["items"]["items"]["properties"], None)
 
     # -- the provider interface -----------------------------------------------------------------------
     want = {"commitment", "open_loop", "annual_date", "suggestion", "touch", "decision", "dated"}
