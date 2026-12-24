@@ -380,6 +380,8 @@ def background_model(store, now):
         detail += f"; could not be set on {', '.join(failed)}"
     if m.get("hand"):
         detail += f"; {len(m['hand'])} job(s) have a model set by hand and were left alone"
+    if m.get("cleared"):
+        detail += f"; {len(m['cleared'])} job(s) were set back to the main model by hand and stay there"
     return [item("background_model", level, f"{bad}/{n}", "<50% failed", detail, failed,
                  "Clear the background model in Settings to go back to the main model, or pick another")]
 

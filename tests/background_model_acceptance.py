@@ -180,12 +180,31 @@ def hand_set(base):
     bgmodel.tick(k, T0 + 120)
     check("a job the user re-pinned after Muse is never restored over them",
           cron.model("daily-checkin") == ["user/later", None] and cron.model("memory-upkeep") == [None, None], cron.model("daily-checkin"))
-    # the user clears a pin by hand while Muse still wants one: Muse sets it again (it is unset, so not theirs)
+    # the user clears a pin Muse set while the preference still wants it: theirs from then on
     k, cron, clock = world(base, "cleared", {"background_model": "vendor/small"})
     bgmodel.tick(k, T0)
     cron.jobs["memory-upkeep"].update(model=None, provider=None)
+    cron.calls.clear()
     bgmodel.tick(k, T0 + 60)
-    check("an unset job is brought back to the wanted model", cron.model("memory-upkeep") == ["vendor/small", None])
+    bgmodel.tick(k, T0 + 120)
+    check("a pin the user cleared is not set again, and is recorded and shown in Health",
+          cron.model("memory-upkeep") == [None, None] and cron.calls == [] and meta(k)["cleared"] == ["job-memory-upkeep"]
+          and "job-memory-upkeep" not in meta(k)["set"] and "set back to the main model by hand" in invariants.background_model(k.store, T0 + H)[0]["detail"], meta(k))
+    setp(k, background_provider="openrouter")
+    bgmodel.tick(k, T0 + 180)
+    check("another model choice resets the opt-out", cron.model("memory-upkeep") == ["vendor/small", "openrouter"] and meta(k)["cleared"] == [], meta(k))
+    cron.jobs["memory-upkeep"].update(model=None, provider=None)
+    bgmodel.tick(k, T0 + 240)
+    setp(k, background_model=None, background_provider=None)
+    bgmodel.tick(k, T0 + 300)
+    setp(k, background_model="vendor/small")
+    bgmodel.tick(k, T0 + 360)
+    check("clearing the preference and setting it again resets the opt-out too", cron.model("memory-upkeep") == ["vendor/small", None], cron.model("memory-upkeep"))
+    cron.jobs["memory-upkeep"].update(model="user/own")
+    bgmodel.tick(k, T0 + 420)
+    cron.jobs["memory-upkeep"].update(model=None)
+    bgmodel.tick(k, T0 + 480)
+    check("a hand pin then unpin of a job Muse no longer holds is just unset: Muse sets it again", cron.model("memory-upkeep") == ["vendor/small", None] and meta(k)["cleared"] == [], meta(k))
 
 
 def failures(base):

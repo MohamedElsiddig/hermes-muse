@@ -3,7 +3,7 @@
 Preferences `background_model` / `background_provider` (null: nothing changes). Hermes keeps a model per cron job; this
 tick step pins or releases it on the ROUTINE jobs only, through `host.cron.set_model`. Muse touches a job only while its
 model is unset or is what Muse set last, so a model the user put on a job by hand is never overwritten or cleared.
-Meta `background_model` = {model, provider, set: {job id: [model, provider]}, hand: [job ids], failed: [cron keys]}.
+Meta `background_model` = {model, provider, set: {job id: [model, provider]}, hand: [job ids], cleared: [job ids the user unset], failed: [cron keys]}.
 """
 from ..locks import file_lock
 from . import common
@@ -34,6 +34,8 @@ def tick(k, now):
     with file_lock(k.home / "muse" / "mutations.lock"):
         old = k.store.meta(META) or {}
         mine, hand, failed, applied = dict(old.get("set") or {}), [], [], 0
+        # a new choice (another model, or off and on again) ends every opt-out; the same choice keeps them
+        cleared = set(old.get("cleared") or ()) if [old.get("model"), old.get("provider")] == want else set()
         for key in ROUTINE:
             job = k.adapter.cron.job(key)
             if not job:
@@ -43,6 +45,11 @@ def tick(k, now):
                 if want == [None, None]:
                     mine.pop(job["id"], None)
                 continue
+            if want != [None, None] and cur == [None, None] and (last or job["id"] in cleared):
+                cleared.add(job["id"])  # Muse set it and it reads unset: the user cleared it, for good (like attach_user_off)
+                mine.pop(job["id"], None)
+                continue
+            cleared.discard(job["id"])
             if cur != [None, None] and cur != last:
                 hand.append(job["id"])
                 mine.pop(job["id"], None)  # not Muse's to set or restore any more
@@ -55,7 +62,7 @@ def tick(k, now):
         off = want == [None, None]
         since = old.get("since") if [old.get("model"), old.get("provider")] == want else now
         new = None if off and not mine and not failed else {
-            "model": want[0], "provider": want[1], "set": mine, "hand": [] if off else hand, "failed": failed, "since": since,
+            "model": want[0], "provider": want[1], "set": mine, "hand": [] if off else hand, "failed": failed, "cleared": sorted(cleared), "since": since,
             "jobs": sorted(ROUTINE.values())}
         if new != (old or None):
             k.store.set_meta(META, new)

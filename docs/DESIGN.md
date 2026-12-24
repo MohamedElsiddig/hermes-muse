@@ -1130,7 +1130,7 @@ whitespace or control characters; a provider needs a model.
 
 Health `background_model` (low, present only while a model is in effect): it could not be set on a job, or at least 4 routine runs since it
 was applied failed or were abandoned at a rate of 50% or more and 25 points above the week before. The fix is to clear the setting or pick
-another model. A hand-set job is information only. Shortcut: a model pinned this way does not use Hermes's fallback provider chain
+another model. A hand-set job is information only. If the user sets a job Muse pinned back to the main model, Muse treats that as their choice (`cleared`, like `attach_user_off`), stops setting it, and shows it in the Health detail; picking another model, or clearing and setting the preference again, ends the opt-out. A job pinned to the background model gets no fallback provider, so if that model is down the routine checks fail until it is cleared or changed, and Health shows it. Shortcut: a model pinned this way does not use Hermes's fallback provider chain
 (a pinned job never does), and the model id must belong to the provider in use; Muse cannot check that it exists.
 
 ## In-turn companion
