@@ -353,7 +353,7 @@ const MUSE_CSS = `
 .muse-briefing .muse-set-ctl{justify-items:end}
 @media (max-width:760px){.muse-briefing .muse-set{grid-template-columns:minmax(0,1fr)}.muse-briefing .muse-set-ctl{justify-items:stretch}.muse-briefing .muse-set-ctl>*{width:100%}}
 /* 16 Checks (F11): a check row's Edit and Remove end at the right edge; the entry's fields and buttons span to it. */
-.muse-fence ul[aria-label=Checks]>.muse-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding-inline:0}
+.muse-fence ul[aria-label=Checks]>.muse-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding-inline:0;border-radius:0}
 .muse-fence ul[aria-label=Checks]>.muse-row>.muse-sub{margin-right:auto}
 .muse-fence ul[aria-label=Checks]>.muse-row .muse-btn{margin:0}
 .muse-fence-form[aria-label="Check entry"]>.muse-field{max-width:none}
