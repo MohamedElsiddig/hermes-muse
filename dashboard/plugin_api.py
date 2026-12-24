@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset)."""
+feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset)."""
 
 import importlib.util
 import json
@@ -36,6 +36,7 @@ _records = __import__(_package + ".kernel.records", fromlist=["feedback", "forge
 _checkins = __import__(_package + ".kernel.checkins", fromlist=["request"])
 _deck = __import__(_package + ".kernel.deck", fromlist=["ACTIONS", "state"])
 _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
+_followups = __import__(_package + ".kernel.followups", fromlist=["act", "VERBS"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
@@ -398,6 +399,11 @@ def _loop_action(home_dir, entity_id, change):
     return JSONResponse({"result": "updated", "id": entity_id, "state": state}, headers=NO_STORE)
 
 
+def _followup_action(home_dir, ref, verb):
+    result = _kernel_call(_followups.act, _kernel_for(home_dir), ref, verb, time.time())
+    return JSONResponse(result, headers=NO_STORE)
+
+
 def _idea_dismiss_action(home_dir, entity_id):
     k = _kernel_for(home_dir)
     e = _kernel_call(lambda: k.store.get(entity_id))
@@ -618,6 +624,12 @@ def commitments(selected_profile: str | None = None, state: str | None = None, c
     return read(_views.Views(home_dir).commitments, state=state_v, cursor=cursor_v, limit=limit_n)
 
 
+@router.get("/followups")
+def followups(selected_profile: str | None = None, cursor: str | None = None, limit: str | None = None):
+    limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
+    return read(_views.Views(home(selected_profile)).followups, cursor=cursor_v, limit=limit_n)
+
+
 @router.get("/loops")
 def open_loops(selected_profile: str | None = None, state: str | None = None, cursor: str | None = None,
                limit: str | None = None):
@@ -703,6 +715,19 @@ async def notice_card(id: str, request: Request):
     except Exception:
         log.warning("Muse notice card write failed", exc_info=True)
         fail(500, "server_error", "unexpected error handling the card")
+
+
+@router.post("/followups/{ref}")
+async def followup_act(ref: str, request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        verb = _one_field(await _read_body(request), "verb", _followups.VERBS)
+        return await run_in_threadpool(_followup_action, home_dir, ref, verb)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse follow-up write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the follow-up")
 
 
 @router.post("/commitments/{id}/close")

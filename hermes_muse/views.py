@@ -13,8 +13,9 @@ from .content_io import Files, revision
 from . import install
 from .host import HostAdapter, cron as host_cron
 from .host.sessions import redact
-from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, funnel, goals, journal, loops, notifier, ops, why as kernel_why
+from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, followups, funnel, goals, journal, loops, notifier, ops, why as kernel_why
 from .kernel.common import D, clip, preferences
+from .kernel.core import Kernel
 from .kernel.records import FEED_DIR
 from .kernel.store import Store
 from .kernel.store.keys import SOURCE_ID
@@ -231,6 +232,13 @@ class Views:
             items += [row(e) for e in sorted((e for e in rows if e["state"] not in loops.OPEN),
                                              key=lambda e: (e["state_since"], e["id"]), reverse=True)]
         return page(items, cursor, limit)
+
+    def followups(self, cursor=None, limit=25, now=None):
+        """What waits on the user (kernel.followups.items): rows {ref, kind, title, when, state, verbs}, soonest first."""
+        store = self.store()
+        if store is None:
+            return page([], cursor, limit)
+        return page(followups.items(Kernel(self.home, store=store), time.time() if now is None else now), cursor, limit)
 
     def _goal_title(self, slug, cache=None):
         key = slug if slug and "/" not in str(slug) and "\\" not in str(slug) and ".." not in str(slug) else None

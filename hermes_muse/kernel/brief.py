@@ -1,35 +1,41 @@
 """Opt-in daily brief: one code-built notice per local day from the Store only.
 
-No model, no host reads and no calendar: the sections are due and waiting goals, unanswered sent questions, open
-commitments due today or overdue, active annual dates on a lead day, and running or waiting assignments. The notice
+No model, no host reads and no calendar: the sections are due and waiting goals, unanswered sent questions, one numbered
+Follow-ups line (what waits on the user, from kernel.followups; the notice payload `followups` lists its refs in number
+order, so a reply "1 done" can act on them) and running or waiting assignments. The notice
 (topic muse-brief, key brief:<local day>) is ordinary and exempt from ordinary_per_day, but quiet hours,
 blocked_topics and the other gates still apply; `muse-deliver` delivers it unchanged. With `brief` off, outside the
 waking window, or nothing to report, nothing is drafted. Preferences are read first: a valid `brief: false` returns 0
 without querying the Store, and an existing notice key for the day (any state) or an empty brief returns 0 even when
 metadata is invalid (the error is raised only when there is something to draft).
 """
-from datetime import datetime, time, timedelta
+from datetime import datetime
 
 from ..host.sessions import redact
-from . import common, dates, notifier, replies
+from . import common, followups, notifier, replies
 from .common import D, one
 from .store import keys
 
 ASK_DAYS = 7 * D
 ASK_LIMIT = 3
 LABEL_MAX = 120
+FOLLOWUPS = 9  # rows of the numbered Follow-ups line
 
 
 def _label(value, limit=LABEL_MAX):
     return " ".join(redact(str(value or "")).split())[:limit]
 
 
-def _when(lead):
-    return "today" if lead == 0 else "tomorrow" if lead == 1 else f"in {lead} days"
+def _at(when, today, tz):
+    """How a follow-up's time reads after its title: nothing without one, else (overdue), today, tomorrow or in N days."""
+    if when is None:
+        return ""
+    lead = (datetime.fromtimestamp(when, tz).date() - today).days
+    return " (overdue)" if lead < 0 else " today" if lead == 0 else " tomorrow" if lead == 1 else f" in {lead} days"
 
 
-def _sections(k, now, tz):
-    """The Store-only lines of one brief, in section order."""
+def _sections(k, now, tz, refs=None):
+    """The Store-only lines of one brief, in section order; the refs of its numbered Follow-ups are appended to `refs`, in number order."""
     due_goals = sorted((e for e in k.store.query("goal", state="active")
                         if e["payload"].get("deadline") is not None and e["payload"]["deadline"] <= now),
                        key=lambda e: (e["payload"]["deadline"], e["natural_key"]))
@@ -46,29 +52,9 @@ def _sections(k, now, tz):
     asks.sort(key=lambda row: (row[0], row[1]))
     asks = asks[:ASK_LIMIT]
     today = datetime.fromtimestamp(now, tz).date()
-    today_midnight = datetime.combine(today, time.min, tzinfo=tz).timestamp()
-    tomorrow_midnight = datetime.combine(today + timedelta(days=1), time.min, tzinfo=tz).timestamp()
-    commitments = []
-    for e in k.store.query("commitment", state="open"):
-        p = e["payload"]
-        due_at = p.get("due_at")
-        if due_at is None or due_at >= tomorrow_midnight:
-            continue
-        commitments.append((due_at, e["id"], _label(p.get("what")), due_at < today_midnight))
-    commitments.sort(key=lambda row: (row[0], row[1]))
-    dated = []
-    for e in k.store.query("annual_date", state="active"):
-        p = e["payload"]
-        leads = dates.LEADS.get(p.get("kind"))
-        if leads is None:
-            continue
-        for year in (today.year, today.year + 1):
-            occ = dates.occurrence(year, p["month"], p["day"])
-            lead = (occ - today).days
-            if lead in leads:
-                dated.append((lead, _label(p.get("label")), e["id"], p.get("kind")))
-                break
-    dated.sort(key=lambda row: (row[0], row[1], row[2]))
+    rows = followups.items(k, now)[:FOLLOWUPS]
+    if refs is not None:
+        refs.extend(r["ref"] for r in rows)
     work = []
     for e in k.store.query("assignment", state=("running", "waiting")):
         p = e["payload"]
@@ -81,8 +67,7 @@ def _sections(k, now, tz):
         ("Goals due", [_label(e["payload"].get("title") or "(untitled)") for e in due_goals]),
         ("Waiting on you", [_label(e["payload"].get("title") or "(untitled)") for e in waiting]),
         ("Open questions", [f'"{label}" (sent {day})' for _, _, label, day in asks]),
-        ("Commitments due", [what + (" (overdue)" if overdue else "") for _, _, what, overdue in commitments]),
-        ("Dates", [f"{label}: {kind} {_when(lead)}" for lead, label, _, kind in dated]),
+        ("Follow-ups", [f"{n} {_label(r['title'])}{_at(r['when'], today, tz)}" for n, r in enumerate(rows, 1)]),
         ("Assignments", [line for _, _, _, line in work]),
         *replies.section(k, now),
     ]
@@ -129,7 +114,8 @@ def due(k, now):
     key = keys.brief_notice_key(day)
     if one(k.store, "notice", key) is not None:
         return 0
-    sections = _sections(k, now, tz)
+    refs = []
+    sections = _sections(k, now, tz, refs)
     if not sections:
         return 0
     if prefs is None:
@@ -141,5 +127,5 @@ def due(k, now):
         if one(k.store, "notice", key) is not None:
             return 0
         e = notifier.draft(k, text=text, priority="ordinary", title="Daily brief", topic=notifier.BRIEF_TOPIC,
-                           kind="tell", notice_key=key, now=now)
+                           kind="tell", notice_key=key, extra={"followups": refs} if refs else None, now=now)
         return 0 if e.get("existing") else 1

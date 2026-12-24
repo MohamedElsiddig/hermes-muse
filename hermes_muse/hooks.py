@@ -344,7 +344,8 @@ class Hooks:
                  self.receipts(session_id, now), commit, self.annual_date_hint(now),
                  self.suggestion_hint(), self.card_hint(now), self.deck_hint(now)]
         lines = [line for line in lines if line]
-        lines += self.reply_hint(kwargs, now, lines)
+        numbered = self.numbered_hint(kwargs, now)  # a numbered reply is acted on; the reply buttons would only repeat it
+        lines += numbered or self.reply_hint(kwargs, now, lines)
         lines += self.setup_hint(session_id, kwargs, now, lines)
         # the reminder offer has the room before the open-commitments line: with an offer that line shrinks to its rows
         short = self.commitment_hint(now, short=True)
@@ -354,6 +355,18 @@ class Hooks:
         lines += offer
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
+
+    def numbered_hint(self, turn, now):
+        """What a whole-message numbered reply ("1 done, 2 snooze") to the last Follow-ups list did (companion.numbered); a failure costs only it."""
+        try:
+            message = turn.get("user_message")
+            if migrating(self.k.home) or not isinstance(message, str):
+                return []
+            line = companion.numbered(self.k, message, now)
+            return [line] if line else []
+        except Exception as exc:
+            log.warning("Muse numbered reply skipped: %s", type(exc).__name__)
+            return []
 
     def reply_hint(self, turn, now, taken):
         """Clarify choices for the notices the user's first own turn after a Muse delivery answers. It reads only, and
