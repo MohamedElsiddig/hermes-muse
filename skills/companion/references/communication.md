@@ -81,3 +81,8 @@ submitted_unconfirmed, failed, duplicate and unknown, using original-session evi
 
 A `[Muse setup]` line: after answering, ask once with exactly its choices; apply them in one preferences write;
 Not now writes nothing and is never re-asked.
+
+Asked "why didn't I hear about X?" or "why did I get this?": find the notice id (from the delivery or the user's words),
+`read(kind=decision, query=<id>)`, and repeat the `line` of the newest rows in plain words with the time as given. Say nothing the
+lines do not say: no line means no recorded decision, so say you cannot tell and offer `read(kind=trace, id=<id>)`.
+Never guess a reason, never quote a forgotten or private notice's words, and answer only in the user's own conversation.
