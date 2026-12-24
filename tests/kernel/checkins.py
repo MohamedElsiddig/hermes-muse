@@ -1365,7 +1365,7 @@ def part_v08_reminders_data(base):
     # -- the schema a model sees ----------------------------------------------------------------------------------
     props = packets.SCHEMAS["intake"]["properties"]["commitment"]["properties"]
     check("v08 the intake commitment schema gains prepare, repeat, every_days and output with their limits",
-          props["prepare"]["maxLength"] == 500 and props["repeat"]["enum"] == ["day", "weekdays", "week", "month", "days"]
+          props["prepare"]["maxLength"] == 500 and props["repeat"]["enum"] == ["day", "weekdays", "week", "month", "days", "spaced"]
           and props["every_days"]["minimum"] == 2 and props["every_days"]["maximum"] == 30 and props["output"]["enum"] == ["answer", "file", "draft"], None)
     check("v08 TIME_HINT reads plain time or intent words and leaves small talk alone",
           all(companion.TIME_HINT.search(t) for t in ("I need to renew the domain next week", "every Saturday I study", "the form is due on the 14th", "call me tomorrow"))

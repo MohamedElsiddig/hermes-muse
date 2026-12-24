@@ -29,6 +29,7 @@ from kernel.checkins import part_checkins, part_companion, part_deck, part_priva
 from kernel.v07 import part_v07_button_entries, part_v07_buttons, part_v07_drafts, part_v07_meetings, part_v07_replies, part_v07_runway, part_v07_scaffold, part_v07_together  # noqa: E402
 from kernel.v098_scaffold import part_v098_scaffold  # noqa: E402
 from kernel.v098_followups import part_v098_followups  # noqa: E402
+from kernel.spaced import part_v098_spaced  # noqa: E402
 from kernel.final import a3_a10, part_native  # noqa: E402
 
 PARTS = (
@@ -51,7 +52,7 @@ PARTS = (
     ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons),
     ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data),
     ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v093_timed", part_v093_timed),
-    ("v09_fence_hq", part_v09_fence_hq), ("v097_minutes", part_v097_minutes), ("v098_scaffold", part_v098_scaffold), ("v098_followups", part_v098_followups)
+    ("v09_fence_hq", part_v09_fence_hq), ("v097_minutes", part_v097_minutes), ("v098_scaffold", part_v098_scaffold), ("v098_followups", part_v098_followups), ("v098_spaced", part_v098_spaced)
 )
 
 
