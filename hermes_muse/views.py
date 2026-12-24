@@ -203,6 +203,8 @@ class Views:
                     "reminded_at": p.get("reminded_at"),
                     # v0.8 extras only when set, so a plain row keeps its v0.7 fields; prepare is whole for the edit form
                     **{f: p[f] for f in ("prepare", "output", "repeat", "occurrences") if p.get(f) is not None},
+                    **({"repeat_label": f"spaced review, step {p['repeat']['step'] + 1} of {len(commitments.SPACED)}"}
+                       if (p.get("repeat") or {}).get("every") == "spaced" else {}),
                     **({"prep_state": p["prep"].get("state")} if isinstance(p.get("prep"), dict) else {})}
         rows = [e for e in store.query("commitment") if not e["payload"].get("forgotten")]
         opened = sorted((e for e in rows if e["state"] == "open"),

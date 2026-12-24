@@ -125,7 +125,7 @@ def _commitment_act(k, ref, verb, now):
             if state == "done" and p.get("repeat"):  # the next occurrence takes the place; Undo puts this one back
                 if p["occurrence"] > now:
                     return _result(k, ref, verb, now, title=p.get("what"), result="unchanged")  # not due yet: close() leaves it too
-                prior = {f: p.get(f) for f in ("due_at", "occurrence", "occurrences", "reminded_at", "no_prep")}
+                prior = {f: p.get(f) for f in ("due_at", "occurrence", "occurrences", "reminded_at", "no_prep", "repeat")}
             commitments.close(k, ref, state, now)
         _mark(k, ref, verb, now, prior)
         return _result(k, ref, verb, now, title=p.get("what"), until=until)

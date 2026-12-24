@@ -1481,3 +1481,22 @@ Retention is listed in [CATALOG-COMPATIBILITY.md](CATALOG-COMPATIBILITY.md).
 
 Acceptance scripts A1–A13 and the release gate are in [ACCEPTANCE.md](ACCEPTANCE.md). Releases install from a tag;
 after a Hermes upgrade the native host contract and probes run again.
+
+## Spaced review and practice nudge (v0.9.8, F12 and F13)
+
+No switch: the user asks for each review in chat and the assistant calls `commitment_create(repeat=spaced, due_at, quote)`
+(`commitments.REPEATS` gains `spaced`; `every_days` is refused for it). The series is the ordinary v0.8 one-row series with
+`repeat = {every: "spaced", step, weekday, day, at}`; `step` is derived by code, starts at 0 and indexes `commitments.SPACED = (1, 3, 7, 21)`
+days, the gap that led to the current review.
+
+- Done (`commitments.close`, so also Follow-ups and numbered replies) calls `advance(remembered=True)`: step + 1, and the next review
+  is `SPACED[step]` days after the day it was marked, at the series time. Done on the last step (21 days) closes the row as `done`.
+  A review that is not due yet is left as it is, as for any series.
+- Silence: `rollover` keeps the step; the next occurrence is the same gap after the old one, and a missed one is never sent late.
+  This is the only repeat whose step does not follow the clock.
+- "Forgot it" is `commitment_update(repeat=spaced, due_at=new)`: the existing re-anchor builds a new repeat with step 0.
+- Undo of a Done restores `repeat` (the step) with the other series fields (`followups._commitment_act` keeps it in `prior`).
+- A quiz from the user's notes is the user's own `prepare`; nothing new in the job path. Views add `repeat_label` ("spaced review,
+  step 2 of 4"); the hook line for a series reads "as a spaced review, step N of 4".
+
+F13 has no code: the skill offers a once-a-day `repeat=day|weekdays` reminder when the user sets a weekly plan or learning goal.

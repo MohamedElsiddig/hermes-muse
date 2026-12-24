@@ -174,7 +174,7 @@ Change an open commitment for the user: done or dropped, or move its due time or
 | `due_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
 | `what` |  | string; ≤300 chars |
 | `prepare` |  | string; ≤500 chars |
-| `repeat` |  | day / weekdays / week / month / days / none |
+| `repeat` |  | day / weekdays / week / month / days / spaced / none |
 | `every_days` |  | integer; 2–30 |
 | `output` |  | answer / file / draft |
 | `quote` |  | string; ≤500 chars — with repeat: the user's own words from their current message |
@@ -190,7 +190,7 @@ Create a reminder or commitment from what the user said in their current message
 | `due_at` |  | string; ≤40 chars — ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time) |
 | `kind` |  | commitment / reminder |
 | `prepare` |  | string; ≤500 chars |
-| `repeat` |  | day / weekdays / week / month / days |
+| `repeat` |  | day / weekdays / week / month / days / spaced |
 | `every_days` |  | integer; 2–30 |
 | `output` |  | answer / file / draft |
 

@@ -115,7 +115,8 @@ def commitments_line(rows, now, tz, short=False):
             r = p["repeat"]
             week = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
             rule = {"day": "every day", "weekdays": "every weekday", "month": f"every month on day {r.get('day')}",
-                    "days": f"every {r.get('n')} days"}.get(r["every"]) or f"every {week[r['weekday']]}"
+                    "days": f"every {r.get('n')} days",
+                    "spaced": f"as a spaced review, step {r.get('step', 0) + 1} of {len(commitments.SPACED)}"}.get(r["every"]) or f"every {week[r['weekday']]}"
             after = commitments.next_due(p["occurrence"], r, max(now, p["occurrence"]), tz)
             series = (f" (repeats {rule} {r.get('at')}: Done means done for this one, next is {_stamp(after, tz)} "
                       f"profile time; Drop ends the series)")
