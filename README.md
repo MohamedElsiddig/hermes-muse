@@ -95,6 +95,7 @@ With `interactive` (on by default) a due reminder, open loop or annual date is c
 ### Follow-ups, reviews and the other 0.9.8 helpers
 
 - **Follow-ups** (always on): reminders, open loops, coming dates and suggestions to answer are one list on the Goals tab, with the same Done, Snooze and Drop everywhere and Undo for 10 minutes. The Briefing numbers it, so you can reply "1 done, 2 snooze".
+- **Weekly plan** (`briefing_weekly`, a weekday 0 to 6, default off): on that day the morning Briefing adds a code-only Week block (done, slipped, the next 7 days) and up to five numbered Focus candidates with three pre-picked; reply "focus 1 4 5" to choose. The week's Briefings show the picks and the live check reads them first.
 - **Why**: "why did I get this?" or "why didn't I hear about X?" is answered in one plain sentence from Muse's decision log, also shown next to recent notices.
 - **Spaced review**: "help me keep X fresh" asks you about X after 1, 3, 7 and 21 days; for a weekly plan or learning goal Muse may offer one daily practice reminder.
 - **Keep in touch** (`keep_in_touch`, off) nudges at most once a day about a person page with a `Cadence: every 2 weeks` line; **Decision review** (`decision_review`, off) asks on a DECISIONS.md entry's `Review:` date whether it still holds and never edits the file.
