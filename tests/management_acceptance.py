@@ -511,6 +511,17 @@ def main(base):
               and "timed_reminders_quiet_hours" in ui
               and (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes() == raw_before,
               {"unknown": detail(unknown), "empty": detail(empty), "wrong_type": detail(wrong_type), "bad_hour": detail(bad_hour)})
+        home_m = make_home(base, "profile-minutes", {"start_hour": 9})
+        with patched(home=lambda selected_profile=None: home_m, write_home=lambda: home_m, authorize=lambda request: None):
+            rev_m = client.get("/settings").json()["preferences"]["revision"]
+            bad_minute = client.put("/preferences", json={"expected_revision": rev_m, "start_minute": 10})
+            ok_minute = client.put("/preferences", json={"expected_revision": rev_m, "start_hour": 7, "start_minute": 30, "end_minute": 15})
+            settings_min = client.get("/settings").json()["preferences"]
+        check("M8b PUT /preferences takes start_minute/end_minute (quarter hours only, field named) and /settings lists them",
+              bad_minute.status_code == 400 and detail(bad_minute).get("field") == "start_minute"
+              and ok_minute.status_code == 200 and header_of(home_m).get("start_minute") == 30 and header_of(home_m).get("end_minute") == 15
+              and settings_min["values"]["start_minute"] == 30 and settings_min["defaults"]["end_minute"] == 0,
+              {"bad": detail(bad_minute), "ok": ok_minute.status_code, "header": header_of(home_m)})
         chat_only = {key: value for key, value in {
             "notes": "chat note", "deliver": "telegram", "goal_dormant_days": 4, "goal_fade_days": 4,
             "fade_question": "Question?", "weather_context": True, "pause_jobs": True}.items()}
