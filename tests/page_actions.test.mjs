@@ -3762,7 +3762,7 @@ test('Commitments show the repeat rule and a short prepare line; a plain row is 
     assert.equal(text(labelFor(f)), label, 'labelled ' + f);
   assert.equal(control('due').props.type, 'datetime-local');
   assert.equal(control('repeat').props.value, 'week');
-  assert.deepEqual(nodes(control('repeat')).filter(n => n.tag === 'option').map(n => n.props.value), ['none', 'day', 'weekdays', 'week', 'month', 'days']);
+  assert.deepEqual(nodes(control('repeat')).filter(n => n.tag === 'option').map(n => n.props.value), ['none', 'day', 'weekdays', 'week', 'month', 'days', 'spaced']);
   assert.equal(control('prepare').props.value, series.prepare);
   assert.equal(control('prepare').props.maxLength, 500);
   assert.equal(control('output').props.value, 'file');
@@ -4192,7 +4192,7 @@ test('Today: a due commitment is in Needs you with Done wired to the close route
   page.unmount();
 });
 
-test('R14: Goals shows four sub-tabs with counts, Dates offers Stop in chat, and Manage links to Commitments', async () => {
+test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offers Stop in chat, and Manage links to Commitments', async () => {
   const request = async path => {
     if (path === '/settings') return settingsWrites(['preferences']);
     if (path.startsWith('/commitments')) return {items: [{id: 'c1', what: 'Pay the rent', state: 'open', due_at: null}], total: 1, next_cursor: null, complete: true};
@@ -4208,7 +4208,7 @@ test('R14: Goals shows four sub-tabs with counts, Dates offers Stop in chat, and
   await click(tree, 'Goals tab');
   tree = await page.settle();
   const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
-  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
+  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Follow-ups 0', 'Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
   assert.equal(tab(tree, 'Commitments').props['aria-selected'], true, 'the link opens Commitments');
   assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
   tree = await goTo(page, 'Dates');
@@ -4665,4 +4665,231 @@ test('Background model: clearing a saved model sends null; an old server without
   t2 = await old.settle();
   assert.equal(inputById(t2, 'muse-pref-background_model'), undefined);
   old.unmount();
+});
+
+// v0.9.8 WP3: Follow-ups sub-tab, plain why lines, the four new switches and the help text.
+const FOLLOWUP_ROWS = () => [
+  {ref: 'commitment:c1', kind: 'commitment', title: 'Call the bank', when: 1700000000, state: 'open', verbs: ['done', 'snooze', 'drop'],
+    repeat_label: 'spaced review, step 2 of 4'},
+  {ref: 'open_loop:l1', kind: 'open_loop', title: '', when: null, state: 'open', verbs: ['done', 'snooze', 'drop']},
+  {ref: 'annual_date:d1', kind: 'annual_date', title: 'Sam: birthday', when: 1700006400, state: 'active', verbs: ['done', 'drop']},
+  {ref: 'suggestion:s1', kind: 'suggestion', title: 'Book the dentist', when: null, state: 'pending', verbs: ['done', 'drop']},
+  {ref: 'touch:h1', kind: 'touch', title: 'Keep in touch with Ana', when: 1700000000, state: 'overdue', verbs: ['done', 'snooze', 'drop']},
+  {ref: 'decision:h2', kind: 'decision', title: 'Move to the new host', when: 1700000000, state: 'due', verbs: ['done', 'snooze', 'drop']},
+  {ref: 'dated:x1', kind: 'dated', title: 'Trial ends: Music', when: 1700000000, state: 'upcoming', verbs: ['done', 'drop']},
+];
+function followupsApi(rows, onPost) {
+  const calls = {gets: 0, posts: []};
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/followups/') && options) { calls.posts.push({path, body: options.body}); return onPost(path, options.body); }
+    if (path.startsWith('/followups')) { calls.gets++; return {items: rows(), total: rows().length, next_cursor: null}; }
+    return api()(path);
+  };
+  return {request, calls};
+}
+const followupRow = (tree, needle) => rowWith(tree, 'Follow-ups', needle);
+
+test('Follow-ups: first Goals sub-tab, one row per kind with plain labels, (untitled) and the spaced label', async () => {
+  const {request, calls} = followupsApi(FOLLOWUP_ROWS, () => ({}));
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Goals');
+  const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
+  assert.equal(text(nodes(list).find(n => n.props.role === 'tab')), 'Follow-ups 7', 'Follow-ups comes first with its count');
+  tree = await goTo(page, 'Follow-ups');
+  assert.equal(calls.gets >= 1, true);
+  assert.equal(rowsIn(tree, 'Follow-ups').length, 7);
+  assert.match(text(followupRow(tree, 'Call the bank')), /Commitment · .* · spaced review, step 2 of 4/);
+  const loop = followupRow(tree, '(untitled)');
+  assert.ok(loop, 'a missing title shows (untitled)');
+  assert.ok(!text(loop).includes('open_loop:l1'), 'never the ref');
+  assert.match(text(loop), /Open loop/);
+  for (const [needle, kind] of [['Sam: birthday', 'Date'], ['Book the dentist', 'Suggestion'], ['Ana', 'Keep in touch'],
+    ['Move to the new host', 'Decision review'], ['Trial ends', 'Travel or renewal']])
+    assert.match(text(followupRow(tree, needle)), new RegExp(kind), kind);
+  const labels = needle => buttons(followupRow(tree, needle)).map(text);
+  assert.deepEqual(labels('Call the bank'), ['Done', 'Snooze until tomorrow', 'Drop']);
+  assert.deepEqual(labels('Sam: birthday'), ['Done', 'Drop'], 'only the verbs the row offers');
+  assert.deepEqual(labels('Ana'), ['Talked', 'Snooze 1 week', 'Drop']);
+  assert.deepEqual(labels('Move to the new host'), ['Still right', 'Snooze 30 days', 'Drop']);
+  assert.deepEqual(labels('Book the dentist'), ['Yes', 'No']);
+  assert.ok(buttonIn(followupRow(tree, 'Ana'), 'Talked: Keep in touch with Ana'), 'buttons name their row');
+  page.unmount();
+});
+
+test('Follow-ups: empty list says so', async () => {
+  const {request} = followupsApi(() => [], () => ({}));
+  const page = mount(request, null);
+  await page.settle();
+  const tree = await goTo(page, 'Follow-ups');
+  assert.match(text(manageCardByLabel(tree, 'Follow-ups')), /Nothing waiting on you/);
+  page.unmount();
+});
+
+test('Follow-ups: Done keeps the row with a result line and Undo until undo_until; Undo posts verb undo and reloads', async () => {
+  let rows = FOLLOWUP_ROWS();
+  const {request, calls} = followupsApi(() => rows, (path, body) => {
+    const now = Date.now() / 1000;
+    if (body.verb === 'undo') return {result: 'applied', ref: 'commitment:c1', verb: 'undo', state: 'open', title: 'Call the bank'};
+    rows = rows.filter(r => r.ref !== decodeURIComponent(path.slice('/followups/'.length)));  // the server list no longer has it
+    if (body.verb === 'snooze') return {result: 'applied', ref: 'touch:h1', verb: 'snooze', state: 'overdue', title: 'Keep in touch with Ana',
+      until: new Date(2030, 0, 2, 9, 0).getTime() / 1000, undo_until: now + 600};
+    return {result: 'applied', ref: 'commitment:c1', verb: 'done', state: 'done', title: 'Call the bank', undo_until: now + 600};
+  });
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Follow-ups');
+  await click(followupRow(tree, 'Call the bank'), 'Done');
+  tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/followups/commitment%3Ac1', body: {verb: 'done'}});
+  let row = followupRow(tree, 'Call the bank');
+  assert.ok(row, 'the row stays after Done');
+  assert.ok(nodes(row).some(n => n.props.role === 'status' && text(n) === 'Done.'), 'one-line result');
+  assert.deepEqual(buttons(row).map(text), ['Undo']);
+  await click(followupRow(tree, 'Ana'), 'Snooze 1 week');
+  tree = await page.settle();
+  assert.match(text(followupRow(tree, 'Ana')), /Snoozed until Jan 2 09:00\./);
+  const gets = calls.gets;
+  await click(followupRow(tree, 'Call the bank'), 'Undo: Call the bank');
+  tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1).body, {verb: 'undo'});
+  assert.ok(calls.gets > gets, 'Undo reloads the list');
+  assert.equal(followupRow(tree, 'Call the bank'), undefined, 'the reloaded list decides the row');
+  assert.ok(followupRow(tree, 'Ana'), 'a row still inside its Undo window stays across the reload');
+  page.unmount();
+});
+
+test('Follow-ups: no Undo once undo_until has passed, nor for an unchanged result', async () => {
+  const {request} = followupsApi(FOLLOWUP_ROWS, (path, body) => path.includes('c1')
+    ? {result: 'applied', ref: 'commitment:c1', verb: 'drop', state: 'dropped', title: 'Call the bank', undo_until: Date.now() / 1000 - 1}
+    : {result: 'unchanged', ref: 'annual_date:d1', verb: 'done', state: 'active', title: 'Sam: birthday'});
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Follow-ups');
+  await click(followupRow(tree, 'Call the bank'), 'Drop');
+  tree = await page.settle();
+  assert.match(text(followupRow(tree, 'Call the bank')), /Dropped\./);
+  assert.deepEqual(buttons(followupRow(tree, 'Call the bank')), [], 'the Undo window is over');
+  await click(followupRow(tree, 'Sam: birthday'), 'Done');
+  tree = await page.settle();
+  assert.match(text(followupRow(tree, 'Sam: birthday')), /No change\./);
+  assert.deepEqual(buttons(followupRow(tree, 'Sam: birthday')), []);
+  page.unmount();
+});
+
+test('Follow-ups: 409 and 404 show the error and reload; 400 shows it and keeps the list', async () => {
+  for (const [status, reload] of [[409, true], [404, true], [400, false]]) {
+    const {request, calls} = followupsApi(FOLLOWUP_ROWS, () => {
+      throw Object.assign(new Error('x'), {status, detail: {code: 'invalid_argument', message: 'there is no change from the last 10 minutes to undo'}});
+    });
+    const page = mount(request, null);
+    await page.settle();
+    let tree = await goTo(page, 'Follow-ups');
+    const gets = calls.gets;
+    await click(followupRow(tree, 'Call the bank'), 'Done');
+    tree = await page.settle();
+    const alert = alerts(manageCardByLabel(tree, 'Follow-ups')).find(n => text(n).includes('Could not update the follow-up.'));
+    assert.ok(alert, status + ': alert');
+    assert.match(text(alert), /no change from the last 10 minutes/);
+    assert.equal(calls.gets > gets, reload, status + ': reload');
+    assert.deepEqual(buttons(followupRow(tree, 'Call the bank')).map(text), ['Done', 'Snooze until tomorrow', 'Drop'], 'the row is unchanged');
+    page.unmount();
+  }
+});
+
+test('Follow-ups: a failed load shows the card error with Retry', async () => {
+  let fail = true;
+  const {request} = followupsApi(() => { if (fail) throw new Error('offline'); return FOLLOWUP_ROWS(); }, () => ({}));
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Follow-ups');
+  assert.ok(alerts(tree).some(n => text(n).includes('Could not load follow-ups.')));
+  fail = false;
+  await click(manageCardByLabel(tree, 'Follow-ups'), 'Retry');
+  tree = await page.settle();
+  assert.equal(rowsIn(tree, 'Follow-ups').length, 7);
+  page.unmount();
+});
+
+test('Plain why: Recent notices show why_line as a quiet line, and nothing when it is null', async () => {
+  const base = {state: 'sent', kind: 'tell', priority: 'ordinary', topic: 'news', category: 'patrol', rateable: true, sent_at: 1700000000, rating: null};
+  const rows = [{...base, id: 'notice-1', title: 'With why', why_line: 'Held for quiet hours until 07:30'},
+    {...base, id: 'notice-2', title: 'Without why', why_line: null}];
+  const request = async path => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (path.startsWith('/notices')) return {items: rows, total: 2, next_cursor: null, complete: true};
+    if (path.startsWith('/commitments')) return {items: [], total: 0, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  const {page, tree} = await manageWith(request);
+  const line = nodes(rowWith(tree, 'Recent notices', 'With why')).find(n => text(n) === 'Held for quiet hours until 07:30');
+  assert.ok(line);
+  assert.equal(line.props.className, 'muse-row-meta');
+  assert.ok(!text(rowWith(tree, 'Recent notices', 'Without why')).includes('null'));
+  page.unmount();
+});
+
+test('Plain why: the why panel lists lines oldest first and folds the raw fields under Details', async () => {
+  const request = async path => {
+    if (path.startsWith('/why/')) return {shell: {id: 'idea-1', kind: 'idea', state: 'active'}, events: [],
+      lines: ['Drafted', 'Held for quiet hours until 07:30', 'Sent']};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  click(tree, 'Ideas');
+  tree = await page.settle();
+  await click(tree, 'Why');
+  tree = await page.settle();
+  const box = nodes(tree).find(n => n.props.className === 'muse-why');
+  const list = nodes(box).find(n => n.tag === 'ol');
+  assert.deepEqual(list.children.map(text), ['Drafted', 'Held for quiet hours until 07:30', 'Sent']);
+  const details = nodes(box).find(n => n.tag === 'details');
+  assert.equal(text(nodes(details).find(n => n.tag === 'summary')), 'Details');
+  assert.ok(text(details).includes('Entity'), 'raw fields under Details');
+  page.unmount();
+});
+
+test('New switches: keep in touch, decision review, travel and renewals use the server description, only when listed', async () => {
+  const NEW = {keep_in_touch: 'true nudges you at most once a day about a person page', decision_review: 'true asks at most once a day whether a decision still holds',
+    travel: 'true lets the patrol note departures', renewals: 'true lets the patrol note trial ends'};
+  for (const listed of [true, false]) {
+    const data = featureData({}, ['brief', ...FEATURES, ...(listed ? Object.keys(NEW) : [])]);
+    if (listed) for (const [name, description] of Object.entries(NEW)) { data.preferences.fields[name] = {type: 'boolean', description}; data.preferences.values[name] = name === 'travel'; }
+    const puts = [];
+    const {page, tree} = await manageWith(async (path, scope, opts) => {
+      if (path === '/preferences') { puts.push(opts.body); return {preferences: data.preferences}; }
+      return path === '/settings' ? data : api()(path);
+    });
+    for (const name of Object.keys(NEW)) {
+      const box = inputById(tree, 'muse-feature-' + name);
+      assert.equal(Boolean(box), listed, name);
+      if (!listed) continue;
+      assert.equal(box.props.role, 'switch');
+      assert.equal(box.props.checked, name === 'travel');
+      const desc = text(nodes(tree).find(n => n.props.id === box.props['aria-describedby']));
+      assert.ok(desc.startsWith(NEW[name].slice(5, 6).toUpperCase() + NEW[name].slice(6)) && desc.endsWith('.'), desc);
+      assert.equal(nodes(tree).some(n => n.props.id === 'muse-pref-' + name), false, 'never a number field');
+    }
+    if (listed) {
+      assert.deepEqual(featureSwitches(tree).map(n => n.props.id.slice('muse-feature-'.length)).slice(-4), ['keep_in_touch', 'decision_review', 'travel', 'renewals']);
+      inputById(tree, 'muse-feature-keep_in_touch').props.onChange({target: {checked: true}});
+      await page.settle();
+      assert.deepEqual(puts, [{expected_revision: 'r1', keep_in_touch: true}]);
+    }
+    page.unmount();
+  }
+});
+
+test('Help card covers follow-ups, keep in touch, decision review, travel, renewals, spaced review and the background model', async () => {
+  const page = mount(async () => { throw new Error('offline'); }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const shown = text(manageCardByLabel(tree, 'What can Muse do?'));
+  for (const part of ['Follow-ups', 'Done, Snooze or Drop', 'Undo for 10 minutes', '"1 done"', 'keep in touch', 'Cadence:', 'decision review',
+    'Review:', 'travel and renewals', 'spaced review', 'background model'])
+    assert.ok(shown.includes(part), part);
+  page.unmount();
 });
