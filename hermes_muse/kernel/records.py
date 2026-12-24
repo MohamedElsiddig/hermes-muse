@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, meetings, notifier, recheck, replies, suggestions
+from . import artifacts, brief, checkins, claims, commitments, companion, dates, deck, detectors, lookback, loops, maintenance, meetings, notifier, recheck, replies, reviews, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -334,6 +334,9 @@ def forget_content(k, rel, expected_revision, *, now):
             deck.void(k, rel, now)  # a draft card built on this file can no longer be approved
     if page:
         k.store.create("tombstone", keys.page_key(rel), {"kind": "note", "at": now}, now=now)
+        touch.forget(k, rel, now)
+    if rel == "DECISIONS.md":
+        reviews.forget(k, now)
 
 
 def page_forgotten(k, rel):
