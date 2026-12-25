@@ -51,7 +51,7 @@ Ask Muse to turn on `native_ui` to have notices appear as cards posted by the ru
 
 ## Where to look
 
-In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab opens on Today (what needs you, what is coming up, recent notices) and has Settings for waking hours (to the quarter hour), the Briefing (times, days, weekly plan), limits and helpers; Brief me now at the top asks for a Briefing right away, and checks are under Background job permissions. Reminders, open loops, dates and the Follow-ups list are under the **Goals** tab, where you can edit, snooze or close them. The other tabs show your Feed, ideas, runs and recent health checks.
+In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage** tab opens on Today (what needs you, what is coming up, recent notices) and has Settings for waking hours (to the quarter hour), the Briefing (times, days, weekly plan), limits (How much, including a daily token cap for background checks, which you can also set in chat) and helpers; Brief me now at the top asks for a Briefing right away, and checks are under Background job permissions. Reminders, open loops, dates and the Follow-ups list are under the **Goals** tab, where you can edit, snooze or close them. The other tabs show your Feed, ideas, runs and recent health checks.
 
 ## Privacy
 

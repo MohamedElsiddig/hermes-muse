@@ -207,7 +207,8 @@ new notices are withdrawn; `useful` never raises a ceiling. `preferences` with `
 learned history.
 
 `token_daily_max` (off unless the user asks) stops Muse's own job runs for the day once they used that many tokens;
-intake, the weekly report, reminders and delivery still run. `usage_probe` reads the provider account's usage; turn either on only when
+intake, the weekly report, reminders and delivery still run. The user can set it in chat or on the Dashboard (Manage, Settings,
+How much, Daily token cap); Health warns when it is set but no usage is recorded. `usage_probe` reads the provider account's usage; turn either on only when
 asked. An unread usage is unknown, never "used up".
 
 On Hermes 0.22.5+, the user can rate a recent sent notice with `/muse` (`useful`, `not_useful` or `stop`)

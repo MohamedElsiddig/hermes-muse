@@ -224,7 +224,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
      - **准备件**（`kernel/artifacts.py`，详见 DESIGN.md §M34）：只有代码写 `muse/artifacts/`；已发出的文件绝不覆盖；`claim()` 核对 sha256，缺失或被改时照常发通知但去掉附件并注明，绝不说它已备好。
      - **影子模式**（偏好 `shadow`，默认 false，仅聊天，详见 DESIGN.md §M35）：开启时撤回 Muse 自己主动提出的模型通知（reason `shadow`），代码通知和分派的提问与结果照常；撤回是终态，关掉后不补发。
      - **漏斗**（`kernel/funnel.py`，详见 DESIGN.md §M36）：只从 Store 行推导计数和枚举，不含任何通知文本；`GET /funnel` 只读，不建库。
-     - **运行中标记与用量**（`kernel/usage.py`，详见 DESIGN.md §M37）：只存数字和哈希，不存文本；偏好 `token_daily_max`（仅主会话）达到后，除 `intake`、`weekly` 和 `deliver` 外的 owned job 静默；`usage_probe` 默认 false。
+     - **运行中标记与用量**（`kernel/usage.py`，详见 DESIGN.md §M37）：只存数字和哈希，不存文本；偏好 `token_daily_max`（在 `PREFERENCES_UI` 里，主会话和 Dashboard 的 How much 卡片都可改）达到后，除 `intake`、`weekly` 和 `deliver` 外的 owned job 静默；`usage_probe` 默认 false。
      - **运维控制、包预览与活动时间线**（K13-T30，决定 D22，`kernel/ops.py`，只经 Dashboard，详见 DESIGN.md §M38）：只唤醒已启用的自有 job，不改调度、路由、暂停状态或 prompt；有每日次数上限和忙碌判断；topic 放行不越过用户的评分；`GET /ops`、`GET /preview`、`GET /activity` 只读，不调用 builder、不签发 packet、不唤醒模型，只有 ID、枚举和时间。
      - **为什么 / 为什么没有**（K13-T20，`kernel/why.py`，详见 DESIGN.md §M39）：决定日志只有 ID、枚举和数字；只有 `user` 能读；已遗忘的对象只给 ID、状态和决定。
      - **成本护栏**（`packets.trip`，详见 DESIGN.md §M40）：某 packet job 24h 内最近 3 次 run 都失败或被放弃时跳闸到下一个本地零点；`intake` 永不跳闸，提醒和投递不经过它；Health `circuit_breaker` 报告。

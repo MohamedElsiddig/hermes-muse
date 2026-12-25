@@ -696,7 +696,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    `meta.live_turn` (a hashed session id and a time), cleared at turn end or after 10 minutes; the re-check holds an
    ordinary notice for it twice at most. `post_api_request` counts requests and tokens of Muse's own cron runs (by job
    ownership) into `meta.usage[day][job]`, numbers only, 90 days; delegated children and auxiliary calls are not
-   counted. With `token_daily_max` set, once the day's total reaches it no job except intake and
+   counted. With `token_daily_max` set (in chat, or Daily token cap in the Dashboard's How much card), once the day's total reaches it no job except intake and
    the weekly report wakes the model until local midnight (reminders and delivery still run; Health `circuit_breaker`,
    and `token_cap` when nothing has been counted for 2 days). With `usage_probe: true` the provider's
    account usage is read after a Muse run, at most once in 6 hours; a failed read keeps the last good one (unknown if there is none). A Hermes without these
@@ -1697,7 +1697,7 @@ in the same commit.
 
 ### M37 流程 2 · 运行中标记与用量
 
-- **运行中标记与用量**（`kernel/recheck.mark_live`、`kernel/usage.py`）：`pre_llm_call` 只为 `user` 调用方写 `meta.live_turn[sha256(session_id)[:12]]={at}`（无文本），`post_llm_call`/`on_session_end` 清除，崩溃的轮次 600s 后过期；因它推迟 ordinary 的终检每条最多 2 次（`payload.recheck_busy`，与模型的 2 次分开）。`post_api_request` 只统计 `ctx.current_cron_execution()` 属于 Muse 自有 job 的 run（按 job 归属），写入 `meta.usage[本地日][job]`（只有数字，保留 90 天；委派子代理和辅助调用不计，是实际花费的下限）。偏好 `token_daily_max`（默认 null，仅主会话）：当日合计达到后，除 `intake`、`weekly` 和 `deliver` 外的 owned job（含 watch）由 launcher 保持静默，不打断任何进行中的轮次，tick 步骤 `usage` 在 `meta.circuit` 记 `agent jobs`（Health `circuit_breaker`），本地零点复位。设了上限但 2 天没有记到任何 token 时 Health 报 low `token_cap`。偏好 `usage_probe`（默认 false）：Muse run 结束后经 `host.usage` 读 provider 账户用量，6 小时最多一次，只存 `meta.usage_probe={at, available, windows}`，读失败时保留上次成功的窗口，只记尝试时间和 `failed`；从未成功则为未知。旧版 Hermes 没有这些 hook 时字段不出现，其余照常。
+- **运行中标记与用量**（`kernel/recheck.mark_live`、`kernel/usage.py`）：`pre_llm_call` 只为 `user` 调用方写 `meta.live_turn[sha256(session_id)[:12]]={at}`（无文本），`post_llm_call`/`on_session_end` 清除，崩溃的轮次 600s 后过期；因它推迟 ordinary 的终检每条最多 2 次（`payload.recheck_busy`，与模型的 2 次分开）。`post_api_request` 只统计 `ctx.current_cron_execution()` 属于 Muse 自有 job 的 run（按 job 归属），写入 `meta.usage[本地日][job]`（只有数字，保留 90 天；委派子代理和辅助调用不计，是实际花费的下限）。偏好 `token_daily_max`（默认 null，在 `PREFERENCES_UI` 里，主会话或 Dashboard 的 How much 卡片“Daily token cap”可改）：当日合计达到后，除 `intake`、`weekly` 和 `deliver` 外的 owned job（含 watch）由 launcher 保持静默，不打断任何进行中的轮次，tick 步骤 `usage` 在 `meta.circuit` 记 `agent jobs`（Health `circuit_breaker`），本地零点复位。设了上限但 2 天没有记到任何 token 时 Health 报 low `token_cap`。偏好 `usage_probe`（默认 false）：Muse run 结束后经 `host.usage` 读 provider 账户用量，6 小时最多一次，只存 `meta.usage_probe={at, available, windows}`，读失败时保留上次成功的窗口，只记尝试时间和 `failed`；从未成功则为未知。旧版 Hermes 没有这些 hook 时字段不出现，其余照常。
 
 ### M38 流程 2 · 运维控制、包预览与活动时间线
 
