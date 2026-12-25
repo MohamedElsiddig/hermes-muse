@@ -6,8 +6,8 @@ import {readFileSync} from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const source = read('../ui/page.js');
-const {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode} =
-  new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode};')();
+const {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode, museMoney, museReduced, museSubBody, museCalWeeks} =
+  new Function(source + '\nreturn {makeMusePage, museDraftText, museComposerDraft, museSummaryText, museRangeNote, musePaceOf, MUSE_PACE, museFenceSummary, museDueToday, museSentToday, museLimitChoices, museLimitMode, museMoney, museReduced, museSubBody, museCalWeeks};')();
 
 // Just enough React to render MusePage, run its effects and click its buttons.
 function mount(request, draft, scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true}, profileAdmin = null, component = null) {
@@ -1603,7 +1603,7 @@ test('Editing or discarding delivery drafts leaves a failed Daily brief toggle R
 test('both hosts are built from this page: Dashboard passes no draft, Desktop drafts only through museComposerDraft', () => {
   const dist = read('../dashboard/dist/index.js'), desktop = read('../desktop/plugin.js');
   assert.ok(dist.includes(source) && desktop.includes(source), 'run python ui/build.py');
-  assert.ok(dist.includes('makeMusePage(React,useScope,request,null,profileAdmin)'));
+  assert.ok(dist.includes('makeMusePage(React,useScope,request,null,profileAdmin,download)'));
   assert.match(desktop, /typeof host\.composer\?\.insertText==='function'[^]*museComposerDraft\(host,text,scope\)/);
   assert.deepEqual(source.match(/\bdraft\(/g), ['draft('], 'buttons go through compose(), never the host draft directly');
   assert.ok(source.includes('await draft(text, scope)'));
@@ -4192,7 +4192,7 @@ test('Today: a due commitment is in Needs you with Done wired to the close route
   page.unmount();
 });
 
-test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offers Remove, and Manage links to Commitments', async () => {
+test('R14: Goals shows six sub-tabs (Calendar, then Follow-ups, first) with counts, Dates offers Remove, and Manage links to Commitments', async () => {
   const request = async path => {
     if (path === '/settings') return settingsWrites(['preferences']);
     if (path.startsWith('/commitments')) return {items: [{id: 'c1', what: 'Pay the rent', state: 'open', due_at: null}], total: 1, next_cursor: null, complete: true};
@@ -4208,7 +4208,7 @@ test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offer
   await click(tree, 'Goals tab');
   tree = await page.settle();
   const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
-  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Follow-ups 0', 'Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
+  assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Calendar', 'Follow-ups 0', 'Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
   assert.equal(tab(tree, 'Commitments').props['aria-selected'], true, 'the link opens Commitments');
   assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
   tree = await goTo(page, 'Dates');
@@ -4751,13 +4751,13 @@ function followupsApi(rows, onPost) {
 }
 const followupRow = (tree, needle) => rowWith(tree, 'Follow-ups', needle);
 
-test('Follow-ups: first Goals sub-tab, one row per kind with plain labels, (untitled) and the spaced label', async () => {
+test('Follow-ups: second Goals sub-tab after Calendar, one row per kind with plain labels, (untitled) and the spaced label', async () => {
   const {request, calls} = followupsApi(FOLLOWUP_ROWS, () => ({}));
   const page = mount(request, null);
   await page.settle();
   let tree = await goTo(page, 'Goals');
   const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
-  assert.equal(text(nodes(list).find(n => n.props.role === 'tab')), 'Follow-ups 7', 'Follow-ups comes first with its count');
+  assert.equal(text(nodes(list).filter(n => n.props.role === 'tab')[1]), 'Follow-ups 7', 'Follow-ups follows Calendar with its count');
   tree = await goTo(page, 'Follow-ups');
   assert.equal(calls.gets >= 1, true);
   assert.equal(rowsIn(tree, 'Follow-ups').length, 7);
@@ -5390,4 +5390,379 @@ test('Findings: Dismiss posts /findings/{id}/dismiss and drops the row; a refusa
     else assert.ok(!text(tree).includes('Claimed it was sent without sending'), 'the row is gone');
     page.unmount();
   }
+});
+
+// Calendar sub-tab (1.0.4): rendered from a mocked GET /calendar; every write goes through an existing route.
+const CAL_ITEMS = [
+  {id: 'goal:ship-report', kind: 'goal', group: 'goals', ref: 'ship-report', title: 'Ship the report', date: '2026-11-20', time: null, state: 'active', overdue: true, actions: ['done', 'cancel', 'open']},
+  {id: 'c1', kind: 'reminder', group: 'reminders', ref: 'c1', title: 'Call the bank', date: '2026-12-26', time: '10:00', state: 'open', overdue: false, actions: ['done', 'snooze', 'drop'], series: false},
+  {id: 's1', kind: 'subscription', group: 'money', ref: 's1', title: 'Netflix', date: '2026-12-28', time: null, state: 'active', overdue: false, actions: [],
+    amount: '17.99', amount_minor: 1799, currency: 'USD', price: 'USD 17.99', paid: false, logo: 'netflix', color: null, category: 'Video'},
+  {id: 'r1', kind: 'renewal', group: 'reminders', ref: 'r1', title: 'Google One', date: '2026-12-28', time: null, state: 'open', overdue: false, actions: ['done', 'drop', 'track'],
+    renewal: true, says: 'Renews', logo: 'google', track: {name: 'Google One', next_date: '2026-12-28'}},
+  {id: 'd1', kind: 'date', group: 'reminders', ref: 'd1', title: 'Sam birthday', date: '2026-12-30', time: null, state: 'active', overdue: false, actions: ['drop'], date_kind: 'birthday'},
+  {id: 's2', kind: 'subscription', group: 'money', ref: 's2', title: 'Spotify', date: '2026-12-03', time: null, state: 'active', overdue: false, actions: [],
+    amount: '11.99', amount_minor: 1199, currency: 'USD', price: 'USD 11.99', paid: true, logo: 'spotify', color: null, category: 'Music'},
+];
+const CAL = {month: '2026-12', today: '2026-12-24', current: true, label: 'Remaining this month', totals: [{currency: 'USD', minor: 1799, text: 'USD 17.99'}],
+  monthly_equivalent: [{currency: 'USD', minor: 2998, text: 'USD 29.98'}], items: CAL_ITEMS, upcoming: ['goal:ship-report', 'c1', 's1', 'r1', 'd1'], empty: false};
+const CAL_JAN = {...CAL, month: '2027-01', current: false, label: 'Due in January', totals: [{currency: 'USD', minor: 2998, text: 'USD 29.98'}], items: [], upcoming: []};
+const SUB_ROWS = [
+  {id: 's1', state: 'active', logo: 'netflix', amount: '17.99', name: 'Netflix', amount_minor: 1799, currency: 'USD', interval_count: 1, interval_unit: 'month', category: 'Video',
+    color: null, payment_label: null, notes: null, auto_renew: true, heads_up_days: 7, source: 'dashboard', price: 'USD 17.99', every: 'every month', next: '2026-12-28'},
+  {id: 's3', state: 'paused', logo: null, amount: '4.00', name: 'Zine club', amount_minor: 400, currency: 'USD', interval_count: 3, interval_unit: 'month', category: null,
+    color: '#0e8e80', payment_label: null, notes: null, auto_renew: true, heads_up_days: 7, source: 'dashboard', price: 'USD 4.00'},
+];
+const SUB_SUMMARY = {today: '2026-12-24', month: '2026-12', label: 'Remaining this month', totals: CAL.totals, monthly_equivalent: CAL.monthly_equivalent,
+  next_renewal: {id: 's1', name: 'Netflix', date: '2026-12-28', text: 'USD 17.99'},
+  next_12_months: Array.from({length: 12}, (_, i) => ({month: (i < 1 ? '2026-12' : '2027-' + String(i).padStart(2, '0')), totals: [{currency: 'USD', minor: 1799 + i, text: 'USD ' + ((1799 + i) / 100).toFixed(2)}]})),
+  upcoming: [], active: 1};
+const LOGOS = {source: 'simple-icons', aliases: {}, icons: {netflix: {hex: 'E50914', path: 'M0 0h24v24H0z'}, spotify: {hex: '1ED760', path: 'M0 0h24v24H0z'}, google: {hex: '4285F4', path: 'M0 0h24v24H0z'}},
+  picks: [{name: 'Netflix', category: 'Video', slug: 'netflix'}, {name: 'Spotify', category: 'Music', slug: 'spotify'}]};
+function calApi({calendar = () => CAL, onPost = () => ({result: 'applied'}), settings = settingsWrites(['preferences'])} = {}) {
+  const calls = {gets: [], posts: []};
+  const request = async (path, scope, options) => {
+    if (options && options.method) { calls.posts.push({path, body: options.body, method: options.method}); return onPost(path, options.body); }
+    calls.gets.push(path);
+    if (path.startsWith('/calendar')) return calendar(path);
+    if (path === '/logos.json') return LOGOS;
+    if (path === '/subscriptions') return {items: SUB_ROWS, summary: SUB_SUMMARY};
+    if (path === '/settings') return settings;
+    if (path.startsWith('/followups')) return {items: [], total: 0, next_cursor: null};
+    return api()(path);
+  };
+  return {request, calls};
+}
+const mountWithDownload = (request, download) => mount(request, null, undefined, null, (React, useScope) => makeMusePage(React, useScope, request, null, null, download));
+const calSection = tree => nodes(tree).find(n => n.tag === 'section' && n.props['aria-label'] === 'Calendar');
+const calUpcoming = tree => nodes(nodes(tree).find(n => n.props['aria-label'] === 'Upcoming items') || {children: []}).filter(n => n.props.className === 'muse-cal-t').map(text);
+const calDialog = tree => nodes(tree).find(n => n.tag === 'dialog');
+const calShow = tree => nodes(tree).find(n => n.props.role === 'radiogroup' && n.props['aria-label'] === 'Show');
+// An Upcoming or day-sheet row, by its title.
+const calOpenRow = (scope, title) => buttons(scope).find(b => b.props.className === 'muse-cal-it' && text(nodes(b).find(n => n.props.className === 'muse-cal-t')) === title).props.onClick();
+const cellFor = (tree, start) => buttons(calSection(tree)).find(b => (b.props['aria-label'] || '').startsWith(start));
+
+test('Calendar: first Goals sub-tab (Goals stays the default view) renders the total, cells and Upcoming from GET /calendar', async () => {
+  const {request, calls} = calApi();
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Goals');
+  const tabs = nodes(nodes(tree).find(n => n.props['aria-label'] === 'Goals and reminders')).filter(n => n.props.role === 'tab');
+  assert.equal(text(tabs[0]), 'Calendar');
+  assert.equal(tabs[2].props['aria-selected'], true, 'Goals is still the view the tab opens on');
+  assert.ok(!calls.gets.some(p => p.startsWith('/calendar')), 'the calendar loads only when opened');
+  tree = await goTo(page, 'Calendar');
+  assert.deepEqual(calls.gets.filter(p => p.startsWith('/calendar') || p === '/logos.json'), ['/calendar', '/logos.json']);
+  const cal = calSection(tree);
+  assert.equal(text(nodes(cal).find(n => n.props.className === 'muse-cal-amount')), '$17.99');
+  assert.equal(text(nodes(cal).find(n => n.props.className === 'muse-cal-label')), 'Remaining this month');
+  assert.equal(text(nodes(cal).find(n => n.props.className === 'muse-sr')), 'Remaining this month: $17.99', 'the total is announced');
+  assert.equal(text(nodes(cal).find(n => n.tag === 'h2')), 'December 2026');
+  assert.ok(!text(cal).includes('sample'), 'nothing is marked as sample');
+  // Cells: a busy day names its first item and how many more; today is the current date.
+  assert.equal(cellFor(tree, 'Monday, December 28').props['aria-label'], 'Monday, December 28: Netflix, $17.99, and 1 more');
+  assert.equal(cellFor(tree, 'Thursday, December 3').props['aria-label'], 'Thursday, December 3: Spotify, $11.99, renewed');
+  assert.ok(nodes(cal).some(n => n.props.className === 'muse-cal-cell muse-cal-today' && n.props['aria-current'] === 'date'));
+  assert.ok(nodes(cal).some(n => n.props.className === 'muse-cal-tile logo' && n.props.style['--c'] === '#E50914'), 'Netflix shows its logo');
+  assert.equal(nodes(cal).filter(n => n.props.role === 'row').length, 6, 'weekday row and five weeks');
+  // Upcoming keeps the server order: the overdue goal first, in red.
+  assert.deepEqual(calUpcoming(tree), ['Ship the report', 'Call the bank', 'Netflix', 'Google One', 'Sam birthday']);
+  assert.ok(nodes(cal).some(n => n.props.className === 'muse-cal-v over' && text(n) === 'Overdue'));
+  page.unmount();
+});
+
+test('Calendar: filters keep email renewals under Reminders and Money for subscriptions; sort by amount and name', async () => {
+  const {request} = calApi();
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  const show = calShow(tree);
+  assert.deepEqual(nodes(show).filter(n => n.props.role === 'radio').map(text), ['All', 'Money', 'Reminders', 'Goals']);
+  await click(show, 'Money'); tree = await page.settle();
+  assert.deepEqual(calUpcoming(tree), ['Netflix']);
+  assert.equal(cellFor(tree, 'Monday, December 28').props['aria-label'], 'Monday, December 28: Netflix, $17.99', 'the renewal is not money');
+  await click(calShow(tree), 'Reminders'); tree = await page.settle();
+  assert.deepEqual(calUpcoming(tree), ['Call the bank', 'Google One', 'Sam birthday']);
+  await click(calShow(tree), 'Goals'); tree = await page.settle();
+  assert.deepEqual(calUpcoming(tree), ['Ship the report']);
+  assert.ok(!cellFor(tree, 'Monday, December 28'), 'no goal that day: a plain day');
+  // Arrow keys move the chips.
+  nodes(tree).find(n => n.props['aria-label'] === 'Show').props.onKeyDown({key: 'Home', preventDefault() {}}); tree = await page.settle();
+  assert.equal(calUpcoming(tree).length, 5);
+  await click(tree, 'By date'); tree = await page.settle();
+  assert.deepEqual(nodes(tree).filter(n => n.props.role === 'menuitemradio').map(text), ['By date', 'By amount', 'By name']);
+  await click(tree, 'By amount'); tree = await page.settle();
+  assert.deepEqual(calUpcoming(tree), ['Netflix', 'Ship the report', 'Call the bank', 'Google One', 'Sam birthday']);
+  assert.ok(!nodes(tree).some(n => n.props.role === 'menu'), 'picking closes the menu');
+  await click(tree, 'By amount'); tree = await page.settle();
+  nodes(tree).find(n => n.props.className === 'muse-cal-up-head').props.onKeyDown({key: 'Escape', preventDefault() {}}); tree = await page.settle();
+  assert.ok(!nodes(tree).some(n => n.props.role === 'menu'), 'Esc closes the menu');
+  await click(tree, 'By amount'); tree = await page.settle();
+  await click(tree, 'By name'); tree = await page.settle();
+  assert.deepEqual(calUpcoming(tree), ['Call the bank', 'Google One', 'Netflix', 'Sam birthday', 'Ship the report']);
+  page.unmount();
+});
+
+test('Calendar: month chevrons load the next month (instantly without motion); the day sheet lists a busy day', async () => {
+  const {request, calls} = calApi({calendar: path => path.endsWith('2027-01') ? CAL_JAN : CAL});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await click(tree, 'Next month'); tree = await page.settle();
+  assert.ok(calls.gets.includes('/calendar?month=2027-01'));
+  assert.equal(text(nodes(calSection(tree)).find(n => n.tag === 'h2')), 'January 2027');
+  assert.equal(text(nodes(tree).find(n => n.props.className === 'muse-cal-amount')), '$29.98');
+  assert.equal(text(nodes(tree).find(n => n.props.className === 'muse-cal-label')), 'Due in January');
+  assert.match(text(calSection(tree)), /Nothing coming up/);
+  await click(tree, 'Previous month'); tree = await page.settle();
+  assert.equal(calls.gets.at(-1), '/calendar?month=2026-12');
+  await click(tree, 'Monday, December 28: Netflix, $17.99, and 1 more'); tree = await page.settle();
+  const dlg = calDialog(tree);
+  assert.equal(text(nodes(dlg).find(n => n.tag === 'h2')), 'Monday, Dec 28');
+  assert.deepEqual(nodes(dlg).filter(n => n.props.className === 'muse-cal-t').map(text), ['Netflix', 'Google One']);
+  await click(dlg, 'Close'); tree = await page.settle();
+  assert.equal(calDialog(tree).children.filter(Boolean).length, 0, 'closing empties the dialog');
+  page.unmount();
+});
+
+test('Calendar: reduced motion and no DOM change months instantly', () => {
+  const saved = globalThis.window;
+  try {
+    delete globalThis.window;
+    assert.equal(museReduced(), true, 'no window: nothing to animate');
+    globalThis.window = {matchMedia: q => ({matches: q === '(prefers-reduced-motion: reduce)'})};
+    assert.equal(museReduced(), true);
+    globalThis.window = {matchMedia: () => ({matches: false})};
+    assert.equal(museReduced(), false);
+  } finally {
+    if (saved === undefined) delete globalThis.window; else globalThis.window = saved;
+  }
+  assert.equal(museMoney('USD 1,234.50'), '$1,234.50');
+  assert.equal(museMoney('AED 40.00'), 'AED 40.00', 'a code with no symbol stays a code');
+  assert.deepEqual(museCalWeeks('2027-02').map(w => w.length), [7, 7, 7, 7], 'February 2027 starts on a Monday');
+});
+
+test('Calendar: reminder, renewal and date actions post /followups/{ref} with their verb, then Undo', async () => {
+  const until = Date.now() / 1000 + 600;
+  const {request, calls} = calApi({onPost: (path, body) => ({result: 'applied', ref: path.split('/')[2], verb: body.verb, undo_until: until, until: 1798300000})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  let dlg = calDialog(tree);
+  assert.equal(text(nodes(dlg).find(n => n.tag === 'h2')), 'Reminder');
+  assert.deepEqual(buttons(nodes(dlg).find(n => n.props.className === 'muse-cal-actions')).map(text), ['Drop', 'Snooze until tomorrow', 'Done']);
+  await click(dlg, 'Done'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/followups/c1', body: {verb: 'done'}, method: 'POST'});
+  assert.equal(calls.gets.filter(p => p.startsWith('/calendar')).length, 2, 'the month reloads after a write');
+  assert.match(text(calDialog(tree)), /Done\./);
+  await click(calDialog(tree), 'Undo: Call the bank'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1).body, {verb: 'undo'});
+  assert.equal(calDialog(tree).children.filter(Boolean).length, 0, 'Undo closes the sheet');
+  // A renewal found in email: Drop, Done, Track; the amount is never stored.
+  await calOpenRow(tree, 'Google One'); tree = await page.settle();
+  dlg = calDialog(tree);
+  assert.match(text(dlg), /Not stored \(Muse never keeps amounts from email\)/);
+  await click(dlg, 'Drop'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/followups/r1', body: {verb: 'drop'}, method: 'POST'});
+  assert.match(text(calDialog(tree)), /Dropped\./);
+  await click(calDialog(tree), 'Close'); tree = await page.settle();
+  // A date: Remove asks first.
+  await calOpenRow(tree, 'Sam birthday'); tree = await page.settle();
+  await click(calDialog(tree), 'Remove'); tree = await page.settle();
+  assert.match(text(calDialog(tree)), /Remove this date\? Muse stops reminding you about it\./);
+  const posts = calls.posts.length;
+  await click(calDialog(tree), 'Keep date'); tree = await page.settle();
+  assert.equal(calls.posts.length, posts, 'Keep date writes nothing');
+  await click(calDialog(tree), 'Remove'); tree = await page.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Remove'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/followups/d1', body: {verb: 'drop'}, method: 'POST'});
+  assert.match(text(calDialog(tree)), /Removed\./);
+  page.unmount();
+});
+
+test('Calendar: Track as subscription opens Add with the name and date only and creates through POST /subscriptions', async () => {
+  const {request, calls} = calApi({onPost: () => ({result: 'created', id: 's9'})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Google One'); tree = await page.settle();
+  await click(calDialog(tree), 'Track as subscription'); tree = await page.settle();
+  const dlg = calDialog(tree);
+  assert.equal(text(nodes(dlg).find(n => n.tag === 'h2')), 'Track as subscription');
+  assert.match(text(dlg), /Found in email: only the name and date are filled in/);
+  assert.equal(inputById(tree, 'muse-sub-name').props.value, 'Google One');
+  assert.equal(inputById(tree, 'muse-sub-next').props.value, '2026-12-28');
+  assert.equal(inputById(tree, 'muse-sub-amount').props.value, '', 'never an amount from email');
+  changeInput(inputById(tree, 'muse-sub-amount'), '2.99'); tree = await page.settle();
+  await nodes(calDialog(tree)).find(n => n.tag === 'form').props.onSubmit({preventDefault() {}}); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions', method: 'POST',
+    body: {name: 'Google One', amount: '2.99', currency: 'USD', interval_count: 1, interval_unit: 'month', next_date: '2026-12-28', heads_up_days: 7}});
+  assert.equal(text(nodes(calDialog(tree)).find(n => n.tag === 'h2')), 'Renewal found in email', 'saving goes back to the sheet it came from');
+  page.unmount();
+});
+
+test('Calendar: a goal deadline opens the goal, marks it done with evidence, or cancels after a confirm (Undo reopens)', async () => {
+  const {request, calls} = calApi({onPost: () => ({result: 'applied'})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Ship the report'); tree = await page.settle();
+  let dlg = calDialog(tree);
+  assert.match(text(dlg), /Overdue/);
+  await click(dlg, 'Open goal'); tree = await page.settle();
+  assert.ok(calls.gets.some(p => p.startsWith('/goals/ship-report?')), 'Open goal opens it in the Goals sub-tab');
+  await click(tree, '← Back to list');
+  tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Ship the report'); tree = await page.settle();
+  dlg = calDialog(tree);
+  await click(dlg, 'Mark done'); tree = await page.settle();
+  assert.equal(buttonIn(calDialog(tree), 'Mark done').props.disabled, true, 'evidence first');
+  changeInput(inputById(tree, 'muse-cal-evidence'), 'https://example.com/report'); tree = await page.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Mark done'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/goals/ship-report/done', body: {evidence: 'https://example.com/report'}, method: 'POST'});
+  assert.match(text(calDialog(tree)), /Goal marked done\./);
+  await click(calDialog(tree), 'Undo: Ship the report'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/goals/ship-report/reopen', body: undefined, method: 'POST'});
+  page.unmount();
+  const second = calApi({onPost: () => ({result: 'applied'})}), page2 = mount(second.request, null);
+  tree = await goTo(page2, 'Calendar');
+  await calOpenRow(tree, 'Ship the report'); tree = await page2.settle();
+  await click(calDialog(tree), 'Cancel goal'); tree = await page2.settle();
+  assert.match(text(calDialog(tree)), /Cancel this goal\?/);
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Cancel goal'); tree = await page2.settle();
+  assert.deepEqual(second.calls.posts.at(-1), {path: '/goals/ship-report/cancel', body: undefined, method: 'POST'});
+  page2.unmount();
+});
+
+test('Calendar Manage: the renewals switch, stats, 12 bars, create, update only changed fields, pause with Undo, and Forget after a confirm', async () => {
+  const puts = [];
+  const settings = settingsData({brief: false, subscriptions: true}, {capabilities: {writes: ['preferences']}});
+  const {request: base, calls} = calApi({settings, onPost: (path, body) => path.endsWith('/state') ? {result: 'changed', id: 's1', state: body.state} : {result: 'ok', id: 's1'}});
+  const request = async (path, scope, options) => {
+    if (path === '/preferences') { puts.push(options.body); return {preferences: savedPrefs(settings.preferences, options.body, 'r2'), next_brief: null}; }
+    return base(path, scope, options);
+  };
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await click(tree, 'Manage subscriptions'); tree = await page.settle();
+  let dlg = calDialog(tree);
+  assert.ok(calls.gets.includes('/subscriptions'));
+  assert.equal(dlg.props.className, 'muse-cal-dlg wide');
+  assert.equal(text(nodes(dlg).find(n => n.tag === 'h2')), 'Subscriptions');
+  const sw = nodes(dlg).find(n => n.props.role === 'switch');
+  assert.equal(sw.props.checked, true);
+  sw.props.onChange({target: {checked: false}}); tree = await page.settle();
+  assert.deepEqual(puts.at(-1), {expected_revision: 'r1', subscriptions: false});
+  dlg = calDialog(tree);
+  assert.deepEqual(nodes(dlg).filter(n => n.props.className === 'muse-cal-stat').map(n => text(n)), ['$29.98Monthly equivalent', 'Netflix · $17.99Next renewal · Monday, Dec 28', '1Active']);
+  assert.equal(nodes(nodes(dlg).find(n => n.props.className === 'muse-cal-bars')).filter(n => n.tag === 'span').length, 12);
+  assert.match(nodes(dlg).find(n => n.props.className === 'muse-cal-chart').props['aria-label'], /^Next 12 months in USD, December to November/);
+  assert.match(text(dlg), /Netflix\$17\.99 \/ month · renews Dec 28/);
+  assert.match(text(dlg), /Zine club\$4\.00 every 3 months · not renewing/);
+  // Search and status.
+  changeInput(nodes(dlg).find(n => n.props['aria-label'] === 'Search subscriptions'), 'zine'); tree = await page.settle();
+  assert.deepEqual(nodes(calDialog(tree)).filter(n => n.tag === 'li').map(n => text(nodes(n).find(x => x.props.className === 'muse-cal-t'))), ['Zine club']);
+  changeInput(nodes(calDialog(tree)).find(n => n.props['aria-label'] === 'Search subscriptions'), ''); tree = await page.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props['aria-label'] === 'Status'), 'Paused'); tree = await page.settle();
+  assert.equal(nodes(calDialog(tree)).filter(n => n.tag === 'li').length, 1);
+  await click(nodes(calDialog(tree)).find(n => n.props['aria-label'] === 'Status'), 'All'); tree = await page.settle();
+  // Pause, then Undo sets it active again.
+  await click(calDialog(tree), 'Pause Netflix'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions/s1/state', body: {state: 'paused'}, method: 'POST'});
+  assert.match(text(calDialog(tree)), /Paused\./);
+  await click(calDialog(tree), 'Undo Netflix'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions/s1/state', body: {state: 'active'}, method: 'POST'});
+  await click(calDialog(tree), 'Reactivate Zine club'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1).body, {state: 'active'});
+  // Edit sends only what changed.
+  await click(calDialog(tree), 'Edit Netflix'); tree = await page.settle();
+  assert.equal(text(nodes(calDialog(tree)).find(n => n.tag === 'h2')), 'Edit subscription');
+  assert.equal(inputById(tree, 'muse-sub-amount').props.value, '17.99');
+  changeInput(inputById(tree, 'muse-sub-amount'), '19.99'); tree = await page.settle();
+  nodes(calDialog(tree)).find(n => n.tag === 'input' && n.props.type === 'radio' && n.props['aria-label'] === 'teal').props.onChange(); tree = await page.settle();
+  await nodes(calDialog(tree)).find(n => n.tag === 'form').props.onSubmit({preventDefault() {}}); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions/s1/update', body: {amount: '19.99', color: '#0e8e80'}, method: 'POST'});
+  assert.equal(text(nodes(calDialog(tree)).find(n => n.tag === 'h2')), 'Subscriptions', 'Save goes back to Manage');
+  // Add: a quick pick fills the name and category.
+  await click(calDialog(tree), 'Add subscription'); tree = await page.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-cal-picks'), 'Spotify'); tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-sub-name').props.value, 'Spotify');
+  assert.equal(inputById(tree, 'muse-sub-category').props.value, 'Music');
+  changeInput(inputById(tree, 'muse-sub-amount'), '11.99');
+  changeInput(inputById(tree, 'muse-sub-next'), '2027-01-03'); tree = await page.settle();
+  await nodes(calDialog(tree)).find(n => n.tag === 'form').props.onSubmit({preventDefault() {}}); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions', method: 'POST',
+    body: {name: 'Spotify', amount: '11.99', currency: 'USD', interval_count: 1, interval_unit: 'month', next_date: '2027-01-03', heads_up_days: 7, category: 'Music'}});
+  // Forget asks first and has no Undo.
+  await click(calDialog(tree), 'Forget Netflix'); tree = await page.settle();
+  assert.match(text(calDialog(tree)), /Forget this subscription\? Muse deletes it and its reminders\. This cannot be undone\./);
+  const before = calls.posts.length;
+  await click(calDialog(tree), 'Keep it'); tree = await page.settle();
+  assert.equal(calls.posts.length, before);
+  await click(calDialog(tree), 'Forget Netflix'); tree = await page.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Forget'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions/s1/forget', body: undefined, method: 'POST'});
+  assert.ok(!buttonIn(calDialog(tree), 'Undo Netflix'), 'no Undo after Forget');
+  page.unmount();
+});
+
+test('Calendar Manage: a write error shows the server message and keeps the form', async () => {
+  const {request} = calApi({onPost: () => { const e = new Error('amount must be a decimal like 9.99'); e.status = 400; throw e; }});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await click(tree, 'Manage subscriptions'); tree = await page.settle();
+  await click(calDialog(tree), 'Add subscription'); tree = await page.settle();
+  changeInput(inputById(tree, 'muse-sub-name'), 'Gym'); changeInput(inputById(tree, 'muse-sub-amount'), 'ten'); changeInput(inputById(tree, 'muse-sub-next'), '2027-01-03');
+  tree = await page.settle();
+  await nodes(calDialog(tree)).find(n => n.tag === 'form').props.onSubmit({preventDefault() {}}); tree = await page.settle();
+  assert.match(text(alerts(calDialog(tree))[0]), /amount must be a decimal like 9\.99/);
+  assert.equal(inputById(tree, 'muse-sub-amount').props.value, 'ten');
+  page.unmount();
+});
+
+test('Calendar Manage: CSV import previews first and imports only on confirm; Export goes through the host download', async () => {
+  const preview = {confirmed: false, rows: [{line: 2, status: 'ok', name: 'Hulu'}, {line: 3, status: 'existing', name: 'Netflix'}, {line: 4, status: 'error', field: 'amount', error: 'amount must be a decimal'}],
+    counts: {ok: 1, existing: 1, error: 1}};
+  const {request, calls} = calApi({onPost: (path, body) => ({...preview, confirmed: body.confirm})});
+  const downloads = [];
+  const scope = {key: 'host:p', profile: 'p', connection: 'local', label: 'Local · p', current: () => true};
+  const page = mount(request, null, scope);
+  let tree = await goTo(page, 'Calendar');
+  await click(tree, 'Manage subscriptions'); tree = await page.settle();
+  assert.match(text(calDialog(tree)), /Export CSV is on the Hermes Dashboard\./, 'no download door (Desktop): a note instead');
+  await click(calDialog(tree), 'Import CSV'); tree = await page.settle();
+  const file = {text: async () => 'name,amount\nHulu,7.99'};
+  inputById(tree, 'muse-cal-csv').props.onChange({target: {files: [file]}});
+  await flush(); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions/import', body: {csv: 'name,amount\nHulu,7.99', confirm: false}, method: 'POST'});
+  const dlg = calDialog(tree);
+  assert.match(text(dlg), /Preview: 1 will be added, 1 already tracked, 1 with errors\./);
+  assert.match(text(dlg), /Line 4: \(no name\) · not imported \(amount: amount must be a decimal\)/);
+  await click(dlg, 'Import 1'); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1).body, {csv: 'name,amount\nHulu,7.99', confirm: true});
+  assert.match(text(calDialog(tree)), /Imported: 1 added/);
+  page.unmount();
+  // With the Dashboard's download door, Export calls it with the CSV route.
+  const dash = calApi();
+  const page2 = mountWithDownload(dash.request, (path, s, name) => { downloads.push([path, s.profile, name]); return Promise.resolve(); });
+  tree = await goTo(page2, 'Calendar');
+  await click(tree, 'Manage subscriptions'); tree = await page2.settle();
+  await click(calDialog(tree), 'Export CSV'); tree = await page2.settle();
+  assert.deepEqual(downloads, [['/subscriptions/export.csv', 'p', 'subscriptions.csv']]);
+  page2.unmount();
+});
+
+test('Calendar: empty state, loading and a load error with Retry', async () => {
+  const empty = {...CAL, totals: [{currency: 'USD', minor: 0, text: 'USD 0.00'}], items: [], upcoming: [], empty: true};
+  let fail = true;
+  const {request, calls} = calApi({calendar: () => { if (fail) throw new Error('HTTP 503'); return empty; }});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  assert.match(text(alerts(calSection(tree))[0]), /Could not load the calendar\./);
+  fail = false;
+  await click(calSection(tree), 'Retry'); tree = await page.settle();
+  const cal = calSection(tree);
+  assert.equal(text(nodes(cal).find(n => n.props.className === 'muse-cal-amount')), '$0.00');
+  assert.match(text(cal), /Add a subscription to see what is left to pay each month\./);
+  assert.match(text(cal), /Nothing here yet/);
+  assert.match(text(cal), /Subscriptions, reminders, goal deadlines and birthdays appear here\./);
+  await click(cal, 'Add subscription'); tree = await page.settle();
+  assert.equal(text(nodes(calDialog(tree)).find(n => n.tag === 'h2')), 'Add subscription');
+  assert.equal(calls.gets.filter(p => p.startsWith('/calendar')).length, 2);
+  page.unmount();
 });
