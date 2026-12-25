@@ -3631,6 +3631,28 @@ test('Background job permissions: names break only at separators, job lists wrap
   page.unmount();
 });
 
+test('Calendar sheets centre themselves on desktop under a host *{margin:0} reset; the phone bottom sheet keeps its own margin', () => {
+  const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
+  const desktop = css.match(/\n\.muse-cal-dlg\{([^}]*)\}/)[1];
+  assert.match(desktop, /(^|;)margin:auto(;|$)/);
+  assert.match(desktop, /(^|;)inset:0(;|$)/);
+  assert.match(desktop, /(^|;)position:fixed(;|$)/);
+  const phone = css.match(/@media \(max-width:600px\)\{\.muse-cal-dlg,\.muse-cal-dlg\.wide\{([^}]*)\}\}/);
+  assert.ok(phone && phone.index > css.indexOf(desktop), 'phone rule comes after the desktop rule so it wins');
+  assert.match(phone[1], /(^|;)margin:auto 0 0(;|$)/);
+  assert.equal((css.match(/h\('dialog'/g) || []).length, 1, 'any new <dialog> needs the same explicit centring');
+});
+
+test('Calendar form: fields and controls shrink to their column, so a wide WebKit date input never runs into its neighbour', () => {
+  const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
+  const rule = sel => css.match(new RegExp('\\n' + sel.replace(/[.]/g, '\\$&') + '\\{([^}]*)\\}'))[1];
+  assert.match(rule('.muse-cal-form'), /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(rule('.muse-cal-form .muse-field'), /grid-template-columns:minmax\(0,1fr\)/, 'the field\'s own grid column must not grow to the date input\'s intrinsic width');
+  assert.match(rule('.muse-cal-form .muse-field'), /(^|;)min-width:0(;|$)/);
+  const ctl = rule('.muse-cal-form .muse-input,.muse-cal-form .muse-select');
+  for (const d of ['width:100%', 'min-width:0', 'box-sizing:border-box']) assert.match(ctl, new RegExp('(^|;)' + d + '(;|$)'));
+});
+
 test('primary buttons carry an explicit text colour and fill, each with a fallback that contrasts with the other', () => {
   const css = readFileSync(new URL('../ui/page.js', import.meta.url), 'utf8');
   const rule = css.match(/\n\.muse-btn\.primary\{([^}]*)\}/)[1];
