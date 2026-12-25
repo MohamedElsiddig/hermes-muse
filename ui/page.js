@@ -1078,7 +1078,10 @@ const MUSE_FEATURES = [
   // shown only when /settings lists the field (a Muse that has the preference)
   ['interactive', 'Interactive assistant', 'Prepares reminders and follow-ups in the background, then opens a conversation about them.'],
   // v0.9.8: no description here, the row uses the server's field description (GET /settings)
-  ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials']];
+  ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials'],
+  ['subscriptions', 'Subscriptions', 'Muse tracks subscriptions you tell it about or approve, and reminds you before renewals.'],
+  // the server runs discovery only while subscriptions is on too, so its row is greyed while that is off
+  ['subscription_discovery', 'Spot subscriptions in email', 'A renewal or receipt email becomes one “Want me to track it?” ask with the price for you to confirm.']];
 // A server field description ("true nudges you") as a row description ("Nudges you.").
 function museSwitchDesc(schema) {
   const t = schema && typeof schema.description === 'string' ? schema.description.trim().replace(/^true\s+/i, '') : '';
@@ -1319,6 +1322,11 @@ function museSubForm(row, prefill, currency) {
     : {name: (prefill && prefill.name) || '', amount: (prefill && prefill.amount) || '', currency: (prefill && prefill.currency) || currency || 'USD',
       count: prefill && prefill.interval_count ? String(prefill.interval_count) : '1', unit: (prefill && prefill.interval_unit) || 'month', next: (prefill && prefill.next_date) || '',
       heads: '7', category: '', payment: '', color: ''};
+}
+// A /calendar month the page can draw; anything else shows the card's error with Retry instead of crashing the page.
+function museCalShape(d) {
+  if (!d || typeof d.month !== 'string' || typeof d.today !== 'string' || !Array.isArray(d.items) || !Array.isArray(d.upcoming) || !Array.isArray(d.totals)) throw new Error('The calendar answer was not in the expected shape.');
+  return d;
 }
 function museSubBody(form, base) {
   const num = v => String(v).trim() === '' ? '' : Number(v);
@@ -1908,7 +1916,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       const stale = () => calToken.current !== token || calMoveToken.current !== moves || manageActive.current !== captured || !scope.current();
       setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {identity: captured, status: 'loading', data: null, error: '', stage: null});
       try {
-        const data = await request('/calendar' + (month ? '?month=' + month : ''), scope);
+        const data = museCalShape(await request('/calendar' + (month ? '?month=' + month : ''), scope));
         if (!stale()) setCal({identity: captured, status: 'ready', data, error: '', stage: null});
       } catch (e) {
         if (!stale()) setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? {...prev, error: museErrorText(e)}
@@ -1923,7 +1931,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       calBusy.current = true;
       let rolling = false;
       try {
-        const data = await request('/calendar?month=' + (month || museCalShift(c.data.month, dir)), scope);
+        const data = museCalShape(await request('/calendar?month=' + (month || museCalShift(c.data.month, dir)), scope));
         if (calMoveToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         const d = calDom.current, old = d.wrap && d.wrap.querySelector('.muse-cal-page');
         rolling = Boolean(old && d.card && d.hero) && !museReduced();
@@ -3354,19 +3362,23 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               busy ? 'Saving…'
                 : flash ? [icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})], {key:'i'}), 'Saved · ' + (on ? 'On' : 'Off')] : (on ? 'On' : 'Off'));
             };
-            const toggleRow = (id, name, label, desc, on, extra, to = Boolean) => h('div', {key: name, className:'muse-toggle-row'},
+            const toggleRow = (id, name, label, desc, on, extra, to = Boolean, off = false) => h('div', {key: name, className:'muse-toggle-row'},
               h('label', {className:'muse-toggle'},
                 h('span', {className:'muse-set-label'}, label),
                 h('span', {id: id + '-desc', className:'muse-help'}, desc),
                 stateLine(name, on),
-                h('input', {id, type:'checkbox', role:'switch', checked: on, disabled, 'aria-describedby': id + '-desc',
+                h('input', {id, type:'checkbox', role:'switch', checked: on, disabled: disabled || off, 'aria-describedby': id + '-desc' + (off ? ' ' + id + '-off' : ''),
                   onChange: e => saveSettings({[name]: to(e.target.checked)})})), extra);
             const nextBrief = brief && museNextBriefText(data.next_brief);
             const briefCard = showBrief && toggleRow('muse-brief', 'brief', 'Daily brief', 'A short daily brief each morning in your waking hours.', brief,
               nextBrief && h('p', {className:'muse-sub muse-next-brief'}, 'Next brief: ' + nextBrief));
             const featuresCard = featureRows.length > 0 && h('section', {className:'muse-features', 'aria-label':'Proactive features'},
               h('h3', {className:'muse-sr'}, 'Proactive features'),
-              ...featureRows.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc || museSwitchDesc(fieldSchemas[name]), museSavedValue(prefs, name) === true)));
+              ...featureRows.map(([name, label, desc]) => {
+                const off = name === 'subscription_discovery' && museSavedValue(prefs, 'subscriptions') === false;
+                return toggleRow('muse-feature-' + name, name, label, desc || museSwitchDesc(fieldSchemas[name]), museSavedValue(prefs, name) === true,
+                  off && h('p', {id: 'muse-feature-' + name + '-off', className:'muse-sub'}, 'Turn on Subscriptions to use this.'), Boolean, off);
+              }));
             const timedOn = !(prefs.values && prefs.values.timed_reminders_quiet_hours === false);
             const timedCard = showTimed && toggleRow('muse-timed-reminders', 'timed_reminders_quiet_hours',
               'Exact-time reminders come through during quiet hours', 'When off, reminders wait until your waking hours start.', timedOn);
