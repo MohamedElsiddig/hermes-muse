@@ -1,6 +1,6 @@
 manifest_version: 2
 name: hermes-muse
-version: "1.0.0"
+version: "1.0.1"
 description: A provider-neutral companion with goals, deduplicated proactive notices, nightly review, a silent Feed and an independent health check, on a deterministic kernel.
 author: MohamedElsiddig (fork of xiaohei-info/hermes-muse)
 license: MIT
