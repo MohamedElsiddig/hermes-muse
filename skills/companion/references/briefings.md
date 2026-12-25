@@ -7,6 +7,7 @@ A briefing the user asked for (daily or on demand) is built from reads:
 - `read(kind=notice)` for what Muse told the user recently or holds for later;
 - `read(kind=finding)` for open review findings;
 - `read(kind=annual_date)` for birthdays, anniversaries, renewals and deadlines the user stated;
+- `read(kind=subscription)` for what the user pays for, with its code-made `summary` ([subscriptions](subscriptions.md));
 - `calendar_view` for the coming days.
 
 Lead with what needs the user's decision today, then what changed, then what is coming. A partial calendar or failing
@@ -18,7 +19,7 @@ With `briefing` on in preferences Muse sends one Briefing per slot, one message 
 null sends it once the waking hours have opened), an optional midday one (`briefing_midday`, only when something falls due
 within 4 hours) and an optional evening one about tomorrow (`briefing_evening`), on `briefing_days` (daily or weekdays). Code
 builds the text from the Store only (due and waiting goals, open questions, the numbered Follow-ups line of commitments, open loops,
-annual dates and suggestions, active assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
+annual dates and suggestions, a Renewals line for subscriptions renewing in the next 3 days, active assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
 hours and `blocked_topics` still apply. The Follow-ups line lets the user answer "1 done" or "2 snooze"
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
 
