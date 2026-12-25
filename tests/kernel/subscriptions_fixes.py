@@ -181,4 +181,19 @@ def part_subscription_fixes(base):
     one_s = suggestions.add(k9, "subscription", "chat:1", fields=f1, now=clock[0])
     two_s = suggestions.add(k9, "subscription", "chat:2", fields={**f1, "name": "CLOUD!"}, now=clock[0])
     check("subs fix: the pending-suggestion dedupe uses the subscription key (case and punctuation do not make a second one)", one_s is not None and two_s is None, None)
+    # -- the reserved-topic bypass is for muse-subscriptions only; a rekey is logged ----------------------------
+    k10, _ = world("reserved")
+    refused = {}
+    for topic in (notifier.HEALTH_TOPIC, notifier.FADE_TOPIC, notifier.BRIEF_TOPIC):
+        old = notifier.draft(k10, text="Synthetic", priority="ordinary", title="t", topic=topic, kind="tell", notice_key=f"x:{topic}", now=clock[0])
+        try:
+            notifier.supersede(k10, old["id"], text="New", evidence=["e1"], now=clock[0], expires=clock[0] + 3600)
+            refused[topic] = None
+        except PermissionError as exc:
+            refused[topic] = str(exc)
+    check("subs fix: a health, fade or brief notice superseded with `expires` is still refused", all(refused.values()) and len(refused) == 3, refused)
+    rk = add(k10, "Rekeyed", "1.00", "2027-01-10")
+    subs.update(k10, rk["id"], {"name": "Renamed"}, clock[0])
+    check("subs fix: a rekey writes an event row (same state, reason rekey)",
+          any(e["reason"] == "rekey" and e["from_state"] == e["to_state"] for e in k10.store.events(rk["id"])), None)
     return k
