@@ -4697,11 +4697,26 @@ test('Daily token cap: after Background provider, No limit / Up to, millions in 
   tree = await page.settle();
   assert.match(text(tree), /Daily token cap must be a number of millions between 0 and 10/);
   assert.ok(buttons(tree).find(n => text(n) === 'Save').props.disabled, 'Save is off while invalid');
+  changeInput(inputById(tree, 'muse-pref-token_daily_max'), '0.0000004');
+  tree = await page.settle();
+  assert.match(text(tree), /Daily token cap must be a number of millions between 0 and 10/, 'a non-zero cap that rounds to 0 tokens (no limit) is refused');
+  assert.ok(buttons(tree).find(n => text(n) === 'Save').props.disabled);
+  for (const typed of ['.5', '5.']) {
+    changeInput(inputById(tree, 'muse-pref-token_daily_max'), typed);
+    tree = await page.settle();
+    assert.ok(!/must be a number of millions/.test(text(tree)) && !buttons(tree).find(n => text(n) === 'Save').props.disabled, typed + ' is accepted');
+  }
+  changeInput(inputById(tree, 'muse-pref-token_daily_max'), '.5');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(puts.pop(), {expected_revision: 'r1', token_daily_max: 500000}, '".5" saves 500,000');
+  tree = await page.settle();
   changeInput(inputById(tree, 'muse-pref-token_daily_max'), '2.5');
   tree = await page.settle();
   await click(tree, 'Save');
   await page.settle();
-  assert.deepEqual(puts, [{expected_revision: 'r1', token_daily_max: 2500000}]);
+  assert.deepEqual(puts, [{expected_revision: 'r2', token_daily_max: 2500000}], 'the second save carries the new revision');
   page.unmount();
   const saved = mount(async path => path === '/settings' ? settingsFull({values: {token_daily_max: 200}, fields: schemas, writes: Object.keys(schemas)}) : api()(path), null);
   let t2 = await saved.settle();

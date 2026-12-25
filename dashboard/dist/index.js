@@ -882,8 +882,9 @@ function museParseNumber(name, schema, raw) {
   }
   const scale = MUSE_SCALE[name];
   if (scale) {
-    const value = /^\d+(?:\.\d+)?$/.test(text) ? Math.round(Number(text) * scale) : NaN;
-    return Number.isSafeInteger(value) && value >= (schema.minimum || 0) && value <= schema.maximum ? {ok: true, value}
+    // ".5" and "5." are read as 0.5 and 5; a non-zero entry that rounds to 0 tokens would mean no limit, so it is refused
+    const value = /^(?:\d+\.?\d*|\.\d+)$/.test(text) ? Math.round(Number(text) * scale) : NaN;
+    return Number.isSafeInteger(value) && value >= (schema.minimum || 0) && value <= schema.maximum && (value > 0 || Number(text) === 0) ? {ok: true, value}
       : {ok: false, error: label + ' must be a number of millions between ' + (schema.minimum || 0) / scale + ' and ' + schema.maximum / scale + ', for example 0.5.'};
   }
   if (!/^-?\d+(?:\.0+)?$/.test(text)) return {ok: false, error: museRangeText(schema, label)};
