@@ -385,11 +385,11 @@ test('Desktop: a draft the chat accepted is confirmed; a refused one falls back 
     let tree = await page.settle();
     click(tree, 'Findings');
     tree = await page.settle();
-    await click(tree, 'Dismiss in chat');
+    await click(tree, 'Mark useful in chat');
     tree = await page.settle();
     assert.match(text(panel(tree)), expect);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /^Please dismiss Muse finding finding-1 /);
+    assert.match(sent[0], /^Please mark Muse finding finding-1 /);
     assert.equal(buttons(panel(tree)).some(b => text(b) === 'Copy message'), !result.ok);
     page.unmount();
   }
@@ -4192,7 +4192,7 @@ test('Today: a due commitment is in Needs you with Done wired to the close route
   page.unmount();
 });
 
-test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offers Stop in chat, and Manage links to Commitments', async () => {
+test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offers Remove, and Manage links to Commitments', async () => {
   const request = async path => {
     if (path === '/settings') return settingsWrites(['preferences']);
     if (path.startsWith('/commitments')) return {items: [{id: 'c1', what: 'Pay the rent', state: 'open', due_at: null}], total: 1, next_cursor: null, complete: true};
@@ -4213,9 +4213,7 @@ test('R14: Goals shows five sub-tabs (Follow-ups first) with counts, Dates offer
   assert.ok(rowWith(tree, 'Commitments', 'Pay the rent'));
   tree = await goTo(page, 'Dates');
   assert.ok(rowWith(tree, 'Annual dates', 'Sam birthday'));
-  await click(tree, 'Stop reminders in chat: Sam birthday');
-  tree = await page.settle();
-  assert.match(panel(tree).children.map(c => c && c.props && c.props.value).filter(Boolean).join(''), /Please stop the reminders for Muse annual date d1/);
+  assert.ok(buttonIn(rowWith(tree, 'Annual dates', 'Sam birthday'), 'Remove date: Sam birthday'), 'Remove replaces Stop in chat');
   page.unmount();
 });
 
@@ -5236,5 +5234,80 @@ test('Cancel goal: a goal waiting on the user (status active, waiting_user, or a
     const g = await openGoal(status, () => ({}), extra);
     assert.ok(labels(g.tree).includes('Cancel goal'), JSON.stringify([status, extra]));
     g.page.unmount();
+  }
+});
+
+// v1.0.1: the last two cancel-type buttons act directly.
+function datesApi(onPost) {
+  const posts = [];
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return settingsWrites(['preferences']);
+    if (options && path.startsWith('/followups/')) { posts.push([decodeURIComponent(path.slice('/followups/'.length)), options.body]); return onPost(options.body); }
+    if (path.startsWith('/annual-dates')) return {items: [{id: 'annual_date:d1', label: 'Sam birthday', kind: 'birthday', month: 4, day: 2, state: 'active'}], total: 1, next_cursor: null, complete: true};
+    return api()(path);
+  };
+  return {request, posts};
+}
+
+test('Annual dates: Remove asks first, Keep date backs out, Remove drops via /followups with Undo for 10 minutes', async () => {
+  const {request, posts} = datesApi(body => body.verb === 'drop' ? {result: 'applied', verb: 'drop', undo_until: Date.now() / 1000 + 600} : {result: 'applied', verb: 'undo'});
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Dates');
+  await click(tree, 'Remove date: Sam birthday');
+  tree = await page.settle();
+  const box = nodes(tree).find(n => n.props.className === 'muse-confirm');
+  assert.match(text(box), /Remove this date\? Muse stops reminding you about it\./);
+  assert.deepEqual(buttons(box).map(text), ['Remove', 'Keep date']);
+  await click(box, 'Keep date');
+  tree = await page.settle();
+  assert.equal(posts.length, 0);
+  await click(tree, 'Remove date: Sam birthday');
+  tree = await page.settle();
+  await click(nodes(tree).find(n => n.props.className === 'muse-confirm'), 'Remove');
+  tree = await page.settle();
+  assert.deepEqual(posts, [['annual_date:d1', {verb: 'drop'}]]);
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Removed.'));
+  assert.ok(!buttons(tree).some(b => text(b) === 'Remove'), 'no second Remove while it is removed');
+  await click(tree, 'Undo removing date: Sam birthday');
+  tree = await page.settle();
+  assert.deepEqual(posts.at(-1), ['annual_date:d1', {verb: 'undo'}]);
+  assert.ok(buttonIn(tree, 'Remove date: Sam birthday') && !buttons(tree).some(b => text(b) === 'Undo'));
+  page.unmount();
+});
+
+test('Annual dates: a refused Remove shows the alert and keeps the Remove button', async () => {
+  const {request} = datesApi(() => { throw Object.assign(new Error('annual date is removed, not active'), {status: 409}); });
+  const page = mount(request, null);
+  await page.settle();
+  let tree = await goTo(page, 'Dates');
+  await click(tree, 'Remove date: Sam birthday');
+  tree = await page.settle();
+  await click(nodes(tree).find(n => n.props.className === 'muse-confirm'), 'Remove');
+  tree = await page.settle();
+  assert.match(text(alerts(tree)[0]), /Could not change this date/);
+  assert.ok(buttonIn(tree, 'Remove date: Sam birthday'));
+  page.unmount();
+});
+
+test('Findings: Dismiss posts /findings/{id}/dismiss and drops the row; a refusal shows the alert; the chat buttons stay', async () => {
+  for (const fail of [false, true]) {
+    const posts = [], base = api();
+    const request = async (path, scope, options) => {
+      if (options && path.startsWith('/findings/')) { posts.push(path); if (fail) throw Object.assign(new Error('finding is resolved, cannot be dismissed'), {status: 409}); return {result: 'dismissed', id: 'finding-1', state: 'dismissed'}; }
+      return base(path);
+    };
+    const page = mount(request, null);
+    let tree = await page.settle();
+    click(tree, 'Findings');
+    tree = await page.settle();
+    assert.ok(!buttons(tree).some(b => text(b) === 'Dismiss in chat'));
+    for (const l of ['Mark useful in chat', 'Discuss in chat']) assert.ok(buttons(tree).some(b => text(b) === l), l);
+    await click(tree, 'Dismiss finding: Claimed it was sent without sending');
+    tree = await page.settle();
+    assert.deepEqual(posts, ['/findings/finding-1/dismiss']);
+    if (fail) assert.match(text(alerts(tree)[0]), /Could not dismiss this finding/);
+    else assert.ok(!text(tree).includes('Claimed it was sent without sending'), 'the row is gone');
+    page.unmount();
   }
 });

@@ -423,6 +423,45 @@ def goals_part(base):
           {"undone": undone.text, "in_chat": detail(in_chat), "too_late": detail(too_late)})
 
 
+def findings_part(base):
+    """v1.0.1: POST /findings/{id}/dismiss is the chat's finding dismissal (records.feedback not_useful) behind the host token."""
+    review = __import__(api._package + ".kernel.review", fromlist=["record"])
+    t0 = time.time()
+    home = make_home(base, "profile-findings", {})
+    k = api._kernel_mod.Kernel(home, adapter=StubHost(lambda: t0), clock=lambda: t0)
+    review.record(k, "review:s1:1", "agent_gap", "claimed done without a write", t0)
+    review.record(k, "review:s1:2", "agent_gap", "second one", t0)
+    f1, f2 = (k.store.query("finding", state="open")[i]["id"] for i in (0, 1))
+    api._records.feedback(k, k.store.get(f2), "useful", now=t0)  # resolved in chat
+    idea = api._records.remember(k, "idea", "An idea", now=t0)["id"]
+
+    def denied(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    with patched(write_home=lambda: home, authorize=denied):
+        no_token = client.post(f"/findings/{f1}/dismiss")
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        done = client.post(f"/findings/{f1}/dismiss")
+        again = client.post(f"/findings/{f1}/dismiss")
+        resolved = client.post(f"/findings/{f2}/dismiss")
+        wrong = client.post(f"/findings/{idea}/dismiss")
+        missing = client.post("/findings/finding:none/dismiss")
+        body = client.post(f"/findings/{f1}/dismiss", json={"x": 1})
+    home_nodb = make_home(base, "profile-findings-nodb", {})
+    with patched(write_home=lambda: home_nodb, authorize=lambda request: None):
+        no_db = client.post(f"/findings/{f1}/dismiss")
+    ent = k.store.get(f1)
+    check("v101 POST finding dismiss: 401 without the token, open -> dismissed with not_useful feedback as chat does, repeat unchanged, "
+          "resolved 409, non-finding and unknown 404, no state-v2.db 404, a body 400, all no-store",
+          no_token.status_code == 401
+          and done.status_code == 200 and done.json() == {"result": "dismissed", "id": f1, "state": "dismissed"}
+          and ent["state"] == "dismissed" and ent["payload"]["feedback"]["value"] == "not_useful"
+          and again.json() == {"result": "unchanged", "id": f1, "state": "dismissed"}
+          and resolved.status_code == 409 and k.store.get(f2)["state"] == "resolved"
+          and wrong.status_code == 404 and missing.status_code == 404 and no_db.status_code == 404 and body.status_code == 400
+          and all(r.headers.get("cache-control") == "no-store" for r in (done, again, resolved, wrong, missing, body)),
+          [r.text for r in (done, again, resolved, wrong, missing, body)])
+
+
 def main(base):
     common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
@@ -432,13 +471,13 @@ def main(base):
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
                     ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
-                    ("/goals/{id}/cancel", "POST"), ("/goals/{id}/reopen", "POST")}
+                    ("/goals/{id}/cancel", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the seventeen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the eighteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -2232,6 +2271,7 @@ if HAVE_FASTAPI:
         main(base)
         commitment_update_part(base)
         goals_part(base)
+        findings_part(base)
         old_require, api._host.require_token = api._host.require_token, lambda request: None
         try:
             cards_part(base)
