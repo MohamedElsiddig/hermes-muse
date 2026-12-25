@@ -2169,9 +2169,86 @@ def main():
         part_subscriptions_chat(Path(tmp) / "h")
         part_subscriptions_quotes(Path(tmp) / "i")
         part_subscription_discovery(Path(tmp) / "j")
+        part_subscription_discovery_chat(Path(tmp) / "k")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 
 
+def part_subscription_discovery_chat(base):
+    """1.0.5 on the model surface, end to end: a renewal mail (mail and himalaya sources) through muse_job observe + submit, the user's yes, and
+    the no-price path closed by subscription_create with the user's own words, including a reply that is only a number; who may answer."""
+    from hermes_muse.kernel import subscriptions as subs
+    clock = [T0]
+    host = Host(lambda: clock[0])
+    k = Kernel(make_home(base, {"start_hour": 0, "end_hour": 24}), adapter=host, clock=lambda: clock[0])
+    ui = s.Surface(k)
+    turn = {"ref": "chat:1", "text": "yes", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+    renews = T0 + 3 * 86400
+
+    def call(action, data, caller=MAIN_CALL):
+        return ui.handle("muse_manage", {"action": action, "data": data}, caller)
+
+    def patrol_mail(source, name, uid, **hint):
+        pk = json.loads(job_output(k, "proactive-watch"))
+        item = {"title": "Go in Default renews soon", "upstream_id": uid, "ts": T0, "subscription": {"name": name, "interval_count": 1, "interval_unit": "month", "on": renews, **hint}}
+        seen = ui.handle("muse_job", {"action": "observe", "data": {"packet_id": pk["id"], "source_id": source, "items": [item]}}, CRON_CALL)
+        done = ui.handle("muse_job", {"action": "submit", "data": {"packet_id": pk["id"], "results": [{"candidate_ref": r["ref"], "verdict": "skip"} for r in k.store.get(pk["id"])["payload"]["observed"]]}}, CRON_CALL)
+        return seen, done
+
+    def pend():
+        return k.store.query("suggestion", state="pending")
+
+    # a price in the mail: himalaya source; every non-user caller is refused, the user's yes tracks it
+    seen, done = patrol_mail("himalaya:me@example.com", "OpenCode Go", "h1", amount="10.00", currency="USD")
+    sid = pend()[0]["id"] if pend() else None
+    kinds = {"cron": CRON_CALL, "child": {**MAIN_CALL, "kind": "child"}, "automation": {**MAIN_CALL, "kind": "automation"}, "group": {**MAIN_CALL, "kind": "group"}, "other": {**MAIN_CALL, "kind": "other"}}
+    deny = {n: call("feedback", {"kind": "suggestion", "id": sid, "value": "useful"}, who) for n, who in kinds.items()}
+    check("discovery chat: observe+submit by a job run on a himalaya source makes one pending suggestion; cron, child, automation, group and other cannot accept it",
+          seen["ok"] and done["ok"] and sid and all(not r["ok"] and r["code"] == "permission_denied" for r in deny.values())
+          and k.store.get(sid)["state"] == "pending" and not k.store.query("subscription"), [seen, done, {n: r.get("code") for n, r in deny.items()}])
+    yes = call("feedback", {"kind": "suggestion", "id": sid, "value": "useful"})
+    sub = k.store.query("subscription")
+    check("discovery chat: the user's yes tracks it at the mail's price and closes the suggestion",
+          yes["ok"] and len(sub) == 1 and sub[0]["payload"]["amount_minor"] == 1000 and sub[0]["payload"]["source"] == "suggestion" and k.store.get(sid)["state"] == "accepted", yes)
+    seen2, _ = patrol_mail("mail:me@example.com", "OpenCode Go", "h2")
+    check("discovery chat: a second mail for the same name asks nothing", seen2["ok"] and not pend() and len(k.store.query("suggestion")) == 1, None)
+
+    # no price: yes is refused; others cannot save an amount; the user's own words do, and the suggestion closes
+    patrol_mail("mail:me@example.com", "Mapbox Pro", "m1", amount="lots", currency="USD")
+    mid = pend()[0]["id"]
+    turn["text"] = "15"
+    early = call("subscription_create", {"name": "Mapbox Pro", "amount": "15", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-01", "quote": "15"})
+    check("discovery chat: a bare '15' before any ask for the price was made is refused (no live ask), nothing written",
+          not early["ok"] and early["field"] == "data.amount" and len(k.store.query("subscription")) == 1, early)
+    k.tick()
+    nope = call("feedback", {"kind": "suggestion", "id": mid, "value": "useful"})
+    body = {"name": "Mapbox Pro", "amount": "15", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-01", "quote": "15"}
+    turn["text"] = "15"
+    blocked = {n: call("subscription_create", body, who) for n, who in kinds.items()}
+    check("discovery chat: yes without a price is invalid_argument asking for the amount; cron, child, automation, group and other cannot save one",
+          not nope["ok"] and nope["code"] == "invalid_argument" and "amount" in nope["error"] and all(not r["ok"] and r["code"] == "permission_denied" for r in blocked.values())
+          and k.store.get(mid)["state"] == "pending" and len(k.store.query("subscription")) == 1, [nope, {n: r.get("code") for n, r in blocked.items()}])
+    turn["text"] = "15th"
+    day = call("subscription_create", {**body, "quote": "15th"})
+    turn["text"] = "the 15"
+    day2 = call("subscription_create", {**body, "quote": "the 15"})
+    turn["text"] = "1.5"
+    off = call("subscription_create", {**body, "quote": "1.5"})
+    turn["text"] = "15"
+    eur = call("subscription_create", {**body, "currency": "EUR"})
+    other = call("subscription_create", {**body, "name": "Unrelated Tool"})
+    check("discovery chat: a bare number is refused for another currency or for a name the ask is not about", all(not r["ok"] and r["field"] == "data.amount" for r in (eur, other))
+          and len(k.store.query("subscription")) == 1, [eur, other])
+    check("discovery chat: a day of the month and a number that is not the amount are refused (data.amount) and nothing is written",
+          all(not r["ok"] and r["code"] == "invalid_argument" and r["field"] == "data.amount" for r in (day, day2, off)) and len(k.store.query("subscription")) == 1, [day, day2, off])
+    made = call("subscription_create", body)
+    check("discovery chat: the user's reply '15' as the quote (the whole reply is the amount) saves it and closes the suggestion",
+          made["ok"] and made["result"]["price"] == "USD 15.00" and k.store.get(mid)["state"] == "accepted" and k.store.get(mid)["payload"]["subscription_id"] == made["result"]["id"]
+          and not pend(), made)
+    check("discovery chat: bare-number helper edge cases", subs.bare_number("15", "15") and not subs.bare_number("15 and 16", "15") and not subs.bare_number("15", "150") and not subs.amount_in("15", "15"), None)
+
+
 if __name__ == "__main__":
     main()
+

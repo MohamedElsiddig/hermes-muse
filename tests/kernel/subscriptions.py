@@ -962,3 +962,177 @@ def part_subscription_discovery(base):
           subs.bare_number("15", "15") and subs.bare_number(" 15.50 ", "15.50") and not subs.bare_number("15th", "15") and not subs.bare_number("on the 15th", "15")
           and not subs.amount_in("15", "15") and subs.amount_in("$15 a month", "15"), None)
     return k
+
+
+def part_subscription_discovery_e2e(base):
+    """1.0.5 end to end through patrol observe + submit, the tick, feedback and the calendar read; every row comes from a writer function.
+    A realistic renewal mail from a made-up service; today is frozen at 2026-12-24, Asia/Dubai."""
+    from hermes_muse.kernel import calendar_view, subscriptions as subs, suggestions
+
+    def local(y, m, d, hour=12):
+        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+
+    clock = [local(2026, 12, 24)]
+    renews = local(2026, 12, 27)
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        host = FakeHost(lambda: clock[0])
+        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
+        k = Kernel(make_home(base / name, {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "renewals": True, **prefs}),
+                   adapter=host, clock=lambda: clock[0])
+        return k, k.build_packet("patrol", clock[0])
+
+    def mail(k, pk, uid, name="OpenCode Go", source="mail:me@example.com", title="Go in Default renews on Dec 27", **hint):
+        body = {"name": name, "interval_count": 1, "interval_unit": "month", "on": renews, **hint}
+        return k.observe(pk["id"], source, [{"title": title, "upstream_id": uid, "ts": clock[0] - 3600, "subscription": body}], now=clock[0])
+
+    def pending(k):
+        return k.store.query("suggestion", state="pending")
+
+    def asks(k):
+        return [n for n in k.store.query("notice") if n["payload"].get("topic") == notifier.SUBSCRIPTIONS_TOPIC or n["payload"].get("topic") == "muse-commitment-suggestion"]
+
+    def refused(fn):
+        try:
+            fn()
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    # 1. a renewal mail, both mail source kinds: observe + submit, one suggestion, one ask, yes, tracked, closed, a second mail asks nothing
+    for source in ("mail:me@example.com", "himalaya:me@example.com"):
+        k, pk = world("flow-" + source.partition(":")[0])
+        got = mail(k, pk, "m1", source=source, amount="10.00", currency="USD")
+        out = k.submit(pk["id"], [{"candidate_ref": r["ref"], "verdict": "skip"} for r in k.store.get(pk["id"])["payload"]["observed"]], now=clock[0])
+        rows = k.store.query("suggestion")
+        p = rows[0]["payload"] if rows else {}
+        check(f"discovery e2e {source.partition(':')[0]}: observe + skip-submit leave exactly one pending suggestion with the price, no hint kept, nothing tracked yet",
+              out[0].get("error") is None and len(rows) == 1 and rows[0]["state"] == "pending" and p["amount_minor"] == 1000 and p["currency"] == "USD" and p["next_date"] == "2026-12-27" and p["name"] == "OpenCode Go"
+              and "subscription" not in k.store.get(pk["id"])["payload"]["observed"][0] and not k.store.query("subscription"), [got, out, p])
+        k.tick()
+        k.tick()
+        check(f"discovery e2e {source.partition(':')[0]}: two ticks draft exactly one ask, with the mail's price", len(asks(k)) == 1 and "USD 10.00" in asks(k)[0]["payload"]["text"], [n["payload"] for n in asks(k)])
+        done = records.feedback(k, k.store.get(rows[0]["id"]), "useful", now=clock[0])
+        subs_ = k.store.query("subscription")
+        listed = calendar_view.subscription_list(k, clock[0])
+        check(f"discovery e2e {source.partition(':')[0]}: yes tracks it at that price, it is in the calendar read with its next renewal, the suggestion closes",
+              len(subs_) == 1 and subs_[0]["payload"]["amount_minor"] == 1000 and subs_[0]["state"] == "active"
+              and [(i["name"], i["amount"]) for i in listed["items"]] == [("OpenCode Go", "10.00")] and listed["summary"]["next_renewal"]["date"] == "2026-12-27"
+              and k.store.get(rows[0]["id"])["state"] == "accepted", [done, listed["summary"]])
+        pk2 = k.build_packet("patrol", clock[0])
+        mail(k, pk2, "m2")
+        mail(k, pk2, "m3", name="OpenCode")
+        k.tick()
+        check(f"discovery e2e {source.partition(':')[0]}: a second mail for the same name asks nothing (one suggestion row, one notice)", len(k.store.query("suggestion")) == 1 and len(asks(k)) == 1, None)
+
+    # 2. already tracked by the user -> nothing
+    k, pk = world("tracked")
+    subs.add(k, {"name": "OpenCode Go", "amount": "10.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-12-27"}, source="chat", now=clock[0])
+    mail(k, pk, "t1")
+    k.tick()
+    check("discovery e2e: a renewal mail for a subscription the user already tracks makes no suggestion and no ask", not k.store.query("suggestion") and not asks(k), None)
+
+    # 3. no price, and bad prices: kept without one; yes refused; subscription_create path closes it (kernel side of the user's own price)
+    k, pk = world("noprice")
+    mail(k, pk, "n1", amount="ten dollars", currency="USD")
+    sug = pending(k)[0]
+    err = refused(lambda: records.feedback(k, k.store.get(sug["id"]), "useful", now=clock[0]))
+    check("discovery e2e: no/bad price -> suggestion without one; yes is refused asking for the amount and nothing is tracked",
+          "amount_minor" not in sug["payload"] and err and "amount" in err and not k.store.query("subscription") and k.store.get(sug["id"])["state"] == "pending", [err, sug["payload"]])
+    subs.add(k, {"name": "OpenCode Go", "amount": "15.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-12-27"}, source="chat", now=clock[0])
+    check("discovery e2e: the user's own price from chat then closes the suggestion", k.store.get(sug["id"])["state"] == "accepted", None)
+
+    # 4. No -> never again, even after the 7-day expiry; and an unanswered one that expires is not asked again either
+    k, pk = world("no")
+    mail(k, pk, "o1")
+    first = pending(k)[0]
+    records.feedback(k, k.store.get(first["id"]), "not_useful", now=clock[0])
+    clock[0] += 8 * D
+    k.tick()
+    pk = k.build_packet("patrol", clock[0])
+    mail(k, pk, "o2")
+    check("discovery e2e: after No the name is not asked again, not even after 8 days", not pending(k) and len(k.store.query("suggestion")) == 1, k.store.query("suggestion"))
+    k, pk = world("expire")
+    mail(k, pk, "e1")
+    k.tick()
+    clock[0] += 8 * D
+    k.tick()
+    st = k.store.query("suggestion")[0]["state"]
+    pk = k.build_packet("patrol", clock[0])
+    mail(k, pk, "e2", on=clock[0] + 3 * D)
+    check("discovery e2e: an ask that nobody answered expires after 7 days and the name is still never asked a second time",
+          st == "expired" and not pending(k) and len(k.store.query("suggestion")) == 1 and len(asks(k)) == 1, [st, k.store.query("suggestion")])
+    clock[0] = local(2026, 12, 24)
+
+    # 5. forget -> later mail asks nothing (already in the main part; here through a tick and a new packet too)
+    k, pk = world("forget")
+    mail(k, pk, "f1", amount="10.00", currency="USD")
+    records.forget(k, k.store.get(pending(k)[0]["id"]), now=clock[0])
+    k.tick()
+    pk = k.build_packet("patrol", clock[0])
+    mail(k, pk, "f2")
+    check("discovery e2e: forget the suggestion, tick, a later mail in a new packet asks nothing", not pending(k) and len(k.store.query("suggestion")) == 1 and all(n["state"] in ("withdrawn", "expired") for n in asks(k)), [n["state"] for n in asks(k)])
+
+    # 6. switches
+    for label, prefs in (("subscription_discovery off", {"subscription_discovery": False}), ("subscriptions off", {"subscriptions": False})):
+        k, pk = world("sw-" + label.replace(" ", "-").replace("_", "-"), **prefs)
+        mail(k, pk, "s1", amount="10.00", currency="USD")
+        k.tick()
+        check(f"discovery e2e: {label} -> no suggestion, no ask", not k.store.query("suggestion") and not asks(k), None)
+
+    # 8. a dated row from the same mail never stores an amount
+    k, pk = world("dated")
+    k.observe(pk["id"], "mail:me@example.com", [{"title": "Go in Default renews on Dec 27", "upstream_id": "d1", "ts": clock[0] - 3600, "dated": {"type": "renews", "at": renews},
+                                                  "subscription": {"name": "OpenCode Go", "interval_count": 1, "interval_unit": "month", "on": renews, "amount": "10.00", "currency": "USD"}}],
+              now=clock[0])
+    rows = k.store.query("dated")
+    flat = json.dumps([r["payload"] for r in rows])
+    check("discovery e2e: the dated row keeps its date and no amount, price or currency (the suggestion holds it)",
+          len(rows) == 1 and "amount" not in flat and "10.00" not in flat and "1000" not in flat and "USD" not in flat and pending(k)[0]["payload"]["amount_minor"] == 1000, rows[0]["payload"] if rows else None)
+
+    # 9. two mails in one packet for different services: one pending email ask; the second waits and is asked after the first is answered
+    k, pk = world("two")
+    k.observe(pk["id"], "mail:me@example.com", [
+        {"title": "OpenCode renews", "upstream_id": "w1", "ts": clock[0], "subscription": {"name": "OpenCode Go", "interval_count": 1, "interval_unit": "month", "on": renews}},
+        {"title": "Mapbox renews", "upstream_id": "w2", "ts": clock[0], "subscription": {"name": "Mapbox Pro", "interval_count": 1, "interval_unit": "month", "on": renews}}], now=clock[0])
+    k.tick()
+    check("discovery e2e: two services in one packet -> one pending email ask, one notice", [e["payload"]["name"] for e in pending(k)] == ["OpenCode Go"] and len(asks(k)) == 1, pending(k))
+    records.feedback(k, k.store.get(pending(k)[0]["id"]), "not_useful", now=clock[0])
+    mail(k, pk, "w3", name="Mapbox Pro")
+    k.tick()
+    check("discovery e2e: once the first is answered the second service is asked on its next mail", [e["payload"]["name"] for e in pending(k)] == ["Mapbox Pro"] and len(asks(k)) == 2, pending(k))
+
+    # 10. restart safety: the same observe and the same submit again
+    k, pk = world("restart")
+    mail(k, pk, "r1", amount="10.00", currency="USD")
+    refs = [{"candidate_ref": r["ref"], "verdict": "skip"} for r in k.store.get(pk["id"])["payload"]["observed"]]
+    k.submit(pk["id"], refs, now=clock[0])
+    again = mail(k, pk, "r1", amount="10.00", currency="USD")
+    k.submit(pk["id"], refs, now=clock[0])
+    k.tick()
+    k.tick()
+    check("discovery e2e: the same mail observed again and the same submit rerun add no second suggestion or ask",
+          len(k.store.query("suggestion")) == 1 and len(asks(k)) == 1, [again, k.store.query("suggestion")])
+
+    # the bare-number price rule: amount_in never takes a bare number; bare_number only the whole reply equal to the amount
+    ok, bare = subs.amount_in, subs.bare_number
+    check("discovery e2e: amount_in never accepts a bare whole number; bare_number accepts only a whole reply equal to the amount",
+          not ok("15", "15") and not ok("15th", "15") and ok("$15 a month", "15") and ok("1,5", "1.5")
+          and bare("15", "15") and bare(" 15 ", "15.00") and bare("1,5", "1.5") is False and not bare("15", "1.5") and not bare("15", "5") and not bare("15 days", "15")
+          and not bare("the 15", "15") and not bare("15th", "15") and not bare("15 16", "15") and not bare("", "15") and not bare("renews on 27", "27"), None)
+    # awaiting_price: only while a priceless mail suggestion has a live ask, and only in the profile's own currency
+    k, pk = world("awaiting")
+    mail(k, pk, "a1", amount="lots", currency="USD")
+    before = suggestions.awaiting_price(k, "OpenCode Go", None)
+    k.tick()
+    after = suggestions.awaiting_price(k, "OpenCode Go", None)
+    check("discovery e2e: a bare number can only answer a priceless mail suggestion whose ask is live, for that name, in the profile currency",
+          before is False and after is True and suggestions.awaiting_price(k, "OpenCode", "USD") and not suggestions.awaiting_price(k, "Mapbox Pro", None)
+          and not suggestions.awaiting_price(k, "OpenCode Go", "EUR"), [before, after])
+    kp, pkp = world("awaiting-price")
+    mail(kp, pkp, "a2", amount="10.00", currency="USD")
+    kp.tick()
+    check("discovery e2e: a suggestion that already has a price is not awaiting one", not suggestions.awaiting_price(kp, "OpenCode Go", None), None)
+    return k
