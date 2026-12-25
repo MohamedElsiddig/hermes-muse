@@ -421,11 +421,13 @@ const MUSE_CSS = `
 .muse-cal-card::after{left:15px;right:15px;bottom:-10px;z-index:-2}
 .muse-cal-rings{position:absolute;left:20px;right:20px;top:-12px;display:flex;justify-content:space-between;pointer-events:none;z-index:3}
 .muse-cal-rings svg{display:block;width:9px;height:26px}
-.muse-cal-wrap{position:relative;touch-action:pan-y;user-select:none}
+.muse-cal-wrap{position:relative;touch-action:pan-y}
+@media (pointer:coarse){.muse-cal-wrap{user-select:none}}
 .muse-cal-page{background:var(--cal-paper)}
 .muse-cal-page.over{position:absolute;left:0;right:0;top:0;z-index:4}
 .muse-cal-head{display:flex;align-items:center;justify-content:space-between;padding:0 2px 2px 8px}
 .muse-cal-month{margin:0;font-size:1.15rem;font-weight:700;line-height:1.3}
+.muse-cal-title{display:flex;align-items:center;gap:4px;min-width:0}.muse-cal-title .muse-btn{height:28px;padding:0 8px;font-size:.85rem}
 .muse-cal-month span{font-weight:400;color:var(--muse-muted)}
 .muse-cal-nav{display:flex}
 .muse-cal-nav button{display:grid;place-items:center;width:var(--muse-ctl);height:var(--muse-ctl);padding:0;border:0;border-radius:999px;background:none;color:var(--muse-muted);cursor:pointer}
@@ -522,7 +524,8 @@ button.muse-cal-cell:hover{background:var(--muse-hover)}
 .muse-cal-picks button:hover{background:var(--muse-hover)}
 .muse-cal-picks button{display:inline-flex;align-items:center;gap:8px;padding-left:6px}
 .muse-cal-picks .muse-cal-ic{--t:22px;width:22px;height:22px}
-@media (max-width:600px){.muse-cal-form{grid-template-columns:minmax(0,1fr)}.muse-cal-picks button{height:44px}}
+@media (max-width:600px){.muse-cal-form{grid-template-columns:minmax(0,1fr)}.muse-cal-picks button{height:44px}
+  .muse-cal-sw{gap:14px}.muse-cal-sw label::before{content:"";position:absolute;inset:-7px}.muse-cal-title .muse-btn{min-height:44px}}
 .muse-cal-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
 .muse-cal-stat{padding:10px 12px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);min-width:0}
 .muse-cal-stat b{display:block;font-size:1rem;font-variant-numeric:tabular-nums}
@@ -1332,16 +1335,16 @@ function museRoll(r, dir) {
   const H = over.offsetHeight, W = card.offsetWidth, ch = Math.round(Math.max(48, H * .21)), wrapTop = wrap.offsetTop, tilt = Math.max(3, W * .012);
   curl.style.height = ch + 'px';
   const start = wrapTop + H - ch * .45, end = -(card.getBoundingClientRect().top - hero.getBoundingClientRect().top) - ch * .7;
-  const rows = [...over.querySelectorAll('.muse-cal-fr')];
+  const rows = [...over.querySelectorAll('.muse-cal-fr')].map(el => ({el, top: el.offsetTop, h: el.offsetHeight + 34}));  // read layout once, not every frame
   const frame = p => {
     const top = start + (end - start) * p, edge = top - wrapTop;
     over.style.clipPath = 'polygon(0 0,100% 0,100% ' + Math.max(0, Math.min(H, edge - tilt)) + 'px,0 ' + Math.max(0, Math.min(H, edge + tilt)) + 'px)';
     curl.style.top = top + 'px';
     curl.style.transform = 'rotate(' + (-Math.atan2(2 * tilt, W) * 180 / Math.PI).toFixed(2) + 'deg)';
     curl.style.opacity = p > .9 ? String(Math.max(0, (1 - p) / .1)) : '1';
-    for (const row of rows) {  // foreshortening: rows just above the edge squeeze toward the top
-      const near = edge - row.offsetTop, h = row.offsetHeight + 34;
-      row.style.transform = near < h && near > 0 ? 'scaleY(' + Math.max(.35, near / h).toFixed(3) + ')' : '';
+    for (const {el, top, h} of rows) {  // foreshortening: rows just above the edge squeeze toward the top
+      const near = edge - top;
+      el.style.transform = near < h && near > 0 ? 'scaleY(' + Math.max(.35, near / h).toFixed(3) + ')' : '';
     }
   };
   const [from, to] = dir > 0 ? [0, 1] : [1, 0], ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
@@ -1434,7 +1437,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const followupsToken = React.useRef(0);
     // Calendar: cal = {identity, status, data, error, stage} (stage drives the month change); calSheet is the one open <dialog>.
     const [cal, setCal] = React.useState(null);
-    const calToken = React.useRef(0), calBusy = React.useRef(false), calDom = React.useRef({}), calRefs = React.useRef({}), calRoll = React.useRef(null), calSwipe = React.useRef(null);
+    const calToken = React.useRef(0), calMoveToken = React.useRef(0), calBusy = React.useRef(false), calDom = React.useRef({}), calRefs = React.useRef({}), calRoll = React.useRef(null), calSwipe = React.useRef(null);
     const [calUi, setCalUi] = React.useState(() => ({filter: museCalFilter(), sort: 'date', menu: false}));
     const [calSheet, setCalSheet] = React.useState(null);
     const [calSubs, setCalSubs] = React.useState(null);
@@ -1897,8 +1900,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     // Calendar: GET /calendar for one month; every write goes through an existing route and the month reloads after it, so the server decides what shows.
     const calLive = () => cal && cal.identity === manageIdentity ? cal : null;
     async function loadCal(month) {
-      const captured = manageIdentity, token = ++calToken.current;
-      const stale = () => calToken.current !== token || manageActive.current !== captured || !scope.current();
+      const captured = manageIdentity, token = ++calToken.current, moves = calMoveToken.current;
+      const stale = () => calToken.current !== token || calMoveToken.current !== moves || manageActive.current !== captured || !scope.current();
       setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {identity: captured, status: 'loading', data: null, error: '', stage: null});
       try {
         const data = await request('/calendar' + (month ? '?month=' + month : ''), scope);
@@ -1908,21 +1911,22 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           : {identity: captured, status: 'error', data: null, error: museErrorText(e), stage: null});
       }
     }
-    async function goMonth(dir) {
+    // dir is -1/+1; month (Today) jumps straight to that month. Its own token: a reload after a write never cancels a month change.
+    async function goMonth(dir, month) {
       const c = calLive();
       if (!c || c.status !== 'ready' || c.stage || calBusy.current) return;  // input is ignored while a change runs
-      const captured = manageIdentity, token = ++calToken.current;
+      const captured = manageIdentity, token = ++calMoveToken.current;
       calBusy.current = true;
       let rolling = false;
       try {
-        const data = await request('/calendar?month=' + museCalShift(c.data.month, dir), scope);
-        if (calToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const data = await request('/calendar?month=' + (month || museCalShift(c.data.month, dir)), scope);
+        if (calMoveToken.current !== token || manageActive.current !== captured || !scope.current()) return;
         const d = calDom.current, old = d.wrap && d.wrap.querySelector('.muse-cal-page');
         rolling = Boolean(old && d.card && d.hero) && !museReduced();
         calRoll.current = rolling ? {clone: old.cloneNode(true), height: d.wrap.offsetHeight} : null;
         setCal(prev => ({...prev, data, error: '', stage: rolling ? {id: token, phase: 0, dir, old: prev.data} : null}));
       } catch (e) {
-        if (calToken.current === token) setCal(prev => prev && {...prev, error: museErrorText(e)});
+        if (calMoveToken.current === token) setCal(prev => prev && {...prev, error: museErrorText(e)});
       } finally {
         if (!rolling) calBusy.current = false;
       }
@@ -1955,7 +1959,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         loadCal(c && c.data ? c.data.month : null);
         return value || {};
       } catch (e) {
-        if (!stale()) setCalAct(p => ({...p, pending: false, error: museErrorText(e)}));
+        if (stale()) return null;
+        setCalAct(p => ({...p, pending: false, error: museErrorText(e)}));
+        const status = museStatus(e);
+        if (status === 404 || status === 409) { loadCal(c && c.data ? c.data.month : null); if (calSubsLive()) loadSubs(); }  // changed elsewhere: show it as it is now
         return null;
       } finally {
         calPending.current = false;
@@ -1974,7 +1981,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       const c = cal && cal.identity === manageIdentity && cal.status === 'ready' ? cal : null;
       loadCal(c ? c.data.month : null);
       if (!calLogos) request('/logos.json', scope).then(v => { if (scope.current() && v && v.icons) setCalLogos(v); }).catch(() => {});  // no logos: letter tiles
-      return () => { calToken.current++; };
+      return () => { calToken.current++; calMoveToken.current++; };
     }, [tab, goalsView, scope.key, ready]);
     // The month change, after the prototype: 0 roll-up (700 ms), 1 digit roll + label out (160 ms), 2 label in, 3 list scroll (from 1100 ms), then done.
     React.useEffect(() => {
@@ -2037,7 +2044,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     React.useEffect(() => {
       const ends = Object.values(calAct.results).map(r => r.undo_until).filter(t => typeof t === 'number' && t * 1000 > Date.now());
       if (!ends.length) return;
-      const timer = setTimeout(() => setCalAct(p => ({...p})), Math.min(...ends) * 1000 - Date.now() + 250);
+      const timer = setTimeout(() => setCalAct(p => ({...p, results: Object.fromEntries(Object.entries(p.results).filter(([, r]) => !(r.undo_until * 1000 <= Date.now())))})),
+        Math.min(...ends) * 1000 - Date.now() + 250);
       return () => clearTimeout(timer);
     }, [calAct]);
     // Today's "Coming up" reads what is queued; GET /preview issues no packet.
@@ -2755,7 +2763,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       if (name === 'dlg' && node && !node.museWired) {
         node.museWired = true;
         node.addEventListener('close', () => setCalSheet(null));
-        node.addEventListener('click', e => { if (e.target === node) node.close(); });  // a click on the backdrop
+        // Close on the backdrop only when the press began there too: a drag out of a field must not lose the form.
+        node.addEventListener('pointerdown', e => { node.museDown = e.target === node; });
+        node.addEventListener('click', e => { if (e.target === node && node.museDown) node.close(); node.museDown = false; });
       }
     });
     const calSvg = (paths, width) => icon(paths.map((p, i) => typeof p === 'string' ? h('path', {key: i, d: p}) : h(p[0], {key: i, ...p[1]})), {strokeWidth: width || 2});
@@ -2791,7 +2801,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const calOpen = s => { if (cal && cal.stage) return; setCalAct(p => ({...p, error: '', confirm: ''})); setCalSheet(s); };
     const calSubsLive = () => calSubs && calSubs.identity === manageIdentity ? calSubs : null;
     const openSub = (id, back, prefill) => { if (id && !(calSubsLive() && calSubsLive().status === 'ready')) loadSubs(); calOpen({kind: 'form', id: id || '', prefill, back: back || null, form: null}); };
-    const openItem = (i, back) => i.kind === 'subscription' ? openSub(i.ref, back) : calOpen({kind: 'item', id: i.id, item: i, back: back || null, evidence: ''});
+    const openItem = (i, back) => {
+      if (i.kind === 'subscription') return openSub(i.ref, back);
+      const r = calAct.results[i.ref];  // a result without a live Undo is only for the sheet that made it
+      if (r && !(r.undo_until * 1000 > Date.now())) setCalAct(p => { const results = {...p.results}; delete results[i.ref]; return {...p, results}; });
+      calOpen({kind: 'item', id: i.id, item: i, back: back || null, evidence: ''});
+    };
     const openManage = () => { loadSubs(); calOpen({kind: 'manage', id: 'manage', q: '', status: 'all'}); };
     const calRow = (i, today, back) => {
       const [side, tone] = museCalSide(i);
@@ -2822,7 +2837,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       const [y, m] = data.month.split('-').map(Number), byDay = {};
       for (const cell of museCalWeeks(data.month).flat()) if (!cell.out) byDay[cell.iso] = calDayItems(data, cell.iso);
       return h('div', {key: data.month, className: 'muse-cal-page'},
-        h('div', {className: 'muse-cal-head muse-cal-fr'}, h('h2', {className: 'muse-cal-month', 'aria-live': 'polite'}, MUSE_CAL_MONTHS[m - 1] + ' ', h('span', null, y)),
+        h('div', {className: 'muse-cal-head muse-cal-fr'}, h('div', {className: 'muse-cal-title'}, h('h2', {className: 'muse-cal-month', 'aria-live': 'polite'}, MUSE_CAL_MONTHS[m - 1] + ' ', h('span', null, y)),
+          !data.current && button('Today', () => goMonth(data.month < data.today.slice(0, 7) ? 1 : -1, data.today.slice(0, 7)), false, 'text', {'aria-label': 'Go to this month'})),
           h('div', {className: 'muse-cal-nav'}, h('button', {type: 'button', 'aria-label': 'Previous month', onClick: () => goMonth(-1)}, calIcon.prev()),
             h('button', {type: 'button', 'aria-label': 'Next month', onClick: () => goMonth(1)}, calIcon.next()))),
         h('div', {role: 'grid', 'aria-label': MUSE_CAL_MONTHS[m - 1] + ' ' + y},
@@ -2867,7 +2883,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         dl = [['Date', words + ' · every year'], ['Kind', museCalSide(i)[0]]];
         acts = [can('drop') && act('Remove', () => ask('drop:' + i.ref))];
       }
-      if (res) {
+      if (res && !(res.undo_until * 1000 <= Date.now())) {  // once the Undo window ends the item's own actions come back
         const undo = canWrite && res.undo_until * 1000 > Date.now();
         acts = [h('span', {key: 'said', role: 'status', className: 'muse-sub', style: {margin: '0 auto 0 0'}}, calResult(res, i.kind)),
           undo && act('Undo', () => i.kind === 'goal' ? goal('reopen') : follow('undo'), 'secondary', {'aria-label': 'Undo: ' + i.title})];
@@ -3036,8 +3052,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             h('div', {className: 'muse-cal-card', ref: calRef('card')}, calRings(),
               // A horizontal swipe changes the month (left = next); the page still scrolls vertically (touch-action: pan-y).
               h('div', {className: 'muse-cal-wrap', ref: calRef('wrap'),
-                onPointerDown: e => { calSwipe.current = {x: e.clientX, y: e.clientY}; },
+                onPointerDown: e => { calSwipe.current = e.pointerType === 'touch' ? {x: e.clientX, y: e.clientY} : null; },  // decision 7.8: a finger swipe, never a mouse drag
+                onPointerCancel: () => { calSwipe.current = null; },
                 onPointerUp: e => {
+                  if (e.pointerType !== 'touch') return;
                   const p = calSwipe.current, dx = p ? e.clientX - p.x : 0, dy = p ? e.clientY - p.y : 0;
                   calSwipe.current = Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) ? {swiped: Date.now()} : null;
                   if (calSwipe.current) goMonth(dx < 0 ? 1 : -1);
