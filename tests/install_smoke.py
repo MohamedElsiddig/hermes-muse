@@ -24,7 +24,7 @@ def main():
                 raise AssertionError(completed.stdout + "\n" + completed.stderr)
             return completed.stdout
 
-        output = run("-m", "hermes_cli.main", "plugins", "install", "xiaohei-info/hermes-muse", "--enable")
+        output = run("-m", "hermes_cli.main", "plugins", "install", "MohamedElsiddig/hermes-muse", "--enable")
         assert "Bot Chat" in output, output
         assert (home / "plugins/hermes-muse/plugin.yaml").exists()
         # First real host load; installation alone need not have a live host to initialize.
