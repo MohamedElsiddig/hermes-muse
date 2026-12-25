@@ -469,6 +469,23 @@ def goals_part(base):
           and k.store.get(f"goal:{d_undo}")["state"] == "done"
           and d_chat_undo.status_code == 409 and d_cancel_after.status_code == 409,
           [d_undone.text, detail(d_edited), detail(d_chat_undo), detail(d_cancel_after)])
+    # D48 review: an old mark (no `to`) still reopens a cancelled goal; a mark naming another state, or an older revision, is a 409
+    old_mark, wrong_to, stale_rev = mk("Old mark"), mk("Wrong to"), mk("Stale revision")
+    for slug_ in (old_mark, wrong_to, stale_rev):
+        goals.cancel_here(k, slug_, t0)
+    rev = lambda s_: goals.read(home, s_)[0]["revision"]
+    marks_now = k.store.meta("goal_undo", {})
+    k.store.set_meta("goal_undo", {**marks_now, old_mark: {"at": t0, "revision": rev(old_mark)},
+                                   wrong_to: {"at": t0, "revision": rev(wrong_to), "to": "done"},
+                                   stale_rev: {"at": t0, "revision": rev(stale_rev) - 1, "to": "cancelled"}})
+    reopened_old = goals.reopen_here(k, old_mark, t0 + 1)
+    wrong_msg, stale_msg = (refused(goals.reopen_here, k, s_, t0 + 1) for s_ in (wrong_to, stale_rev))
+    check("D48 review: a mark without `to` still reopens a cancelled goal; a mark whose `to` differs from the goal's state, or whose revision "
+          "is not the file's, is refused and the goal stays cancelled",
+          reopened_old is True and goals.read(home, old_mark)[0]["status"] == "active"
+          and wrong_msg and "reopen it in chat" in wrong_msg and stale_msg and "reopen it in chat" in stale_msg
+          and all(goals.read(home, s_)[0]["status"] == "cancelled" for s_ in (wrong_to, stale_rev)),
+          [reopened_old, wrong_msg, stale_msg])
     # the race: the mirror says active, GOAL.md already says cancelled (or done); the write re-checks under the lock
     goals.update(k, d_race, {"status": "cancelled"}, by="user", now=t0)
     stale_mirror(d_race, "active")
