@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset)."""
+feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions CSV import and export)."""
 
 import importlib.util
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 # Dashboard imports this file independently of the CLI plugin package.
 _root = Path(__file__).resolve().parent.parent
@@ -43,6 +43,7 @@ _goals = __import__(_package + ".kernel.goals", fromlist=["cancel_here", "done_h
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
 _ops = __import__(_package + ".kernel.ops", fromlist=["wake", "allow_again"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
+_subscriptions = __import__(_package + ".kernel.subscriptions", fromlist=["import_csv"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
 _kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
 router = APIRouter()
@@ -742,6 +743,39 @@ def annual_dates(selected_profile: str | None = None, cursor: str | None = None,
     home_dir = home(selected_profile)
     limit_n, cursor_v = _query_limit(limit), _query_cursor(cursor)
     return read(_views.Views(home_dir).annual_dates, cursor=cursor_v, limit=limit_n)
+
+
+def _subscriptions_import_action(home_dir, csv_text, confirm):
+    return JSONResponse(_kernel_call(_subscriptions.import_csv, _kernel_for(home_dir), csv_text, confirm, time.time()), headers=NO_STORE)
+
+
+@router.post("/subscriptions/import")
+async def subscriptions_import(request: Request):
+    """Preview (confirm false, writes nothing) or import (confirm true) a CSV of subscriptions; the UI sends the same text twice."""
+    try:
+        home_dir = _write_prelude(request)
+        body = _json_object(await _read_body(request))
+        for key in body:
+            if key not in ("csv", "confirm"):
+                fail(400, "invalid_argument", f"{key} is not accepted here; only csv and confirm", field=key)
+        if not isinstance(body.get("csv"), str):
+            fail(400, "invalid_argument", "csv must be the file's text", field="csv")
+        if type(body.get("confirm")) is not bool:
+            fail(400, "invalid_argument", "confirm must be true or false", field="confirm")
+        return await run_in_threadpool(_subscriptions_import_action, home_dir, body["csv"], body["confirm"])
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse subscriptions import failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the subscriptions import")
+
+
+@router.get("/subscriptions/export.csv")
+def subscriptions_export(selected_profile: str | None = None):
+    text = read(_views.Views(home(selected_profile)).subscriptions_csv)
+    if text is None:
+        raise HTTPException(404, "Muse data not available", headers=NO_STORE)
+    return Response(text, media_type="text/csv; charset=utf-8", headers={**NO_STORE, "Content-Disposition": 'attachment; filename="muse-subscriptions.csv"'})
 
 
 @router.post("/notices/{id}/feedback")
