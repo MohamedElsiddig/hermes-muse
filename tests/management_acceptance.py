@@ -627,7 +627,8 @@ def main(base):
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
     check("M0 route allowlist: every route GET/HEAD except the write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
-          and not ((write_paths - {"/subscriptions"}) & {p for p, m in routes if set(m) & {"GET", "HEAD"}})  # /subscriptions lists (GET) and adds (POST)
+          and not ((write_paths - {"/subscriptions"}) & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
+          and {m for p, ms in routes if p == "/subscriptions" for m in ms} - {"HEAD"} == {"GET", "POST"}  # the one path that lists and adds
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
           <= {p for p, _ in routes}
           and api_caps.get("writes") == ["preferences"] and "read_only" not in api_caps

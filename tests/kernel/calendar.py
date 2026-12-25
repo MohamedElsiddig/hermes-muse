@@ -113,6 +113,23 @@ def part_calendar(base):
     check("calendar series: a weekly reminder shows every Monday of January, only the current occurrence (28 Dec) offers actions, and later occurrences carry none",
           [i["date"][8:] for i in of(s, "reminder")] == ["04", "11", "18", "25"] and all(i["actions"] == [] for i in of(s, "reminder"))
           and of(view(wk), "reminder")[0]["actions"] == ["done", "snooze", "drop"] and of(view(wk), "reminder")[0]["series"] is True, [i["date"] for i in of(s, "reminder")])
+    # a spaced review is one item, not a daily series; a malformed repeat cannot break the month
+    sp = world("spaced")
+    due = local(2026, 12, 29, 9)
+    commitments.add(sp, "chat:spaced", what="Keep Spanish fresh", due_at=due, timed=True, extra=commitments.extras({"repeat": "spaced"}, due, sp.tz()), now=clock[0])
+    bd = local(2026, 12, 30, 9)
+    bad = commitments.add(sp, "chat:bad", what="Broken series", due_at=bd, timed=True, extra=commitments.extras({"repeat": "week"}, bd, sp.tz()), now=clock[0])
+    patch(sp.store, bad["id"], payload={"repeat": {"at": "09:00"}}, reason="test", now=clock[0])  # a row some other writer left malformed
+    svw, sjan = view(sp), view(sp, "2027-01")
+    check("calendar series: a spaced review is one item (also in later months, where it has none) and a malformed repeat shows its current occurrence only, the month still renders",
+          [i["title"] for i in of(svw, "reminder")] == ["Keep Spanish fresh", "Broken series"] and of(sjan, "reminder") == [], [i["title"] for i in of(svw, "reminder")])
+    # with `subscriptions` off the calendar, like the tick, does not let a subscription cover the mail renewal
+    nosub = world("cover-off", subscriptions=False)
+    pkc = nosub.build_packet("patrol", clock[0])
+    nosub.observe(pkc["id"], "mail:work", [{"title": "iCloud", "upstream_id": "i1", "dated": {"type": "renews", "at": local(2026, 12, 30)}}], now=clock[0])
+    add(nosub, "iCloud", "2.99", "2026-12-30")
+    check("calendar merge: with the subscriptions switch off the mail renewal is not covered (both items show, as the tick agrees)",
+          sorted(k_ for k_, _ in [(i["kind"], i["title"]) for i in view(nosub)["items"] if i["date"] == "2026-12-30"]) == ["renewal", "subscription"], None)
     # a second currency stays on its own line; the profile currency leads
     two = world("two", subscription_currency="USD")
     add(two, "Desk", "40.00", "2026-12-29", currency="AED")
@@ -156,3 +173,5 @@ def part_logos():
     check("logos: 42 bundled icons, each with a hex colour and a path; every alias and quick pick resolves to a bundled icon",
           len(data["icons"]) == 42 and all(len(v["hex"]) == 6 and v["path"][:1] in ("M", "m") for v in data["icons"].values())
           and all(a in data["icons"] for a in data["aliases"].values()) and all(logos.slug(p["name"]) in data["icons"] for p in data["picks"]), None)
+    check("logos: every quick pick carries the slug the matcher gives its name, so the browser never matches names itself",
+          all(p.get("slug") == logos.slug(p["name"]) for p in data["picks"]), [p["name"] for p in data["picks"] if p.get("slug") != logos.slug(p["name"])])
