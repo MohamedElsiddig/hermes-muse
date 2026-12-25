@@ -139,7 +139,7 @@ With `interactive` (on by default) a due reminder, open loop or annual date is c
 - **Why**: "why did I get this?" or "why didn't I hear about X?" is answered in one plain sentence from Muse's decision log, also shown next to recent notices.
 - **Spaced review**: "help me keep X fresh" asks you about X after 1, 3, 7 and 21 days; for a weekly plan or learning goal Muse may offer one daily practice reminder.
 - **Keep in touch** (`keep_in_touch`, off) nudges at most once a day about a person page with a `Cadence: every 2 weeks` line; **Decision review** (`decision_review`, off) asks on a DECISIONS.md entry's `Review:` date whether it still holds and never edits the file.
-- **Subscriptions** (`subscriptions`, on, `subscription_currency`, USD): say "I pay $15.99 a month for Netflix" and Muse offers once to track it, then reminds you 7 days and 1 day before each renewal and adds a Renewals line to the morning Briefing. Prices and dates are only what you say, never read from mail; totals are code-made sums per currency; CSV import and export on the Dashboard. It never pays, cancels or changes a plan.
+- **Subscriptions** (`subscriptions`, on, `subscription_currency`, USD): say "I pay $15.99 a month for Netflix" and Muse offers once to track it, then reminds you 7 days and 1 day before each renewal and adds a Renewals line to the morning Briefing. Prices and dates are only what you say, never read from mail; totals are code-made sums per currency; CSV import and export on the Dashboard, and a Calendar tab under Goals that shows the month's renewals, reminders, dates and goal deadlines with what is left to pay (the total counts subscriptions only) and a Manage sheet to add, pause, cancel or forget them. Known services show their logo. It never pays, cancels or changes a plan.
 - **Travel, renewals and trials** (`travel`, `renewals`, off): dates from the mail the patrol already reads become reminders (departure, check-in, return; trial end, renewal, expiry), dates only, never amounts or codes; Muse never pays, cancels or books.
 - **Background model** (`background_model`, `background_provider`, empty): the AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. Chat, nightly review, research and weekly summaries always use your main model, and Health warns if the routine checks start failing on it.
 
@@ -226,3 +226,7 @@ The full list, with what runs without Hermes, is in [ACCEPTANCE.md](docs/ACCEPTA
 The official Hermes plugin catalog lists the upstream project; install this fork with the command above.
 
 MIT licensed.
+
+## Notices
+
+Service logos in the Calendar come from [Simple Icons](https://simpleicons.org) 16.41.0 (CC0 1.0), bundled in `hermes_muse/data/logos.json`; nothing is fetched at run time. All product names and logos are trademarks of their owners; used only to identify the service. See `NOTICE`.

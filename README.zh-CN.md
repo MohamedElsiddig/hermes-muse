@@ -133,7 +133,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 - **为什么**：“为什么收到这条？”“为什么没告诉我 X？”由 Muse 的决定日志用一句白话回答，最近通知旁边也会显示。
 - **间隔复习**：说“help me keep X fresh”，Muse 会在 1、3、7、21 天后问你；你定下每周计划或学习目标时，Muse 可能提议一条每日练习提醒。
 - **保持联系**（`keep_in_touch`，默认关）：人物页写上 `Cadence: every 2 weeks`，久未联系时每天最多提醒一次；**决定复盘**（`decision_review`，默认关）：DECISIONS.md 条目带 `Review:` 日期时，到期问一句是否仍然成立，从不修改文件。
-- **订阅**（`subscriptions`，默认开；`subscription_currency`，默认 USD）：说一句“I pay $15.99 a month for Netflix”，Muse 会问一次要不要记录，之后在每次续订前 7 天和 1 天提醒你，并在早间 Briefing 加一行 Renewals。价格和日期只取你自己说的，从不从邮件读；合计由代码按币种求和；Dashboard 可导入、导出 CSV。Muse 从不付款、取消或更改套餐。
+- **订阅**（`subscriptions`，默认开；`subscription_currency`，默认 USD）：说一句“I pay $15.99 a month for Netflix”，Muse 会问一次要不要记录，之后在每次续订前 7 天和 1 天提醒你，并在早间 Briefing 加一行 Renewals。价格和日期只取你自己说的，从不从邮件读；合计由代码按币种求和；Dashboard 可导入、导出 CSV，Goals 下的 Calendar 标签按月显示续订、提醒、日期和目标截止日以及还要付多少（合计只算订阅），并可在管理面板添加、暂停、取消或遗忘订阅；已知服务显示其 logo。Muse 从不付款、取消或更改套餐。
 - **旅行、续订与试用**（`travel`、`renewals`，默认关）：patrol 本来就读的邮件里的日期变成提醒（出发、值机、返程；试用结束、续订、到期），只记日期，不记金额或确认码；Muse 从不付款、取消或预订。
 - **后台模型**（`background_model`、`background_provider`，默认空）：Muse 例行后台检查（查新邮件和消息、读聊天找提醒、准备 check-in、发送前复查和归并通知、写 Feed）所用的模型；留空则与聊天用同一个模型。聊天、夜间复盘、研究和周报始终用主模型；例行检查在它上面开始失败时 Health 会提示。
 
@@ -220,3 +220,7 @@ PYTHONPATH=<hermes-agent> <hermes python> tests/kernel_acceptance.py   # 以及�
 Hermes 官方插件目录收录的是上游项目；请用上面的命令安装本分支。
 
 MIT 许可。
+
+## 声明
+
+Calendar 里的服务 logo 来自 [Simple Icons](https://simpleicons.org) 16.41.0（CC0 1.0），打包在 `hermes_muse/data/logos.json`，运行时不抓取任何外部资源。All product names and logos are trademarks of their owners; used only to identify the service.（所有产品名称和标志均为其所有者的商标，仅用于标识该服务。）详见 `NOTICE`。
