@@ -319,6 +319,82 @@ def commitment_update_part(base):
           [unauth.status_code, detail(mig), detail(nodb), detail(corrupt)])
 
 
+def calendar_part(base):
+    """1.0.4: GET /calendar, GET /subscriptions, GET /logos.json and the subscription write routes the Manage sheet uses."""
+    home = make_home(base, "profile-cal", {"start_hour": 0, "end_hour": 24})
+    k = api._kernel_mod.Kernel(home)
+    k.store.meta("touch")  # open the Store so state-v2.db exists
+    with patched(home=lambda selected_profile=None: home):
+        today = client.get("/calendar").json()["today"]
+    month = today[:7]
+    body = {"name": "Netflix", "amount": "15.99", "currency": "USD", "interval_count": 1, "interval_unit": "month", "next_date": today}
+    with patched(write_home=lambda: home, home=lambda selected_profile=None: home):
+        unauth = client.post("/subscriptions", json=body)
+    with patched(write_home=lambda: home, home=lambda selected_profile=None: home, authorize=lambda request: None):
+        made = client.post("/subscriptions", json=body)
+        sid = made.json().get("id")
+        again = client.post("/subscriptions", json=body)
+        bad_field = client.post("/subscriptions", json={**body, "amount": "abc"})
+        no_quote_needed = made.status_code == 200 and made.json()["result"] == "created"
+        extra = client.post("/subscriptions", json={**body, "quote": "x"})
+        huge = client.post("/subscriptions", content=b"{" + b" " * 33000 + b"}")
+        sel = client.post("/subscriptions", params={"selected_profile": "x"}, json=body)
+        cal, listing, bad_month, logos = client.get("/calendar", params={"month": month}), client.get("/subscriptions"), client.get("/calendar", params={"month": "2026-13"}), client.get("/logos.json")
+        item = next((i for i in cal.json()["items"] if i["kind"] == "subscription"), {})
+        upd = client.post(f"/subscriptions/{sid}/update", json={"amount": "17.99"})
+        same = client.post(f"/subscriptions/{sid}/update", json={"amount": "17.99"})
+        empty_upd = client.post(f"/subscriptions/{sid}/update", json={})
+        unknown_f = client.post(f"/subscriptions/{sid}/update", json={"state": "paused"})
+        missing = client.post("/subscriptions/subscription:nope/update", json={"name": "x"})
+        paused = client.post(f"/subscriptions/{sid}/state", json={"state": "paused"})
+        cal_paused = client.get("/calendar", params={"month": month}).json()
+        bad_state = client.post(f"/subscriptions/{sid}/state", json={"state": "frozen"})
+        cancelled = client.post(f"/subscriptions/{sid}/state", json={"state": "cancelled"})
+        pause_cancelled = client.post(f"/subscriptions/{sid}/state", json={"state": "paused"})
+        undone = client.post(f"/subscriptions/{sid}/state", json={"state": "active"})
+        forget_body = client.post(f"/subscriptions/{sid}/forget", json={"x": 1})
+        forgot = client.post(f"/subscriptions/{sid}/forget")
+        forgot_again = client.post(f"/subscriptions/{sid}/forget")
+        after = client.get("/subscriptions").json()
+        revived = client.post("/subscriptions", json=body)
+    writes = (made, again, bad_field, extra, huge, sel, upd, same, empty_upd, unknown_f, missing, paused, bad_state, cancelled, pause_cancelled, undone, forget_body, forgot, forgot_again)
+    check("1.0.4 subscription routes: create without a quote (source dashboard), a repeat is existing, a bad amount names its field (400), unknown keys 400, 32 KiB 413, selected_profile 400, no token 401, all no-store",
+          unauth.status_code == 401 and no_quote_needed and made.json()["name"] == "Netflix" and again.json()["result"] == "existing"
+          and bad_field.status_code == 400 and bad_field.json()["detail"]["field"] == "amount" and extra.status_code == 400 and extra.json()["detail"]["field"] == "quote"
+          and huge.status_code == 413 and sel.status_code == 400 and all(r.headers.get("cache-control") == "no-store" for r in writes),
+          [r.status_code for r in writes])
+    check("1.0.4 subscription update/state/forget: update says updated then unchanged, an empty body or a state field is 400, an unknown id 404, pause hides it from the calendar, an unknown state 400, a cancelled one cannot be paused (409), reactivating is the cancel's Undo, forget needs no body, then 404 and gone from the list",
+          upd.json()["result"] == "updated" and same.json()["result"] == "unchanged" and empty_upd.status_code == 400 and unknown_f.status_code == 400
+          and missing.status_code == 404 and paused.json()["state"] == "paused" and not [i for i in cal_paused["items"] if i["kind"] == "subscription"]
+          and bad_state.status_code == 400 and cancelled.json()["state"] == "cancelled" and pause_cancelled.status_code == 409
+          and undone.json()["state"] == "active" and forget_body.status_code == 400 and forgot.json()["result"] == "forgotten"
+          and forgot_again.status_code == 404 and after["items"] == [] and revived.json()["result"] == "revived",
+          [r.status_code for r in writes])
+    check("1.0.4 GET /calendar: no-store, the subscription is one item on its day with its code-made amount, logo and no actions beyond edit, the total counts it, a bad month is 400, GET /subscriptions lists it with the summary",
+          cal.status_code == 200 and cal.headers["cache-control"] == "no-store" and item.get("amount") == "15.99" and item.get("logo") == "netflix"
+          and item.get("date") == today and item.get("paid") is False and cal.json()["totals"][0]["text"] == "USD 15.99" and bad_month.status_code == 400
+          and bad_month.json()["detail"]["field"] == "month" and listing.status_code == 200 and listing.json()["items"][0]["id"] == sid
+          and listing.json()["summary"]["active"] == 1 and listing.json()["summary"]["monthly_equivalent"][0]["text"] == "USD 15.99", [cal.status_code, item])
+    data = logos.json()
+    check("1.0.4 GET /logos.json: static and cacheable, 42 Simple Icons entries with hex and path, the alias table and the quick picks",
+          logos.status_code == 200 and "public" in logos.headers["cache-control"] and len(data["icons"]) == 42 and data["aliases"]["googleone"] == "google"
+          and all(set(v) == {"hex", "path"} for v in data["icons"].values()) and len(data["picks"]) == 14 and "CC0" in data["source"], logos.status_code)
+    home_n = make_home(base, "profile-cal-nodb", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_n, home=lambda selected_profile=None: home_n, authorize=lambda request: None):
+        empty_cal, empty_list, post_nodb, state_nodb, forget_nodb = (client.get("/calendar", params={"month": month}), client.get("/subscriptions"),
+                                                                     client.post("/subscriptions", json=body), client.post("/subscriptions/x/state", json={"state": "paused"}),
+                                                                     client.post("/subscriptions/x/forget"))
+    check("1.0.4 calendar and subscriptions without state-v2.db: reads are 200 and empty, writes are 404, and no database is created",
+          empty_cal.status_code == 200 and empty_cal.json()["empty"] is True and empty_cal.json()["items"] == [] and empty_cal.json()["totals"][0]["minor"] == 0
+          and empty_list.json() == {"items": [], "summary": None} and post_nodb.status_code == 404 and state_nodb.status_code == 404 and forget_nodb.status_code == 404
+          and not (home_n / "muse" / "state-v2.db").exists(), [empty_cal.status_code, post_nodb.status_code])
+    home_b = make_home(base, "profile-cal-b", {"start_hour": 0, "end_hour": 24})
+    api._kernel_mod.Kernel(home_b).store.meta("touch")
+    with patched(home=lambda selected_profile=None: {"b": home_b}.get(selected_profile, home)):
+        mine, theirs = client.get("/subscriptions"), client.get("/subscriptions", params={"selected_profile": "b"})
+    check("1.0.4 profile isolation: another profile's subscriptions are its own", len(mine.json()["items"]) == 1 and theirs.json()["items"] == [], [mine.json()["items"][:1], theirs.json()])
+
+
 def goals_part(base):
     """v1.0.1 D47: POST /goals/{id}/cancel and /reopen call the kernel writers chat uses (goals.update by the user)."""
     goals = api._goals
@@ -542,16 +618,16 @@ def main(base):
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/followups/{ref}", "POST"),
+                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/subscriptions", "POST"), ("/subscriptions/{id}/update", "POST"), ("/subscriptions/{id}/state", "POST"), ("/subscriptions/{id}/forget", "POST"), ("/followups/{ref}", "POST"),
                     ("/goals/{id}/cancel", "POST"), ("/goals/{id}/done", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the nineteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
-          and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
+          and not ((write_paths - {"/subscriptions"}) & {p for p, m in routes if set(m) & {"GET", "HEAD"}})  # /subscriptions lists (GET) and adds (POST)
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
           <= {p for p, _ in routes}
           and api_caps.get("writes") == ["preferences"] and "read_only" not in api_caps
@@ -2407,6 +2483,7 @@ if HAVE_FASTAPI:
         main(base)
         commitment_update_part(base)
         goals_part(base)
+        calendar_part(base)
         findings_part(base)
         old_require, api._host.require_token = api._host.require_token, lambda request: None
         try:

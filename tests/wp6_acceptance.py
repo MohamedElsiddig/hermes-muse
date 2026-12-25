@@ -918,7 +918,7 @@ def part_views(home):
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                       ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/followups/{ref}", "POST"),
+                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/subscriptions", "POST"), ("/subscriptions/{id}/update", "POST"), ("/subscriptions/{id}/state", "POST"), ("/subscriptions/{id}/forget", "POST"), ("/followups/{ref}", "POST"),
                       ("/goals/{id}/cancel", "POST"), ("/goals/{id}/done", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
 
     def route_methods_ok():
