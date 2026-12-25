@@ -126,9 +126,9 @@ def add(k, kind, signal_ref, *, fields, now):
             held = one(store, "subscription", keys.subscription_key(payload["name"], payload["currency"], payload["interval_count"], payload["interval_unit"]))
             if held and not held["payload"].get("forgotten"):
                 return None
-            if any(f"{s['payload'].get('name')}|{s['payload'].get('currency')}|{s['payload'].get('interval_count')}|{s['payload'].get('interval_unit')}".casefold()
-                   == f"{payload['name']}|{payload['currency']}|{payload['interval_count']}|{payload['interval_unit']}".casefold()
-                   for s in store.query("suggestion", state="pending") if s["payload"].get("kind") == "subscription"):
+            if any(keys.subscription_key(s["payload"]["name"], s["payload"]["currency"], s["payload"]["interval_count"], s["payload"]["interval_unit"])
+                   == keys.subscription_key(payload["name"], payload["currency"], payload["interval_count"], payload["interval_unit"])
+                   for s in store.query("suggestion", state="pending") if s["payload"].get("kind") == "subscription" and s["payload"].get("name")):
                 return None  # one pending suggestion per subscription, whichever message it came from
         if len(store.query("suggestion", state="pending")) >= PENDING_MAX:
             return None
@@ -236,7 +236,7 @@ def accept(k, id, *, now, mark=None):
                                   payload={"outcome": "dismissed", "reason": "duplicate_subscription", "duplicate_of": held["id"], **extra}, now=now)
                     withdraw_notices(k, id, "suggestion:duplicate_subscription", now)
                     return moved
-                made, _ = subscriptions.add(k, raw, source="suggestion", now=now)
+                made, _ = subscriptions.add(k, raw, source="suggestion", now=now)  # a forgotten row revives: this yes is the user's own
                 moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
                               payload={"outcome": "accepted", "subscription_id": made["id"], **extra}, now=now)
                 withdraw_notices(k, id, "suggestion:accepted", now)
@@ -297,8 +297,14 @@ def live_pending(k):
     Read-only: hooks show these lines each user turn without changing any state."""
     rows = sorted(k.store.query("suggestion", state="pending"),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
+    try:
+        subscribing = preferences(k.home)["subscriptions"]
+    except ValueError:  # invalid preferences hold every notice anyway
+        subscribing = True
     out = []
     for e in rows:
+        if e["payload"].get("kind") == "subscription" and not subscribing:
+            continue
         notice = one(k.store, "notice", keys.suggestion_notice_key(e["id"]))
         if notice is None or notice["state"] not in notifier.LIVE:
             continue

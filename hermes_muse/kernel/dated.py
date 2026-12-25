@@ -11,7 +11,7 @@ Follow-ups provider (`kernel.followups.SOURCES`): done, dropped (snooze is not o
 import re
 from datetime import datetime
 
-from . import meetings, notifier, subscriptions
+from . import candidates, meetings, notifier, subscriptions
 from .common import D, H, one, patch, preferences
 from .store import keys
 
@@ -117,16 +117,23 @@ def _due(p, now, tz):
     return found
 
 
-def _rows(k, now):
-    """Upcoming, unhandled rows of the types whose switch is on, that a job run may name."""
+def _rows(k, now, log=False):
+    """Upcoming, unhandled rows of the types whose switch is on, that a job run may name. `log` (the tick only) records a decision for
+    each renewal an active subscription covers."""
     prefs = preferences(k.home)
     types = allowed({s for s in TYPES if prefs[s]})
     rows = [e for e in k.store.query("dated", state="upcoming") if e["payload"]["type"] in types and not e["payload"].get("handled")]
     subs = [e["payload"] for e in subscriptions.active(k)] if rows and prefs["subscriptions"] else ()
-    if subs:  # a renewal or trial an active subscription covers is said once, by the subscription
-        tz = k.tz()
-        rows = [e for e in rows if e["payload"]["type"] not in ("renews", "trial_ends")
-                or not subscriptions.covers(subs, e["payload"]["title"], datetime.fromtimestamp(e["payload"]["at"], tz).date())]
+    if subs:  # a renewal an active subscription covers is said once, by the subscription (a trial end is a different event)
+        tz, kept = k.tz(), []
+        for e in rows:
+            if e["payload"]["type"] == "renews" and subscriptions.covers(subs, e["payload"]["title"], datetime.fromtimestamp(e["payload"]["at"], tz).date()):
+                if log:
+                    with k.store.atomic():
+                        candidates.record_decision(k.store, e, stage="gate", reason="subscription_covered", verdict="duplicate", now=now, tz=tz)
+                continue
+            kept.append(e)
+        rows = kept
     visible = meetings._visible(k) if rows else None  # a Sensitive title, or one naming a hidden person, is never listed
     return [e for e in rows if visible(e["payload"])]
 
@@ -148,7 +155,7 @@ def tick(k, now):
     if not k.store.query("dated", state="upcoming", limit=1):
         return 0
     handled, tz = _settle(k, now), k.tz()
-    for row in _rows(k, now):
+    for row in _rows(k, now, log=True):
         for name, text, extra, expires in _due(row["payload"], now, tz):
             key = keys.dated_notice_key(row["id"], f"{name}:{int(row['payload']['at'])}")
             with k.store.atomic():

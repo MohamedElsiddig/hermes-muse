@@ -42,10 +42,19 @@ OFFER = ('[Muse reminder offer] If this message names something the user must do
          'if they implied one)]; on Yes call muse_manage commitment_create with what, their own words as quote and due_at (repeat '
          "for a pattern); Change time: ask for the time in plain text, then create. Not now or a cancel writes nothing. Do not ask "
          "if it is small talk or already handled.")
-MONEY = r"(?:[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\b|\b\d+\.\d{2}\b)"
+MONEY = r"(?:[$€£¥]\s?\d[\d,]{0,15}(?:\.\d+)?|\b\d[\d,]{0,15}(?:\.\d+)?\s?(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\b|\b\d+\.\d{2}\b)"
 RECURRING = r"(?:monthly|a month|per month|/\s?mo\b|/\s?month|per year|a year|yearly|annual\w*|weekly|a week|per week|subscri\w+|renews?|plan|membership)"
-SUB_HINT = re.compile(  # shortcut: English wording only; the hourly intake still reads any language
-    rf"(?=.*{MONEY})(?=.*\b{RECURRING})|\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I | re.S)
+MONEY_RE, RECURRING_RE = re.compile(MONEY, re.I), re.compile(r"\b" + RECURRING, re.I)
+SIGNED_UP = re.compile(r"\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I)
+
+
+def sub_hint(message):
+    """Whether a message may state a subscription: an amount and a recurring cue, or "signed up for X". Separate linear searches over
+    the first 4000 characters (a lookahead pair over a long message is quadratic); shortcut: English wording only, the hourly intake still reads any language."""
+    m = message[:4000]
+    return bool(MONEY_RE.search(m) and RECURRING_RE.search(m) or SIGNED_UP.search(m))
+
+
 SUB_OFFERS = "subscription_offers"
 SUB_OFFER = ('[Muse subscription offer] If this message says the user pays for a recurring subscription, plan or membership, ask '
              'ONCE now with native clarify "Want me to track <name> <amount> <interval>?" and choices ["Not now","Yes","No",'
@@ -282,7 +291,7 @@ def subscription_offer(k, session_id, message, history, now, taken=()):
     """The in-turn "Want me to track it?" line for a live user message that states a price and a recurring cue, once per
     message (meta subscription_offers, ids only; intake then skips its own suggestion). The same gates as the reminder offer;
     also nothing when `subscriptions` is off, muse-subscriptions is blocked, or the message names a subscription already tracked."""
-    if not isinstance(message, str) or not SUB_HINT.search(message) or answered(history, message):
+    if not isinstance(message, str) or not sub_hint(message) or answered(history, message):
         return None
     try:
         prefs = preferences(k.home)

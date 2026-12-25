@@ -21,6 +21,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
+from ..calendar import local_boundary
 from ..content_io import DomainError
 from . import dates, notifier
 from .common import D, one, patch, preferences
@@ -30,12 +31,15 @@ UNITS, STATES, SOURCES = ("week", "month", "year"), ("active", "paused", "cancel
 FIELDS = ("name", "amount", "currency", "interval_count", "interval_unit", "next_date", "category", "color", "payment_label", "notes",
           "auto_renew", "heads_up_days")
 REQUIRED = ("name", "amount", "interval_count", "interval_unit", "next_date")
-COLUMNS = (*FIELDS[:6], "state", *FIELDS[6:])  # the CSV, both ways
+COLUMNS = (*FIELDS[:6], "state", *FIELDS[6:], "anchor_day")  # the CSV, both ways; anchor_day keeps a 31st on the 31st
 NAME_MAX, SHORT_MAX, NOTES_MAX, MAX_MINOR, MAX_ROWS = 80, 40, 500, 10 ** 11, 200
 NO_DECIMALS = {"JPY", "KRW", "VND", "CLP", "ISK", "UGX", "XAF", "XOF", "XPF", "PYG", "RWF", "KMF", "GNF", "DJF", "VUV", "BIF"}
 THREE_DECIMALS = {"BHD", "KWD", "OMR", "JOD", "TND", "LYD", "IQD"}
 AMOUNT, CURRENCY, DAY, COLOR, CARD = (re.compile(p) for p in (r"\d{1,12}(?:\.\d+)?", r"[A-Z]{3}", r"\d{4}-\d{2}-\d{2}", r"#[0-9a-f]{6}", r"\d{12,}"))
-REVISE = ("anchor", "interval_count", "interval_unit", "heads_up_days")  # a change here makes the unsent reminders stale
+REVISE = ("anchor", "interval_count", "interval_unit", "heads_up_days")  # a change here withdraws the unsent reminders (the tick redrafts what is still due)
+REWORD = ("name", "amount_minor", "currency", "auto_renew")  # a change here rewrites them
+STOP = {"the", "a", "an", "of", "your", "my", "and", "for", "to", "renew", "renews", "renewal", "renewing", "plan", "subscription",
+        "trial", "ends", "ending", "end", "expires", "membership"}  # words that name the event, not the service
 LOOK_AHEAD = 3  # days the Briefing's Renewals line covers after today
 FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
@@ -148,20 +152,29 @@ def check(raw, today, currency, *, partial=False):
     return out
 
 
+_NUM = r"\d[\d,]{0,15}(?:\.\d+)?"
+_WORD = r"(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR|dollars?|euros?|pounds?|dirhams?|bucks)(?![A-Za-z])"
+_CUE = r"(?:/\s?(?:mo|month|yr|year|wk|week)\b|(?:per|a|each|every)\s+(?:month|year|week)\b|(?:month|year|week)ly\b|annual\w*)"
+PRICE = re.compile(rf"[$€£¥]\s?({_NUM})|({_NUM})\s?(?:{_WORD}|[$€£¥])|\b(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\s?({_NUM})|({_NUM})\s?{_CUE}", re.I)
+
+
 def amount_in(quote, amount):
-    """Whether the number `amount` ("12.99") is written in the user's words `quote`: symbols, thousands commas and trailing zeros
-    are ignored, and 12,99 reads as 12.99 too. The check that keeps a price from mail out of a subscription."""
+    """Whether the number `amount` ("12.99") is the price written in the user's words `quote`: a number beside a currency symbol or
+    code, or followed by a recurring cue ("a month", "/mo"). Only when there is none, a bare decimal counts; never a whole number
+    such as a day of the month ("15th") or a count ("every 1 month"). 12,99 reads as 12.99, never 1299. Keeps a price from mail out."""
     try:
         want = Decimal(str(amount).strip())
     except ArithmeticError:
         return False
-    for token in re.findall(r"\d[\d,]*(?:\.\d+)?", str(quote)):
-        for text in (token.replace(",", ""), re.sub(r",(\d{1,2})$", r".\1", token.replace(".", "")) if re.search(r",\d{1,2}$", token) else ""):
-            try:
-                if text and Decimal(text) == want:
-                    return True
-            except ArithmeticError:
-                pass
+    text = str(quote)[:4000]
+    tokens = [next(g for g in m.groups() if g) for m in PRICE.finditer(text)] or re.findall(r"\b\d+[.,]\d+\b", text)
+    for token in tokens:
+        token = token.rstrip(",.")
+        try:
+            if Decimal(re.sub(r"\.", "", token).replace(",", ".") if re.search(r",\d{1,2}$", token) else token.replace(",", "")) == want:
+                return True
+        except ArithmeticError:
+            pass
     return False
 
 
@@ -256,13 +269,18 @@ def _tokens(value):
     return re.findall(r"[^\W_]+", str(value).casefold())
 
 
+def _significant(value):
+    return [w for w in _tokens(value) if w not in STOP]
+
+
 def covers(ps, title, day):
-    """Whether one of the active subscriptions `ps` is the dated item `title` of local day `day`: its name is a run of words of the
-    title (3 letters or more) and it renews within 3 days of `day`."""
-    words = _tokens(title)
+    """Whether one of the active subscriptions `ps` is the renewal `title` of local day `day`: its name (stop words such as renews,
+    plan, trial ignored) is a run of the title's significant words and is at least two thirds of them, so "Google" does not cover
+    "Google One", and it renews within 3 days of `day`."""
+    words = _significant(title)
     for p in ps:
-        name = _tokens(p["name"])
-        if len("".join(name)) >= 3 and any(words[i:i + len(name)] == name for i in range(len(words) - len(name) + 1)) \
+        name = _significant(p["name"])
+        if len("".join(name)) >= 3 and 3 * len(name) >= 2 * len(words) and any(words[i:i + len(name)] == name for i in range(len(words) - len(name) + 1)) \
                 and next_on_or_after(p, day - timedelta(days=3)) <= day + timedelta(days=3):
             return True
     return False
@@ -324,18 +342,29 @@ def _row(k, entity_id):
 
 def withdraw_notices(k, entity_id, reason, now):
     """Withdraw the unsent reminders of a subscription (evidence is its id); returns how many."""
-    return sum(1 for n in k.store.query("notice", state=notifier.UNSENT)
-               if entity_id in (n["payload"].get("evidence") or ()) and notifier.withdraw(k, n["id"], reason=reason, now=now, by_code=True))
+    count = 0
+    with k.store.atomic():
+        for n in k.store.query("notice", state=notifier.UNSENT):
+            if entity_id in (n["payload"].get("evidence") or ()):
+                patch(k.store, n["id"], payload={"sub_withdrawn": True}, now=now, reason="subscription:mark")  # the tick may redraft it if it is due again
+                count += bool(notifier.withdraw(k, n["id"], reason=reason, now=now, by_code=True))
+    return count
 
 
-def add(k, raw, *, source, now):
+def _anchor_day(anchor, wanted):
+    """The day of month renewals aim for: `wanted` (an imported file's anchor_day, so a 31st stays a 31st) when it fits the first date."""
+    first = date.fromisoformat(anchor)
+    return wanted if type(wanted) is int and 1 <= wanted <= 31 and first.day == min(wanted, monthrange(first.year, first.month)[1]) else first.day
+
+
+def add(k, raw, *, source, now, anchor_day=None):
     """(entity, "created" | "existing" | "revived"): idempotent by natural key. A forgotten row comes back only through the user's own
     add (its tombstone stays, so nothing else can rebuild it). Errors name their field."""
     if source not in SOURCES:
         raise ValueError(f"source must be one of {', '.join(SOURCES)}")
     default = None if "currency" in raw else preferences(k.home)["subscription_currency"]
     p = check(raw, today_of(k, now), default)
-    payload = {**p, "anchor_day": date.fromisoformat(p["anchor"]).day, "source": source, "created": now}
+    payload = {**p, "anchor_day": _anchor_day(p["anchor"], anchor_day), "source": source, "created": now}
     key = keys.subscription_key(p["name"], p["currency"], p["interval_count"], p["interval_unit"])
     with k.store.atomic():
         row = one(k.store, "subscription", key)
@@ -347,8 +376,9 @@ def add(k, raw, *, source, now):
 
 
 def update(k, entity_id, fields, now):
-    """(entity, "updated" | "unchanged"): change the given fields; the key never changes. A new date, interval or lead withdraws
-    the unsent reminders (shortcut: one drafted before an amount or name edit keeps the old words; upgrade if users notice)."""
+    """(entity, "updated" | "unchanged"): change the given fields. A new date, interval or lead withdraws the unsent reminders (the tick
+    redrafts what is still due); a new name, amount, currency or auto_renew rewrites them in place. A change of name, currency or
+    interval re-keys the row; a key another row holds is refused (field `name`)."""
     today = today_of(k, now)
     with k.store.atomic():
         e = _row(k, entity_id)
@@ -361,10 +391,27 @@ def update(k, entity_id, fields, now):
         change = {f: v for f, v in change.items() if p.get(f) != v}
         if not change:
             return e, "unchanged"
+        after = {**p, **change}
+        key = keys.subscription_key(after["name"], after["currency"], after["interval_count"], after["interval_unit"])
+        if key != e["natural_key"]:
+            if one(k.store, "subscription", key) is not None:
+                raise FieldError("another subscription already has this name, currency and interval; use a different name", "name")
+            k.store.rekey(e["id"], key, now)
         moved = patch(k.store, e["id"], reason="subscription:update", payload=change, now=now)
         if change.keys() & set(REVISE):
             withdraw_notices(k, e["id"], "subscription_edited", now)
+        elif change.keys() & set(REWORD):
+            for n in k.store.query("notice", state=notifier.UNSENT):
+                if e["id"] in (n["payload"].get("evidence") or ()):
+                    _reword(k, n, moved["payload"], today, now)
     return moved, "updated"
+
+
+def _reword(k, old, p, today, now):
+    """Replace a reminder with the same one in the current words: a new generation in the same slot and with the same expiry."""
+    day = date.fromisoformat(old["natural_key"].split(":")[-2])
+    new = notifier.supersede(k, old["id"], text=_reminder(p, day, today), evidence=[old["payload"]["evidence"][0]], now=now, expires=old["deadline"])
+    return patch(k.store, new["id"], payload={"title": p["name"], "sub_withdrawn": False}, now=now, reason="subscription:reword") or new
 
 
 def set_state(k, entity_id, state, now):
@@ -380,7 +427,8 @@ def set_state(k, entity_id, state, now):
             raise ValueError(f"a {e['state']} subscription cannot be paused; make it active first")
         rolled = {"anchor": roll(e["payload"], today_of(k, now))["anchor"]} if state == "active" else None
         moved = patch(k.store, e["id"], state, expect=(e["state"],), reason=f"subscription:{state}", payload=rolled, now=now)
-        withdraw_notices(k, e["id"], "subscription_edited", now)
+        if state != "active":  # going active has nothing unsent to withdraw; the tick drafts what is due
+            withdraw_notices(k, e["id"], "subscription_edited", now)
     return moved, "changed"
 
 
@@ -399,14 +447,21 @@ def tick(k, now):
         return 0
     tz, drafted = k.tz(), 0
     today = datetime.fromtimestamp(now, tz).date()
-    midnight = datetime.combine(today, time.min, tz).timestamp() + D
+    midnight = local_boundary(datetime.combine(today + timedelta(days=1), time()), tz).timestamp()  # the end of the local day, DST-safe
     for row in rows:
         for lead in {row["payload"]["heads_up_days"], 1} - {0}:
             day = today + timedelta(days=lead)
             key = keys.subscription_notice_key(row["id"], day.isoformat(), lead)
             with k.store.atomic():
                 e = k.store.get(row["id"])
-                if e["state"] != "active" or next_on_or_after(e["payload"], day) != day or one(k.store, "notice", key) is not None:
+                if e["state"] != "active" or next_on_or_after(e["payload"], day) != day:
+                    continue
+                held = max(k.store.query("notice", natural_key=key), key=lambda n: n["payload"].get("generation", 0), default=None)  # the newest generation
+                if held is not None:
+                    if held["state"] == "withdrawn" and held["payload"].get("sub_withdrawn"):  # withdrawn by a pause or an edit, due again
+                        new = notifier.supersede(k, held["id"], text=_reminder(e["payload"], day, today), evidence=[e["id"]], now=now, expires=midnight)
+                        patch(k.store, new["id"], payload={"sub_withdrawn": False}, now=now, reason="subscription:redraft")
+                        drafted += 1
                     continue
                 notifier.draft(k, text=_reminder(e["payload"], day, today), priority="ordinary", title=e["payload"]["name"], notice_key=key,
                                topic=notifier.SUBSCRIPTIONS_TOPIC, kind="tell", evidence=[e["id"]], expires=midnight, now=now)
@@ -430,12 +485,17 @@ def brief_line(k, now, tz):
 
 
 # -- CSV ----------------------------------------------------------------------------------------------
+def _unsafe(value):
+    """The undo of _safe: one leading apostrophe before a formula character is dropped, so export then import is idempotent."""
+    return value[1:] if value[:1] == "'" and value[1:2] and value[1] in FORMULA else value
+
+
 def _cells(row):
     """One CSV row as the raw fields check() takes: empty cells are absent, numbers and booleans are read, state is split off."""
     if None in row:
         raise FieldError("the row has more cells than the header", "csv")
-    raw = {f: v.strip() for f, v in row.items() if v is not None and v.strip()}
-    state = raw.pop("state", "active")
+    raw = {f: _unsafe(v).strip() for f, v in row.items() if v is not None and v.strip()}
+    state, day = raw.pop("state", "active"), raw.pop("anchor_day", None)
     if state not in STATES:
         raise FieldError(f"state must be one of {', '.join(STATES)}", "state")
     for f in ("interval_count", "heads_up_days"):
@@ -443,29 +503,33 @@ def _cells(row):
             raw[f] = int(raw[f]) if raw[f].isascii() and raw[f].isdigit() else raw[f]  # check() names the field of a bad number
     if "auto_renew" in raw:
         raw["auto_renew"] = {"true": True, "false": False}.get(raw["auto_renew"].casefold(), raw["auto_renew"])
-    return raw, state
+    return raw, state, int(day) if day and day.isascii() and day.isdigit() else None
 
 
 def import_csv(k, text, confirm, now):
     """Preview (confirm False: writes nothing) or import (confirm True: validates again, adds only the ok rows, source import). A
     bad header, or more than 200 rows, is one error on field `csv`; every row has its own status ok, existing or error."""
     reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff"), newline=""))
+    lines = []  # the file's own line number of each row (a multi-line cell or a blank line moves the count)
     try:
         header = reader.fieldnames or []
         wrong = [c for c in header if c not in COLUMNS] + [f"missing {c}" for c in REQUIRED if c not in header]
         if wrong or len(set(header)) != len(header):
             raise DomainError("invalid_argument", f"the header must use these columns: {', '.join(COLUMNS)} ({', '.join(wrong) or 'a column repeats'})", field="csv")
-        data = list(reader)
+        data = []
+        for row in reader:
+            data.append(row)
+            lines.append(reader.line_num)
     except csv.Error as exc:
         raise DomainError("invalid_argument", f"not a readable CSV file: {exc}", field="csv") from None
     if len(data) > MAX_ROWS:
         raise DomainError("invalid_argument", f"at most {MAX_ROWS} rows per file; this has {len(data)}", field="csv")
     today, default, seen, out = today_of(k, now), preferences(k.home)["subscription_currency"], set(), []
-    for line, row in enumerate(data, 2):
+    for line, row in zip(lines, data):
         if not any(isinstance(v, str) and v.strip() for v in row.values()):
             continue
         try:
-            raw, state = _cells(row)
+            raw, state, day = _cells(row)
             p = check(raw, today, raw.get("currency", default))
             key = keys.subscription_key(p["name"], p["currency"], p["interval_count"], p["interval_unit"])
             known = one(k.store, "subscription", key)
@@ -473,11 +537,11 @@ def import_csv(k, text, confirm, now):
             seen.add(key)
             result = {"line": line, "status": "existing" if dup else "ok", "name": p["name"]}
             if confirm and not dup:
-                add(k, raw, source="import", now=now)
+                add(k, raw, source="import", now=now, anchor_day=day)
                 if state != "active":
                     set_state(k, one(k.store, "subscription", key)["id"], state, now)
-        except FieldError as exc:
-            result = {"line": line, "status": "error", "field": exc.field, "error": str(exc)}
+        except (ValueError, DomainError) as exc:  # a row that cannot be written is that row's error, never a failed file after earlier rows landed
+            result = {"line": line, "status": "error", "field": getattr(exc, "field", None) or "csv", "error": str(exc)}
         out.append(result)
     counts = {s: sum(r["status"] == s for r in out) for s in ("ok", "existing", "error")}
     return {"confirmed": bool(confirm), "rows": out, "counts": counts}

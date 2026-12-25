@@ -135,9 +135,10 @@ def check_ask(options=None, recommendation=None):
 
 
 def topic_prefs(prefs, topic, on_time=False):
-    """A code-owned topic may be exempt from a budget: the daily brief ignores ordinary_per_day (even 0).
+    """A code-owned topic may be exempt from a budget: the daily brief and a renewal reminder (it expires at the end of its day, so a
+    held one would be lost) ignore ordinary_per_day (even 0).
     `on_time` (a reminder the user gave an exact time) opens the waking window: quiet hours do not hold it."""
-    if topic == BRIEF_TOPIC and prefs.get("ordinary_per_day") is not None:
+    if topic in (BRIEF_TOPIC, SUBSCRIPTIONS_TOPIC) and prefs.get("ordinary_per_day") is not None:
         prefs = {**prefs, "ordinary_per_day": None}
     if on_time and topic in (COMMITMENT_TOPIC, DATES_TOPIC) and prefs.get("timed_reminders_quiet_hours", True):
         prefs = {**prefs, "start_hour": 0, "end_hour": 24, "start_minute": 0, "end_minute": 0}
@@ -486,8 +487,9 @@ def replaced(store, old):
     return False
 
 
-def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
-    """A new notice for the same source key with new evidence; the old one is superseded if still unsent."""
+def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None, expires=None):
+    """A new notice for the same source key with new evidence; the old one is superseded if still unsent. `expires` is only for Muse's own
+    code reminders (a subscription whose wording changed): they may be superseded and keep their fixed expiry."""
     if not evidence:
         raise ValueError("supersede needs new evidence (an observed item)")
     told, seen = k.store.get(old_id), contract or {}
@@ -501,7 +503,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         history = k.store.query("notice", natural_key=old["natural_key"])
         if replaced(k.store, old):
             raise ValueError("this notice has already been superseded; use the latest notice for a new development")
-        if old["payload"].get("topic") in RESERVED_TOPICS:
+        if old["payload"].get("topic") in RESERVED_TOPICS and not expires:
             raise PermissionError("a dormancy question or health follow-up cannot be superseded")
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
@@ -510,7 +512,9 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None):
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
-        deadline = now + 3 * D
+        deadline = expires or now + 3 * D
+        if expires:
+            payload["fixed_expiry"] = True
         if origin:
             given = contract or {}
             payload["origin"] = {"packet_id": str(origin["packet_id"]), "item_ref": str(origin["item_ref"])}

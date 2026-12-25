@@ -46,6 +46,7 @@ SAY = {
     "draft_approved": "Draft approved by you", "draft_declined": "Draft declined by you", "draft_edited": "Draft edited by you",
     "draft_expired": "Draft expired unsent", "meeting_skip": "Not sent: you were in a meeting", "runway_absorbed": "Folded into an earlier heads-up",
     "prep_late": "The prepared answer came too late; the plain reminder stood",
+    "subscription_covered": "A subscription already says this renewal, so it is not listed twice",
     "prep_fallback:timeout": "Sent as the plain reminder: the check took too long", "prep_fallback:not_started": "Sent as the plain reminder: the check never started",
     "prep_fallback:empty": "Sent as the plain reminder: the check found nothing to add", "prep_fallback:job_off": "Sent as the plain reminder: the check-in job is off",
     "prep_fallback:circuit": "Sent as the plain reminder: background jobs are paused for today", "prep_fallback:cap": "Sent as the plain reminder: today's limit of checks is reached",

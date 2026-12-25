@@ -301,6 +301,12 @@ class Store:
             self._event(entity_id, now, state, to_state, reason)
             return self.get(entity_id)
 
+    def rekey(self, entity_id, natural_key, now=None):
+        """Give an entity a new natural key (a renamed subscription); the caller has checked that no other row holds it."""
+        now = self.clock() if now is None else now
+        with self.atomic():
+            self._db.execute("UPDATE entity SET natural_key=?, version=version+1, updated=? WHERE id=?", (str(natural_key), now, entity_id))
+
     def attempt(self, ids, now=None):
         """Count one more hand-out (e.g. a signal placed in a packet); tick() exits at max_attempts."""
         now = self.clock() if now is None else now

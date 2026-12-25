@@ -360,7 +360,8 @@ class Hooks:
         if offer and commit:
             lines[lines.index(commit)] = short
         lines += offer
-        lines += self.subscription_offer_hint(session_id, kwargs, now, lines)  # after the reminder offer: it has the room first
+        if not offer:  # one clarify per turn: the reminder offer has the message first
+            lines += self.subscription_offer_hint(session_id, kwargs, now, lines)
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 

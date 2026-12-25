@@ -43,7 +43,7 @@ REASONS = (
     "edition_drop", "edition_rewrite", "edition_editor_fallback", "detector_skip", "detector_dropped",
     "native_unavailable", "native_duplicate", "native_unknown",
     "draft_approved", "draft_declined", "draft_edited", "draft_expired", "meeting_skip", "runway_absorbed",
-    "prep_late", *(f"prep_fallback:{w}" for w in PREP_WHY),
+    "prep_late", "subscription_covered", *(f"prep_fallback:{w}" for w in PREP_WHY),
 )
 IGNORE_AFTER, IGNORE_WINDOW = 2 * D, 14 * D  # sent, unrated and unanswered this long ago
 HIDDEN_AFTER = (7 * D, 30 * D, 30 * D)  # a topic rests after its first, second and later hidden card (K13-T28)
