@@ -58,11 +58,17 @@ def part_subscription_discovery_review(base):
     host.sessions.live_turn = lambda session_id: {"ref": "chat:2", "text": "15", "machinery": False}
     upd = call(ui, "subscription_update", {"id": upd_made["id"], "amount": "15", "quote": "15"})
     check("bare number: never accepted for subscription_update", not upd["ok"] and upd["field"] == "data.amount" and k.store.get(upd_made["id"])["payload"]["amount_minor"] == 900, upd)
+    # the waiting priceless "Hulu" suggestion is monthly; a yearly Hulu subscription is related by name but does not close it
+    hulu = subs.add(k, {"name": "Hulu", "amount": "9.00", "interval_count": 1, "interval_unit": "year", "next_date": "2027-01-18"}, source="chat", now=clock[0])[0]
+    host.sessions.live_turn = lambda session_id: {"ref": "chat:3", "text": "15", "machinery": False}
+    upd2 = call(ui, "subscription_update", {"id": hulu["id"], "amount": "15", "quote": "15"})
+    check("bare number: refused for subscription_update even with a related priceless suggestion waiting",
+          len(pending(k)) == 1 and not upd2["ok"] and upd2["field"] == "data.amount" and k.store.get(hulu["id"])["payload"]["amount_minor"] == 900, upd2)
     good = create(ui, host, "15")
     sug = [e for e in k.store.query("suggestion") if e["payload"]["name"] == "Hulu"][0]
     check("bare number: '15' for the waiting mail suggestion in the profile currency saves it and closes the suggestion",
           good["ok"] and good["result"]["result"] == "created" and k.store.get(sug["id"])["state"] == "accepted"
-          and [s for s in k.store.query("subscription") if s["payload"]["name"] == "Hulu"][0]["payload"]["amount_minor"] == 1500, good)
+          and k.store.get(good["id"])["payload"]["amount_minor"] == 1500, good)
 
     # -- W2: the line asks for the price and date; the card has no Yes without a price --------------------------------------------
     k, host, pk = world()

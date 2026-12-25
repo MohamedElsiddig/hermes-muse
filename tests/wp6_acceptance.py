@@ -1432,7 +1432,7 @@ def part_v08_offer(base):
         c_busy = next((ln for ln in busy.splitlines() if ln.startswith("[Muse open commitments]")), "")
         check("v093 with 12 open commitments due today the offer still fires, beside a short commitments line of 3 rows and +N more, within the budget",
               "[Muse reminder offer]" in busy and re.search(r"; \+\d+ more\.", c_busy)
-              and c_busy.count("profile time") == 3 and len(busy) < 1500, [len(busy), c_busy])
+              and c_busy.count("commitment:") == 3 and len(busy) < 1500, [len(busy), c_busy])  # rows, not stamps: a row reminded lately carries two
         long_what = "x" * 200
         for n in range(3):  # long rows: the short line caps each row's text
             commitments.add(k, f"owner:long-{n}", kind="reminder", what=f"Garage {long_what}{n}", due_at=now - 60 * (n + 1), origin="chat", now=now)
