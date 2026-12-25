@@ -1491,7 +1491,7 @@ routes; this is the one goal status change allowed outside the main session, and
 in chat. Cancel on a cancelled goal returns `unchanged`, on a done goal 409, an unknown goal 404; it returns `undo_until`
 (now + 600 s, `goals.UNDO`, the follow-ups Undo window). Reopen succeeds only within that window of a Dashboard cancel and
 while nothing else has written the goal (the mark is `meta.goal_undo`, with the GOAL.md revision); otherwise 409 "reopen
-it in chat", which still works at any time. The goal page shows Cancel goal, an inline confirm, then "Goal cancelled." with
+it in chat", which still works at any time. Both writes re-check GOAL.md under the write lock (`goals.update(only_from=...)`: cancel only from active or waiting, reopen only from cancelled), so a goal marked done in chat meanwhile is never overwritten. Undo only reopens the goal: watches, assignments and unsent questions the cancel already closed are not restored. Forgetting the goal file drops its mark. The goal page shows Cancel goal, an inline confirm, then "Goal cancelled." with
 Undo.
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
