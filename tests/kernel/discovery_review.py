@@ -68,7 +68,7 @@ def part_subscription_discovery_review(base):
     sug = [e for e in k.store.query("suggestion") if e["payload"]["name"] == "Hulu"][0]
     check("bare number: '15' for the waiting mail suggestion in the profile currency saves it and closes the suggestion",
           good["ok"] and good["result"]["result"] == "created" and k.store.get(sug["id"])["state"] == "accepted"
-          and k.store.get(good["id"])["payload"]["amount_minor"] == 1500, good)
+          and k.store.get(good["result"]["id"])["payload"]["amount_minor"] == 1500, good)
 
     # -- W2: the line asks for the price and date; the card has no Yes without a price --------------------------------------------
     k, host, pk = world()
