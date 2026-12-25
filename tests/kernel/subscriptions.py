@@ -794,3 +794,171 @@ def part_subscriptions_more(base):
           and subs.summary(one_k, clock[0])["upcoming"] == [] and len(subs.summary(two_k, clock[0])["upcoming"]) == 1, None)
     clock[0] = local(2026, 12, 24)
     return one_k
+
+
+def part_subscription_discovery(base):
+    """1.0.5 discovery: the patrol's `subscription` hint on a mail becomes one pending suggestion with a proposed price the user confirms;
+    gates, dedupe, closing, forget, followups and the hook line. Synthetic mail only; today is frozen at 2026-12-24, Asia/Dubai."""
+    from hermes_muse import hooks
+    from hermes_muse.kernel import followups, subscriptions as subs, suggestions
+    from hermes_muse.kernel.common import one
+    from hermes_muse.kernel.store import keys as store_keys
+
+    def local(y, m, d, hour=12):
+        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+
+    clock = [local(2026, 12, 24)]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        host = FakeHost(lambda: clock[0])
+        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
+        k = Kernel(make_home(base / name, {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
+        return k, k.build_packet("patrol", clock[0])
+
+    charge = local(2026, 12, 18)
+
+    def mail(k, pk, name, source="mail:work", n=[0], **hint):  # noqa: B006
+        n[0] += 1
+        body = {"name": name, "interval_count": 1, "interval_unit": "month", "on": charge, **hint}
+        return k.observe(pk["id"], source, [{"title": f"Receipt from {name}", "upstream_id": f"m{n[0]}", "ts": charge, "subscription": body}], now=clock[0])
+
+    def pending(k):
+        return k.store.query("suggestion", state="pending")
+
+    def refused(fn):
+        try:
+            fn()
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    k, pk = world("on")
+    mail(k, pk, "Netflix", amount="17.99", currency="USD")
+    rows = k.store.query("suggestion")
+    p = rows[0]["payload"] if rows else {}
+    check("discovery: a charge mail makes one pending suggestion with the proposed price, next renewal from today, no quote or signal",
+          len(rows) == 1 and rows[0]["state"] == "pending" and rows[0]["natural_key"] == store_keys.subscription_suggestion_key("netflix")
+          and p["kind"] == "subscription" and p["source"] == "email" and p["amount_minor"] == 1799 and p["currency"] == "USD"
+          and p["next_date"] == "2027-01-18" and p["signal_ref"] is None and "quote" not in p and not k.store.query("subscription"), p)
+    check("discovery: the hint is never kept in the packet", "subscription" not in k.store.get(pk["id"])["payload"]["observed"][0], k.store.get(pk["id"])["payload"]["observed"][0])
+    k.tick()
+    notice = [n for n in k.store.query("notice") if n["payload"].get("evidence") == [f"suggestion:{rows[0]['id']}"]]
+    check("discovery: the tick asks once under muse-subscriptions in code-made words with the price and the next date",
+          len(notice) == 1 and notice[0]["payload"]["topic"] == "muse-subscriptions"
+          and notice[0]["payload"]["text"] == "Want me to track Netflix? Your mail shows USD 17.99 every month, next on Mon 18 Jan. Reply yes, or tell me the right price.",
+          notice[0]["payload"] if notice else None)
+    live = suggestions.live_pending(k)
+    line = hooks.suggestion_line(live[0], DUBAI) if live else ""
+    check("discovery: the chat line names the mail, the unconfirmed price and the clarify choices, and never lets mail set the price",
+          'found in mail: "Netflix"' in line and "USD 17.99" in line and "not yet confirmed" in line and '["Not now","Yes","No"]' in line
+          and 'value="useful"' in line and "subscription_create" in line, line)
+    row = [r for r in followups.SOURCES["suggestion"].items(k, clock[0])]
+    check("discovery: the Follow-ups row offers only Drop and carries the prefill for the Dashboard form with the proposed price",
+          row and row[0]["verbs"] == ["drop"] and row[0]["track"] == {"name": "Netflix", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18",
+                                                                       "amount": "17.99", "currency": "USD"}, row)
+    mail(k, pk, "Spotify")
+    check("discovery: one mail suggestion is pending at a time", len(pending(k)) == 1, len(pending(k)))
+    done = records.feedback(k, k.store.get(rows[0]["id"]), "useful", now=clock[0])
+    made = k.store.query("subscription")
+    check("discovery: yes tracks it at the proposed price (source suggestion) and closes the suggestion",
+          len(made) == 1 and made[0]["payload"]["amount_minor"] == 1799 and made[0]["payload"]["anchor"] == "2027-01-18" and made[0]["payload"]["source"] == "suggestion"
+          and k.store.get(rows[0]["id"])["state"] == "accepted" and k.store.get(rows[0]["id"])["payload"]["subscription_id"] == made[0]["id"], done)
+    mail(k, pk, "Netflix Premium")
+    mail(k, pk, "Netflix")
+    check("discovery: mail about a service the user already tracks asks nothing, whatever the wording", len(k.store.query("suggestion")) == 1, len(k.store.query("suggestion")))
+
+    # -- a user who says no is never asked about that name again; another name is asked ---------------------
+    mail(k, pk, "Spotify", amount="12.99", currency="USD")
+    spotify = pending(k)[0]
+    records.feedback(k, spotify, "not_useful", now=clock[0])
+    mail(k, pk, "Spotify")
+    mail(k, pk, "Spotify Family")
+    check("discovery: after No the same name is never asked again, even in other words", not pending(k) and len(k.store.query("suggestion")) == 2, len(k.store.query("suggestion")))
+    mail(k, pk, "Hulu")
+    check("discovery: another name is asked", [e["payload"]["name"] for e in pending(k)] == ["Hulu"], pending(k))
+
+    # -- no price, bad price, and the amount the user must give -------------------------------------------------
+    hulu = pending(k)[0]
+    check("discovery: a mail without a price proposes none, and yes without a price is refused with the way forward",
+          "amount_minor" not in hulu["payload"] and "needs its amount" in (refused(lambda: records.feedback(k, hulu, "useful", now=clock[0])) or "")
+          and hulu["state"] == "pending" and not [s for s in k.store.query("subscription") if s["payload"]["name"] == "Hulu"], hulu["payload"])
+    check("discovery: the ask without a price says so",
+          suggestions.notice_text(k, hulu) == "Want me to track Hulu? Your mail shows it renews every month, next on Mon 18 Jan. Reply yes and tell me the amount, or no.", suggestions.notice_text(k, hulu))
+    added, _ = subs.add(k, {"name": "Hulu", "amount": "9.00", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
+    after = k.store.get(hulu["id"])
+    check("discovery: adding the subscription from chat (the user's own price) closes the pending suggestion with its id and withdraws the ask",
+          after["state"] == "accepted" and after["payload"]["subscription_id"] == added["id"]
+          and not [n for n in k.store.query("notice", state=notifier.UNSENT) if f"suggestion:{hulu['id']}" in (n["payload"].get("evidence") or ())], after["payload"])
+
+    for label, hint in (("bad amount", {"amount": "abc", "currency": "USD"}), ("no currency", {"amount": "5.00"}), ("zero", {"amount": "0", "currency": "USD"}),
+                        ("too many decimals", {"amount": "5.999", "currency": "USD"}), ("lower-case currency", {"amount": "5.00", "currency": "usd"})):
+        k2, pk2 = world(f"bad-{label.replace(' ', '-')}")
+        mail(k2, pk2, "Cloudbox", **hint)
+        got = pending(k2)
+        check(f"discovery: {label} is dropped and the suggestion kept without a price", len(got) == 1 and "amount_minor" not in got[0]["payload"] and "currency" not in got[0]["payload"], got[0]["payload"] if got else None)
+
+    # -- the gates ---------------------------------------------------------------------------------------------
+    for label, prefs in (("switch off", {"subscription_discovery": False}), ("subscriptions off", {"subscriptions": False})):
+        k3, pk3 = world(f"gate2-{label.replace(' ', '-')}", **prefs)
+        mail(k3, pk3, "Netflix")
+        check(f"discovery: {label} stores nothing and the packet does not ask for the field",
+              not k3.store.query("suggestion") and "capture" not in k3.build_packet("patrol", clock[0])["context"], k3.store.query("suggestion"))
+    k4, pk4 = world("kinds")
+    mail(k4, pk4, "Calendarbox", source="calendar:home")
+    mail(k4, pk4, "Gmailbox", source="gmail:me")
+    check("discovery: any mail-like kind counts (gmail) and a calendar source is ignored", [e["payload"]["name"] for e in k4.store.query("suggestion")] == ["Gmailbox"], k4.store.query("suggestion"))
+    check("discovery: the default patrol asks for the field", k4.build_packet("patrol", clock[0])["context"].get("capture") == ["subscription"], k4.build_packet("patrol", clock[0])["context"].get("capture"))
+
+    # -- validation ---------------------------------------------------------------------------------------------
+    k5, pk5 = world("valid")
+    check("discovery: an unknown key, a bad interval or a non-object is an error that names the field",
+          "subscription.card" in (refused(lambda: mail(k5, pk5, "X1", card="4111")) or "") and "interval_unit" in (refused(lambda: mail(k5, pk5, "X2", interval_unit="day")) or "")
+          and "interval_count" in (refused(lambda: mail(k5, pk5, "X3", interval_count=0)) or "") and "must be an object" in (refused(
+              lambda: k5.observe(pk5["id"], "mail:work", [{"title": "t", "subscription": "Netflix"}], now=clock[0])) or "") and not k5.store.query("suggestion"), None)
+    mail(k5, pk5, "Zed $9.99 plan ABCD1234")
+    check("discovery: an amount or a booking code in the name is stripped", [e["payload"]["name"] for e in pending(k5)] == ["Zed plan"], pending(k5))
+    k6, pk6 = world("dates")
+    k6.observe(pk6["id"], "mail:work", [{"title": "Receipt", "upstream_id": "a", "subscription": {"name": "Early", "interval_count": 1, "interval_unit": "month"}}], now=clock[0])
+    check("discovery: with no date and no mail time nothing is suggested", not k6.store.query("suggestion"), None)
+    k6.observe(pk6["id"], "mail:work", [{"title": "Receipt", "upstream_id": "b", "ts": charge, "subscription": {"name": "Early", "interval_count": 1, "interval_unit": "month"}},
+                                         {"title": "Old", "upstream_id": "c", "ts": charge, "subscription": {"name": "Ancient", "interval_count": 1, "interval_unit": "month", "on": local(2020, 1, 1)}},
+                                         {"title": "Far", "upstream_id": "d", "ts": charge, "subscription": {"name": "Distant", "interval_count": 1, "interval_unit": "month", "on": local(2040, 1, 1)}}], now=clock[0])
+    check("discovery: without `on` the mail's own time is used; a date out of range is skipped", [e["payload"]["name"] for e in k6.store.query("suggestion")] == ["Early"], k6.store.query("suggestion"))
+    k7, pk7 = world("private")
+    page = k7.home / "muse" / "memory" / "people"
+    page.mkdir(parents=True)
+    (page / "secretia.md").write_text("# Secretia Voss\nSensitive: yes\n", encoding="utf-8")
+    mail(k7, pk7, "Secretia Voss Club")
+    mail(k7, pk7, "Therapy diagnosis app")
+    check("discovery: a name that is Sensitive or names a hidden person is dropped", not k7.store.query("suggestion"), k7.store.query("suggestion"))
+
+    # -- F10 coexistence, the cap, forget -------------------------------------------------------------------------
+    k8, pk8 = world("dated", renewals=True)
+    k8.observe(pk8["id"], "mail:work", [{"title": "Disney renews soon", "upstream_id": "r1", "ts": charge, "dated": {"type": "renews", "at": clock[0] + 5 * D},
+                                          "subscription": {"name": "Disney", "interval_count": 1, "interval_unit": "month", "on": charge}}], now=clock[0])
+    check("discovery: a renewal mail keeps its dated row and also gets the suggestion", len(k8.store.query("dated")) == 1 and len(pending(k8)) == 1, None)
+    k9, pk9 = world("cap")
+    for i in range(3):
+        k9.store.create("suggestion", f"filler{i}", {"kind": "commitment", "title": "x", "signal_ref": f"s{i}", "created": clock[0], "notified_at": None}, now=clock[0])
+    mail(k9, pk9, "Netflix")
+    check("discovery: with the cap of pending suggestions reached nothing is added", len(pending(k9)) == 3, len(pending(k9)))
+
+    k10, pk10 = world("forget")
+    mail(k10, pk10, "Netflix", amount="17.99", currency="USD")
+    sug = pending(k10)[0]
+    records.forget(k10, k10.store.get(sug["id"]), now=clock[0])
+    mail(k10, pk10, "Netflix")
+    check("discovery: forgetting the suggestion scrubs it (name, price) and later mail asks nothing", not pending(k10) and k10.store.get(sug["id"])["payload"]["name"] == ""
+          and k10.store.get(sug["id"])["payload"]["amount_minor"] is None and len(k10.store.query("suggestion")) == 1, k10.store.get(sug["id"])["payload"])
+    k11, pk11 = world("forget-sub")
+    made, _ = subs.add(k11, {"name": "Netflix", "amount": "15.00", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
+    records.forget(k11, k11.store.get(made["id"]), now=clock[0])
+    mail(k11, pk11, "Netflix")
+    check("discovery: forgetting a subscription also blocks a mail suggestion for it", not k11.store.query("suggestion") and one(k11.store, "tombstone", store_keys.subscription_suggestion_key("Netflix")), None)
+
+    check("discovery: a reply that is only a number is a price, a day of the month is not",
+          subs.amount_in("15", "15") and subs.amount_in(" 15.50 ", "15.50") and not subs.amount_in("15th", "15") and not subs.amount_in("on the 15th", "15")
+          and subs.amount_in("$15 a month", "15"), None)
+    return k

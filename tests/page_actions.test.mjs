@@ -5419,7 +5419,7 @@ const SUB_SUMMARY = {today: '2026-12-24', month: '2026-12', label: 'Remaining th
   upcoming: [], active: 1};
 const LOGOS = {source: 'simple-icons', aliases: {}, icons: {netflix: {hex: 'E50914', path: 'M0 0h24v24H0z'}, spotify: {hex: '1ED760', path: 'M0 0h24v24H0z'}, google: {hex: '4285F4', path: 'M0 0h24v24H0z'}},
   picks: [{name: 'Netflix', category: 'Video', slug: 'netflix'}, {name: 'Spotify', category: 'Music', slug: 'spotify'}]};
-function calApi({calendar = () => CAL, onPost = () => ({result: 'applied'}), settings = settingsWrites(['preferences'])} = {}) {
+function calApi({calendar = () => CAL, onPost = () => ({result: 'applied'}), settings = settingsWrites(['preferences']), follow = []} = {}) {
   const calls = {gets: [], posts: []};
   const request = async (path, scope, options) => {
     if (options && options.method) { calls.posts.push({path, body: options.body, method: options.method}); return onPost(path, options.body); }
@@ -5428,7 +5428,7 @@ function calApi({calendar = () => CAL, onPost = () => ({result: 'applied'}), set
     if (path === '/logos.json') return LOGOS;
     if (path === '/subscriptions') return {items: SUB_ROWS, summary: SUB_SUMMARY};
     if (path === '/settings') return settings;
-    if (path.startsWith('/followups')) return {items: [], total: 0, next_cursor: null};
+    if (path.startsWith('/followups')) return {items: follow, total: follow.length, next_cursor: null};
     return api()(path);
   };
   return {request, calls};
@@ -5594,6 +5594,40 @@ test('Calendar: Track as subscription opens Add with the name and date only and 
   assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions', method: 'POST',
     body: {name: 'Google One', amount: '2.99', currency: 'USD', interval_count: 1, interval_unit: 'month', next_date: '2026-12-28', heads_up_days: 7}});
   assert.equal(text(nodes(calDialog(tree)).find(n => n.tag === 'h2')), 'Renewal found in email', 'saving goes back to the sheet it came from');
+  page.unmount();
+});
+
+test('Follow-ups: a subscription found in mail offers Track as subscription and No, and Track opens the Calendar form with the mail price to confirm', async () => {
+  const track = {name: 'Netflix', interval_count: 1, interval_unit: 'month', next_date: '2027-01-18', amount: '17.99', currency: 'USD'};
+  const {request, calls} = calApi({onPost: () => ({result: 'created', id: 's9'}),
+    follow: [{ref: 'suggestion:s1', kind: 'suggestion', title: 'Netflix', when: null, state: 'pending', verbs: ['drop'], track}]});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Follow-ups');
+  const row = rowsIn(tree, 'Follow-ups')[0];
+  assert.deepEqual(buttons(row).map(text), ['Track as subscription', 'No'], 'Yes (Done) is not offered for a mail suggestion: Track is the yes');
+  await click(row, 'Track as subscription'); tree = await page.settle();
+  const dlg = calDialog(tree);
+  assert.equal(text(nodes(dlg).find(n => n.tag === 'h2')), 'Track as subscription');
+  assert.match(text(dlg), /Found in email: check the name, cycle and date and the price, which is only what the mail showed, then save\./);
+  assert.equal(inputById(tree, 'muse-sub-name').props.value, 'Netflix');
+  assert.equal(inputById(tree, 'muse-sub-amount').props.value, '17.99', 'the mail price is prefilled and editable');
+  assert.equal(inputById(tree, 'muse-sub-next').props.value, '2027-01-18');
+  changeInput(inputById(tree, 'muse-sub-amount'), '15.00'); tree = await page.settle();
+  await nodes(calDialog(tree)).find(n => n.tag === 'form').props.onSubmit({preventDefault() {}}); tree = await page.settle();
+  assert.deepEqual(calls.posts.at(-1), {path: '/subscriptions', method: 'POST',
+    body: {name: 'Netflix', amount: '15.00', currency: 'USD', interval_count: 1, interval_unit: 'month', next_date: '2027-01-18', heads_up_days: 7}});
+  page.unmount();
+});
+
+test('Follow-ups: a mail suggestion without a price opens the form with an empty amount', async () => {
+  const {request} = calApi({follow: [{ref: 'suggestion:s2', kind: 'suggestion', title: 'Hulu', when: null, state: 'pending', verbs: ['drop'],
+    track: {name: 'Hulu', interval_count: 1, interval_unit: 'month', next_date: '2027-01-18', amount: '', currency: ''}}]});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Follow-ups');
+  await click(rowsIn(tree, 'Follow-ups')[0], 'Track as subscription'); tree = await page.settle();
+  assert.match(text(calDialog(tree)), /Found in email: check the name, cycle and date, and type the amount, then save\./);
+  assert.equal(inputById(tree, 'muse-sub-amount').props.value, '');
+  assert.equal(inputById(tree, 'muse-sub-name').props.value, 'Hulu');
   page.unmount();
 });
 

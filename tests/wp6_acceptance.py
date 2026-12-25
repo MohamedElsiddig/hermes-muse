@@ -595,6 +595,17 @@ def part_hooks(home, ids):
           and after_versions == before_versions
           and f"[Muse suggestion {sug['id']}]" in second_text,
           {"line": s_text, "drafted": drafted, "versions": [before_versions, after_versions]})
+    # 1.0.5: a subscription found in mail without a price adds its own line, which asks for the amount and never takes one from mail.
+    from hermes_muse.kernel import subscriptions as hook_subs
+    hint_s = hook_subs.capture({"name": "Netflix", "interval_count": 1, "interval_unit": "month", "on": now_s - 6 * 86400}, "hint")
+    mail_s = hook_suggestions.from_mail(hk, hint_s, None, now_s)
+    hook_suggestions.due(hk, now_s)
+    mail_text = (hooks.pre_turn(session_id="s1", platform="cli") or {}).get("context", "")
+    check("1.0.5 hooks: a mail-found subscription without a price gets a line that says so, asks for the amount and points at subscription_create",
+          mail_s is not None and f"[Muse suggestion {mail_s['id']}] Subscription found in mail: \"Netflix\"" in mail_text and "price not known" in mail_text
+          and "ask how much" in mail_text and "subscription_create" in mail_text and "never taken from mail" in mail_text and "amount_minor" not in mail_text,
+          mail_text)
+    hook_suggestions.dismiss(hk, mail_s["id"], "not_useful", now_s)
     os.environ["HERMES_SESSION_CHAT_TYPE"] = "group"
     sug_others = [hooks.pre_turn(session_id="s2", platform="telegram")]
     del os.environ["HERMES_SESSION_CHAT_TYPE"]

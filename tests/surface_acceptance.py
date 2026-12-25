@@ -1696,7 +1696,7 @@ def why_surface():
 def part_v07_scaffold(base):
     """v0.7 scaffold on the model surface: counts, the five switches, observe `event`/`reply` through the schema, the new enums."""
     host = Host(lambda: T0)
-    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    k = Kernel(make_home(base, {"subscription_discovery": False}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5; this part is about `event`
     ui = s.Surface(k)
     switches = ("meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts")
 
@@ -1748,8 +1748,8 @@ def part_v07_scaffold(base):
     kept = k.store.get(patrol["id"])["payload"]["observed"][0]
     check("v07 observe through the surface keeps the event (switch on) and drops the reply (switch off)",
           ok["ok"] and kept["event"]["id"] == "e1" and "reply" not in kept, kept)
-    check("v07 the generated reference lists event, reply and dated among the observe item fields",
-          "title*, ts, url, event, reply, dated}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
+    check("v07 the generated reference lists event, reply, dated and subscription among the observe item fields",
+          "title*, ts, url, event, reply, dated, subscription}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
 
 
 def part_v07_drafts(base):
@@ -2118,6 +2118,41 @@ def part_subscriptions_chat(base):
           and __import__("hermes_muse.kernel.common", fromlist=["x"]).DEFAULT_PREFERENCES["subscription_currency"] == "USD", None)
 
 
+def part_subscription_discovery(base):
+    """1.0.5 on the model surface: the preference, the observe field, and the answer to a mail suggestion that carries no price."""
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {"start_hour": 0, "end_hour": 24}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    props = s.MAIN["preferences"][2]["properties"]
+    check("discovery surface: subscription_discovery is a boolean preference, on by default, editable from the Dashboard; a non-boolean is refused",
+          props["subscription_discovery"]["type"] == "boolean" and "subscription_discovery" in s.PREFERENCES_UI and DEFAULT_PREFERENCES["subscription_discovery"] is True
+          and not ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": "yes"}}, MAIN_CALL)["ok"]
+          and ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": False}}, MAIN_CALL)["ok"]
+          and ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": True}}, MAIN_CALL)["ok"], None)
+    item = s.JOB_ACTIONS["observe"][2]["properties"]["items"]["items"]["properties"]
+    check("discovery surface: the observe item schema carries `subscription` (name, interval_count, interval_unit required) and the reference lists it",
+          item["subscription"]["required"] == ["name", "interval_count", "interval_unit"]
+          and "event, reply, dated, subscription}" in (ROOT / "skills/companion/references/interface.md").read_text(encoding="utf-8"), None)
+    patrol = json.loads(job_output(k, "proactive-watch"))
+    check("discovery surface: with the default switches the patrol is asked for the `subscription` field", patrol["context"].get("capture") == ["subscription"], patrol["context"].get("capture"))
+
+    def observe(items, source="mail:work"):
+        return ui.handle("muse_job", {"action": "observe", "data": {"packet_id": patrol["id"], "source_id": source, "items": items}}, CRON_CALL)
+
+    bad = observe([{"title": "Receipt", "upstream_id": "a", "ts": T0, "subscription": {"name": "Netflix", "interval_count": 1, "interval_unit": "month", "card": "4111"}}])
+    check("discovery surface: an unknown key in the hint is invalid_argument naming it", not bad["ok"] and bad["code"] == "invalid_argument" and "subscription.card" in bad["error"], bad)
+    ok = observe([{"title": "Receipt", "upstream_id": "b", "ts": T0, "subscription": {"name": "Netflix", "interval_count": 1, "interval_unit": "month"}}])
+    rows = k.store.query("suggestion")
+    check("discovery surface: observe by a job run makes the pending suggestion and keeps no hint in the packet",
+          ok["ok"] and len(rows) == 1 and rows[0]["payload"]["source"] == "email" and "subscription" not in k.store.get(patrol["id"])["payload"]["observed"][0], [ok, rows])
+    cant = ui.handle("muse_manage", {"action": "feedback", "data": {"kind": "suggestion", "id": rows[0]["id"], "value": "useful"}}, MAIN_CALL)
+    check("discovery surface: yes without a price is invalid_argument that says to ask for the amount, and the suggestion stays pending",
+          not cant["ok"] and cant["code"] == "invalid_argument" and "needs its amount" in cant["error"] and k.store.get(rows[0]["id"])["state"] == "pending", cant)
+    no = ui.handle("muse_manage", {"action": "feedback", "data": {"kind": "suggestion", "id": rows[0]["id"], "value": "not_useful"}}, MAIN_CALL)
+    check("discovery surface: no dismisses it", no["ok"] and k.store.get(rows[0]["id"])["state"] == "dismissed", no)
+
+
 def main():
     static()
     why_surface()
@@ -2133,6 +2168,7 @@ def main():
         part_v09_prefs(Path(tmp) / "g")
         part_subscriptions_chat(Path(tmp) / "h")
         part_subscriptions_quotes(Path(tmp) / "i")
+        part_subscription_discovery(Path(tmp) / "j")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

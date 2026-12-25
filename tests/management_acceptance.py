@@ -1572,6 +1572,22 @@ def main(base):
           and dropped_l.json()["state"] == "dropped" and after_f.json()["items"] == [],
           [snoozed_f.text, undone_f.text, done_f.text, twice_f.text, dropped_l.text])
 
+    # 1.0.5: a subscription found in mail lists with the prefill and only Drop; adding it through POST /subscriptions closes it
+    home_m, km = seed_home(base, "profile-followups-mail", now)
+    hint_m = api._subscriptions.capture({"name": "Netflix", "interval_count": 1, "interval_unit": "month", "on": now - 6 * 86400, "amount": "17.99", "currency": "USD"}, "hint")
+    sug_m = api._kernel_mod.suggestions.from_mail(km, hint_m, None, now)
+    with patched(home=lambda selected_profile=None: home_m, write_home=lambda: home_m, authorize=lambda request: None):
+        listed_m = client.get("/followups")
+        added_m = client.post("/subscriptions", json={"name": "Netflix", "amount": "15.00", "currency": "USD", "interval_count": 1, "interval_unit": "month",
+                                                         "next_date": sug_m["payload"]["next_date"]})
+        after_m = client.get("/followups")
+    row_m = next((r for r in listed_m.json()["items"] if r["ref"] == sug_m["id"]), {})
+    check("1.0.5 GET /followups: a mail-found subscription has verbs [drop] and a track prefill with the proposed price; POST /subscriptions closes it and it leaves the list",
+          row_m.get("verbs") == ["drop"] and row_m.get("track") == {"name": "Netflix", "interval_count": 1, "interval_unit": "month", "next_date": sug_m["payload"]["next_date"],
+                                                                   "amount": "17.99", "currency": "USD"}
+          and added_m.status_code == 200 and km.store.get(sug_m["id"])["state"] == "accepted" and km.store.get(sug_m["id"])["payload"].get("subscription_id")
+          and all(r["ref"] != sug_m["id"] for r in after_m.json()["items"]), [listed_m.text, added_m.text])
+
     # every provider kind through the route: the ref the list hands out is the one POST takes, and the answer has the contract's shape
     sys.path.insert(0, str(PROJECT / "tests"))
     from _followups_seed import PREFS as SEED_PREFS, seed_all
