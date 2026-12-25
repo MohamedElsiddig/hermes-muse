@@ -28,7 +28,7 @@
   A watch that has no `expires` renews while its goal is open.
 
 Completion: check the actual result first, explain it to the user, then call `goal_update(status=done, evidence=…)`.
-`evidence` is a link, commit, file path or one observation someone could check; code refuses done without it. When the
+`evidence` is a link, commit, file path or one observation someone could check; code refuses done without it. The user can also do this on the Dashboard goal page: Mark done asks "What shows it's done?", then offers Undo for 10 minutes (after that, or if anything else touched the goal, reopen it in chat). When the
 user says it is done, what they saw is the observation, so one call still closes it. A goal a rule made closes by code
 once its executor shows evidence.
 Cancel when the user drops the work (in chat with `goal_update(status=cancelled)`, or on the Dashboard goal page: Cancel goal, a confirm, and Undo for 10 minutes; after that, or if anything else touched the goal, reopen it in chat). Annual dates and findings are handled the same way on the Dashboard (Remove with Undo, Dismiss). Undo only reopens the goal: watches already stopped, assignments already ended and unsent questions already withdrawn are not restored, so offer to set up a watch again if the user wants one. `waiting_user` marks a goal that waits on the user. `owner` records a native

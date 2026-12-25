@@ -38,7 +38,7 @@ It is built on what Hermes already has (sessions, cron, delivery, delegation, na
 - Health checks every 30 minutes, never repairs anything, and shows up in your next private chat and on the Dashboard.
 
 **Dashboard**
-- The Manage tab opens on **Today** (what needs you, what is coming up, recent notices) and has **Settings** for waking hours, the Briefing, how much Muse may say, helpers and permissions. Goals, Ideas, Feed, runs and findings are browsable, and the usual "stop" actions work directly: **Cancel goal** (confirm, then Undo for 10 minutes), **Remove** on an annual date (Undo for 10 minutes), **Dismiss** on a finding or idea, plus Done, Drop and Snooze on reminders. Anything else is changed in chat.
+- The Manage tab opens on **Today** (what needs you, what is coming up, recent notices) and has **Settings** for waking hours, the Briefing, how much Muse may say, helpers and permissions. Goals, Ideas, Feed, runs and findings are browsable, and the usual "stop" actions work directly: **Mark done** (say what shows it, then Undo for 10 minutes) and **Cancel goal** (confirm, then Undo for 10 minutes), **Remove** on an annual date (Undo for 10 minutes), **Dismiss** on a finding or idea, plus Done, Drop and Snooze on reminders. Anything else is changed in chat.
 
 ## Plugin pages
 

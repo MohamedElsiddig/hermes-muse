@@ -38,7 +38,7 @@
 - Health 每 30 分钟检查一次，从不自行修复，会出现在你下一次私聊和 Dashboard 上。
 
 **Dashboard**
-- Manage 标签先打开 **Today**（需要你的事、即将发生的事、最近通知），**Settings** 管理觉醒时段、Briefing、说话多少、助手和权限。Goals、Ideas、Feed、运行记录和 findings 都可浏览，常用的“停止”类操作可直接完成：**Cancel goal**（先确认，10 分钟内可 Undo）、年日上的 **Remove**（10 分钟内可 Undo）、finding 或 idea 上的 **Dismiss**，以及提醒上的 Done、Drop、Snooze。其他改动在聊天里完成。
+- Manage 标签先打开 **Today**（需要你的事、即将发生的事、最近通知），**Settings** 管理觉醒时段、Briefing、说话多少、助手和权限。Goals、Ideas、Feed、运行记录和 findings 都可浏览，常用的“停止”类操作可直接完成：**Mark done**（写明完成的依据，10 分钟内可 Undo）和 **Cancel goal**（先确认，10 分钟内可 Undo）、年日上的 **Remove**（10 分钟内可 Undo）、finding 或 idea 上的 **Dismiss**，以及提醒上的 Done、Drop、Snooze。其他改动在聊天里完成。
 
 ## 插件页面
 

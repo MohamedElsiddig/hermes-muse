@@ -157,7 +157,7 @@ must resolve to a private user producer, and without a row only an explicit non-
 (never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user
 row allows the literal transport `local` for local gateway sessions.
 
-- `user` (the private main session) may use all 18 `muse_manage` actions; only it changes goal status or settings (the Dashboard's Cancel goal and its 10-minute Undo are the one exception, D47: the host token is the user's authority). A
+- `user` (the private main session) may use all 18 `muse_manage` actions; only it changes goal status or settings (the Dashboard's Cancel goal, Mark done with evidence, and their 10-minute Undo are the one exception, D47 and D48: the host token is the user's authority). A
   rule in `muse/RULES.md` is the user's own authority: a matching event may make a goal, and that goal closes by code when
   its assignment comes back done with evidence. Done always needs evidence, checked by code.
 - `cron` may use `muse_job` read/observe/submit against its own packet, and from `muse_manage` only `read`,
@@ -1381,7 +1381,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /goals/{id}/cancel`, `POST /goals/{id}/reopen`, `POST /findings/{id}/dismiss`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
+`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /goals/{id}/cancel`, `POST /goals/{id}/done`, `POST /goals/{id}/reopen`, `POST /findings/{id}/dismiss`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
@@ -1487,8 +1487,13 @@ resent due time would re-arm the reminder); there is no create here. `POST /comm
 `goals.cancel_here` and `goals.reopen_here`, which are chat's `goal_update(status=cancelled|active)` (`goals.update` by the
 user): GOAL.md stays the source, the mirror follows, and the unsent questions, assignments and watches of the goal are
 closed by the same code and tick as for a chat cancel. The host token is the user's authority here, as for the commitment
-routes; this is the one goal status change allowed outside the main session, and `done` (which needs evidence) stays
-in chat. Cancel on a cancelled goal returns `unchanged`, on a done goal 409, an unknown goal 404; it returns `undo_until`
+routes; these are the only goal status changes allowed outside the main session.
+`POST /goals/{id}/done` (decision D48) takes `{"evidence": "<1-500 characters>"}` and calls `goals.done_here`, which is chat's
+`goal_update(status=done, evidence)` (`goals.update` by the user, so done always carries evidence; empty or blank evidence is 400
+with `field=evidence` and the kernel's message). Done on a done goal returns `unchanged`, on a cancelled goal 409, an unknown
+goal 404; it returns `undo_until` and writes the same `meta.goal_undo` mark with `to: done`, and reopen accepts a done or
+cancelled mark under the same conditions (10 minutes, GOAL.md unchanged, else 409 "reopen it in chat"). The goal page's Mark
+done asks "What shows it's done?" before posting, then shows "Goal marked done." with Undo. Cancel on a cancelled goal returns `unchanged`, on a done goal 409, an unknown goal 404; it returns `undo_until`
 (now + 600 s, `goals.UNDO`, the follow-ups Undo window). Reopen succeeds only within that window of a Dashboard cancel and
 while nothing else has written the goal (the mark is `meta.goal_undo`, with the GOAL.md revision); otherwise 409 "reopen
 it in chat", which still works at any time. Both writes re-check GOAL.md under the write lock (`goals.update(only_from=...)`: cancel only from active or waiting, reopen only from cancelled), so a goal marked done in chat meanwhile is never overwritten. Undo only reopens the goal: watches, assignments and unsent questions the cancel already closed are not restored. Forgetting the goal file drops its mark. The goal page shows Cancel goal, an inline confirm, then "Goal cancelled." with
