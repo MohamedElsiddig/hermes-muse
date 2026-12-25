@@ -57,7 +57,8 @@ def _subscription_items(k, ps_rows, year, month, today):
 
 def _renewal_items(k, ps, first, after, now, tz):
     try:
-        if not preferences(k.home)["renewals"]:
+        prefs = preferences(k.home)
+        if not prefs["renewals"]:
             return []
         rows = dated._rows(k, now)
     except ValueError:  # invalid preferences: the rest of the calendar still shows
@@ -66,7 +67,7 @@ def _renewal_items(k, ps, first, after, now, tz):
     for e in rows:
         p = e["payload"]
         day, clock = _local(p["at"], tz)
-        if p["type"] not in dated.TYPES["renewals"] or not first <= day < after or subscriptions.covers(ps, p["title"], day):
+        if p["type"] not in dated.TYPES["renewals"] or not first <= day < after or prefs["subscriptions"] and subscriptions.covers(ps, p["title"], day):  # as the tick: off means no covering
             continue
         out.append({"id": e["id"], "kind": "renewal", "ref": e["id"], "title": p["title"], "date": day, "time": None, "state": e["state"],
                     "renewal": p["type"], "says": SAYS[p["type"]], "overdue": False, "logo": logos.slug(p["title"]),
@@ -84,11 +85,11 @@ def _reminder_items(k, first, after, now, tz):
         repeat, series = p.get("repeat"), []
         while len(series) < STEPS and datetime.fromtimestamp(at, tz).date() < after:
             series.append(at)
-            if not repeat:
+            if not repeat or isinstance(repeat, dict) and repeat.get("every") == "spaced":  # a spaced review is one reminder, not a series
                 break
             try:
                 at = next_due(p.get("occurrence") or at, repeat, at, tz)
-            except ValueError:
+            except (ValueError, KeyError, TypeError):  # a malformed repeat shows its current occurrence only
                 break
         for i, at in enumerate(series):
             day, clock = _local(at, tz)
