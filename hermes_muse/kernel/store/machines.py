@@ -84,6 +84,8 @@ MACHINES = {
     # An annual date the user stated (birthday, anniversary, renewal, deadline); untimed, never expires.
     # removed -> active exists only for followups.reopen (Undo within 10 minutes).
     "annual_date": Machine("active", {}, edges({"active": "removed", "removed": "active"})),
+    # A subscription the user stated (kernel.subscriptions): one rule, every renewal is worked out from it; untimed, never expires.
+    "subscription": Machine("active", {}, edges({"active": "paused cancelled", "paused": "active cancelled", "cancelled": "active"})),
     # A soft commitment or described project awaiting the user's yes/no; one notice, 7 days, then expired.
     "suggestion": Machine("pending", {"pending": (7 * D, "expired")}, edges({"pending": "accepted dismissed expired"})),
     # A code-mined workflow improvement suggestion judged in nightly; expires after 30 days if left open.

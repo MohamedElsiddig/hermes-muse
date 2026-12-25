@@ -11,7 +11,7 @@ Follow-ups provider (`kernel.followups.SOURCES`): done, dropped (snooze is not o
 import re
 from datetime import datetime
 
-from . import meetings, notifier
+from . import meetings, notifier, subscriptions
 from .common import D, H, one, patch, preferences
 from .store import keys
 
@@ -122,6 +122,11 @@ def _rows(k, now):
     prefs = preferences(k.home)
     types = allowed({s for s in TYPES if prefs[s]})
     rows = [e for e in k.store.query("dated", state="upcoming") if e["payload"]["type"] in types and not e["payload"].get("handled")]
+    subs = [e["payload"] for e in subscriptions.active(k)] if rows and prefs["subscriptions"] else ()
+    if subs:  # a renewal or trial an active subscription covers is said once, by the subscription
+        tz = k.tz()
+        rows = [e for e in rows if e["payload"]["type"] not in ("renews", "trial_ends")
+                or not subscriptions.covers(subs, e["payload"]["title"], datetime.fromtimestamp(e["payload"]["at"], tz).date())]
     visible = meetings._visible(k) if rows else None  # a Sensitive title, or one naming a hidden person, is never listed
     return [e for e in rows if visible(e["payload"])]
 

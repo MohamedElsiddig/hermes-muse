@@ -20,7 +20,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import checks, common, followups, loops, meetings, notifier, replies
+from . import checks, common, followups, loops, meetings, notifier, replies, subscriptions
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -244,7 +244,7 @@ def sections(k, now, tz, slot, refs, since=0, weekday=None):
     ends the evening sections, or the morning ones when there is no evening slot. The morning ones end with the Checks line
     (kernel.checks) when checks have readings."""
     if slot == "morning":
-        lines = _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else []) + _calendar(k, now, tz, slot)
+        lines = _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else []) + _calendar(k, now, tz, slot) + subscriptions.brief_line(k, now, tz)
         return lines + checks.line(k, now, bool(lines))
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)

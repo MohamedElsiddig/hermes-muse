@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, recheck, replies, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, recheck, replies, subscriptions, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -186,12 +186,25 @@ def _forget_annual_date(k, e, now):
     _forget_drawn(k, f"annual_date:{e['id']}", now, brief._label(e["payload"].get("label")))
 
 
+def _forget_subscription(k, e, now):
+    """Scrub one subscription (active/paused -> cancelled, a cancelled row patched in place), leave its tombstone and withdraw its
+    unsent reminders; the sent ones' words and every Briefing that listed it are blanked. Caller holds the Store transaction."""
+    store = k.store
+    store.create("tombstone", e["natural_key"], {"kind": "subscription", "at": now}, now=now)
+    scrub = {"name": "", "notes": "", "payment_label": "", "category": "", "color": "", "amount_minor": None, "forgotten": True}
+    if not e["payload"].get("forgotten"):
+        patch(store, e["id"], "cancelled", expect=("active", "paused"), reason="forget", payload=scrub, now=now) or \
+            patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    subscriptions.withdraw_notices(k, e["id"], "forget", now)
+    _forget_drawn(k, e["id"], now, brief._label(e["payload"].get("name")))
+
+
 def _forget_suggestion(k, e, now):
     """Scrub one suggestion (pending -> dismissed, terminal rows patched in place), leave its tombstone and withdraw
     any unsent notice naming it. Caller holds the Store transaction."""
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "suggestion", "at": now}, now=now)
-    scrub = {"title": "", "what": "", "quote": "", "name": "", "summary": "", "questions": [], "feedback": None, "forgotten": True}
+    scrub = {"title": "", "what": "", "quote": "", "name": "", "summary": "", "questions": [], "amount_minor": None, "next_date": None, "feedback": None, "forgotten": True}
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dismissed", expect=("pending",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
@@ -274,6 +287,9 @@ def forget(k, e, *, now):
             return {"result": "forgotten", "id": e["id"]}
         if kind == "annual_date":
             _forget_annual_date(k, e, now)
+            return {"result": "forgotten", "id": e["id"]}
+        if kind == "subscription":
+            _forget_subscription(k, e, now)
             return {"result": "forgotten", "id": e["id"]}
         if kind == "reply_debt":
             _forget_reply(k, e, now)

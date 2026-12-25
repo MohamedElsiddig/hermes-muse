@@ -13,7 +13,7 @@ import re
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, redact
-from . import brief, claims, commitments, followups, goals, loops, notifier, people, preferences as preference_file, recheck
+from . import brief, claims, commitments, followups, goals, loops, notifier, people, preferences as preference_file, recheck, subscriptions
 from .common import D, H, PACE, clip, preferences
 from .store import keys
 
@@ -42,6 +42,17 @@ OFFER = ('[Muse reminder offer] If this message names something the user must do
          'if they implied one)]; on Yes call muse_manage commitment_create with what, their own words as quote and due_at (repeat '
          "for a pattern); Change time: ask for the time in plain text, then create. Not now or a cancel writes nothing. Do not ask "
          "if it is small talk or already handled.")
+MONEY = r"(?:[$€£¥]\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\b|\b\d+\.\d{2}\b)"
+RECURRING = r"(?:monthly|a month|per month|/\s?mo\b|/\s?month|per year|a year|yearly|annual\w*|weekly|a week|per week|subscri\w+|renews?|plan|membership)"
+SUB_HINT = re.compile(  # shortcut: English wording only; the hourly intake still reads any language
+    rf"(?=.*{MONEY})(?=.*\b{RECURRING})|\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I | re.S)
+SUB_OFFERS = "subscription_offers"
+SUB_OFFER = ('[Muse subscription offer] If this message says the user pays for a recurring subscription, plan or membership, ask '
+             'ONCE now with native clarify "Want me to track <name> <amount> <interval>?" and choices ["Not now","Yes","No",'
+             '"Change details"]; on Yes call muse_manage subscription_create with the name, the amount exactly as they wrote it, '
+             "their own words as quote and the next renewal date they gave; if the currency, interval or date is unclear ask one short "
+             "question first and never guess it; Change details: ask in plain text, then create. Repeat the record before saving. "
+             "Not now, No or a cancel writes nothing. Do not ask if it is small talk or already tracked.")
 REPLIES = {  # the whole message, and nothing else
     "not_useful": r"(?:that(?:'s| is| was)? |this is )?(?:not (?:this(?: one)?|useful|helpful|relevant|interested)|isn't useful)",
     "stop": r"(?:please )?(?:stop (?:telling|reminding) me about (?:this|that)|don't tell me about (?:this|that) again|no more of these)",
@@ -267,10 +278,35 @@ def reminder_offer(k, session_id, message, history, now, taken=()):
     return OFFER
 
 
+def subscription_offer(k, session_id, message, history, now, taken=()):
+    """The in-turn "Want me to track it?" line for a live user message that states a price and a recurring cue, once per
+    message (meta subscription_offers, ids only; intake then skips its own suggestion). The same gates as the reminder offer;
+    also nothing when `subscriptions` is off, muse-subscriptions is blocked, or the message names a subscription already tracked."""
+    if not isinstance(message, str) or not SUB_HINT.search(message) or answered(history, message):
+        return None
+    try:
+        prefs = preferences(k.home)
+    except ValueError:
+        return None
+    turn = k.adapter.sessions.live_turn(session_id)
+    if (not prefs["proactive"] or not prefs["subscriptions"] or notifier.SUBSCRIPTIONS_TOPIC in prefs["blocked_topics"] or not turn
+            or turn.get("status") == HOST_ERROR or turn["machinery"]
+            or len("\n".join(taken)) + len(SUB_OFFER) >= BUDGET or subscriptions.mentioned(k, message)):
+        return None
+    ref = turn["ref"]
+    with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no offer this turn
+        seen = {r: v for r, v in (k.store.meta(SUB_OFFERS) or {}).items() if now - v["at"] < OFFER_TTL}
+        if ref in seen or any(r.startswith(f"{session_id}:") and now - v["at"] <= OFFER_REPLY for r, v in seen.items()):
+            return None  # offered already, or this is the reply to a recent offer in this conversation
+        seen[ref] = {"at": now}
+        k.store.set_meta(SUB_OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
+    return SUB_OFFER
+
+
 def offered(k, session_id, now):
-    """{ref, text} of the message this conversation was last offered a reminder for within OFFER_REPLY, else None: the
+    """{ref, text} of the message this conversation was last offered a reminder or a subscription for within OFFER_REPLY, else None: the
     user's own words there still count for the reminder their reply (a time, "yes") completes."""
-    marks = [(v["at"], r) for r, v in (k.store.meta(OFFERS) or {}).items()
+    marks = [(v["at"], r) for r, v in {**(k.store.meta(SUB_OFFERS) or {}), **(k.store.meta(OFFERS) or {})}.items()
              if r.startswith(f"{session_id}:") and 0 <= now - v["at"] <= OFFER_REPLY]
     read = k.adapter.sessions.read(max(marks)[1]) if marks else None
     return {"ref": max(marks)[1], "text": read["text"]} if read and read.get("available") and read.get("text") else None
@@ -352,6 +388,7 @@ TEMPLATE_REVISIONS = (
     "9ff2008ce0a1bbeecf7181f563ac2d509a64e4ab00a14ca1a2adbaf028181f15",  # 0.9.8 (scaffold)
     "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
     "28214fb3f582ae9f66b720d7f79db045adc07e08022bede47ec3da2a7b54a599",  # 0.9.9 (Briefing keys, weekly plan, calendar guard, checks)
+    "d4cf87b13dde5890b8b0bb156359d8c886f20ed1011a5451bc96a00659b70869",  # 1.0.3 (subscriptions keys)
 )
 
 

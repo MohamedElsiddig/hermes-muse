@@ -47,6 +47,7 @@ HEALTH_TOPIC = "muse-health"
 COMMITMENT_TOPIC = "muse-commitment"
 LOOP_TOPIC = "muse-loops"
 DATES_TOPIC = "muse-dates"
+SUBSCRIPTIONS_TOPIC = "muse-subscriptions"
 BRIEF_TOPIC = "muse-brief"
 COMMITMENT_SUGGESTION_TOPIC = "muse-commitment-suggestion"
 RESEARCH_TOPIC = "muse-research"
@@ -54,11 +55,11 @@ CHECKIN_TOPIC = "checkin"  # check-ins (kernel.checkins): a code category for ra
 INGEST_TOPIC = "muse-ingest"  # pushed events nobody reviewed (kernel.detectors)
 DONE_TOPIC = "goal-done"  # every suggested completion (kernel.goals)
 MEETING_TOPIC = "meeting"  # meeting prep (patrol, model text) and the after-event note (code text): paced like a check-in, not a code topic
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, SUBSCRIPTIONS_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
-TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", COMMITMENT_TOPIC: "commitment", LOOP_TOPIC: "open_loop",
+TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", SUBSCRIPTIONS_TOPIC: "subscription", COMMITMENT_TOPIC: "commitment", LOOP_TOPIC: "open_loop",
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest", CHECKIN_TOPIC: "checkin",
                     MEETING_TOPIC: "meeting"}
 CODE_CATEGORIES = tuple(TOPIC_CATEGORIES.values())

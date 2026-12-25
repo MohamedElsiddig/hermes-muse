@@ -204,6 +204,17 @@ def annual_date_notice_key(entity_id, occurrence_year, lead):
     return f"annual_date:{entity_id}:{int(occurrence_year)}:{int(lead)}"
 
 
+def subscription_key(name, currency, interval_count, interval_unit):
+    """Subscription natural key: the name (casefold, letters and digits only), currency and interval."""
+    norm = "".join(c for c in str(name).casefold() if c.isalnum())
+    return "sub:" + hashlib.sha256(f"{norm}|{currency}|{int(interval_count)} {interval_unit}".encode()).hexdigest()[:24]
+
+
+def subscription_notice_key(entity_id, day, lead):
+    """The reminder of one subscription renewal (its local date, ISO) at one lead in days."""
+    return f"subscription:{entity_id}:{day}:{int(lead)}"
+
+
 def opportunity_key(trigger, subject):
     """Workflow opportunity natural key: permanent per trigger and normalized subject (casefold, collapsed spaces)."""
     norm = " ".join(str(subject).casefold().split())
@@ -212,9 +223,9 @@ def opportunity_key(trigger, subject):
 
 def suggestion_key(kind, subject):
     """Suggestion natural key: one per signal (commitment) or per normalized project name (casefold, collapsed spaces)."""
-    if kind not in ("commitment", "project"):
+    if kind not in ("commitment", "project", "subscription"):
         raise ValueError(f"unknown suggestion kind {kind!r}")
-    value = str(subject) if kind == "commitment" else " ".join(str(subject).casefold().split())
+    value = str(subject) if kind != "project" else " ".join(str(subject).casefold().split())
     return f"suggest:{kind}:" + hashlib.sha256(value.encode()).hexdigest()[:24]
 
 
