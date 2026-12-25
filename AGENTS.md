@@ -678,7 +678,7 @@ Hermes 宿主
 | 主动通知决定的离线评测（合成场景，无模型，不评判模型措辞与打分） | `PYTHONPATH=<hermes-agent> <py> tests/proactivity_eval.py` |
 | 模型面（S1–S11，含“只在 kernel 写入”） | `PYTHONPATH=<hermes-agent> <py> tests/surface_acceptance.py` |
 | Health（A3/A4/A7–A10） | `PYTHONPATH=<hermes-agent> <py> tests/health_acceptance.py` |
-| 安装、hooks、views、切换与回滚（A11；含路由方法允许表：只读路由 GET/HEAD，另允许 `PUT /preferences` 与 14 个 POST 写路由） | `PYTHONPATH=<hermes-agent> <py> tests/wp6_acceptance.py` |
+| 安装、hooks、views、切换与回滚（A11；含路由方法允许表：只读路由 GET/HEAD，另允许 `PUT /preferences` 与 18 个 POST 写路由） | `PYTHONPATH=<hermes-agent> <py> tests/wp6_acceptance.py` |
 | Dashboard 设置/偏好写路由（FastAPI TestClient；缺 fastapi/starlette/httpx 时 SKIP） | `PYTHONPATH=<hermes-agent> <py> tests/management_acceptance.py` |
 | 宿主契约（A4/A13；宿主升级后必跑） | `HERMES_SOURCE=<hermes-agent> <py> tests/native_host_contract.py` |
 | 生成物是否最新 | `python -m hermes_muse.surface && git diff --exit-code skills/companion/references/interface.md` |

@@ -164,11 +164,12 @@ def sync(k, now):
 DONE_NEEDS_EVIDENCE = "status=done needs evidence: a link, commit, file path or one checkable observation"
 
 
-def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY, only_from=None):
+def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY, only_from=None, only_revision=None):
     """goal_update. Only the user changes status and settings; cron appends progress/assessment; Muse's fade
     may only cancel; an assignment closes or reopens the goal its rule made. Done always carries evidence.
     next_check moves to now + 1 day unless the user sets it. only_from: states the GOAL.md must still be in, checked under
-    the write lock (the Dashboard's cancel and undo, which decided on the mirror before it)."""
+    the write lock (the Dashboard's cancel and undo, which decided on the mirror before it). only_revision: the GOAL.md revision it must
+    still have, checked in the same place (Undo: nothing else, even a same-state write, came in between)."""
     allowed, statuses = WRITERS.get(by, (CRON_FIELDS, ()))
     if set(changes) - allowed:
         raise PermissionError(f"{by} may not change {', '.join(sorted(set(changes) - allowed))}")
@@ -182,6 +183,8 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY, only_from=
     def mutate(record, body):
         if only_from and state_of(record) not in only_from:
             raise ValueError(f"goal is {state_of(record) or 'unmanaged'}, not {' or '.join(only_from)}")
+        if only_revision is not None and record.get("revision") != only_revision:
+            raise ValueError("this goal was written after it was closed; reopen it in chat")
         for field in allowed - {"progress_note", "assessment", "research"}:
             if field in changes:
                 record[field] = changes[field]
@@ -221,7 +224,7 @@ def close_here(k, slug, now, status, evidence=None):
         return None
     if e["state"] not in OPEN:
         raise ValueError(f"goal is {e['state']}, not open")
-    changes = {"status": status, **({"evidence": evidence.strip()} if status == "done" else {})}
+    changes = {"status": status, **({"evidence": str(evidence or "").strip()} if status == "done" else {})}
     record = update(k, slug, changes, by="user", now=now, only_from=OPEN)
     with k.store.atomic():
         k.store.set_meta("goal_undo", {**undo_marks(k, now), slug: {"at": now, "revision": record["revision"], "to": status}})
@@ -244,11 +247,11 @@ def reopen_here(k, slug, now):
         raise KeyError(f"unknown goal {slug!r}")
     if e["state"] in OPEN:
         return False
-    mark, found = k.store.meta("goal_undo", {}).get(slug), read(k.home, slug)
-    if e["state"] not in ("cancelled", "done") or not mark or mark.get("to", "cancelled") != e["state"] or not found \
-            or not 0 <= now - mark["at"] <= UNDO or found[0].get("revision") != mark["revision"]:
+    mark = k.store.meta("goal_undo", {}).get(slug)
+    if e["state"] not in ("cancelled", "done") or not mark or mark.get("to", "cancelled") != e["state"] \
+            or not 0 <= now - mark["at"] <= UNDO:
         raise ValueError("this goal was not closed from the Dashboard in the last 10 minutes; reopen it in chat")
-    update(k, slug, {"status": "active"}, by="user", now=now, only_from=(e["state"],))
+    update(k, slug, {"status": "active"}, by="user", now=now, only_from=(e["state"],), only_revision=mark["revision"])
     with k.store.atomic():
         k.store.set_meta("goal_undo", {s: m for s, m in undo_marks(k, now).items() if s != slug})
     return True
