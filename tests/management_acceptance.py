@@ -542,7 +542,7 @@ def main(base):
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
+                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/followups/{ref}", "POST"),
                     ("/goals/{id}/cancel", "POST"), ("/goals/{id}/done", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
@@ -1805,6 +1805,38 @@ def main(base):
           and "synthacct" not in r_act.text and "Ops body" not in r_act.text and "Ops title" not in r_act.text
           and r_bad.status_code == 400 and r_ops.status_code == 200 and "jobs" in r_ops.json(),
           [r_prev.status_code, r_act.status_code, r_bad.status_code])
+
+    # -- 1.0.3: subscriptions CSV import and export ----------------------------------------
+    home_s, ks = seed_home(base, "profile-subs", now)
+    csv_in = ("name,amount,currency,interval_count,interval_unit,next_date\r\n"
+              "Netflix,15.99,USD,1,month,2026-11-15\r\nBad Row,abc,USD,1,month,2026-11-15\r\n")
+    ks.store.meta("touch")  # open the Store so state-v2.db exists
+    with patched(home=lambda selected_profile=None: home_s, write_home=lambda: home_s, authorize=lambda request: None, _kernel_for=lambda h: ks):
+        prev = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": False})
+        none_yet = len(ks.store.query("subscription"))
+        done = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": True})
+        extra = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": True, "x": 1})
+        wrong = client.post("/subscriptions/import", json={"csv": 3, "confirm": True})
+        huge = client.post("/subscriptions/import", content=b"a" * 33000)
+        sel = client.post("/subscriptions/import", params={"selected_profile": "x"}, json={"csv": csv_in, "confirm": False})
+        junk = client.post("/subscriptions/import", json={"csv": "nothing,here\n1,2", "confirm": False})
+        out = client.get("/subscriptions/export.csv")
+    check("subs csv import: preview writes nothing and reports each row, confirm imports the valid ones, bad bodies are 400, 32 KiB cap 413, selected_profile 400, a bad header 400, all no-store",
+          prev.status_code == 200 and none_yet == 0 and done.status_code == 200 and len(ks.store.query("subscription")) == 1
+          and extra.status_code == 400 and wrong.status_code == 400 and huge.status_code == 413 and sel.status_code == 400 and junk.status_code == 400
+          and all(r.headers.get("cache-control") == "no-store" for r in (prev, done, extra, huge, sel, junk)),
+          {"prev": prev.json(), "done": done.status_code, "extra": extra.status_code, "wrong": wrong.status_code, "huge": huge.status_code, "sel": sel.status_code, "junk": junk.status_code})
+    check("subs csv export: text/csv attachment, no-store, one data row with the imported subscription, and a formula-safe cell",
+          out.status_code == 200 and out.headers["content-type"].startswith("text/csv") and "attachment" in out.headers["content-disposition"]
+          and out.headers["cache-control"] == "no-store" and "Netflix,15.99,USD" in out.text.replace("\r", ""), {"body": out.text[:300]})
+    home_n = make_home(base, "profile-subs-nodb", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_n, authorize=lambda request: None, home=lambda profile=None: home_n):
+        nodb = client.get("/subscriptions/export.csv")
+        nodb_post = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": True})
+    check("subs csv: without state-v2.db export and import are 404 and no database is created",
+          nodb.status_code == 404 and nodb_post.status_code == 404 and not (home_n / "muse" / "state-v2.db").exists(), [nodb.status_code, nodb_post.status_code])
+    unauth = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": False})
+    check("subs csv import: without the host token it is 401", unauth.status_code == 401, unauth.status_code)
 
     # -- T10b: profile isolation A/B -------------------------------------------------------
     home_ia, kia = seed_home(base, "profile-t10b-iso-a", now)

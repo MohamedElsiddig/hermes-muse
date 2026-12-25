@@ -286,6 +286,17 @@ def main():
               and notifier.category({"topic": notifier.RESEARCH_TOPIC}) == "research",
               {"state": stale_research_notice["state"], "level": stale_research["level"], "value": stale_research["value"],
                "detail": stale_research["detail"], "evidence": stale_research["evidence"]})
+        # 1.0.3: a stuck muse-subscriptions reminder counts as due despite old verified_at
+        before_subs = invariants.deliver_stalled(sstore, ran, now, True)["value"]
+        subs_notice = notifier.draft(sk, text="Netflix renews tomorrow.", priority="ordinary", title="Renewal",
+                                     topic=notifier.SUBSCRIPTIONS_TOPIC, kind="tell",
+                                     notice_key=stale_keys.subscription_notice_key("subscription:synthetic", "2026-11-15", 1), now=when)
+        stale_subs = invariants.deliver_stalled(sstore, ran, now, True)
+        check("deliver_stalled: a stale muse-subscriptions reminder counts as due; the topic is a code topic with its own category",
+              subs_notice["state"] == "scheduled" and stale_subs["value"] == before_subs + 1 and stale_subs["level"] == "high"
+              and notifier.SUBSCRIPTIONS_TOPIC in notifier.CODE_TOPICS and notifier.TOPIC_CATEGORIES[notifier.SUBSCRIPTIONS_TOPIC] == "subscription",
+              {"before": before_subs, "after": stale_subs["value"]})
+
         from hermes_muse.kernel import packets as drain_packets
         drain_jobs = tuple(job for job, spec in drain_packets.JOBS.items() if spec.get("drain"))
         check("drain jobs: invariants.DRAINS matches the drain entries of packets.JOBS in order and includes research",

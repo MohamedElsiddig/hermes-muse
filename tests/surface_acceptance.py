@@ -37,8 +37,8 @@ def check(name, ok, detail=""):
 
 def static():
     kinds = [kind for kind, _, _ in s.MAIN.values()]
-    check("S1 counts: muse_manage 18 (15 write + 3 read), muse_job read/observe/submit",
-          len(s.MAIN) == 18 and kinds.count("write") == 15 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
+    check("S1 counts: muse_manage 20 (17 write + 3 read), muse_job read/observe/submit",
+          len(s.MAIN) == 20 and kinds.count("write") == 17 and kinds.count("read") == 3 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"main": len(s.MAIN), "writes": kinds.count("write"), "reads": kinds.count("read"), "job": list(s.JOB_ACTIONS)})
     read_schema = s.MAIN["read"][2]["properties"]
     check("F3 read schema adds kind=trace with optional packet_id and ref",
@@ -86,7 +86,7 @@ def static():
     except DomainError as exc:
         reset_msg = str(exc)
     check("T7 preferences schema adds chat-only reset_learning; PREFERENCES_UI/preferences_fields exclude it and check_preferences_changes refuses it as chat-only",
-          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 18
+          prefs_schema["properties"].get("reset_learning") == {"type": "boolean"} and len(s.MAIN) == 20
           and "reset_learning" not in fields and "reset_learning" not in s.PREFERENCES_UI
           and reset_err == ("invalid_argument", "reset_learning") and "can be changed only in chat" in reset_msg,
           {"reset": prefs_schema["properties"].get("reset_learning"), "ui": list(s.PREFERENCES_UI),
@@ -109,7 +109,7 @@ def static():
           and gr.get("properties") == research_schema
           and "research" not in gc["required"] and "research" not in gu["required"]
           and "research brief track" in gr.get("description", "")
-          and len(s.MAIN) == 18 and kinds.count("write") == 15 and kinds.count("read") == 3
+          and len(s.MAIN) == 20 and kinds.count("write") == 17 and kinds.count("read") == 3
           and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and s.AUTOMATION["goal_update"]({"goal_id": "g"}) is True
           and s.AUTOMATION["goal_update"]({"goal_id": "g", "research": {"weekday": 1}}) is False
@@ -151,7 +151,7 @@ def static():
                                      "weekly-governance-review", "deliver", "ponder-1", "ponder-2", "project-research", "deliver-recheck",
                                      "edition-editor", "daily-checkin"]
           and install.JOBS["project-research"] == ("research", "0 * * * *", False)
-          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
+          and len(s.MAIN) == 20 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"],
           {"research": rs, "job": packets.JOBS["research"], "install": install.JOBS["project-research"]})
 
 
@@ -937,7 +937,7 @@ def dynamic(base):
           and "Recorded not useful" in out3
           and k6.store.get(p4["id"])["payload"]["feedback"] == {"value": "not_useful", "note": "", "at": T0 + 32}
           and meta3 == {"patrol": [{"at": T0 + 30, "value": "useful"}, {"at": T0 + 32, "value": "not_useful"}]}
-          and len(s.MAIN) == 18 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"],
+          and len(s.MAIN) == 20 and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"],
           {"out": [out1, out2, out3], "meta": meta3, "asked": len(c1.asked)})
 
     k6_clock[0] = T0 + 33
@@ -989,7 +989,7 @@ def dynamic(base):
           and schema8["properties"]["title"]["maxLength"] == 200
           and schema8["properties"]["suggestion"]["maxLength"] == 1000
           and schema8["properties"]["reason"]["maxLength"] == 200
-          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 20 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and "opportunity" in s.ENTITY_KINDS and "opportunity" in s.FORGETTABLE
           and "opportunity" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"],
           {"schemas": list(packets.SCHEMAS), "required": schema8["required"]})
@@ -1115,7 +1115,7 @@ def dynamic(base):
           and "suggestion" in s.MAIN["feedback"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["read"][2]["properties"]["kind"]["enum"]
           and "suggestion" in s.MAIN["forget"][2]["properties"]["kind"]["enum"]
-          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
+          and len(s.MAIN) == 20 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"]
           and list(packets.SCHEMAS) == ["intake", "patrol", "goals", "review", "feed", "assignment", "opportunity", "research", "recheck", "maintenance", "edition", "checkin"]
           and set(k9_project_schema["properties"]) == {"name", "summary", "questions", "weekday", "hour"}
           and k9_project_schema["required"] == ["name", "summary"]
@@ -1690,7 +1690,7 @@ def why_surface():
     read = s.MAIN["read"][2]["properties"]["kind"]["enum"]
     check("K13-T20 surface static: decision is a read kind, not forgettable or rateable; 17 actions unchanged",
           "decision" in s.ENTITY_KINDS and "decision" in read and "decision" not in s.FORGETTABLE
-          and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 18, read)
+          and "decision" not in s.MAIN["feedback"][2]["properties"]["kind"]["enum"] and len(s.MAIN) == 20, read)
 
 
 def part_v07_scaffold(base):
@@ -1704,8 +1704,8 @@ def part_v07_scaffold(base):
         return ui.handle(tool, {"action": action, "data": data}, caller)
 
     kinds = [kind for kind, _, _ in s.MAIN.values()]
-    check("v07 counts: 18 muse_manage (15 write, 3 read), 3 muse_job and 12 schemas",
-          len(s.MAIN) == 18 and kinds.count("write") == 15 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"] and len(packets.SCHEMAS) == 12,
+    check("v07 counts: 20 muse_manage (17 write, 3 read), 3 muse_job and 12 schemas",
+          len(s.MAIN) == 20 and kinds.count("write") == 17 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"] and len(packets.SCHEMAS) == 12,
           {"main": len(s.MAIN), "schemas": len(packets.SCHEMAS)})
     props = s.MAIN["preferences"][2]["properties"]
     check("v07 the five switches are boolean preference fields and all editable from the Dashboard",
@@ -1789,7 +1789,7 @@ def part_v07_drafts(base):
     check("v07 F14 edit by the user returns the draft and ends the approval; send is then refused",
           call("edit", MAIN_CALL, other)["result"]["result"] == "edit" and call("send", MAIN_CALL, other)["code"] == "invalid_argument", None)
     check("v07 F14 the action table is unchanged: feedback is still one of the 14 writes, none of them in AUTOMATION for send or edit",
-          len(s.MAIN) == 18 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
+          len(s.MAIN) == 20 and "feedback" not in s.AUTOMATION, sorted(s.AUTOMATION))
 
 
 def part_v08_create(base):
@@ -1957,7 +1957,7 @@ def part_v09_prefs(base):
     check("v09 interactive (default true) and fence_hq (default false) are boolean preference fields, both editable from the Dashboard, S1 counts unchanged",
           all(props[n]["type"] == "boolean" and n in s.PREFERENCES_UI and s.preferences_fields()[n] == props[n] for n in ("interactive", "fence_hq"))
           and DEFAULT_PREFERENCES["interactive"] is True and DEFAULT_PREFERENCES["fence_hq"] is False
-          and len(s.MAIN) == 18 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"], None)
+          and len(s.MAIN) == 20 and list(s.JOB_ACTIONS) == ["read", "observe", "submit"], None)
     base_prefs = {**DEFAULT_PREFERENCES}
     ok = []
     from hermes_muse.kernel.common import PACE
@@ -1984,6 +1984,93 @@ def part_v09_prefs(base):
     check("v09 the Dashboard check accepts both", changes == {"interactive": False, "fence_hq": True}, changes)
 
 
+def part_subscriptions_chat(base):
+    """1.0.3 on the model surface: subscription_create/update are the user's own turn only, the quote must be their words and hold
+    the price, errors name their field, reads and forgets are the user's, and the summary the model repeats is the kernel's."""
+    from hermes_muse.kernel import subscriptions as subs
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    turn = {"ref": "chat:7", "text": "I pay $15.99 a month for Netflix, next on 2026-11-15.\n> It costs $99 a month", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+
+    def call(action, data, caller=MAIN_CALL):
+        return ui.handle("muse_manage", {"action": action, "data": data}, caller)
+
+    body = {"name": "Netflix", "amount": "15.99", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-15",
+            "quote": "I pay $15.99 a month for Netflix"}
+    callers = {"cron": CRON_CALL, "child": {**MAIN_CALL, "kind": "child"}, "automation": {**MAIN_CALL, "kind": "automation"},
+               "group": {**MAIN_CALL, "kind": "group"}, "other": {**MAIN_CALL, "kind": "other"}}
+    denied = {n: call("subscription_create", body, who) for n, who in callers.items()}
+    denied.update({f"update-{n}": call("subscription_update", {"id": "x", "state": "paused"}, who) for n, who in callers.items()})
+    check("subs surface: both actions are writes outside AUTOMATION, permission_denied for cron, child, automation, group and other, and write nothing",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in denied.values()) and not k.store.query("subscription")
+          and {"subscription_create", "subscription_update"} <= set(s.MAIN) and not {"subscription_create", "subscription_update"} & set(s.AUTOMATION)
+          and all(s.MAIN[a][0] == "write" for a in ("subscription_create", "subscription_update")), {n: r.get("code") for n, r in denied.items()})
+    made = call("subscription_create", body)
+    check("subs surface: the user's own turn creates it and returns the id, the code-made price and next renewal",
+          made["ok"] and made["result"]["result"] == "created" and made["result"]["price"] == "USD 15.99" and made["result"]["next"] == "2026-11-15"
+          and k.store.get(made["result"]["id"])["payload"]["source"] == "chat", made)
+    again = call("subscription_create", {**body, "amount": "15.99"})
+    check("subs surface: the same subscription again is existing with its state, not a second row",
+          again["ok"] and again["result"]["result"] == "existing" and again["result"]["state"] == "active" and len(k.store.query("subscription")) == 1, again)
+    no_quote = call("subscription_create", {k_: v for k_, v in body.items() if k_ != "quote"})
+    no_amount = call("subscription_create", {**body, "name": "Other", "amount": "9.99"})
+    foreign = call("subscription_create", {**body, "name": "Other", "amount": "99", "quote": "It costs $99 a month"})
+    made_up = call("subscription_create", {**body, "name": "Other", "quote": "I never said this $15.99"})
+    check("subs surface: a missing quote, a price that is not in the quote, a quoted line and words the user did not write are invalid_argument naming quote or amount",
+          no_quote["code"] == "invalid_argument" and no_quote["field"] == "data.quote"
+          and no_amount["code"] == "invalid_argument" and no_amount["field"] == "data.amount"
+          and foreign["code"] == "invalid_argument" and foreign["field"] == "data.quote"
+          and made_up["code"] == "invalid_argument" and made_up["field"] == "data.quote" and len(k.store.query("subscription")) == 1,
+          [no_quote, no_amount, foreign, made_up])
+    turn["machinery"] = True
+    injected = call("subscription_create", {**body, "name": "Other"})
+    turn["machinery"] = False
+    host.sessions.live_turn = lambda session_id: {"status": "host_error"}
+    unreadable = call("subscription_create", {**body, "name": "Other"})
+    host.sessions.live_turn = lambda session_id: turn
+    check("subs surface: a turn the host injected is permission_denied and an unreadable host is host_unavailable; neither writes",
+          injected["code"] == "permission_denied" and unreadable["code"] == "host_unavailable" and len(k.store.query("subscription")) == 1, [injected, unreadable])
+    bad = {n: call("subscription_create", {**body, "name": "Bad", **change}) for n, change in
+           {"amount": {"amount": "7.77"}, "unit": {"interval_unit": "day"}, "date": {"next_date": "2026-02-30"},
+            "currency": {"currency": "usd"}, "card": {"notes": "4111 1111 1111 1111"}, "extra": {"surprise": 1}}.items()}
+    check("subs surface: invalid values are invalid_argument with the field named",
+          all(r["code"] == "invalid_argument" for r in bad.values()) and bad["amount"]["field"] == "data.amount" and bad["date"]["field"] == "data.next_date" and bad["currency"]["field"] == "data.currency"
+          and bad["card"]["field"] == "data.notes" and bad["unit"]["field"] == "data.interval_unit" and bad["extra"]["field"] == "data.surprise", {n: r.get("field") for n, r in bad.items()})
+    sid = made["result"]["id"]
+    paused = call("subscription_update", {"id": sid, "state": "paused"})
+    same = call("subscription_update", {"id": sid, "state": "paused"})
+    both = call("subscription_update", {"id": sid, "state": "active", "notes": "x"})
+    none = call("subscription_update", {"id": sid})
+    check("subs surface: update pauses, the same state again is unchanged, state with other fields or no change at all is refused",
+          paused["result"]["result"] == "paused" and k.store.get(sid)["state"] == "paused" and same["result"]["result"] == "unchanged"
+          and both["code"] == "invalid_argument" and none["code"] == "invalid_argument", [paused, same, both, none])
+    call("subscription_update", {"id": sid, "state": "active"})
+    price = call("subscription_update", {"id": sid, "amount": "20.00", "quote": "I pay $15.99 a month for Netflix"})
+    note = call("subscription_update", {"id": sid, "notes": "family plan"})
+    check("subs surface: a new amount needs a quote that holds it; other edits do not",
+          price["code"] == "invalid_argument" and price["field"] == "data.amount" and note["ok"] and k.store.get(sid)["payload"]["notes"] == "family plan"
+          and k.store.get(sid)["payload"]["amount_minor"] == 1599, [price, note])
+    listed = call("read", {"kind": "subscription"})
+    check("subs surface: read(kind=subscription) lists the rows with code-made price and next date, and its summary is the kernel's own",
+          listed["ok"] and listed["result"]["summary"] == subs.summary(k, T0) and listed["result"]["items"][0]["price"] == "USD 15.99"
+          and listed["result"]["items"][0]["title"] == "Netflix" and call("read", {"kind": "subscription", "id": sid})["result"]["id"] == sid, listed)
+    refused = {n: call("read", {"kind": "subscription"}, who) for n, who in callers.items()}
+    refused["trace"] = call("read", {"kind": "trace", "id": sid}, CRON_CALL)
+    check("subs surface: a job run, child, injected turn, group or other cannot read subscriptions or trace one",
+          all(not r["ok"] and r["code"] == "permission_denied" for r in refused.values()), {n: r.get("code") for n, r in refused.items()})
+    gone = call("forget", {"kind": "subscription", "id": sid})
+    check("subs surface: forget(kind=subscription) scrubs the row and the list no longer shows it",
+          gone["ok"] and gone["result"]["result"] == "forgotten" and k.store.get(sid)["payload"]["name"] == ""
+          and call("read", {"kind": "subscription"})["result"]["items"] == [], gone)
+    prefs = s.MAIN["preferences"][2]["properties"]
+    check("subs surface: subscriptions and subscription_currency are Dashboard-editable preference fields; subscriptions defaults to on",
+          prefs["subscriptions"]["type"] == "boolean" and "subscriptions" in s.PREFERENCES_UI and "subscription_currency" in s.PREFERENCES_UI
+          and k.store is not None and __import__("hermes_muse.kernel.common", fromlist=["x"]).DEFAULT_PREFERENCES["subscriptions"] is True
+          and __import__("hermes_muse.kernel.common", fromlist=["x"]).DEFAULT_PREFERENCES["subscription_currency"] == "USD", None)
+
+
 def main():
     static()
     why_surface()
@@ -1997,6 +2084,7 @@ def main():
         part_v08_create(Path(tmp) / "f")
         part_v081_schema()
         part_v09_prefs(Path(tmp) / "g")
+        part_subscriptions_chat(Path(tmp) / "h")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 

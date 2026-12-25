@@ -918,7 +918,7 @@ def part_views(home):
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                       ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
+                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/subscriptions/import", "POST"), ("/followups/{ref}", "POST"),
                       ("/goals/{id}/cancel", "POST"), ("/goals/{id}/done", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
 
     def route_methods_ok():
@@ -1216,6 +1216,78 @@ def part_v07_buttons(base):
           and "[Muse reply buttons]" not in cron and "[Muse reply buttons]" not in group
           and "[Muse reply buttons]" not in delivery_turn and "[Muse reply buttons]" not in plain and versions() == before,
           {"owner": owner[-300:], "again": again[-100:], "cron": cron, "group": group, "delivery": delivery_turn[-200:]})
+
+
+def part_subscription_offer(base):
+    """1.0.3 on the real HostAdapter and hooks: the in-turn "Want me to track it?" line comes once for a live message with a price
+    and a recurring cue, after the reminder offer when both fit, and its message is the one subscription_create may quote."""
+    from hermes_state import SessionDB
+    from hermes_muse import surface as surface_mod
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel
+
+    home = base / "sub-offer"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    now = time.time()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
+
+    def say(session, text):
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                       (session, "user", text, now, f"uid-{session}-{time.time_ns()}"))
+
+    (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"start_hour": 9, "end_hour": 22} -->\n# Preferences\n', encoding="utf-8")
+    k = Kernel(home, adapter=HostAdapter(home), clock=lambda: now)
+    hk = Hooks(k, clock=lambda: now)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+
+    def ctx(session, message):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[{"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        said = "I pay $15.99 a month for Netflix"
+        say("owner", said)
+        first = ctx("owner", said)
+        again = ctx("owner", said)
+        check("subs offer hook: a live user message with a price and a recurring cue gets the line once, with Not now first; the message is marked",
+              "[Muse subscription offer]" in first and '["Not now","Yes","No","Change details"]' in first and "[Muse subscription offer]" not in again
+              and list(k.store.meta("subscription_offers") or {}) == [k.adapter.sessions.live_turn("owner")["ref"]], first[-300:])
+        both = "I pay $15.99 a month for the gym and I need to renew the passport next week"
+        now += 700
+        say("owner", both)
+        two = ctx("owner", both)
+        check("subs offer hook: when both offers apply the reminder offer comes first",
+              "[Muse reminder offer]" in two and "[Muse subscription offer]" in two and two.index("[Muse reminder offer]") < two.index("[Muse subscription offer]"), two[-400:])
+        say("cron-s", said)
+        say("group-s", said)
+        say("owner", "thanks, that is great")
+        check("subs offer hook: a cron turn, a group turn and small talk get none",
+              "[Muse subscription offer]" not in ctx("cron-s", said) + ctx("group-s", said) + ctx("owner", "thanks, that is great"), None)
+        now += 700
+        original = "I pay $9.99 a month for Hulu, next on 2026-11-20"
+        say("owner", original)
+        offer = ctx("owner", original)
+        say("owner", "Yes")
+        yes = ctx("owner", "Yes")
+        made = surface_mod.Surface(k).handle("muse_manage", {"action": "subscription_create", "data": {
+            "name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-20",
+            "quote": "I pay $9.99 a month for Hulu"}}, {"kind": "user", "session_id": "owner"})
+        check("subs offer hook: the reply to an offer is not offered again, and subscription_create may quote the message that was offered",
+              "[Muse subscription offer]" in offer and "[Muse subscription offer]" not in yes and made["ok"] and made["result"]["result"] == "created", [made, yes[-150:]])
+        now += 700
+        say("owner", "I pay $9.99 a month for Hulu, again")
+        check("subs offer hook: a message naming a tracked subscription gets none", "[Muse subscription offer]" not in ctx("owner", "I pay $9.99 a month for Hulu, again"), None)
+    finally:
+        os.environ.update(saved)
 
 
 def part_v08_offer(base):
@@ -1742,6 +1814,7 @@ def main():
         part_v07_drafts(base)
         part_v07_buttons(base)
         part_v08_offer(base)
+        part_subscription_offer(base)
         part_setup(base)
         part_command(base)
         part_hooks(home, ids)
