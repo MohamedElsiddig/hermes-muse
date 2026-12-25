@@ -5777,3 +5777,114 @@ test('Calendar: empty state, loading and a load error with Retry', async () => {
   assert.equal(calls.gets.filter(p => p.startsWith('/calendar')).length, 2);
   page.unmount();
 });
+
+test('Calendar: once a snooze\'s Undo window ends the sheet shows the item\'s actions again', async () => {
+  const {request} = calApi({onPost: (path, body) => ({result: 'applied', ref: 'c1', verb: body.verb, undo_until: Date.now() / 1000 + 0.05, until: 1798300000})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  await click(calDialog(tree), 'Snooze until tomorrow'); tree = await page.settle();
+  assert.ok(buttonIn(calDialog(tree), 'Undo: Call the bank'));
+  await new Promise(resolve => setTimeout(resolve, 400)); tree = await page.settle();
+  const acts = () => buttons(nodes(calDialog(tree)).find(n => n.props.className === 'muse-cal-actions')).map(text);
+  assert.deepEqual(acts(), ['Drop', 'Snooze until tomorrow', 'Done'], 'the open sheet gets its actions back');
+  await click(calDialog(tree), 'Close'); tree = await page.settle();
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  assert.deepEqual(acts(), ['Drop', 'Snooze until tomorrow', 'Done'], 'and so does a reopened one');
+  page.unmount();
+});
+
+test('Calendar: a result with no Undo (unchanged) shows once; reopening the item shows its actions', async () => {
+  const {request} = calApi({onPost: () => ({result: 'unchanged', ref: 'c1', verb: 'done'})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  await click(calDialog(tree), 'Done'); tree = await page.settle();
+  assert.match(text(calDialog(tree)), /No change\./);
+  await click(calDialog(tree), 'Close'); tree = await page.settle();
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  assert.ok(buttonIn(calDialog(tree), 'Done'), 'the stale result is gone');
+  page.unmount();
+});
+
+test('Calendar: a finger swipe changes the month, a mouse drag never does, and a cancelled pointer forgets the swipe', async () => {
+  const {request, calls} = calApi({calendar: path => path.endsWith('2027-01') ? CAL_JAN : path.endsWith('2026-11') ? {...CAL, month: '2026-11', items: [], upcoming: []} : CAL});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  const wrap = () => nodes(tree).find(n => n.props.className === 'muse-cal-wrap');
+  const swipe = (type, x1, x2, cancel) => { wrap().props.onPointerDown({pointerType: type, clientX: x1, clientY: 100}); if (cancel) wrap().props.onPointerCancel(); wrap().props.onPointerUp({pointerType: type, clientX: x2, clientY: 104}); };
+  swipe('mouse', 300, 100); tree = await page.settle();
+  assert.ok(!calls.gets.some(p => p.includes('month=')), 'a mouse drag selects text, it does not turn the page');
+  swipe('touch', 300, 100, true); tree = await page.settle();
+  assert.ok(!calls.gets.some(p => p.includes('month=')), 'pointercancel (the page scrolled) is not a swipe');
+  swipe('touch', 300, 100); await flush(); tree = await page.settle();
+  assert.equal(calls.gets.at(-1), '/calendar?month=2027-01', 'swipe left: next month');
+  swipe('touch', 100, 300); await flush(); tree = await page.settle();
+  assert.equal(calls.gets.at(-1), '/calendar?month=2026-12', 'swipe right: previous month');
+  assert.ok(source.includes('@media (pointer:coarse){.muse-cal-wrap{user-select:none}}') && !source.includes('touch-action:pan-y;user-select:none'), 'mouse text stays selectable');
+  page.unmount();
+});
+
+test('Calendar: the sheet closes on a backdrop click only when the press began on the backdrop', async () => {
+  const {request} = calApi();
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  const listeners = {}, node = {open: true, closed: 0, addEventListener: (type, fn) => { listeners[type] = fn; }, close() { this.closed++; }};
+  calDialog(tree).props.ref(node);
+  const input = {};
+  listeners.pointerdown({target: input}); listeners.click({target: node});
+  assert.equal(node.closed, 0, 'a drag out of a field keeps the form');
+  listeners.pointerdown({target: node}); listeners.click({target: node});
+  assert.equal(node.closed, 1);
+  listeners.pointerdown({target: node}); listeners.click({target: input});
+  assert.equal(node.closed, 1, 'a click inside the sheet never closes it');
+  page.unmount();
+});
+
+test('Calendar: a 404 or 409 on an action reloads the month and the subscriptions, so the dead action goes away', async () => {
+  for (const status of [404, 409]) {
+    const {request, calls} = calApi({onPost: () => { const e = new Error('gone'); e.status = status; throw e; }});
+    const page = mount(request, null);
+    let tree = await goTo(page, 'Calendar');
+    await click(tree, 'Manage subscriptions'); tree = await page.settle();
+    const before = {cal: calls.gets.filter(p => p.startsWith('/calendar')).length, subs: calls.gets.filter(p => p === '/subscriptions').length};
+    await click(calDialog(tree), 'Pause Netflix'); tree = await page.settle();
+    assert.equal(calls.gets.filter(p => p.startsWith('/calendar')).length, before.cal + 1, status + ' reloads the month');
+    assert.equal(calls.gets.filter(p => p === '/subscriptions').length, before.subs + 1, status + ' reloads the subscriptions');
+    assert.match(text(alerts(calDialog(tree))[0]), /gone/);
+    page.unmount();
+  }
+});
+
+test('Calendar: a reload after a write never cancels a month change in flight', async () => {
+  const jan = deferred();
+  const {request, calls} = calApi({calendar: path => path.endsWith('2027-01') ? jan.promise : CAL, onPost: (path, body) => ({result: 'applied', verb: body.verb, undo_until: Date.now() / 1000 + 600})});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  await calOpenRow(tree, 'Call the bank'); tree = await page.settle();
+  click(tree, 'Next month'); tree = await page.settle();  // not awaited: January stays in flight
+  await click(calDialog(tree), 'Done'); tree = await page.settle();
+  assert.equal(calls.gets.filter(p => p === '/calendar?month=2026-12').length, 1, 'the write reloaded the month');
+  jan.resolve(CAL_JAN); await flush(); page.rerender(); tree = await page.settle();
+  assert.equal(text(nodes(calSection(tree)).find(n => n.tag === 'h2')), 'January 2027', 'the month change still lands');
+  page.unmount();
+});
+
+test('Calendar: Today returns to the current month and shows only away from it', async () => {
+  const {request, calls} = calApi({calendar: path => path.endsWith('2027-01') ? CAL_JAN : CAL});
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  assert.ok(!buttonIn(calSection(tree), 'Go to this month'), 'no Today on the current month');
+  await click(tree, 'Next month'); tree = await page.settle();
+  assert.equal(text(buttonIn(calSection(tree), 'Go to this month')), 'Today');
+  await click(calSection(tree), 'Go to this month'); tree = await page.settle();
+  assert.equal(calls.gets.at(-1), '/calendar?month=2026-12');
+  assert.equal(text(nodes(calSection(tree)).find(n => n.tag === 'h2')), 'December 2026');
+  assert.ok(!buttonIn(calSection(tree), 'Go to this month'));
+  page.unmount();
+});
+
+test('Calendar: colour swatches get a 44 px hit area on a phone', () => {
+  assert.ok(source.includes('.muse-cal-sw{gap:14px}.muse-cal-sw label::before{content:"";position:absolute;inset:-7px}'), '30 px swatch + 7 px each side = 44 px, and the 14 px gap keeps neighbours apart');
+  assert.ok(source.includes('.muse-cal-picks button{height:44px}'));
+});
