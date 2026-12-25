@@ -4667,6 +4667,54 @@ test('Background model: clearing a saved model sends null; an old server without
   old.unmount();
 });
 
+// v1.0.0 Daily token cap: a How much limit row after the background model, typed in millions, stored as raw tokens.
+test('Daily token cap: after Background provider, No limit / Up to, millions in the box, raw tokens saved', async () => {
+  const schemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200},
+    token_daily_max: {type: ['integer', 'null'], minimum: 0, maximum: 10000000}};
+  const puts = [];
+  const base = settingsFull({values: {background_model: null, background_provider: null, token_daily_max: null}, fields: schemas, writes: Object.keys(schemas)});
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    return path === '/settings' ? base : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const order = nodes(tree).filter(n => n.props.className === 'muse-set').map(n => n.props['aria-labelledby']);
+  assert.equal(order.indexOf('muse-set-token_daily_max'), order.indexOf('muse-set-background_provider') + 1, 'right after Background provider');
+  const row = t => nodes(t).find(n => n.props.className === 'muse-set' && n.props['aria-labelledby'] === 'muse-set-token_daily_max');
+  assert.match(text(row(tree)), /Daily token cap.*pause until midnight.*No limit to never pause.*Health warns/);
+  assert.equal(text(nodes(row(tree)).find(n => n.props.className === 'muse-unit')), 'M tokens');
+  assert.deepEqual(nodes(row(tree)).filter(n => n.props.role === 'radio').map(text), ['No limit', 'Up to'], '0 is no limit, so there is no Off');
+  assert.equal(inputById(tree, 'muse-pref-token_daily_max').props.value, '');
+  await radio(tree, 'Daily token cap', 'Up to').props.onClick();
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-token_daily_max').props.value, '1', 'Up to starts at 1 M');
+  await click(tree, 'Increase Daily token cap');
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-token_daily_max').props.value, '2', '+ steps 1 M');
+  changeInput(inputById(tree, 'muse-pref-token_daily_max'), '11');
+  tree = await page.settle();
+  assert.match(text(tree), /Daily token cap must be a number of millions between 0 and 10/);
+  assert.ok(buttons(tree).find(n => text(n) === 'Save').props.disabled, 'Save is off while invalid');
+  changeInput(inputById(tree, 'muse-pref-token_daily_max'), '2.5');
+  tree = await page.settle();
+  await click(tree, 'Save');
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', token_daily_max: 2500000}]);
+  page.unmount();
+  const saved = mount(async path => path === '/settings' ? settingsFull({values: {token_daily_max: 200}, fields: schemas, writes: Object.keys(schemas)}) : api()(path), null);
+  let t2 = await saved.settle();
+  await click(t2, 'Manage');
+  t2 = await saved.settle();
+  assert.equal(inputById(t2, 'muse-pref-token_daily_max').props.value, '0.0002', 'a small saved cap shows exactly and round-trips');
+  saved.unmount();
+});
+
+test('How much save bar ends at the right edge like the Briefing and permissions bars', () => {
+  assert.match(source, /:is\([^)]*\.muse-delivery[^)]*\) \.muse-savebar\{justify-content:flex-end\}/);
+});
+
 // v0.9.8 WP3: Follow-ups sub-tab, plain why lines, the four new switches and the help text.
 const FOLLOWUP_ROWS = () => [
   {ref: 'commitment:c1', kind: 'commitment', title: 'Call the bank', when: 1700000000, state: 'open', verbs: ['done', 'snooze', 'drop'],

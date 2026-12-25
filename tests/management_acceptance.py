@@ -472,6 +472,24 @@ def main(base):
     check("M4 no state-v2.db was created by settings reads or writes",
           not (home_a / "muse" / "state-v2.db").exists() and not (home_b / "muse" / "state-v2.db").exists())
 
+    # v1.0.0: the daily token cap is a Dashboard field (How much), stored as raw tokens.
+    home_t = make_home(base, "profile-token-cap")
+    with patched(home=lambda selected_profile=None: home_t, write_home=lambda: home_t, authorize=lambda request: None):
+        listed = client.get("/settings").json()["preferences"]
+        capped = client.put("/preferences", json={"expected_revision": listed["revision"], "token_daily_max": 2_500_000})
+        too_big = client.put("/preferences", json={"expected_revision": capped.json()["preferences"]["revision"] if capped.status_code == 200 else "x",
+                                                   "token_daily_max": 10_000_001})
+        cleared = client.put("/preferences", json={"expected_revision": capped.json()["preferences"]["revision"] if capped.status_code == 200 else "x",
+                                                   "token_daily_max": None})
+    check("v1.0.0 token_daily_max: listed in /settings (integer/null 0..10000000, default null); PUT saves raw tokens, refuses above the max, accepts null",
+          listed["fields"].get("token_daily_max", {}).get("maximum") == 10_000_000 and listed["values"].get("token_daily_max") is None
+          and capped.status_code == 200
+          and capped.json()["preferences"]["values"]["token_daily_max"] == 2_500_000
+          and too_big.status_code == 400 and detail(too_big).get("field") == "token_daily_max"
+          and cleared.status_code == 200 and cleared.json()["preferences"]["values"]["token_daily_max"] is None,
+          {"fields": listed["fields"].get("token_daily_max"), "capped": capped.status_code, "too_big": too_big.status_code,
+           "detail": detail(too_big), "cleared": cleared.status_code})
+
     # -- PUT /preferences ----------------------------------------------------------------------
     home_w = make_home(base, "profile-write",
                        {"start_hour": 9, "feed_brief": "keep me", "deliver": "telegram"},
