@@ -1264,16 +1264,18 @@ def part_subscription_offer(base):
         both = "I pay $15.99 a month for the gym and I need to renew the passport next week"
         now += 700
         say("owner", both)
+        marked = len(k.store.meta("subscription_offers") or {})
         two = ctx("owner", both)
-        check("subs offer hook: when both offers apply the reminder offer comes first",
-              "[Muse reminder offer]" in two and "[Muse subscription offer]" in two and two.index("[Muse reminder offer]") < two.index("[Muse subscription offer]"), two[-400:])
+        check("subs offer hook: when both offers apply only the reminder offer comes (one clarify per turn), and the subscription message is not marked",
+              "[Muse reminder offer]" in two and "[Muse subscription offer]" not in two
+              and len(k.store.meta("subscription_offers") or {}) == marked, two[-400:])
         say("cron-s", said)
         say("group-s", said)
         say("owner", "thanks, that is great")
         check("subs offer hook: a cron turn, a group turn and small talk get none",
               "[Muse subscription offer]" not in ctx("cron-s", said) + ctx("group-s", said) + ctx("owner", "thanks, that is great"), None)
         now += 700
-        original = "I pay $9.99 a month for Hulu, next on 2026-11-20"
+        original = "I pay $9.99 a month for Hulu"
         say("owner", original)
         offer = ctx("owner", original)
         say("owner", "Yes")

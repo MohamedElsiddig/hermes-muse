@@ -359,8 +359,8 @@ def part_subscription_pickup(base):
             "I subscribed to a newsletter, 12 USD yearly"]
     misses = ["What is the weather like today?", "The budget is $5000 for the whole trip", "I need to renew the domain next week", "Thanks, that is great"]
     check("subs offer: the hint needs an amount and a recurring cue, or signed up for / subscribed to",
-          all(companion.SUB_HINT.search(t) for t in hits) and not any(companion.SUB_HINT.search(t) for t in misses),
-          [t for t in hits if not companion.SUB_HINT.search(t)] + [t for t in misses if companion.SUB_HINT.search(t)])
+          all(companion.sub_hint(t) for t in hits) and not any(companion.sub_hint(t) for t in misses),
+          [t for t in hits if not companion.sub_hint(t)] + [t for t in misses if companion.sub_hint(t)])
     first = offer(k, host, said)
     marks = k.store.meta(companion.SUB_OFFERS) or {}
     check("subs offer: a live private message gets the line once, with Not now first and subscription_create, and the message is marked (id and time only)",
@@ -475,8 +475,7 @@ def part_subscription_pickup(base):
 
 def part_subscriptions_more(base):
     """1.0.3 extra coverage of the build brief's section 8: the maths at the edges, lifecycle, reminder exactly-once and quiet hours,
-    the Briefing line, forget (sent notices, Briefings, suggestions), CSV edge cases and profile isolation; synthetic data only.
-    Lines printed KNOWN-BUG are repros of defects reported to the reviewer; they do not fail the run."""
+    the Briefing line, forget (sent notices, Briefings, suggestions), CSV edge cases and profile isolation; synthetic data only."""
     from hermes_muse.kernel import brief, subscriptions as subs, suggestions
     from hermes_muse.kernel.common import one
 
@@ -501,9 +500,6 @@ def part_subscriptions_more(base):
 
     def reminders(k):
         return [n for n in k.store.query("notice") if n["payload"].get("topic") == notifier.SUBSCRIPTIONS_TOPIC]
-
-    def known_bug(name, ok, detail=""):
-        print(f"KNOWN-BUG {name} {'FIXED' if ok else 'PRESENT'} {json.dumps(detail, default=str)}")
 
     today = date(2026, 12, 24)
     # -- maths at the edges -----------------------------------------------------------------------------------
@@ -610,8 +606,10 @@ def part_subscriptions_more(base):
     clock[0] = local(2026, 12, 27, 12)
     first = run_deliver(capped, host_c)
     waiting = [n for n in reminders(capped) if n["state"] == "scheduled"]
-    check("subs more reminders: a user's ordinary_per_day=1 holds the second and third same-day renewal (budgets apply as for muse-dates)", first.count("renews tomorrow") == 1 and len(waiting) == 2, first)
-    known_bug("a renewal held back by ordinary_per_day is held past the end of its day, so its reminder expires unsent", all(n["payload"]["next_eligible"] < n["deadline"] for n in waiting), [(n["payload"]["next_eligible"], n["deadline"]) for n in waiting])
+    check("subs more reminders: ordinary_per_day=1 does not hold same-day renewals (they expire at the end of their day), like the Briefing: all three go out",
+          all(first.count(n) == 1 for n in ("Aa1", "Bb2", "Cc3")) and not waiting, first)
+    check("subs more reminders: a renewal reminder is never scheduled past the end of its day", all(n["payload"]["next_eligible"] < n["deadline"] for n in reminders(capped)),
+          [(n["payload"]["next_eligible"], n["deadline"]) for n in reminders(capped)])
 
     # -- pause then resume, or a date kept by an interval edit: the held lead is not lost ----------------------------
     q, _ = world("more-resume")
@@ -624,7 +622,7 @@ def part_subscriptions_more(base):
     subs.set_state(q, sub["id"], "active", clock[0])
     q.tick()
     live = [n for n in reminders(q) if n["state"] not in ("withdrawn", "expired", "superseded")]
-    known_bug("pause then resume the same day loses the 5-day reminder (its key exists, withdrawn)", len(held) == 1 and len(live) == 1, [n["state"] for n in reminders(q)])
+    check("subs more reminders: pause then resume the same day keeps the 5-day reminder", len(held) == 1 and len(live) == 1, [n["state"] for n in reminders(q)])
     edit, _ = world("more-edit")
     clock[0] = local(2026, 12, 24)
     sub = add(edit, "Edited", "4.00", "2026-12-30", heads_up_days=5)
@@ -632,7 +630,7 @@ def part_subscriptions_more(base):
     edit.tick()
     subs.update(edit, sub["id"], {"interval_count": 2}, clock[0])
     edit.tick()
-    known_bug("editing the interval while keeping the date loses the held reminder", any(n["state"] not in ("withdrawn",) for n in reminders(edit)), [n["state"] for n in reminders(edit)])
+    check("subs more reminders: editing the interval while keeping the date keeps the held reminder", any(n["state"] not in ("withdrawn",) for n in reminders(edit)), [n["state"] for n in reminders(edit)])
 
     # -- the Briefing: only renewals is content, morning only, paused out ---------------------------------------------
     bk, host_k = world("more-brief", briefing=True)
@@ -714,7 +712,7 @@ def part_subscriptions_more(base):
              "Lead,1.00,USD,1,month,2026-12-30,,,,,,,abc\r\n"          # heads_up_days
              "Bool,1.00,USD,1,month,2026-12-30,,,,,,maybe,\r\n"        # auto_renew
              "Yen,1.50,JPY,1,month,2026-12-30,,,,,,,\r\n"              # amount decimals
-             "Wide,1.00,USD,1,month,2026-12-30,,,,,,,,extra\r\n"       # more cells than the header
+             "Wide,1.00,USD,1,month,2026-12-30,,,,,,,,,extra\r\n"      # more cells than the header (14 columns since anchor_day)
              "\r\n"                                                   # blank: skipped
              ",1.00,USD,1,month,2026-12-30,,,,,,,\r\n"                 # no name
              "Card,1.00,USD,1,month,2026-12-30,,,,4111 1111 1111 1111,,,\r\n"  # card number
@@ -723,7 +721,7 @@ def part_subscriptions_more(base):
     check("subs more csv: each bad cell is its own row error naming the field (currency, state, heads_up_days, auto_renew, amount, csv, name, payment_label); blank lines skipped; quoted commas and newlines are fine",
           [r.get("field") for r in bad[:-1]] == ["currency", "state", "heads_up_days", "auto_renew", "amount", "csv", "name", "payment_label"]
           and bad[-1]["status"] == "ok" and not c.store.query("subscription"), [(r["status"], r.get("field")) for r in bad])
-    known_bug("an error is reported on the physical line of the file even after a blank line (the Wide row is line 7, the nameless row line 9)",
+    check("subs more csv: an error is reported on the physical line of the file even after a blank line (the Wide row is line 7, the nameless row line 9)",
               [r["line"] for r in bad if r.get("field") in ("csv", "name")] == [7, 9], [(r["line"], r.get("field")) for r in bad])
     full = head + "\r\n" + "".join(f"S{n:03d},1.00,USD,1,month,2026-12-30,,,,,,,\r\n" for n in range(200))
     check("subs more csv: exactly 200 rows are accepted and 201 are one whole-file error; the CSV text may be bare LF and has no BOM",
@@ -748,7 +746,7 @@ def part_subscriptions_more(base):
     round_trip, _ = world("more-csv-round")
     redo = subs.import_csv(round_trip, exported, True, clock[0])
     names = sorted(e["payload"]["name"] for e in round_trip.store.query("subscription"))
-    known_bug("an exported name that was guarded with an apostrophe imports back with the apostrophe in it", names == sorted(e["payload"]["name"] for e in g.store.query("subscription")), names)
+    check("subs more csv: an exported name that was guarded with an apostrophe imports back without it", names == sorted(e["payload"]["name"] for e in g.store.query("subscription")), names)
 
     # -- the user's own price, in the kernel's own words ------------------------------------------------------------------------
     check("subs more amount_in: symbols, thousands commas, trailing zeros and a decimal comma match; a different number, or a digit inside another number, does not",

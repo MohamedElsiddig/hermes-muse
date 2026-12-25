@@ -38,6 +38,7 @@ from kernel.v099_briefing import part_v099_briefing  # noqa: E402
 from kernel.v099_guard import part_calendar_guard  # noqa: E402
 from kernel.checks import part_checks  # noqa: E402
 from kernel.weekly_plan import part_v099_weekly  # noqa: E402
+from kernel.subscriptions_fixes import part_subscription_fixes  # noqa: E402
 from kernel.subscriptions import part_subscription_pickup, part_subscriptions, part_subscriptions_more  # noqa: E402
 from kernel.final import a3_a10, part_native  # noqa: E402
 
@@ -61,7 +62,7 @@ PARTS = (
     ("v07_meetings", part_v07_meetings), ("v07_replies", part_v07_replies), ("v07_drafts", part_v07_drafts), ("v07_buttons", part_v07_buttons),
     ("v07_button_entries", part_v07_button_entries), ("v07_together", part_v07_together), ("v08_reminders_data", part_v08_reminders_data),
     ("v081_prepare", part_v081_prepare), ("v09_interactive", part_v09_interactive), ("v092_prep", part_v092_prep), ("v093_timed", part_v093_timed),
-    ("v09_fence_hq", part_v09_fence_hq), ("v097_minutes", part_v097_minutes), ("v098_scaffold", part_v098_scaffold), ("v098_followups", part_v098_followups), ("v098_refs", part_v098_refs), ("v098_forgets", part_v098_forgets), ("v098_reads", part_v098_reads), ("v098_dated", part_v098_dated), ("why_plain", part_why_plain), ("v098_touch", part_v098_touch), ("v098_reviews", part_v098_reviews), ("v098_spaced", part_v098_spaced), ("v099_briefing", part_v099_briefing), ("v099_weekly", part_v099_weekly), ("subscriptions", part_subscriptions), ("subscription_pickup", part_subscription_pickup), ("subscriptions_more", part_subscriptions_more), ("calendar_guard", part_calendar_guard), ("checks", part_checks)
+    ("v09_fence_hq", part_v09_fence_hq), ("v097_minutes", part_v097_minutes), ("v098_scaffold", part_v098_scaffold), ("v098_followups", part_v098_followups), ("v098_refs", part_v098_refs), ("v098_forgets", part_v098_forgets), ("v098_reads", part_v098_reads), ("v098_dated", part_v098_dated), ("why_plain", part_why_plain), ("v098_touch", part_v098_touch), ("v098_reviews", part_v098_reviews), ("v098_spaced", part_v098_spaced), ("v099_briefing", part_v099_briefing), ("v099_weekly", part_v099_weekly), ("subscriptions", part_subscriptions), ("subscription_pickup", part_subscription_pickup), ("subscriptions_more", part_subscriptions_more), ("subscription_fixes", part_subscription_fixes), ("calendar_guard", part_calendar_guard), ("checks", part_checks)
 )
 
 
