@@ -197,6 +197,41 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
     return write(k, slug, mutate, reason=f"update:{by}", now=now)
 
 
+UNDO = 600  # seconds; the same window as followups.UNDO (not imported: followups depends on goals)
+
+
+def cancel_here(k, slug, now):
+    """The Dashboard's Cancel goal: chat's goal_update(status=cancelled) with the Undo mark of this write kept in
+    meta.goal_undo. Returns the undo deadline, or None when the goal was already cancelled. Done stays chat-only."""
+    e = k.store.get(f"goal:{slug}")
+    if e is None:
+        raise KeyError(f"unknown goal {slug!r}")
+    if e["state"] == "cancelled":
+        return None
+    if e["state"] not in OPEN:
+        raise ValueError(f"goal is {e['state']}, not open")
+    record = update(k, slug, {"status": "cancelled"}, by="user", now=now)
+    marks = {s: m for s, m in k.store.meta("goal_undo", {}).items() if now - m["at"] <= UNDO}
+    k.store.set_meta("goal_undo", {**marks, slug: {"at": now, "revision": record["revision"]}})
+    return now + UNDO
+
+
+def reopen_here(k, slug, now):
+    """Undo of cancel_here: cancelled -> active, only inside UNDO of that cancel and while nothing else wrote the goal.
+    Returns False when the goal is already open. Anything else is reopened in chat."""
+    e = k.store.get(f"goal:{slug}")
+    if e is None:
+        raise KeyError(f"unknown goal {slug!r}")
+    if e["state"] in OPEN:
+        return False
+    mark, found = k.store.meta("goal_undo", {}).get(slug), read(k.home, slug)
+    if e["state"] != "cancelled" or not mark or not found or not 0 <= now - mark["at"] <= UNDO or found[0].get("revision") != mark["revision"]:
+        raise ValueError("this goal was not cancelled from the Dashboard in the last 10 minutes; reopen it in chat")
+    update(k, slug, {"status": "active"}, by="user", now=now)
+    k.store.set_meta("goal_undo", {s: m for s, m in k.store.meta("goal_undo", {}).items() if s != slug})
+    return True
+
+
 def research_mark(k, slug, changes, *, now):
     """Kernel-internal research metadata write (e.g. tried_at): leaves next_check_at, activity and mirror payload shape alone.
     Only kernel modules call it; it is not user-facing and not in USER_FIELDS/CRON_FIELDS (goals.update stays user-only

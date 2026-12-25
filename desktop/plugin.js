@@ -1121,6 +1121,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [ideaDismiss, setIdeaDismiss] = React.useState(null);
     const ideaDismissPending = React.useRef(false);
     const ideaDismissToken = React.useRef(0);
+    // Cancel goal (D47) on the goal page: {id, stage: confirm|pending|cancelled, undo_until, error}; kept across Back so Undo survives.
+    const [goalAct, setGoalAct] = React.useState(null);
+    const goalActPending = React.useRef(false);
     const [settings, setSettings] = React.useState(null);
     const [fenceState, setFenceState] = React.useState(null);
     const [briefState, setBriefState] = React.useState(null);  // unsaved Briefing times, days and weekly plan
@@ -1702,7 +1705,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (learningToken.current === token && manageActive.current === captured) learningPending.current = false;
       }
     }
-    React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); setIdeaDismiss(null); ideaDismissPending.current = false; ideaDismissToken.current++; load(); return () => { generation.current++; whyToken.current++; ideaDismissToken.current++; ideaDismissPending.current = false; }; }, [identity, ready]);
+    React.useEffect(() => { clearWhy(); setPage(null); setClosed(null); setClosedOpen(false); setArticle(null); setComposed(null); setGoalAct(null); setIdeaDismiss(null); ideaDismissPending.current = false; ideaDismissToken.current++; load(); return () => { generation.current++; whyToken.current++; ideaDismissToken.current++; ideaDismissPending.current = false; }; }, [identity, ready]);
     React.useEffect(() => {
       if (!ready) return;
       let live = true;
@@ -1805,6 +1808,32 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       } catch (e) { if (active.current === captured && scope.current()) setError(String(e.message || e)); }
       finally { if (active.current === captured) setBusy(false); }
     }
+    // Cancel goal and its Undo: the server cancels exactly as chat does; Undo works for 10 minutes and only for this cancel.
+    async function actGoal(id, verb) {
+      if (goalActPending.current) return;
+      const captured = identity, token = generation.current;
+      const stale = () => generation.current !== token || active.current !== captured || !scope.current();
+      goalActPending.current = true;
+      setGoalAct(prev => ({...(prev && prev.id === id ? prev : {id}), stage: 'pending', error: ''}));
+      try {
+        const value = await request('/goals/' + encodeURIComponent(id) + '/' + verb, scope, {method: 'POST'});
+        if (stale()) return;
+        const cancelled = verb === 'cancel';
+        setArticle(prev => prev && prev.id === id ? {...prev, metadata: {...prev.metadata, status: cancelled ? 'cancelled' : 'active'}} : prev);
+        setGoalAct(cancelled ? {id, stage: 'cancelled', undo_until: value && value.undo_until, error: ''} : null);
+        load();
+      } catch (e) {
+        if (!stale()) setGoalAct(prev => ({...prev, id, stage: prev && prev.undo_until ? 'cancelled' : '', error: museErrorText(e)}));
+      } finally {
+        goalActPending.current = false;
+      }
+    }
+    // Drop the Undo button when its window closes.
+    React.useEffect(() => {
+      if (!goalAct || !goalAct.undo_until) return;
+      const timer = setTimeout(() => setGoalAct(prev => prev && {...prev}), Math.max(0, goalAct.undo_until * 1000 - Date.now()) + 250);
+      return () => clearTimeout(timer);
+    }, [goalAct]);
     // Every "in chat" button: the host's draft writes into a chat where it can; otherwise, or when that fails, the
     // message is shown here to copy. Either way the click shows its result on this page.
     async function compose(item, kind, intent) {
@@ -3015,6 +3044,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const md = currentArticle.metadata || {};
       const goal = currentArticle.kind === 'goal';
       const traceId = goal ? 'goal:' + currentArticle.id : currentArticle.id;
+      const ga = goal && goalAct && goalAct.id === currentArticle.id ? goalAct : null;
       const [label, tone] = goalState(md);
       const sources = (md.sources || []).filter(s => typeof s === 'string');
       content = h('article', null,
@@ -3036,7 +3066,17 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('div', {className:'muse-detail-actions'},
             button('Why trace',()=>showWhy(traceId)),
             button(goal?'Discuss or change this goal':'Give feedback in chat',()=>compose(currentArticle,currentArticle.kind,goal?'discuss':'feedback'),busy),
-            goal && md.status === 'active' && button('Cancel goal in chat',()=>compose(currentArticle,'goal','cancel'),busy)),
+            goal && md.status === 'active' && !(ga && ga.stage === 'confirm') && button('Cancel goal',()=>setGoalAct({id:currentArticle.id, stage:'confirm', error:''}),busy||(ga && ga.stage === 'pending'))),
+          ga && ga.stage === 'confirm' && h('div', {className:'muse-confirm', role:'group', 'aria-label':'Confirm cancelling this goal'},
+            h('p', null, 'Cancel this goal? Muse stops checking it, withdraws its unsent questions and stops its watches.'),
+            h('div', {className:'muse-confirm-actions'},
+              h('button', {type:'button', className:'muse-btn danger', onClick:()=>actGoal(currentArticle.id, 'cancel')}, 'Cancel goal'),
+              button('Keep goal',()=>setGoalAct(null)))),
+          ga && ga.stage === 'pending' && h('p', {role:'status', className:'muse-sub'}, 'Working…'),
+          ga && ga.stage === 'cancelled' && md.status === 'cancelled' && h('div', {className:'muse-detail-actions'},
+            h('span', {role:'status'}, 'Goal cancelled.'),
+            ga.undo_until * 1000 > Date.now() && button('Undo',()=>actGoal(currentArticle.id, 'reopen'),busy,'secondary',{'aria-label':'Undo cancelling goal: ' + (md.title || currentArticle.id)})),
+          ga && ga.error && cardAlert('goal-error', 'Could not change the goal.', ga.error, null, false),
           composePanel(currentArticle.id),
           whyPanel(traceId)));
     } else if (!currentPage) {

@@ -39,6 +39,7 @@ _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _followups = __import__(_package + ".kernel.followups", fromlist=["act", "VERBS"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
+_goals = __import__(_package + ".kernel.goals", fromlist=["cancel_here", "reopen_here"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
 _ops = __import__(_package + ".kernel.ops", fromlist=["wake", "allow_again"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
@@ -360,6 +361,41 @@ def _commitment_forget_action(home_dir, entity_id):
         fail(404, "not_found", f"unknown commitment {entity_id!r}")
     _kernel_call(_records.forget, k, e, now=time.time())
     return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
+
+
+def _goal_action(home_dir, slug, reopen):
+    k, now = _kernel_for(home_dir), time.time()
+    if reopen:
+        moved = _kernel_call(_goals.reopen_here, k, slug, now)
+        return JSONResponse({"result": "reopened" if moved else "unchanged", "id": slug}, headers=NO_STORE)
+    until = _kernel_call(_goals.cancel_here, k, slug, now)
+    return JSONResponse({"result": "unchanged" if until is None else "cancelled", "id": slug,
+                         **({} if until is None else {"undo_until": until})}, headers=NO_STORE)
+
+
+@router.post("/goals/{id}/cancel")
+async def goal_cancel(id: str, request: Request):
+    return await _goal_write(request, id, False)
+
+
+@router.post("/goals/{id}/reopen")
+async def goal_reopen(id: str, request: Request):
+    return await _goal_write(request, id, True)
+
+
+async def _goal_write(request, slug, reopen):
+    """Cancel a goal, or undo that within 10 minutes (D47); done and every other status change stay in chat."""
+    try:
+        home_dir = _write_prelude(request)
+        raw = await _read_body(request)
+        if raw.strip() and _json_object(raw):
+            fail(400, "invalid_argument", "body must be empty or {}", field="body")
+        return await run_in_threadpool(_goal_action, home_dir, slug, reopen)
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse goal write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the goal change")
 
 
 def _loop_change(body):
