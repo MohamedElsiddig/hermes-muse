@@ -440,28 +440,33 @@ def _followup_action(home_dir, ref, verb):
     return JSONResponse(result, headers=NO_STORE)
 
 
-def _idea_dismiss_action(home_dir, entity_id):
+# kind -> (feedback value chat uses, states it can leave, state it ends in)
+DISMISS = {"idea": ("stop", ("active", "expired"), "stopped"), "finding": ("not_useful", ("open",), "dismissed")}
+
+
+def _dismiss_action(home_dir, entity_id, kind):
+    value, open_states, final = DISMISS[kind]
     k = _kernel_for(home_dir)
     e = _kernel_call(lambda: k.store.get(entity_id))
-    if e is None or e["kind"] != "idea":
-        fail(404, "not_found", f"unknown idea {entity_id!r}")
-    unchanged = JSONResponse({"result": "unchanged", "id": entity_id, "state": "stopped"}, headers=NO_STORE)
-    if e["state"] == "stopped":
+    if e is None or e["kind"] != kind:
+        fail(404, "not_found", f"unknown {kind} {entity_id!r}")
+    unchanged = JSONResponse({"result": "unchanged", "id": entity_id, "state": final}, headers=NO_STORE)
+    if e["state"] == final:
         return unchanged
-    if e["state"] not in ("active", "expired"):
-        fail(409, "conflict", f"idea is {e['state']}, cannot be dismissed")
+    if e["state"] not in open_states:
+        fail(409, "conflict", f"{kind} is {e['state']}, cannot be dismissed")
     try:
-        _records.feedback(k, e, "stop", now=time.time())
+        _records.feedback(k, e, value, now=time.time())
     except _content.DomainError as exc:
         map_domain(exc)
     except (ValueError, KeyError) as exc:
         current = _kernel_call(lambda: k.store.get(entity_id))
-        if current is not None and current["state"] == "stopped":
+        if current is not None and current["state"] == final:
             return unchanged
         fail(409, "conflict", str(exc.args[0] if exc.args else exc))
     except (OSError, sqlite3.Error):
         fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
-    return JSONResponse({"result": "dismissed", "id": entity_id, "state": "stopped"}, headers=NO_STORE)
+    return JSONResponse({"result": "dismissed", "id": entity_id, "state": final}, headers=NO_STORE)
 
 
 def _learning_reset_action(home_dir):
@@ -852,10 +857,23 @@ async def idea_dismiss(id: str, request: Request):
         fail(500, "server_error", "unexpected error handling the idea dismiss")
 
 
+@router.post("/findings/{id}/dismiss")
+async def finding_dismiss(id: str, request: Request):
+    try:
+        home_dir = _write_prelude(request)
+        _require_empty(await _read_body(request))
+        return await run_in_threadpool(_dismiss_action, home_dir, id, "finding")
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse finding dismiss write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the finding dismiss")
+
+
 async def _idea_dismiss(request: Request, entity_id):
     home_dir = _write_prelude(request)
     _require_empty(await _read_body(request))
-    return await run_in_threadpool(_idea_dismiss_action, home_dir, entity_id)
+    return await run_in_threadpool(_dismiss_action, home_dir, entity_id, "idea")
 
 
 @router.post("/learning/reset")

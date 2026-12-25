@@ -1122,6 +1122,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const ideaDismissPending = React.useRef(false);
     const ideaDismissToken = React.useRef(0);
     // Cancel goal (D47) on the goal page: {id, stage: confirm|pending|cancelled, undo_until, error}; kept across Back so Undo survives.
+    const [dateAct, setDateAct] = React.useState({confirm: '', pendingId: '', results: {}, errorId: '', error: ''});  // Remove on Annual dates, with its Undo
+    const dateActPending = React.useRef(false);
     const [goalAct, setGoalAct] = React.useState(null);
     const goalActPending = React.useRef(false);
     const [settings, setSettings] = React.useState(null);
@@ -1808,6 +1810,33 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       } catch (e) { if (active.current === captured && scope.current()) setError(String(e.message || e)); }
       finally { if (active.current === captured) setBusy(false); }
     }
+    // Remove an annual date (the follow-ups drop) and its Undo, which the server allows for 10 minutes.
+    async function actDate(id, verb) {
+      if (dateActPending.current) return;
+      const captured = manageIdentity, stale = () => manageActive.current !== captured || !scope.current();
+      dateActPending.current = true;
+      setDateAct(p => ({...p, pendingId: id, confirm: '', errorId: '', error: ''}));
+      try {
+        const value = await request('/followups/' + encodeURIComponent(id), scope, {method: 'POST', body: {verb}});
+        if (stale()) return;
+        setDates(prev => prev && prev.identity === captured ? {...prev, items: prev.items.map(i => i.id === id ? {...i, state: verb === 'drop' ? 'removed' : 'active'} : i)} : prev);
+        setDateAct(p => {
+          const results = {...p.results};
+          if (verb === 'drop') results[id] = {undo_until: value && value.undo_until}; else delete results[id];
+          return {...p, pendingId: '', results};
+        });
+      } catch (e) {
+        if (!stale()) setDateAct(p => ({...p, pendingId: '', errorId: id, error: museErrorText(e)}));
+      } finally {
+        dateActPending.current = false;
+      }
+    }
+    React.useEffect(() => {
+      const ends = Object.values(dateAct.results).map(r => r.undo_until).filter(t => typeof t === 'number');
+      if (!ends.length) return;
+      const timer = setTimeout(() => setDateAct(p => ({...p})), Math.max(0, Math.min(...ends) * 1000 - Date.now()) + 250);
+      return () => clearTimeout(timer);
+    }, [dateAct]);
     // Cancel goal and its Undo: the server cancels exactly as chat does; Undo works for 10 minutes and only for this cancel.
     async function actGoal(id, verb) {
       if (goalActPending.current) return;
@@ -1850,8 +1879,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       try { await globalThis.navigator.clipboard.writeText(text); } catch (e) { note = 'Copying is not available here: select the text above and copy it.'; }
       setComposed(c => c && c.text === text ? {...c, copied:note} : c);
     }
-    // Direct dismissal of an idea from this page; the server dismisses the entity and this page drops the row.
-    async function dismissIdea(id) {
+    // Direct dismissal of an idea or a finding (kind: ideas|findings) from this page; the server dismisses the entity and this page drops the row.
+    async function dismissItem(id, kind) {
       if (ideaDismissPending.current) return;
       const captured = identity, token = ++ideaDismissToken.current;
       const list = page && page.identity === identity ? page : null;
@@ -1861,14 +1890,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         ? {...prev, pendingId: id, errorId: '', error: ''}
         : {identity: captured, pendingId: id, errorId: '', error: ''});
       try {
-        await request('/ideas/' + encodeURIComponent(id) + '/dismiss', scope, {method: 'POST'});
+        await request('/' + kind + '/' + encodeURIComponent(id) + '/dismiss', scope, {method: 'POST'});
         if (ideaDismissToken.current !== token || active.current !== captured || !scope.current()) return;
         setIdeaDismiss(prev => prev && prev.identity === captured ? {...prev, pendingId: '', errorId: '', error: ''} : prev);
         if (resync) { load(); return; }
         setPage(prev => prev && prev.identity === captured
           ? {...prev, items: prev.items.filter(item => item.id !== id), total: Math.max(0, (prev.total ?? prev.items.length) - 1)}
           : prev);
-        setCounts(c => c.ideas === undefined ? c : {...c, ideas: Math.max(0, c.ideas - 1)});
+        setCounts(c => c[kind] === undefined ? c : {...c, [kind]: Math.max(0, c[kind] - 1)});
       } catch (e) {
         if (ideaDismissToken.current !== token || active.current !== captured || !scope.current()) return;
         setIdeaDismiss(prev => prev && prev.identity === captured
@@ -3107,9 +3136,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
                 item.goal_id && button('Explore topic',()=>{setTab('feed');setTopic(item.goal_id);setTopicLabel(group.name);}),
                 button('Discuss idea in chat',()=>compose(item,'idea','discuss')),
                 button('Accept idea in chat',()=>compose(item,'idea','accept'),false,'primary'),
-                button('Dismiss', ()=>dismissIdea(item.id), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss idea: ' + (item.title || '(untitled)')}),
+                button('Dismiss', ()=>dismissItem(item.id, 'ideas'), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss idea: ' + (item.title || '(untitled)')}),
                 button('Why',()=>showWhy(item.id),false,'text',{'aria-label':'Why trace for ' + (item.title || '(untitled)')})),
-              dismiss && dismiss.error && dismiss.errorId === item.id && cardAlert('dismiss-error', 'Could not dismiss this idea.', dismiss.error, ()=>dismissIdea(item.id), Boolean(dismiss.pendingId)),
+              dismiss && dismiss.error && dismiss.errorId === item.id && cardAlert('dismiss-error', 'Could not dismiss this idea.', dismiss.error, ()=>dismissItem(item.id, 'ideas'), Boolean(dismiss.pendingId)),
               composePanel(item.id),
               whyPanel(item.id))));
         });
@@ -3131,6 +3160,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             h('span', {className:'muse-row-side'}, badge(label, tone))), whyPanel(r.id));
         }));
     } else if (tab === 'findings') {
+      const dismiss = ideaDismiss && ideaDismiss.identity === identity ? ideaDismiss : null;
       content = currentPage.items.length === 0 ?
         empty('No open findings', 'The nightly review files a finding when a recent conversation turn shows the assistant missed something. Open findings are listed here until you resolve or dismiss them, or for 14 days.') :
         h('ul', {className:'muse-list', 'aria-label':'Open findings'}, ...currentPage.items.map(f=>h('li', {key:f.id}, h('div', {className:'muse-row static'},
@@ -3139,10 +3169,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             h('span', {className:'muse-row-text'}, (f.tag === 'friction' ? 'Friction (a suggestion)' : 'Agent gap') + (f.rules?.length ? ' · ' + f.rules.map(r=>MUSE_RULES[r] || r).join(', ') : '')),
             h('span', {className:'muse-row-meta'}, (f.turn ? 'Turn ' + f.turn : '') + (f.expires ? (f.turn ? ' · ' : '') + 'dismissed automatically ' + museTime(f.expires) : '')),
             h('div', {className:'muse-idea-actions'},
-              button('Dismiss in chat',()=>compose(f,'finding','dismiss')),
+              button('Dismiss', ()=>dismissItem(f.id, 'findings'), Boolean(dismiss && dismiss.pendingId), 'secondary', {'aria-label':'Dismiss finding: ' + (f.title || '(untitled)')}),
               button('Mark useful in chat',()=>compose(f,'finding','useful')),
               button('Discuss in chat',()=>compose(f,'finding','discuss'),false,'text'),
               button('Why',()=>showWhy(f.id),false,'text',{'aria-label':'Why trace for ' + (f.title || '(untitled)')})),
+            dismiss && dismiss.error && dismiss.errorId === f.id && cardAlert('dismiss-error', 'Could not dismiss this finding.', dismiss.error, ()=>dismissItem(f.id, 'findings'), Boolean(dismiss.pendingId)),
             composePanel(f.id)),
           h('span', {className:'muse-row-side'}, museTime(f.created))), whyPanel(f.id))));
     } else {
@@ -3164,6 +3195,25 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const cl = live(commitments), ll = live(loops), dl = live(dates), fl = live(followups);
       const views = [['followups', 'Follow-ups', fl ? fl.total : undefined], ['goals', 'Goals', counts.goals], ['commitments', 'Commitments', cl ? cl.items.filter(x => x.state === 'open').length : undefined],
         ['loops', 'Open loops', ll ? ll.items.filter(x => x.state === 'open' || x.state === 'snoozed').length : undefined], ['dates', 'Dates', dl ? dl.total : undefined]];
+      const dateActions = (item, name) => {
+        const pending = Boolean(dateAct.pendingId), result = dateAct.results[item.id];
+        const out = [];
+        if (item.state !== 'removed') {
+          out.push(dateAct.confirm === item.id
+            ? h('div', {key:'confirm', className:'muse-confirm', role:'group', 'aria-label':'Confirm removing this date'},
+                h('p', null, 'Remove this date? Muse stops reminding you about it.'),
+                h('div', {className:'muse-confirm-actions'},
+                  h('button', {type:'button', className:'muse-btn danger', disabled: pending, onClick: () => actDate(item.id, 'drop')}, 'Remove'),
+                  button('Keep date', () => setDateAct(p => ({...p, confirm: ''})), pending)))
+            : h('div', {key:'actions', className:'muse-item-actions'},
+                button('Remove', () => setDateAct(p => ({...p, confirm: item.id, errorId: '', error: ''})), pending, 'secondary', {'aria-label':'Remove date: ' + name})));
+        } else if (result && result.undo_until * 1000 > Date.now()) {
+          out.push(h('div', {key:'undo', className:'muse-item-actions'}, h('span', {role:'status', className:'muse-sub', style:{margin:0}}, 'Removed.'),
+            button('Undo', () => actDate(item.id, 'undo'), pending, 'secondary', {'aria-label':'Undo removing date: ' + name})));
+        }
+        if (dateAct.errorId === item.id && dateAct.error) out.push(cardAlert('date-error', 'Could not change this date.', dateAct.error, null, false));
+        return out;
+      };
       const datesNode = () => {
         const d = dates && dates.identity === manageIdentity ? dates : null;
         const kids = [h('h3', {key:'head', className:'muse-card-head'}, 'Annual dates')];
@@ -3175,8 +3225,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           return h('li', {key: item.id || i}, h('div', {className:'muse-item'},
             h('div', {className:'muse-item-head'}, h('span', {className:'muse-item-main'}, h('span', {className:'muse-row-title'}, name),
               parts.meta && h('span', {className:'muse-row-meta'}, parts.meta)), parts.side && h('span', {className:'muse-item-side'}, parts.side)),
-            item.state !== 'removed' && h('div', {className:'muse-item-actions'}, button('Stop in chat', () => compose({...item, title: name}, 'annual date', 'stop'), false, 'secondary', {'aria-label':'Stop reminders in chat: ' + name})),
-            composePanel(item.id)));
+            ...dateActions(item, name)));
         })));
         return h('section', {className:'muse-card muse-panel', 'aria-label':'Annual dates'}, ...kids);
       };
