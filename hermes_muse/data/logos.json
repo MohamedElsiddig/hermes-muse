@@ -180,59 +180,73 @@
  "picks": [
   {
    "name": "Netflix",
-   "category": "Video"
+   "category": "Video",
+   "slug": "netflix"
   },
   {
    "name": "Spotify",
-   "category": "Music"
+   "category": "Music",
+   "slug": "spotify"
   },
   {
    "name": "YouTube Premium",
-   "category": "Video"
+   "category": "Video",
+   "slug": "youtube"
   },
   {
    "name": "iCloud+",
-   "category": "Cloud storage"
+   "category": "Cloud storage",
+   "slug": "icloud"
   },
   {
    "name": "Google One",
-   "category": "Cloud storage"
+   "category": "Cloud storage",
+   "slug": "google"
   },
   {
    "name": "Dropbox",
-   "category": "Cloud storage"
+   "category": "Cloud storage",
+   "slug": "dropbox"
   },
   {
    "name": "Notion",
-   "category": "Productivity"
+   "category": "Productivity",
+   "slug": "notion"
   },
   {
    "name": "Figma",
-   "category": "Design"
+   "category": "Design",
+   "slug": "figma"
   },
   {
    "name": "Claude Pro",
-   "category": "AI"
+   "category": "AI",
+   "slug": "claude"
   },
   {
    "name": "GitHub",
-   "category": "Developer"
+   "category": "Developer",
+   "slug": "github"
   },
   {
    "name": "Duolingo",
-   "category": "Learning"
+   "category": "Learning",
+   "slug": "duolingo"
   },
   {
    "name": "1Password",
-   "category": "Security"
+   "category": "Security",
+   "slug": "1password"
   },
   {
    "name": "NordVPN",
-   "category": "VPN"
+   "category": "VPN",
+   "slug": "nordvpn"
   },
   {
    "name": "Paramount+",
-   "category": "Video"
+   "category": "Video",
+   "slug": "paramountplus"
   }
  ]
 }

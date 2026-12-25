@@ -389,6 +389,161 @@ const MUSE_CSS = `
 .muse-next>svg{grid-row:1/span 2;margin-top:3px}
 .muse-link{padding:0;border:0;background:none;color:var(--muse-accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer;font-size:inherit}
 .muse-root [hidden]{display:none!important}
+/* Calendar sub-tab (1.0.4): the approved prototype; colours come from the host theme */
+.muse-root{--cal-paper:var(--color-card,var(--dt-card,Canvas));--cal-edge:color-mix(in srgb,var(--muse-fg) 5%,var(--cal-paper));--cal-shadow:0 1px 2px rgba(10,20,40,.06),0 10px 28px rgba(10,30,80,.10);--cal-hole:#3b3f47;--cal-ring-edge:#7d828b;
+  --cal-link:var(--muse-accent);--cal-check:var(--muse-accent);--cal-check-fg:var(--muse-accent-fg);--cal-red:var(--muse-danger);--cal-cell:44px;
+  --curl-a:color-mix(in srgb,var(--cal-paper) 87%,#000);--curl-b:color-mix(in srgb,var(--cal-paper) 70%,#fff);--curl-c:color-mix(in srgb,var(--cal-paper) 96%,#000);--curl-d:color-mix(in srgb,var(--cal-paper) 79%,#000)}
+:root.dark .muse-root{--cal-paper:color-mix(in srgb,var(--muse-fg) 7%,var(--color-background,var(--dt-background,Canvas)));
+  --cal-shadow:0 1px 2px rgba(0,0,0,.4),0 12px 30px rgba(0,0,0,.45);--cal-hole:#000;--cal-ring-edge:#6d727a;
+  --curl-a:color-mix(in srgb,var(--cal-paper) 70%,#000);--curl-b:color-mix(in srgb,var(--cal-paper) 78%,#fff);--curl-c:color-mix(in srgb,var(--cal-paper) 90%,#fff);--curl-d:color-mix(in srgb,var(--cal-paper) 60%,#000)}
+@media (min-width:900px){.muse-root{--cal-cell:52px}}
+.muse-cal{margin-top:16px}
+.muse-cal-body{display:grid;grid-template-columns:minmax(0,1fr);gap:28px}
+@media (min-width:900px){.muse-cal-body{grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:40px;align-items:start}}
+.muse-cal-left{position:relative;min-width:0}
+/* hero total */
+.muse-cal-hero{position:relative;text-align:center;padding:4px 0 18px}
+.muse-cal-amount{display:inline-flex;justify-content:center;margin:0;font-size:2.75rem;font-weight:800;letter-spacing:-.02em;line-height:1.12;font-variant-numeric:tabular-nums}
+.muse-cal-slot{display:inline-block;position:relative;overflow:hidden;height:1.12em;vertical-align:top}
+.muse-cal-slot>span{display:block}
+.muse-cal-slot>span.old{position:absolute;left:0;top:0}
+.muse-cal-extra{margin:0;font-weight:600;font-size:.95rem;font-variant-numeric:tabular-nums}
+.muse-cal-label{margin:2px 0 0;color:var(--muse-muted);font-size:.9rem}
+.muse-cal-tag{position:absolute;top:2px;right:0}
+.muse-cal-invite{margin:10px 0 0;display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--muse-soft);font-size:.9rem}
+/* filter row: house segmented control + the ⓘ button, actions at the right */
+.muse-cal-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 26px}
+.muse-cal-top .muse-seg{flex-wrap:nowrap;min-width:0}
+.muse-cal-top .muse-seg button{padding:0 10px;font-size:.9rem}
+.muse-cal-ibtn{flex:none;width:var(--muse-ctl);height:var(--muse-ctl);padding:0;border-radius:999px}
+.muse-cal-ibtn svg{width:20px;height:20px}
+/* desk calendar card */
+.muse-cal-card{position:relative;margin:0 0 12px;padding:22px 12px 8px;background:var(--cal-paper);border-radius:18px;box-shadow:var(--cal-shadow)}
+.muse-cal-card::before,.muse-cal-card::after{content:"";position:absolute;left:7px;right:7px;bottom:-5px;height:24px;border-radius:0 0 16px 16px;background:var(--cal-edge);box-shadow:0 2px 6px rgba(10,30,80,.10);z-index:-1}
+.muse-cal-card::after{left:15px;right:15px;bottom:-10px;z-index:-2}
+.muse-cal-rings{position:absolute;left:20px;right:20px;top:-12px;display:flex;justify-content:space-between;pointer-events:none;z-index:3}
+.muse-cal-rings svg{display:block;width:9px;height:26px}
+.muse-cal-wrap{position:relative;touch-action:pan-y;user-select:none}
+.muse-cal-page{background:var(--cal-paper)}
+.muse-cal-page.over{position:absolute;left:0;right:0;top:0;z-index:4}
+.muse-cal-head{display:flex;align-items:center;justify-content:space-between;padding:0 2px 2px 8px}
+.muse-cal-month{margin:0;font-size:1.15rem;font-weight:700;line-height:1.3}
+.muse-cal-month span{font-weight:400;color:var(--muse-muted)}
+.muse-cal-nav{display:flex}
+.muse-cal-nav button{display:grid;place-items:center;width:var(--muse-ctl);height:var(--muse-ctl);padding:0;border:0;border-radius:999px;background:none;color:var(--muse-muted);cursor:pointer}
+.muse-cal-nav button:hover{background:var(--muse-hover);color:var(--muse-fg)}
+.muse-cal-nav svg{width:18px;height:18px}
+.muse-cal-wd{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding:2px 0 0;font-size:.7rem;color:var(--muse-muted);text-align:center}
+.muse-cal-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:var(--cal-cell);transform-origin:top}
+.muse-cal-cell{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;padding:0;border:0;border-radius:10px;background:none;color:inherit;font-size:.98rem;font-variant-numeric:tabular-nums}
+button.muse-cal-cell{cursor:pointer}
+button.muse-cal-cell:hover{background:var(--muse-hover)}
+.muse-cal-cell.out{opacity:.32}
+.muse-cal-box{--t:calc(var(--cal-cell) * .76);position:relative;display:grid;place-items:center;width:var(--t);height:var(--t)}
+.muse-cal-num{display:grid;place-items:center;width:30px;height:30px;border-radius:50%}
+.muse-cal-today .muse-cal-num{background:var(--muse-fg);color:var(--cal-paper);font-weight:700}
+/* glossy letter tile (palette colour in --c) */
+.muse-cal-tile{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;border-radius:26%;color:#fff;font-weight:800;font-size:calc(var(--t) * .46);letter-spacing:-.02em;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--c) 62%,#fff) 0%,var(--c) 50%,color-mix(in srgb,var(--c) 80%,#000) 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.22)}
+.muse-cal-tile::after{content:"";position:absolute;left:8%;right:8%;top:3%;height:44%;border-radius:40% 40% 50% 50%/60% 60% 40% 40%;background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,0))}
+.muse-cal-tile.logo{background:linear-gradient(180deg,color-mix(in srgb,var(--c) 86%,#fff),var(--c) 55%,color-mix(in srgb,var(--c) 90%,#000))}
+.muse-cal-tile.logo::after{opacity:.4}
+.muse-cal-tile svg{position:relative;width:58%;height:58%;fill:currentColor}
+:root.dark .muse-root .muse-cal-tile.logo:not(.mail){box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 1px 3px rgba(0,0,0,.4)}
+.muse-cal-tile.mail{color:var(--c);background:color-mix(in srgb,var(--c) 14%,var(--cal-paper));box-shadow:none;border:1.5px dashed color-mix(in srgb,var(--c) 70%,transparent)}
+.muse-cal-tile.mail::after{display:none}
+.muse-cal-badge{position:absolute;right:-6px;bottom:-5px;display:grid;place-items:center;min-width:17px;height:17px;padding:0 3px;border-radius:9px;background:var(--cal-paper);color:var(--muse-fg);font-size:.66rem;font-weight:700;line-height:1;box-shadow:0 0 0 1px var(--muse-border),0 1px 2px rgba(0,0,0,.14)}
+.muse-cal-today .muse-cal-badge{background:var(--muse-fg);color:var(--cal-paper);box-shadow:0 0 0 2px var(--cal-paper)}
+.muse-cal-check{position:absolute;left:-5px;bottom:-5px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--cal-check);color:var(--cal-check-fg);box-shadow:0 0 0 2px var(--cal-paper)}
+.muse-cal-check svg{width:10px;height:10px}
+.muse-cal-mail{position:absolute;right:-6px;top:-5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:var(--cal-paper);color:var(--muse-fg);box-shadow:0 0 0 1px var(--muse-border)}
+.muse-cal-mail svg{width:10px;height:10px}
+.muse-cal-more{position:absolute;right:-8px;top:-6px;display:grid;place-items:center;height:16px;padding:0 4px;border-radius:8px;background:var(--muse-fg);color:var(--cal-paper);font-size:.62rem;font-weight:700;line-height:1}
+.muse-cal-mark{position:absolute;right:-3px;bottom:-4px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:var(--cal-paper);color:var(--muse-fg);box-shadow:0 0 0 1px var(--muse-border)}
+.muse-cal-mark svg{width:11px;height:11px}
+.muse-cal-mark.over{background:var(--cal-red);color:#fff;box-shadow:0 0 0 2px var(--cal-paper)}
+/* page roll-up */
+.muse-cal-curl{position:absolute;left:-7px;right:-7px;z-index:8;pointer-events:none;border-radius:12px/50%;
+  background:linear-gradient(180deg,var(--curl-a) 0%,var(--curl-b) 26%,var(--curl-c) 58%,var(--curl-d) 100%);
+  box-shadow:0 16px 18px -10px rgba(0,0,0,.42),0 -3px 8px -4px rgba(0,0,0,.18),inset 0 -6px 10px -6px rgba(0,0,0,.18)}
+/* upcoming */
+.muse-cal-up{min-width:0}
+.muse-cal-up-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 4px}
+.muse-cal-up-head h3{margin:0;font-size:1.25rem;font-weight:700}
+.muse-cal-sort{display:inline-flex;align-items:center;gap:4px;height:var(--muse-ctl);padding:0 6px;border:0;border-radius:var(--muse-radius);background:none;color:var(--cal-link);font-weight:600;font-size:.9rem;cursor:pointer}
+.muse-cal-sort:hover{background:var(--muse-hover)}
+.muse-cal-sort svg{width:14px;height:14px}
+.muse-cal-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:180px;padding:4px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--color-popover,var(--dt-popover,Canvas));box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.muse-cal-menu button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:var(--muse-ctl);padding:0 10px;border:0;border-radius:var(--muse-radius);background:none;cursor:pointer;text-align:left}
+.muse-cal-menu button:hover{background:var(--muse-hover)}
+.muse-cal-menu button[aria-checked=true]{font-weight:700}
+.muse-cal-menu svg{width:14px;height:14px}
+.muse-cal-clip{position:relative;overflow:hidden}
+.muse-cal-list{margin:0;padding:0;list-style:none}
+.muse-cal-it{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;min-height:54px;padding:6px 4px;border:0;border-radius:var(--muse-radius);background:none;text-align:left;cursor:pointer}
+.muse-cal-it:hover{background:var(--muse-hover)}
+.muse-cal-ic{--t:34px;position:relative;width:34px;height:34px}
+.muse-cal-round{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--muse-tint);color:var(--muse-accent)}
+.muse-cal-round svg{width:17px;height:17px}
+.muse-cal-round.over{background:color-mix(in srgb,var(--cal-red) 16%,transparent);color:var(--cal-red)}
+.muse-cal-t{display:block;font-weight:600;font-size:.95rem;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muse-cal-s{display:block;color:var(--muse-muted);font-size:.8rem;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muse-cal-v{font-weight:650;font-size:.95rem;white-space:nowrap;font-variant-numeric:tabular-nums}
+.muse-cal-v.soft{font-weight:500;color:var(--muse-muted);font-size:.85rem}
+.muse-cal-v.over{color:var(--cal-red);font-weight:700;font-size:.85rem}
+.muse-cal-up .muse-empty{margin:8px 0}
+/* sheets (dialog; bottom sheet on phones) */
+.muse-cal-dlg{width:min(520px,calc(100vw - 32px));max-height:min(88vh,860px);padding:0;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) * 2);background:var(--color-popover,var(--dt-popover,Canvas));color:var(--muse-fg);box-shadow:0 24px 70px rgba(0,0,0,.35);overflow:auto}
+.muse-cal-dlg.wide{width:min(700px,calc(100vw - 32px))}
+.muse-cal-dlg::backdrop{background:rgba(2,10,20,.45)}
+@media (max-width:600px){.muse-cal-dlg,.muse-cal-dlg.wide{width:100%;max-width:100%;max-height:90vh;margin:auto 0 0;border-bottom:0;border-radius:18px 18px 0 0}}
+.muse-cal-dlg-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:12px 12px 12px 16px;border-bottom:1px solid var(--muse-border);background:var(--color-popover,var(--dt-popover,Canvas))}
+.muse-cal-dlg-head h2:focus{outline:none}
+.muse-cal-dlg-head h2{margin:0;font-size:1.05rem;font-weight:700;min-width:0}
+.muse-cal-dlg-head .muse-pill{flex:none}
+.muse-cal-x{margin-left:auto;flex:none;width:var(--muse-ctl);padding:0}
+.muse-cal-dlg-body{padding:12px 16px 16px}
+.muse-cal-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:4px 0 0;font-size:.9rem}
+.muse-cal-dl dt{color:var(--muse-muted)}
+.muse-cal-dl dd{margin:0}
+.muse-cal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
+.muse-cal-note{margin:12px 0 0;color:var(--muse-muted);font-size:.8rem}
+.muse-cal-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 12px;margin-top:8px}
+.muse-cal-form .muse-field{margin:0;max-width:none}
+.muse-cal-form .full{grid-column:1/-1}
+.muse-cal-form .muse-input,.muse-cal-form .muse-select{width:100%}
+.muse-cal-pair{display:grid;grid-template-columns:minmax(0,1fr) 6.5rem;gap:8px}
+.muse-cal-sw{display:flex;flex-wrap:wrap;gap:6px}
+.muse-cal-sw label{position:relative;display:block;width:30px;height:30px;border-radius:9px;background:var(--c);cursor:pointer}
+.muse-cal-sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.muse-cal-sw input:checked+span{position:absolute;inset:-4px;border:2px solid var(--muse-fg);border-radius:12px}
+.muse-cal-sw input:focus-visible+span{position:absolute;inset:-4px;outline:2px solid var(--muse-ring);border-radius:12px}
+.muse-cal-picks{display:flex;flex-wrap:wrap;gap:6px}
+.muse-cal-picks button{height:32px;padding:0 12px;border:1px solid var(--muse-border);border-radius:999px;background:var(--muse-card);cursor:pointer;font-size:.85rem}
+.muse-cal-picks button:hover{background:var(--muse-hover)}
+.muse-cal-picks button{display:inline-flex;align-items:center;gap:8px;padding-left:6px}
+.muse-cal-picks .muse-cal-ic{--t:22px;width:22px;height:22px}
+@media (max-width:600px){.muse-cal-form{grid-template-columns:minmax(0,1fr)}.muse-cal-picks button{height:44px}}
+.muse-cal-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.muse-cal-stat{padding:10px 12px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card);min-width:0}
+.muse-cal-stat b{display:block;font-size:1rem;font-variant-numeric:tabular-nums}
+.muse-cal-stat span{display:block;color:var(--muse-muted);font-size:.78rem}
+@media (max-width:600px){.muse-cal-stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.muse-cal-stat:first-child{grid-column:1/-1}}
+.muse-cal-chart{margin:4px 0 16px}
+.muse-cal-bars{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));align-items:end;gap:6px;height:96px;padding-top:4px;border-bottom:1px solid var(--muse-border)}
+.muse-cal-bars span{display:block;border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--muse-accent) 45%,transparent)}
+.muse-cal-bars span.now{background:var(--muse-accent)}
+.muse-cal-bars span i{display:block;border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--muse-fg) 25%,transparent)}
+.muse-cal-axis{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;margin-top:4px;color:var(--muse-muted);font-size:.68rem;text-align:center}
+.muse-cal-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.muse-cal-tools .muse-search{flex:1 1 180px}
+.muse-cal-tools .muse-search .muse-input{width:100%;padding-left:36px}
+.muse-cal-subrow{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 0}
+.muse-cal-subrow+.muse-item-actions{margin:0 0 10px 48px}
+.muse-cal-sec{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:16px 0 4px}
+.muse-cal-sec h3{margin:0;font-size:.95rem;font-weight:600}
+.muse-cal-foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--muse-border)}
 `;
 
 const MUSE_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -1081,7 +1236,125 @@ function museFenceParse(form, catalog, taken) {
   return problem ? {error: problem} : {entry};
 }
 
-function makeMusePage(React, useScope, request, draft, profileAdmin) {
+// Calendar sub-tab (1.0.4). The server merges the month (GET /calendar): every total, date, match and logo slug is its own;
+// the page only lays out the grid, filters by `group` and turns an ISO date into words.
+const MUSE_CAL_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MUSE_CAL_PALETTE = [['red','#d93a3f'],['orange','#e0610e'],['amber','#e8a317'],['lime','#5e9e1e'],['green','#2f9447'],['teal','#0e8e80'],
+  ['cyan','#0c88b0'],['blue','#1e6fe0'],['indigo','#4a55d8'],['purple','#8a47c2'],['pink','#cc3d8f'],['graphite','#4b4f58']];
+const MUSE_CAL_FILTERS = [['all','All'],['money','Money'],['reminders','Reminders'],['goals','Goals']];
+const MUSE_CAL_SORTS = [['date','By date'],['amount','By amount'],['name','By name']];
+const MUSE_CAL_RANK = {subscription: 0, renewal: 1, goal: 2, reminder: 3, date: 4};  // which item a busy day shows
+const museCalDay = iso => { const [y, m, d] = String(iso).split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+function museCalWords(iso, today) {
+  const d = museCalDay(iso), diff = Math.round((d - museCalDay(today)) / 864e5);
+  return (diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : MUSE_WEEKDAYS[(d.getUTCDay() + 6) % 7]) + ', ' +
+    MUSE_CAL_MONTHS[d.getUTCMonth()].slice(0, 3) + ' ' + d.getUTCDate();
+}
+// The month's weeks, Monday first: [{iso, day, out}] with the neighbouring months' days marked out.
+function museCalWeeks(month) {
+  const [y, m] = month.split('-').map(Number), lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7, n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const weeks = [];
+  for (let i = 0; i < Math.ceil((lead + n) / 7) * 7; i++) {
+    const d = new Date(Date.UTC(y, m - 1, 1 - lead + i));
+    (weeks[Math.floor(i / 7)] = weeks[Math.floor(i / 7)] || []).push({iso: d.toISOString().slice(0, 10), day: d.getUTCDate(), out: i < lead || i >= lead + n});
+  }
+  return weeks;
+}
+function museCalShift(month, dir) {
+  const [y, m] = month.split('-').map(Number), d = new Date(Date.UTC(y, m - 1 + dir, 1));
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+}
+// "USD 29.98" (the server's one money format) as "$29.98"; only the code becomes its symbol, the digits stay the server's.
+function museMoney(text) {
+  const m = /^([A-Z]{3}) (\S+)$/.exec(String(text || ''));
+  if (!m) return String(text || '');
+  let symbol = m[1];
+  try { symbol = new Intl.NumberFormat('en-US', {style: 'currency', currency: m[1]}).formatToParts(0).find(p => p.type === 'currency').value; } catch (e) {}
+  return /^[A-Z]{3}$/.test(symbol) ? m[1] + ' ' + m[2] : symbol + m[2];
+}
+const museLum = hex => [0, 2, 4].map(i => parseInt(hex.replace('#', '').substr(i, 2), 16) / 255)
+  .map(c => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((a, c, i) => a + c * [.2126, .7152, .0722][i], 0);
+// A name with no saved colour keeps one palette colour (a stable hash), so its letter tile never changes between visits.
+function museCalColor(name) {
+  let n = 0;
+  for (const ch of String(name || '')) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+  return MUSE_CAL_PALETTE[n % MUSE_CAL_PALETTE.length][1];
+}
+function museCalFilter() {
+  try { const f = globalThis.localStorage.getItem('muse-cal-filter'); if (MUSE_CAL_FILTERS.some(x => x[0] === f)) return f; } catch (e) {}
+  return 'all';
+}
+const museCalShown = (items, filter) => items.filter(i => filter === 'all' || i.group === filter);
+// Upcoming: the server's order (overdue goals first, then by date); By amount puts subscriptions first, largest first; By name sorts by title.
+function museCalUpcoming(data, filter, sort) {
+  const byId = new Map(data.items.map(i => [i.id, i]));
+  const list = museCalShown(data.upcoming.map(id => byId.get(id)).filter(Boolean), filter);
+  if (sort === 'amount') list.sort((a, b) => (b.kind === 'subscription') - (a.kind === 'subscription') || (b.amount_minor || 0) - (a.amount_minor || 0));
+  else if (sort === 'name') list.sort((a, b) => a.title.localeCompare(b.title));
+  return list;
+}
+function museCalSide(i) {
+  if (i.kind === 'subscription') return [museMoney(i.price), ''];
+  if (i.kind === 'reminder') return [i.time || '', ''];
+  if (i.kind === 'goal') return i.overdue ? ['Overdue', 'over'] : ['Goal due', 'soft'];
+  if (i.kind === 'renewal') return [i.says || 'Renews', 'soft'];
+  return [String(i.date_kind || 'date').replace(/^./, c => c.toUpperCase()), 'soft'];
+}
+function museCalLabel(i) {
+  return i.title + (i.kind === 'subscription' ? ', ' + museMoney(i.price) + (i.paid ? ', renewed' : '') : i.kind === 'renewal' ? ', ' + (i.says || 'renews').toLowerCase() + ', found in email' :
+    i.kind === 'reminder' ? ', reminder' + (i.time ? ' at ' + i.time : '') : i.kind === 'goal' ? (i.overdue ? ', goal overdue' : ', goal due') : ', ' + museCalSide(i)[0].toLowerCase());
+}
+function museEvery(count, unit) { return count === 1 ? '/ ' + unit : 'every ' + count + ' ' + unit + 's'; }
+function museCalShort(iso, today) {
+  const d = museCalDay(iso);
+  return MUSE_CAL_MONTHS[d.getUTCMonth()].slice(0, 3) + ' ' + d.getUTCDate() + (d - museCalDay(today) > 300 * 864e5 ? ' ' + d.getUTCFullYear() : '');
+}
+// The add/edit form as text fields; the body sends a new row's filled fields, or only what changed on an existing one (the server checks every value).
+function museSubForm(row, prefill, currency) {
+  return row ? {name: row.name, amount: row.amount, currency: row.currency, count: String(row.interval_count), unit: row.interval_unit, next: row.next || '',
+    heads: String(row.heads_up_days), category: row.category || '', payment: row.payment_label || '', color: row.color || ''}
+    : {name: (prefill && prefill.name) || '', amount: '', currency: currency || 'USD', count: '1', unit: 'month', next: (prefill && prefill.next_date) || '',
+      heads: '7', category: '', payment: '', color: ''};
+}
+function museSubBody(form, base) {
+  const num = v => String(v).trim() === '' ? '' : Number(v);
+  const fields = f => ({name: f.name.trim(), amount: f.amount.trim(), currency: f.currency, interval_count: num(f.count), interval_unit: f.unit, next_date: f.next,
+    heads_up_days: num(f.heads), category: f.category.trim(), payment_label: f.payment.trim(), color: f.color});
+  const now = fields(form), was = base && fields(base);
+  return Object.fromEntries(Object.entries(now).filter(([k, v]) => was ? v !== was[k] : v !== '' || ['name', 'amount', 'next_date'].includes(k)));
+}
+const museReduced = () => typeof window === 'undefined' || typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// The month change (approved prototype, no library): the old sheet is clipped above a curl band that rides up from the bottom of the card
+// past the total (previous month: the new sheet unrolls downward over the old one). `r` = {over, card, wrap, hero}; resolves when done.
+function museRoll(r, dir) {
+  const {over, card, wrap, hero} = r;
+  over.classList.add('muse-cal-page', 'over'); over.inert = true;
+  const curl = card.ownerDocument.createElement('div');
+  curl.className = 'muse-cal-curl'; card.appendChild(curl);
+  const H = over.offsetHeight, W = card.offsetWidth, ch = Math.round(Math.max(48, H * .21)), wrapTop = wrap.offsetTop, tilt = Math.max(3, W * .012);
+  curl.style.height = ch + 'px';
+  const start = wrapTop + H - ch * .45, end = -(card.getBoundingClientRect().top - hero.getBoundingClientRect().top) - ch * .7;
+  const rows = [...over.querySelectorAll('.muse-cal-fr')];
+  const frame = p => {
+    const top = start + (end - start) * p, edge = top - wrapTop;
+    over.style.clipPath = 'polygon(0 0,100% 0,100% ' + Math.max(0, Math.min(H, edge - tilt)) + 'px,0 ' + Math.max(0, Math.min(H, edge + tilt)) + 'px)';
+    curl.style.top = top + 'px';
+    curl.style.transform = 'rotate(' + (-Math.atan2(2 * tilt, W) * 180 / Math.PI).toFixed(2) + 'deg)';
+    curl.style.opacity = p > .9 ? String(Math.max(0, (1 - p) / .1)) : '1';
+    for (const row of rows) {  // foreshortening: rows just above the edge squeeze toward the top
+      const near = edge - row.offsetTop, h = row.offsetHeight + 34;
+      row.style.transform = near < h && near > 0 ? 'scaleY(' + Math.max(.35, near / h).toFixed(3) + ')' : '';
+    }
+  };
+  const [from, to] = dir > 0 ? [0, 1] : [1, 0], ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+  return new Promise(done => {
+    const t0 = performance.now();
+    const step = now => { const x = Math.min(1, (now - t0) / 700); frame(from + (to - from) * ease(x)); if (x < 1) requestAnimationFrame(step); else { curl.remove(); done(); } };
+    requestAnimationFrame(step);
+  });
+}
+
+function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
   const h = React.createElement;
   return function MusePage() {
     const hostScope = useScope();
@@ -1161,6 +1434,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const datesToken = React.useRef(0);
     const [followups, setFollowups] = React.useState(null);
     const followupsToken = React.useRef(0);
+    // Calendar: cal = {identity, status, data, error, stage} (stage drives the month change); calSheet is the one open <dialog>.
+    const [cal, setCal] = React.useState(null);
+    const calToken = React.useRef(0), calBusy = React.useRef(false), calDom = React.useRef({}), calRefs = React.useRef({}), calRoll = React.useRef(null), calSwipe = React.useRef(null);
+    const [calUi, setCalUi] = React.useState(() => ({filter: museCalFilter(), sort: 'date', menu: false}));
+    const [calSheet, setCalSheet] = React.useState(null);
+    const [calSubs, setCalSubs] = React.useState(null);
+    const [calLogos, setCalLogos] = React.useState(null);
+    const [calAct, setCalAct] = React.useState({pending: false, error: '', results: {}, confirm: ''});
     const [preview, setPreview] = React.useState(null);
     const previewToken = React.useRef(0);
     const [folds, setFolds] = React.useState({});
@@ -1615,6 +1896,152 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         if (status === 404 || status === 409) loadFollowups();  // the item changed elsewhere: show the list as it is now
       }
     }
+    // Calendar: GET /calendar for one month; every write goes through an existing route and the month reloads after it, so the server decides what shows.
+    const calLive = () => cal && cal.identity === manageIdentity ? cal : null;
+    async function loadCal(month) {
+      const captured = manageIdentity, token = ++calToken.current;
+      const stale = () => calToken.current !== token || manageActive.current !== captured || !scope.current();
+      setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {identity: captured, status: 'loading', data: null, error: '', stage: null});
+      try {
+        const data = await request('/calendar' + (month ? '?month=' + month : ''), scope);
+        if (!stale()) setCal({identity: captured, status: 'ready', data, error: '', stage: null});
+      } catch (e) {
+        if (!stale()) setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? {...prev, error: museErrorText(e)}
+          : {identity: captured, status: 'error', data: null, error: museErrorText(e), stage: null});
+      }
+    }
+    async function goMonth(dir) {
+      const c = calLive();
+      if (!c || c.status !== 'ready' || c.stage || calBusy.current) return;  // input is ignored while a change runs
+      const captured = manageIdentity, token = ++calToken.current;
+      calBusy.current = true;
+      let rolling = false;
+      try {
+        const data = await request('/calendar?month=' + museCalShift(c.data.month, dir), scope);
+        if (calToken.current !== token || manageActive.current !== captured || !scope.current()) return;
+        const d = calDom.current, old = d.wrap && d.wrap.querySelector('.muse-cal-page');
+        rolling = Boolean(old && d.card && d.hero) && !museReduced();
+        calRoll.current = rolling ? {clone: old.cloneNode(true), height: d.wrap.offsetHeight} : null;
+        setCal(prev => ({...prev, data, error: '', stage: rolling ? {id: token, phase: 0, dir, old: prev.data} : null}));
+      } catch (e) {
+        if (calToken.current === token) setCal(prev => prev && {...prev, error: museErrorText(e)});
+      } finally {
+        if (!rolling) calBusy.current = false;
+      }
+    }
+    async function loadSubs() {
+      const captured = manageIdentity, stale = () => manageActive.current !== captured || !scope.current();
+      setCalSubs(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {identity: captured, status: 'loading', items: [], summary: null, error: ''});
+      try {
+        const value = await request('/subscriptions', scope);
+        if (!stale()) setCalSubs({identity: captured, status: 'ready', items: value.items || [], summary: value.summary || null, error: ''});
+      } catch (e) {
+        if (!stale()) setCalSubs({identity: captured, status: 'error', items: [], summary: null, error: museErrorText(e)});
+      }
+    }
+    // One write at a time; `keep` is the result a row shows (with its Undo) until the next change, null drops it.
+    const calPending = React.useRef(false);
+    async function calWrite(key, path, body, keep) {
+      if (calPending.current) return null;
+      const captured = manageIdentity, stale = () => manageActive.current !== captured || !scope.current(), c = calLive();
+      calPending.current = true;
+      setCalAct(p => ({...p, pending: true, error: '', confirm: ''}));
+      try {
+        const value = await request(path, scope, body === undefined ? {method: 'POST'} : {method: 'POST', body});
+        if (stale()) return null;
+        setCalAct(p => {
+          const results = {...p.results};
+          if (keep) results[key] = {...keep, ...(value && typeof value === 'object' ? value : {})}; else delete results[key];
+          return {...p, pending: false, results};
+        });
+        loadCal(c && c.data ? c.data.month : null);
+        return value || {};
+      } catch (e) {
+        if (!stale()) setCalAct(p => ({...p, pending: false, error: museErrorText(e)}));
+        return null;
+      } finally {
+        calPending.current = false;
+      }
+    }
+    async function calImport(csv, confirm) {
+      const value = await calWrite('import', '/subscriptions/import', {csv, confirm}, null);
+      if (value) { setCalSheet(s => s && s.kind === 'import' ? {...s, csv, result: value} : s); if (confirm) loadSubs(); }
+    }
+    async function calExport() {
+      try { await download('/subscriptions/export.csv', scope, 'subscriptions.csv'); }
+      catch (e) { setCalAct(p => ({...p, error: museErrorText(e)})); }
+    }
+    React.useEffect(() => {
+      if (tab !== 'goals' || goalsView !== 'calendar' || !ready) { setCalSheet(null); return; }
+      const c = cal && cal.identity === manageIdentity && cal.status === 'ready' ? cal : null;
+      loadCal(c ? c.data.month : null);
+      if (!calLogos) request('/logos.json', scope).then(v => { if (scope.current() && v && v.icons) setCalLogos(v); }).catch(() => {});  // no logos: letter tiles
+      return () => { calToken.current++; };
+    }, [tab, goalsView, scope.key, ready]);
+    // The month change, after the prototype: 0 roll-up (700 ms), 1 digit roll + label out (160 ms), 2 label in, 3 list scroll (from 1100 ms), then done.
+    React.useEffect(() => {
+      const st = cal && cal.stage, d = calDom.current;
+      if (!st) { calBusy.current = false; return; }
+      const timers = [];
+      const to = (phase, ms) => timers.push(setTimeout(() => setCal(p => p && p.stage && p.stage.id === st.id ? {...p, stage: phase > 3 ? null : {...st, phase}} : p), ms));
+      const anim = (el, frames, opt) => el && typeof el.animate === 'function' ? el.animate(frames, opt).finished : Promise.resolve();
+      if (st.phase === 0) {
+        const r = calRoll.current, page = d.wrap && d.wrap.querySelector('.muse-cal-page');
+        calRoll.current = null;
+        if (!r || !page) { to(1, 0); return; }
+        r.clone.setAttribute('aria-hidden', 'true');
+        d.wrap.style.minHeight = Math.max(r.height, d.wrap.offsetHeight) + 'px';
+        if (st.dir > 0) d.wrap.appendChild(r.clone); else d.wrap.insertBefore(r.clone, page);
+        museRoll({over: st.dir > 0 ? r.clone : page, card: d.card, wrap: d.wrap, hero: d.hero}, st.dir).then(() => {
+          r.clone.remove();
+          page.classList.remove('over'); page.inert = false; page.style.clipPath = '';
+          page.querySelectorAll('.muse-cal-fr').forEach(x => { x.style.transform = ''; });
+          d.wrap.style.minHeight = '';
+          to(1, 0);
+        });
+      } else if (st.phase === 1) {
+        const from = museMoney(st.old.totals[0] ? st.old.totals[0].text : ''), next = museMoney(cal.data.totals[0] ? cal.data.totals[0].text : '');
+        const L = Math.max(from.length, next.length), a = [...from.padStart(L, ' ')], b = [...next.padStart(L, ' ')];
+        let k = 0;
+        [...(d.amount ? d.amount.children : [])].forEach((slot, i) => {
+          if (a[i] === b[i] || !/\d/.test(a[i] + b[i]) || typeof slot.animate !== 'function') return;
+          const old = slot.ownerDocument.createElement('span');
+          old.className = 'old'; old.textContent = a[i].trim(); slot.appendChild(old);
+          const opt = {duration: 500, delay: 40 * k++, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'both'};
+          slot.firstChild.animate([{transform: 'translateY(100%)'}, {transform: 'translateY(0)'}], opt);
+          old.animate([{transform: 'translateY(0)'}, {transform: 'translateY(-100%)'}], opt).finished.then(() => old.remove(), () => old.remove());
+        });
+        anim(d.words, [{opacity: 1}, {opacity: 0}], {duration: 160, fill: 'forwards'});
+        to(2, 160);
+      } else if (st.phase === 2) {
+        anim(d.words, [{opacity: 0}, {opacity: 1}], {duration: 260, fill: 'forwards'});
+        to(3, 240);
+      } else {
+        const clip = d.clip, track = clip && clip.firstElementChild, kids = track ? [...track.children] : [];
+        if (kids.length !== 2 || typeof track.animate !== 'function') { to(4, 0); return; }
+        const [prev, next] = st.dir > 0 ? kids : [kids[1], kids[0]], h0 = prev.offsetHeight, h1 = next.offsetHeight;
+        const opt = {duration: 600, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards'};
+        clip.style.height = h0 + 'px';
+        Promise.all([anim(track, st.dir > 0 ? [{transform: 'translateY(0)'}, {transform: 'translateY(' + -h0 + 'px)'}] : [{transform: 'translateY(' + -h1 + 'px)'}, {transform: 'translateY(0)'}], opt),
+          anim(clip, [{height: h0 + 'px'}, {height: h1 + 'px'}], opt)]).then(() => { clip.style.height = ''; to(4, 0); });
+      }
+      return () => timers.forEach(clearTimeout);
+    }, [cal && cal.stage ? cal.stage.id + ':' + cal.stage.phase : '']);
+    // The one <dialog>: showModal gives the focus trap and Esc; focus goes to the sheet title and returns on close.
+    React.useEffect(() => {
+      const dlg = calDom.current.dlg;
+      if (!dlg || typeof dlg.showModal !== 'function') return;
+      if (calSheet && !dlg.open) dlg.showModal();
+      if (!calSheet && dlg.open) dlg.close();
+      const title = calSheet && dlg.querySelector('h2');
+      if (title) title.focus();
+    }, [calSheet ? calSheet.kind + ':' + (calSheet.id || '') : '']);
+    React.useEffect(() => {
+      const ends = Object.values(calAct.results).map(r => r.undo_until).filter(t => typeof t === 'number' && t * 1000 > Date.now());
+      if (!ends.length) return;
+      const timer = setTimeout(() => setCalAct(p => ({...p})), Math.min(...ends) * 1000 - Date.now() + 250);
+      return () => clearTimeout(timer);
+    }, [calAct]);
     // Today's "Coming up" reads what is queued; GET /preview issues no packet.
     async function loadPreview() {
       const captured = manageIdentity, token = ++previewToken.current;
@@ -2323,6 +2750,320 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           button('Load more', () => loadFollowups(f.next_cursor), pending, 'secondary', {'aria-label':'Load more follow-ups'})));
       }
       return h('section', {className:'muse-card muse-panel', 'aria-label':'Follow-ups', 'aria-busy': loading || pending ? true : undefined}, ...kids);
+    };
+    // Calendar sub-tab (1.0.4): total, filters, spiral card, Upcoming, and one <dialog> for the day, item, Manage, form and import sheets.
+    const calRef = name => calRefs.current[name] || (calRefs.current[name] = node => {
+      calDom.current[name] = node;
+      if (name === 'dlg' && node && !node.museWired) {
+        node.museWired = true;
+        node.addEventListener('close', () => setCalSheet(null));
+        node.addEventListener('click', e => { if (e.target === node) node.close(); });  // a click on the backdrop
+      }
+    });
+    const calSvg = (paths, width) => icon(paths.map((p, i) => typeof p === 'string' ? h('path', {key: i, d: p}) : h(p[0], {key: i, ...p[1]})), {strokeWidth: width || 2});
+    const calIcon = {
+      bell: () => calSvg(['M4 11V7a4 4 0 018 0v4l1 1.5H3z', 'M6.5 14a1.6 1.6 0 003 0'], 1.6),
+      gift: () => calSvg([['rect', {x: 2.5, y: 6, width: 11, height: 3, rx: .6}], 'M3.5 9v5h9V9M8 6v8M8 6c-1-2.5-4-2.8-4-1s3 1 4 1c1 0 4 .8 4-1s-3-1.5-4 1'], 1.6),
+      flag: () => calSvg(['M4 14V2.5M4 3h7.5l-1.6 2.7L11.5 8.5H4'], 1.7),
+      mail: () => calSvg([['rect', {x: 2, y: 3.5, width: 12, height: 9, rx: 1.5}], 'M2.5 4.5L8 9l5.5-4.5'], 1.8),
+      check: () => calSvg(['M3.5 8.5l3 3 6-6.5'], 2.6),
+      tick: () => calSvg(['M3 8.5l3 3 7-7']),
+      prev: () => calSvg(['M10 3.5L5.5 8 10 12.5']),
+      next: () => calSvg(['M6 3.5L10.5 8 6 12.5']),
+      down: () => calSvg(['M4 6l4 4 4-4']),
+      x: () => icon([h('path', {key: 0, d: 'M4 4l8 8M12 4l-8 8'})], {width: 16, height: 16}),
+    };
+    const calKindIcon = i => (i.kind === 'reminder' ? calIcon.bell : i.kind === 'date' ? calIcon.gift : calIcon.flag)();
+    // A bundled logo (decorative; the row's label names the service) or a letter tile in the saved colour or a stable palette colour.
+    const calTile = (name, logo, color, mail) => {
+      const art = logo && calLogos && calLogos.icons[logo];
+      if (art) {
+        const L = museLum(art.hex);
+        return h('span', {className: 'muse-cal-tile logo' + (mail ? ' mail' : ''), 'aria-hidden': 'true',
+          style: {'--c': '#' + art.hex, color: mail ? (L < .03 ? 'var(--muse-fg)' : undefined) : L > .4 ? '#111' : '#fff'}},
+          h('svg', {viewBox: '0 0 24 24', 'aria-hidden': 'true'}, h('path', {d: art.path})));
+      }
+      const c = color || museCalColor(name);
+      return h('span', {className: 'muse-cal-tile' + (mail ? ' mail' : ''), 'aria-hidden': 'true', style: {'--c': c, color: !mail && museLum(c) > .4 ? '#2a1d00' : undefined}},
+        (String(name || '?').trim()[0] || '?').toUpperCase());
+    };
+    const calIc = i => h('span', {className: 'muse-cal-ic'}, i.kind === 'subscription' || i.kind === 'renewal'
+      ? [h('span', {key: 't'}, calTile(i.title, i.logo, i.color, i.kind === 'renewal')), i.kind === 'renewal' && h('span', {key: 'm', className: 'muse-cal-mail'}, calIcon.mail())]
+      : h('span', {className: 'muse-cal-round' + (i.overdue ? ' over' : '')}, calKindIcon(i)));
+    const calOpen = s => { if (cal && cal.stage) return; setCalAct(p => ({...p, error: '', confirm: ''})); setCalSheet(s); };
+    const calSubsLive = () => calSubs && calSubs.identity === manageIdentity ? calSubs : null;
+    const openSub = (id, back, prefill) => { if (id && !(calSubsLive() && calSubsLive().status === 'ready')) loadSubs(); calOpen({kind: 'form', id: id || '', prefill, back: back || null, form: null}); };
+    const openItem = (i, back) => i.kind === 'subscription' ? openSub(i.ref, back) : calOpen({kind: 'item', id: i.id, item: i, back: back || null, evidence: ''});
+    const openManage = () => { loadSubs(); calOpen({kind: 'manage', id: 'manage', q: '', status: 'all'}); };
+    const calRow = (i, today, back) => {
+      const [side, tone] = museCalSide(i);
+      return h('li', {key: i.id}, h('button', {type: 'button', className: 'muse-cal-it', onClick: () => openItem(i, back)}, calIc(i),
+        h('span', {style: {minWidth: 0}}, h('span', {className: 'muse-cal-t'}, i.title),
+          h('span', {className: 'muse-cal-s'}, museCalWords(i.date, today) + (i.kind === 'renewal' ? ' · found in email' : i.kind === 'subscription' && i.paid ? ' · renewed' : ''))),
+        h('span', {className: 'muse-cal-v' + (tone ? ' ' + tone : '')}, side)));
+    };
+    const calCell = (cell, byDay, today) => {
+      const num = h('span', {key: 'n', className: 'muse-cal-num'}, cell.day);
+      if (cell.out) return h('div', {key: cell.iso, className: 'muse-cal-cell out', role: 'gridcell'}, h('span', {className: 'muse-cal-box'}, num));
+      const isToday = cell.iso === today, items = byDay[cell.iso] || [], cls = 'muse-cal-cell' + (isToday ? ' muse-cal-today' : '');
+      if (!items.length) return h('div', {key: cell.iso, className: cls, role: 'gridcell', 'aria-current': isToday ? 'date' : undefined}, h('span', {className: 'muse-cal-box'}, num));
+      const f = items[0], more = items.length - 1;
+      const box = f.kind === 'subscription' || f.kind === 'renewal' ? [h('span', {key: 't'}, calTile(f.title, f.logo, f.color, f.kind === 'renewal')),
+        h('span', {key: 'b', className: 'muse-cal-badge'}, cell.day),
+        f.kind === 'subscription' && f.paid && h('span', {key: 'c', className: 'muse-cal-check'}, calIcon.check()),
+        f.kind === 'renewal' && !more && h('span', {key: 'm', className: 'muse-cal-mail', title: 'Found in email'}, calIcon.mail())]
+        : [num, h('span', {key: 'k', className: 'muse-cal-mark' + (f.overdue ? ' over' : '')}, calKindIcon(f))];
+      if (more) box.push(h('span', {key: 'more', className: 'muse-cal-more'}, '+' + more));
+      const d = museCalDay(cell.iso);
+      const label = MUSE_WEEKDAYS[(d.getUTCDay() + 6) % 7] + ', ' + MUSE_CAL_MONTHS[d.getUTCMonth()] + ' ' + cell.day + (isToday ? ' (today)' : '') + ': ' + museCalLabel(f) + (more ? ', and ' + more + ' more' : '');
+      return h('div', {key: cell.iso, role: 'gridcell'}, h('button', {type: 'button', className: cls, style: {width: '100%', height: '100%'}, 'aria-label': label,
+        'aria-current': isToday ? 'date' : undefined, onClick: () => more ? calOpen({kind: 'day', id: cell.iso}) : openItem(f)}, h('span', {className: 'muse-cal-box'}, ...box)));
+    };
+    const calDayItems = (data, iso) => museCalShown(data.items, calUi.filter).filter(i => i.date === iso).sort((a, b) => MUSE_CAL_RANK[a.kind] - MUSE_CAL_RANK[b.kind]);
+    const calPage = data => {
+      const [y, m] = data.month.split('-').map(Number), byDay = {};
+      for (const cell of museCalWeeks(data.month).flat()) if (!cell.out) byDay[cell.iso] = calDayItems(data, cell.iso);
+      return h('div', {key: data.month, className: 'muse-cal-page'},
+        h('div', {className: 'muse-cal-head muse-cal-fr'}, h('h2', {className: 'muse-cal-month', 'aria-live': 'polite'}, MUSE_CAL_MONTHS[m - 1] + ' ', h('span', null, y)),
+          h('div', {className: 'muse-cal-nav'}, h('button', {type: 'button', 'aria-label': 'Previous month', onClick: () => goMonth(-1)}, calIcon.prev()),
+            h('button', {type: 'button', 'aria-label': 'Next month', onClick: () => goMonth(1)}, calIcon.next()))),
+        h('div', {role: 'grid', 'aria-label': MUSE_CAL_MONTHS[m - 1] + ' ' + y},
+          h('div', {className: 'muse-cal-wd muse-cal-fr', role: 'row'}, ...MUSE_WEEKDAYS.map(w => h('span', {key: w, role: 'columnheader', 'aria-label': w}, w.slice(0, 3)))),
+          ...museCalWeeks(data.month).map((week, r) => h('div', {key: r, className: 'muse-cal-row muse-cal-fr', role: 'row'}, ...week.map(cell => calCell(cell, byDay, data.today))))));
+    };
+    const calList = data => {
+      const items = museCalUpcoming(data, calUi.filter, calUi.sort), name = MUSE_CAL_MONTHS[Number(data.month.slice(5)) - 1];
+      return h('div', {key: data.month}, items.length ? h('ul', {className: 'muse-cal-list', 'aria-label': 'Upcoming items'}, ...items.map(i => calRow(i, data.today)))
+        : h('div', {className: 'muse-empty'}, h('strong', null, data.empty ? 'Nothing here yet' : 'Nothing coming up'),
+          data.empty ? 'Subscriptions, reminders, goal deadlines and birthdays appear here.' : 'Nothing ' + (calUi.filter === 'all' ? '' : 'of this kind ') + 'in ' + name + '.'));
+    };
+    const calRings = () => h('div', {className: 'muse-cal-rings', 'aria-hidden': 'true'},
+      h('svg', {width: 0, height: 0, style: {position: 'absolute'}}, h('defs', null, h('linearGradient', {id: 'muse-cal-ring', x1: 0, x2: 1, y1: 0, y2: 0},
+        ...[[0, '#8d929b'], [.35, '#f7f8fa'], [.7, '#cdd0d6'], [1, '#979ca5']].map(([o, c]) => h('stop', {key: o, offset: o, stopColor: c}))))),
+      ...Array.from({length: 12}, (_, i) => h('svg', {key: i, viewBox: '0 0 9 26'}, h('ellipse', {cx: 4.5, cy: 20.6, rx: 2.7, ry: 2.1, fill: 'var(--cal-hole)'}),
+        h('rect', {x: 1.6, y: 1, width: 5.8, height: 20, rx: 2.9, fill: 'url(#muse-cal-ring)', stroke: 'var(--cal-ring-edge)', strokeWidth: .8}))));
+    const calResult = (res, kind) => !res ? '' : res.result && res.result !== 'applied' && res.result !== 'changed' ? 'No change.'
+      : res.verb === 'snooze' ? 'Snoozed' + (res.until ? ' until ' + museTime(res.until, true) : '') + '.'
+      : res.verb === 'drop' ? (kind === 'date' ? 'Removed.' : 'Dropped.') : res.verb === 'cancel' ? 'Goal cancelled.' : res.verb === 'goal_done' ? 'Goal marked done.'
+      : res.verb === 'paused' ? 'Paused.' : res.verb === 'cancelled' ? 'Cancelled.' : 'Done.';
+    const calItemSheet = (s, canWrite) => {
+      const i = s.item, today = cal.data.today, words = museCalWords(i.date, today), res = calAct.results[i.ref], pending = calAct.pending;
+      const can = verb => canWrite && (i.actions || []).includes(verb), act = (label, onClick, variant, extra) => button(label, onClick, pending, variant || 'secondary', {key: label, ...extra});
+      const follow = verb => calWrite(i.ref, '/followups/' + encodeURIComponent(i.ref), {verb}, verb === 'undo' ? null : {verb}).then(v => { if (v && verb === 'undo') setCalSheet(s.back); });
+      const goal = verb => calWrite(i.ref, '/goals/' + encodeURIComponent(i.ref) + '/' + verb, verb === 'done' ? {evidence: s.evidence.trim()} : undefined,
+        verb === 'reopen' ? null : {verb: verb === 'done' ? 'goal_done' : verb}).then(v => { if (v && verb === 'reopen') setCalSheet(s.back); });
+      const confirm = calAct.confirm, ask = key => setCalAct(p => ({...p, confirm: key, error: ''}));
+      let dl = [], acts = [], note = '';
+      if (i.kind === 'reminder') {
+        dl = [['When', words + (i.time ? ' · ' + i.time : '')], ['From', i.series ? 'Commitments, repeating' : 'Commitments']];
+        acts = ['drop', 'snooze', 'done'].filter(can).map(v => act(museFollowupLabel('commitment', v), () => follow(v), v === 'done' ? 'primary' : 'secondary'));
+      } else if (i.kind === 'renewal') {
+        dl = [[i.says || 'Renews', words], ['Amount', 'Not stored (Muse never keeps amounts from email)']];
+        acts = [can('drop') && act('Drop', () => follow('drop')), can('done') && act('Done', () => follow('done')),
+          can('track') && act('Track as subscription', () => openSub('', s, i.track), 'primary')];
+      } else if (i.kind === 'goal') {
+        dl = [['Deadline', [words, i.overdue && h('strong', {key: 'o', style: {color: 'var(--cal-red)'}}, ' · Overdue')]], ['Status', i.state === 'waiting' ? 'Waiting' : 'Active']];
+        acts = [can('done') && act('Mark done', () => ask('done:' + i.ref)), can('cancel') && act('Cancel goal', () => ask('cancel:' + i.ref)),
+          act('Open goal', () => { setCalSheet(null); setGoalsView('goals'); open({id: i.ref}); }, 'primary')];
+      } else {
+        dl = [['Date', words + ' · every year'], ['Kind', museCalSide(i)[0]]];
+        acts = [can('drop') && act('Remove', () => ask('drop:' + i.ref))];
+      }
+      if (res) {
+        const undo = canWrite && (i.kind === 'goal' || res.undo_until * 1000 > Date.now());  // a closed goal can always reopen
+        acts = [h('span', {key: 'said', role: 'status', className: 'muse-sub', style: {margin: '0 auto 0 0'}}, calResult(res, i.kind)),
+          undo && act('Undo', () => i.kind === 'goal' ? goal('reopen') : follow('undo'), 'secondary', {'aria-label': 'Undo: ' + i.title})];
+      } else if (confirm === 'drop:' + i.ref) {
+        note = h('div', {className: 'muse-confirm', role: 'group', 'aria-label': 'Confirm removing this date'}, h('p', null, 'Remove this date? Muse stops reminding you about it.'),
+          h('div', {className: 'muse-confirm-actions'}, button('Remove', () => follow('drop'), pending, 'danger'), button('Keep date', () => ask(''), pending)));
+        acts = [];
+      } else if (confirm === 'cancel:' + i.ref) {
+        note = h('div', {className: 'muse-confirm', role: 'group', 'aria-label': 'Confirm cancelling this goal'}, h('p', null, 'Cancel this goal? Muse stops checking it, withdraws its unsent questions and stops its watches.'),
+          h('div', {className: 'muse-confirm-actions'}, button('Cancel goal', () => goal('cancel'), pending, 'danger'), button('Keep goal', () => ask(''), pending)));
+        acts = [];
+      } else if (confirm === 'done:' + i.ref) {
+        note = h('div', {className: 'muse-confirm', role: 'group', 'aria-label': 'Mark this goal done'},
+          h('div', {className: 'muse-field'}, h('label', {htmlFor: 'muse-cal-evidence'}, "What shows it's done?"),
+            h('input', {id: 'muse-cal-evidence', type: 'text', className: 'muse-input', maxLength: 500, value: s.evidence, style: {width: '100%'},
+              placeholder: 'A link, file, commit or one thing anyone can check', onChange: e => { const v = e.target.value; setCalSheet(x => x && {...x, evidence: v}); }})),
+          h('div', {className: 'muse-confirm-actions', style: {marginTop: 8}}, button('Mark done', () => goal('done'), pending || !s.evidence.trim(), 'primary'), button('Keep open', () => ask(''), pending)));
+        acts = [];
+      }
+      return [h('div', {key: 'head', className: 'muse-cal-subrow', style: {paddingTop: 4}}, calIc(i),
+          h('span', {style: {minWidth: 0}}, h('span', {className: 'muse-cal-t'}, i.title), h('span', {className: 'muse-cal-s'}, words))),
+        h('dl', {key: 'dl', className: 'muse-cal-dl'}, ...dl.flatMap(([t, v]) => [h('dt', {key: t + ':t'}, t), h('dd', {key: t + ':d'}, v)])),
+        note && h(React.Fragment, {key: 'note'}, note),
+        h('div', {key: 'acts', className: 'muse-cal-actions'}, ...acts.filter(Boolean))];
+    };
+    const calForm = (s, canWrite) => {
+      const subs = calSubsLive(), row = s.id ? subs && subs.items.find(r => r.id === s.id) : null;
+      if (s.id && !row) return [subs && subs.status === 'error' ? cardAlert('subs', 'Could not load your subscriptions.', subs.error, loadSubs)
+        : subs && subs.status === 'ready' ? h('div', {key: 'gone'}, empty('This subscription is gone', 'It was forgotten or changed elsewhere.')) : h('p', {key: 'load', role: 'status', className: 'muse-sub'}, 'Loading subscription…')];
+      const prefs = settings && settings.identity === manageIdentity && settings.data && settings.data.preferences, mine = prefs && prefs.values && prefs.values.subscription_currency;
+      const base = museSubForm(row, s.prefill, mine || (cal.data.totals[0] && cal.data.totals[0].currency)), f = s.form || base, set = (k, v) => setCalSheet(x => x && {...x, form: {...(x.form || base), [k]: v}});
+      const field = (id, label, control, full) => h('div', {key: id, className: 'muse-field' + (full ? ' full' : '')}, h('label', {className: 'muse-for', htmlFor: id}, label), control);
+      const input = (id, k, extra) => h('input', {id, className: 'muse-input', value: f[k], onChange: e => set(k, e.target.value), disabled: !canWrite, ...extra});
+      const save = async () => {
+        const body = museSubBody(f, row ? base : null);
+        if (row && !Object.keys(body).length) return setCalSheet(s.back);
+        if (await calWrite('form', row ? '/subscriptions/' + encodeURIComponent(row.id) + '/update' : '/subscriptions', body, null)) { loadSubs(); setCalSheet(s.back); }
+      };
+      const picks = !row && calLogos && Array.isArray(calLogos.picks) && h('div', {key: 'picks', className: 'muse-field full'},
+        h('span', {className: 'muse-for', id: 'muse-cal-picks'}, 'Quick picks (fill the name and category)'),
+        h('div', {className: 'muse-cal-picks', role: 'group', 'aria-labelledby': 'muse-cal-picks'},
+          ...calLogos.picks.map(p => h('button', {key: p.name, type: 'button', onClick: () => setCalSheet(x => x && {...x, form: {...(x.form || base), name: p.name, category: p.category || ''}})},
+            h('span', {className: 'muse-cal-ic', 'aria-hidden': 'true'}, calTile(p.name, p.slug)), p.name)),
+          h('button', {type: 'button', style: {paddingLeft: 12}, onClick: () => setCalSheet(x => x && {...x, form: {...(x.form || base), name: '', category: ''}})}, 'Custom')));
+      const currencies = [...new Set([f.currency, mine, 'USD', 'EUR', 'GBP', 'AED'].filter(Boolean))];
+      return [s.prefill && h('p', {key: 'mail', className: 'muse-cal-note', style: {margin: '0 0 4px'}}, 'Found in email: only the name and date are filled in. Type the amount, cycle and currency to track it.'),
+        h('form', {key: 'form', className: 'muse-cal-form', onSubmit: e => { e.preventDefault(); save(); }}, picks,
+          field('muse-sub-name', 'Name', input('muse-sub-name', 'name', {required: true, maxLength: 80}), true),
+          h('div', {key: 'amount', className: 'muse-field'}, h('label', {className: 'muse-for', htmlFor: 'muse-sub-amount'}, 'Amount'),
+            h('span', {className: 'muse-cal-pair'}, input('muse-sub-amount', 'amount', {inputMode: 'decimal', placeholder: '0.00', required: true}),
+              h('select', {className: 'muse-select', 'aria-label': 'Currency', value: f.currency, disabled: !canWrite, onChange: e => set('currency', e.target.value)}, ...currencies.map(c => h('option', {key: c, value: c}, c))))),
+          h('div', {key: 'every', className: 'muse-field'}, h('label', {className: 'muse-for', htmlFor: 'muse-sub-every'}, 'Every'),
+            h('span', {className: 'muse-cal-pair', style: {gridTemplateColumns: '5rem minmax(0,1fr)'}}, input('muse-sub-every', 'count', {type: 'number', min: 1, max: 60, inputMode: 'numeric'}),
+              h('select', {className: 'muse-select', 'aria-label': 'Unit', value: f.unit, disabled: !canWrite, onChange: e => set('unit', e.target.value)}, ...['week', 'month', 'year'].map(u => h('option', {key: u, value: u}, u))))),
+          field('muse-sub-next', 'Next renewal', input('muse-sub-next', 'next', {type: 'date', required: !row})),
+          field('muse-sub-heads', 'Remind me (days before)', input('muse-sub-heads', 'heads', {type: 'number', min: 0, max: 30, inputMode: 'numeric'})),
+          field('muse-sub-category', 'Category', input('muse-sub-category', 'category', {maxLength: 40})),
+          field('muse-sub-payment', 'Payment label (no card numbers)', input('muse-sub-payment', 'payment', {maxLength: 40, placeholder: 'Visa'})),
+          h('fieldset', {key: 'colour', className: 'muse-field full', style: {border: 0, padding: 0, margin: 0}}, h('legend', {className: 'muse-for'}, 'Tile colour (used when there is no logo)'),
+            h('div', {className: 'muse-cal-sw'}, ...MUSE_CAL_PALETTE.map(([name, hex]) => h('label', {key: name, style: {'--c': hex}, title: name},
+              h('input', {type: 'radio', name: 'muse-sub-color', value: hex, checked: f.color === hex, 'aria-label': name, disabled: !canWrite, onChange: () => set('color', hex)}), h('span', null))))),
+          h('div', {key: 'acts', className: 'muse-cal-actions full', style: {marginTop: 4}}, button('Cancel', () => setCalSheet(s.back), calAct.pending),
+            canWrite && h('button', {type: 'submit', className: 'muse-btn primary', disabled: calAct.pending}, row ? 'Save' : 'Add subscription'))),
+        h('p', {key: 'note', className: 'muse-cal-note'}, 'Muse reminds you before renewals. It never pays, cancels or changes a plan, and never stores card numbers.')];
+    };
+    const calManage = (s, canWrite, writes) => {
+      const subs = calSubsLive(), pending = calAct.pending;
+      if (!subs || subs.status === 'loading') return [h('p', {key: 'load', role: 'status', className: 'muse-sub'}, 'Loading subscriptions…')];
+      if (subs.status === 'error') return [cardAlert('subs', 'Could not load your subscriptions.', subs.error, loadSubs)];
+      const sum = subs.summary, rows = subs.items, today = sum ? sum.today : cal.data.today;
+      const sc = settings && settings.identity === manageIdentity && settings.status === 'ready' ? settings : null;
+      const on = sc && sc.data.preferences && sc.data.preferences.values ? sc.data.preferences.values.subscriptions : undefined;
+      const kids = [];
+      if (typeof on === 'boolean' && museCanWrite(writes, 'subscriptions')) kids.push(h('div', {key: 'switch', className: 'muse-toggle-row', style: {borderTop: 0}},
+        h('label', {className: 'muse-toggle'}, h('span', {className: 'muse-set-label'}, 'Remind me before renewals'),
+          h('span', {id: 'muse-cal-remind-desc', className: 'muse-sub', style: {margin: 0}}, '7 days (or the days you set) and 1 day before. Muse never pays, cancels or changes a plan.'),
+          h('input', {type: 'checkbox', role: 'switch', checked: on, disabled: sc.saving, 'aria-describedby': 'muse-cal-remind-desc', onChange: e => saveSettings({subscriptions: e.target.checked})})),
+        sc.saveError && cardAlert('switch-error', 'Could not save the switch.', sc.saveError, null, false)));
+      if (sum) {
+        const next = sum.next_renewal, nextRow = next && rows.find(r => r.id === next.id);
+        kids.push(h('div', {key: 'stats', className: 'muse-cal-stats'},
+          ...[[sum.monthly_equivalent.map(l => museMoney(l.text)).join(' + '), 'Monthly equivalent'],
+            [next ? next.name + (nextRow ? ' · ' + museMoney(nextRow.price) : '') : '—', 'Next renewal' + (next ? ' · ' + museCalWords(next.date, today) : '')],
+            [String(sum.active), 'Active']].map(([b, t]) => h('div', {key: t, className: 'muse-cal-stat'}, h('b', null, b), h('span', null, t)))));
+        const months = sum.next_12_months || [], cur = months[0] && months[0].totals[0] ? months[0].totals[0].currency : '';
+        const line = m => m.totals.find(t => t.currency === cur) || {minor: 0, text: ''}, vals = months.map(m => line(m).minor), top = Math.max(0, ...vals);
+        const at = v => museMoney(line(months[vals.indexOf(v)]).text), monthName = m => MUSE_CAL_MONTHS[Number(m.month.slice(5)) - 1];
+        if (months.length) kids.push(h('div', {key: 'chart', className: 'muse-cal-chart', role: 'img',
+          'aria-label': 'Next 12 months in ' + cur + ', ' + monthName(months[0]) + ' to ' + monthName(months[months.length - 1]) + ': from ' + at(Math.min(...vals)) + ' to ' + at(top) + ' a month'},
+          h('div', {className: 'muse-cal-sec', style: {marginTop: 4}}, h('h3', null, 'Next 12 months'), h('span', {className: 'muse-sub', style: {margin: 0}}, top ? cur + ' · up to ' + at(top) + ' a month' : 'Nothing due')),
+          h('div', {className: 'muse-cal-bars'}, ...vals.map((v, k) => h('span', {key: k, className: k === 0 ? 'now' : undefined, style: {height: v / Math.max(1, top) * 100 + '%'}}))),
+          h('div', {className: 'muse-cal-axis', 'aria-hidden': 'true'}, ...months.map(m => h('span', {key: m.month}, monthName(m)[0])))));
+      }
+      kids.push(h('div', {key: 'sec', className: 'muse-cal-sec'}, h('h3', null, 'All subscriptions'), canWrite && button('Add subscription', () => openSub('', s), false, 'primary')));
+      kids.push(h('div', {key: 'tools', className: 'muse-cal-tools'},
+        h('label', {className: 'muse-search'}, icon([h('circle', {key: 'c', cx: 7, cy: 7, r: 4.5}), h('path', {key: 'p', d: 'M10.5 10.5L14 14'})]),
+          h('input', {className: 'muse-input', type: 'search', 'aria-label': 'Search subscriptions', placeholder: 'Search by name', value: s.q, onChange: e => { const q = e.target.value; setCalSheet(x => x && {...x, q}); }})),
+        seg('Status', [['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['cancelled', 'Cancelled']], s.status, v => setCalSheet(x => x && {...x, status: v}))));
+      const q = s.q.trim().toLowerCase(), shown = rows.filter(r => (s.status === 'all' || r.state === s.status) && r.name.toLowerCase().includes(q));
+      const state = (r, to) => calWrite(r.id, '/subscriptions/' + encodeURIComponent(r.id) + '/state', {state: to}, to === 'active' ? null : {verb: to}).then(v => { if (v) loadSubs(); });
+      const sub = (t, onClick, r, variant) => button(t, onClick, pending, variant || 'secondary', {key: t, 'aria-label': t + ' ' + r.name});
+      if (!rows.length) kids.push(h('div', {key: 'none'}, empty('No subscriptions yet', 'Add one here, import a CSV, or tell Muse in chat ("Netflix, $17.99 a month, next on the 28th").')));
+      else kids.push(h('ul', {key: 'list', className: 'muse-list', 'aria-label': 'Subscriptions'}, ...shown.map(r => {
+        const res = calAct.results[r.id];
+        const tail = res ? h('div', {className: 'muse-item-actions'}, h('span', {role: 'status', className: 'muse-sub', style: {margin: 0}}, calResult(res)),
+            canWrite && sub('Undo', () => state(r, 'active'), r))
+          : calAct.confirm === 'forget:' + r.id ? h('div', {className: 'muse-confirm', role: 'group', 'aria-label': 'Confirm forgetting'},
+            h('p', null, 'Forget this subscription? Muse deletes it and its reminders. This cannot be undone.'),
+            h('div', {className: 'muse-confirm-actions'}, button('Forget', () => calWrite(r.id, '/subscriptions/' + encodeURIComponent(r.id) + '/forget', undefined, null).then(v => { if (v) loadSubs(); }), pending, 'danger'),
+              button('Keep it', () => setCalAct(p => ({...p, confirm: ''})), pending)))
+          : canWrite && h('div', {className: 'muse-item-actions'}, ...(r.state === 'active' ? [sub('Pause', () => state(r, 'paused'), r), sub('Cancel', () => state(r, 'cancelled'), r)] : [sub('Reactivate', () => state(r, 'active'), r)]),
+            sub('Edit', () => openSub(r.id, s), r), sub('Forget', () => setCalAct(p => ({...p, confirm: 'forget:' + r.id, error: ''})), r));
+        return h('li', {key: r.id}, h('div', {className: 'muse-cal-subrow'}, h('span', {className: 'muse-cal-ic'}, calTile(r.name, r.logo, r.color)),
+          h('span', {style: {minWidth: 0}}, h('span', {className: 'muse-cal-t'}, r.name),
+            h('span', {className: 'muse-cal-s'}, museMoney(r.price) + ' ' + museEvery(r.interval_count, r.interval_unit) + ' · ' +
+              (r.state === 'active' && r.next ? 'renews ' + museCalShort(r.next, today) + (r.next === today ? ' (today)' : '') : 'not renewing'))),
+          r.state !== 'active' ? badge(r.state === 'paused' ? 'Paused' : 'Cancelled', r.state === 'cancelled' ? 'danger' : '') : h('span', null)), tail);
+      })));
+      kids.push(h('div', {key: 'foot', className: 'muse-cal-foot'}, canWrite && button('Import CSV', () => calOpen({kind: 'import', id: 'import', back: s}), pending),
+        download ? button('Export CSV', calExport, pending || !rows.length) : h('span', {className: 'muse-sub', style: {margin: 0}}, 'Export CSV is on the Hermes Dashboard.')));
+      return kids;
+    };
+    const calImportSheet = s => {
+      const r = s.result, pending = calAct.pending, said = {ok: r && r.confirmed ? 'added' : 'will be added', existing: 'already tracked', error: 'not imported'};
+      return [h('p', {key: 'text', className: 'muse-sub'}, 'A CSV file with the columns name, amount, interval_count, interval_unit and next_date (Export CSV writes every column). Muse shows what it would add before anything is saved.'),
+        h('div', {key: 'file', className: 'muse-field'}, h('label', {className: 'muse-for', htmlFor: 'muse-cal-csv'}, 'CSV file'),
+          h('input', {id: 'muse-cal-csv', type: 'file', accept: '.csv,text/csv', className: 'muse-input', disabled: pending,
+            onChange: e => { const file = e.target.files && e.target.files[0]; if (file) file.text().then(csv => calImport(csv, false), err => setCalAct(p => ({...p, error: museErrorText(err)}))); }})),
+        r && h('p', {key: 'counts', role: 'status', className: 'muse-sub'}, (r.confirmed ? 'Imported: ' : 'Preview: ') + r.counts.ok + ' ' + said.ok + ', ' + r.counts.existing + ' already tracked, ' + r.counts.error + ' with errors.'),
+        r && r.rows.length > 0 && h('ul', {key: 'rows', className: 'muse-list', 'aria-label': 'Import preview'}, ...r.rows.map(x => h('li', {key: x.line, className: 'muse-cal-subrow', style: {display: 'block'}},
+          'Line ' + x.line + ': ' + (x.name || '(no name)') + ' · ' + said[x.status] + (x.status === 'error' ? ' (' + x.field + ': ' + x.error + ')' : '')))),
+        h('div', {key: 'acts', className: 'muse-cal-actions'}, button(r && r.confirmed ? 'Done' : 'Cancel', () => setCalSheet(s.back), pending),
+          r && !r.confirmed && r.counts.ok > 0 && button('Import ' + r.counts.ok, () => calImport(s.csv, true), pending, 'primary'))];
+    };
+    const calendarCard = writes => {
+      const c = calLive(), canWrite = museCanWrite(writes, 'calendar');
+      if (!c || c.status === 'loading') return h('section', {className: 'muse-cal', 'aria-label': 'Calendar'}, h('p', {role: 'status', className: 'muse-sub'}, 'Loading calendar…'));
+      if (c.status === 'error') return h('section', {className: 'muse-cal', 'aria-label': 'Calendar'}, cardAlert('error', 'Could not load the calendar.', c.error, () => loadCal(null)));
+      const data = c.data, st = c.stage, hero = st && st.phase < 1 ? st.old : data, words = st && st.phase < 2 ? st.old : data;
+      const amount = d => museMoney(d.totals[0] ? d.totals[0].text : ''), extra = d => d.totals.slice(1).filter(t => t.minor > 0).map(t => '+ ' + museMoney(t.text)).join('  ');
+      const pad = st && st.phase >= 1 ? Math.max(amount(st.old).length, amount(data).length) : 0;
+      const list = st && st.phase === 3 ? h('div', null, ...(st.dir > 0 ? [calList(st.old), calList(data)] : [calList(data), calList(st.old)])) : calList(st && st.phase < 3 ? st.old : data);
+      const sortLabel = MUSE_CAL_SORTS.find(x => x[0] === calUi.sort)[1], closeMenu = () => { setCalUi(u => ({...u, menu: false})); if (calDom.current.sort) calDom.current.sort.focus(); };
+      const s = calSheet, wide = s && ['manage', 'form', 'import'].includes(s.kind);
+      const title = !s ? '' : s.kind === 'day' ? museCalWords(s.id, data.today) : s.kind === 'manage' ? 'Subscriptions' : s.kind === 'import' ? 'Import subscriptions'
+        : s.kind === 'form' ? (s.id ? 'Edit subscription' : s.prefill ? 'Track as subscription' : 'Add subscription')
+        : {reminder: 'Reminder', renewal: 'Renewal found in email', goal: 'Goal deadline', date: 'Annual date'}[s.item.kind];
+      const body = !s ? [] : s.kind === 'day' ? [h('ul', {key: 'day', className: 'muse-cal-list', 'aria-label': 'Items on this day'}, ...calDayItems(data, s.id).map(i => calRow(i, data.today, s)))]
+        : s.kind === 'item' ? calItemSheet(s, canWrite) : s.kind === 'form' ? calForm(s, canWrite) : s.kind === 'manage' ? calManage(s, canWrite, writes) : calImportSheet(s);
+      return h('section', {className: 'muse-cal', 'aria-label': 'Calendar', 'aria-busy': st ? true : undefined},
+        c.error && cardAlert('nav', 'Could not load that month.', c.error, () => loadCal(data.month)),
+        h('div', {className: 'muse-cal-body'},
+          h('div', {className: 'muse-cal-left'},
+            h('div', {className: 'muse-cal-hero', ref: calRef('hero')},
+              h('p', {className: 'muse-cal-amount', 'aria-hidden': 'true', ref: calRef('amount')},
+                ...[...amount(hero).padStart(pad, ' ')].map((ch, i) => h('span', {key: i, className: 'muse-cal-slot'}, h('span', null, ch === ' ' ? '' : ch)))),
+              h('div', {ref: calRef('words')}, extra(words) && h('p', {className: 'muse-cal-extra', 'aria-hidden': 'true'}, extra(words)), h('p', {className: 'muse-cal-label', 'aria-hidden': 'true'}, words.label)),
+              h('p', {className: 'muse-sr', 'aria-live': 'polite'}, data.label + ': ' + amount(data) + (extra(data) ? ' ' + extra(data) : '')),
+              data.empty && h('div', {className: 'muse-cal-invite'}, h('span', null, 'Add a subscription to see what is left to pay each month.'),
+                canWrite && button('Add subscription', () => openSub(''), false, 'primary'))),
+            h('div', {className: 'muse-cal-top'},
+              seg('Show', MUSE_CAL_FILTERS, calUi.filter, v => { setCalUi(u => ({...u, filter: v})); try { globalThis.localStorage.setItem('muse-cal-filter', v); } catch (e) {} }),
+              h('button', {type: 'button', className: 'muse-btn secondary muse-cal-ibtn', 'aria-label': 'Manage subscriptions', title: 'Manage subscriptions', onClick: openManage},
+                h('svg', {viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': 'true'}, h('circle', {cx: 10, cy: 10, r: 7.5}),
+                  h('path', {d: 'M10 9v5', strokeLinecap: 'round'}), h('circle', {cx: 10, cy: 6.3, r: .9, fill: 'currentColor', stroke: 'none'})))),
+            h('div', {className: 'muse-cal-card', ref: calRef('card')}, calRings(),
+              // A horizontal swipe changes the month (left = next); the page still scrolls vertically (touch-action: pan-y).
+              h('div', {className: 'muse-cal-wrap', ref: calRef('wrap'),
+                onPointerDown: e => { calSwipe.current = {x: e.clientX, y: e.clientY}; },
+                onPointerUp: e => {
+                  const p = calSwipe.current, dx = p ? e.clientX - p.x : 0, dy = p ? e.clientY - p.y : 0;
+                  calSwipe.current = Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) ? {swiped: Date.now()} : null;
+                  if (calSwipe.current) goMonth(dx < 0 ? 1 : -1);
+                },
+                onClickCapture: e => { const p = calSwipe.current; if (p && p.swiped && Date.now() - p.swiped < 400) { e.preventDefault(); e.stopPropagation(); } calSwipe.current = null; }},
+                calPage(data)))),
+          h('section', {className: 'muse-cal-up', 'aria-labelledby': 'muse-cal-up-h'},
+            h('div', {className: 'muse-cal-up-head', onKeyDown: e => { if (e.key === 'Escape' && calUi.menu) { e.preventDefault(); closeMenu(); } }},
+              h('h3', {id: 'muse-cal-up-h'}, 'Upcoming'),
+              h('button', {type: 'button', className: 'muse-cal-sort', 'aria-haspopup': 'menu', 'aria-expanded': calUi.menu, ref: calRef('sort'),
+                onClick: () => setCalUi(u => ({...u, menu: !u.menu}))}, h('span', null, sortLabel), calIcon.down()),
+              calUi.menu && h('div', {className: 'muse-cal-menu', role: 'menu', 'aria-label': 'Sort upcoming',
+                onBlur: e => { if (!e.currentTarget.contains(e.relatedTarget)) setCalUi(u => ({...u, menu: false})); },
+                onKeyDown: e => {
+                  const d = {ArrowDown: 1, ArrowUp: -1}[e.key], items = d && [...e.currentTarget.querySelectorAll('[role=menuitemradio]')];
+                  if (items) { e.preventDefault(); items[(items.indexOf(e.target) + d + items.length) % items.length].focus(); }
+                }},
+                ...MUSE_CAL_SORTS.map(([v, l]) => h('button', {key: v, type: 'button', role: 'menuitemradio', 'aria-checked': calUi.sort === v,
+                  ref: calUi.sort === v ? focusRef('cal-sort:' + v) : undefined, onClick: () => { setCalUi(u => ({...u, sort: v})); closeMenu(); }}, l, calUi.sort === v && calIcon.tick())))),
+            h('div', {className: 'muse-cal-clip', ref: calRef('clip')}, list))),
+        h('dialog', {className: 'muse-cal-dlg' + (wide ? ' wide' : ''), ref: calRef('dlg'), 'aria-labelledby': 'muse-cal-dlg-title'}, s && [
+          h('div', {key: 'head', className: 'muse-cal-dlg-head'}, h('h2', {id: 'muse-cal-dlg-title', tabIndex: -1}, title),
+            h('button', {type: 'button', className: 'muse-btn text muse-cal-x', 'aria-label': 'Close', onClick: () => setCalSheet(null)}, calIcon.x())),
+          h('div', {key: 'body', className: 'muse-cal-dlg-body'}, calAct.error && cardAlert('cal-error', 'Could not complete that.', calAct.error, null, false), ...body)]));
     };
     const checkinCard = writes => {
       if (!museCanWrite(writes, 'checkin')) return null;
@@ -3200,12 +3941,12 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('ul', {className:'muse-list', 'aria-label':'Closed goals'}, ...currentClosed.items.map(goalRow))),
         closedOpen && currentClosed?.next_cursor && button('Load more closed goals',()=>loadClosed(currentClosed.next_cursor),busy,'text'));
     }
-    // R14: Goals holds follow-ups (first in the bar; Goals stays the view it opens on), goals, commitments, open loops and annual dates as sub-tabs.
+    // R14: Goals holds the calendar (1.0.4) and follow-ups (first in the bar; Goals stays the view it opens on), goals, commitments, open loops and annual dates as sub-tabs.
     if (tab === 'goals' && !currentArticle) {
       const writes = manageWrites();
       const live = v => v && v.identity === manageIdentity && v.status === 'ready' ? v : null;
       const cl = live(commitments), ll = live(loops), dl = live(dates), fl = live(followups);
-      const views = [['followups', 'Follow-ups', fl ? fl.total : undefined], ['goals', 'Goals', counts.goals], ['commitments', 'Commitments', cl ? cl.items.filter(x => x.state === 'open').length : undefined],
+      const views = [['calendar', 'Calendar'], ['followups', 'Follow-ups', fl ? fl.total : undefined], ['goals', 'Goals', counts.goals], ['commitments', 'Commitments', cl ? cl.items.filter(x => x.state === 'open').length : undefined],
         ['loops', 'Open loops', ll ? ll.items.filter(x => x.state === 'open' || x.state === 'snoozed').length : undefined], ['dates', 'Dates', dl ? dl.total : undefined]];
       const dateActions = (item, name) => {
         const pending = Boolean(dateAct.pendingId), result = dateAct.results[item.id];
@@ -3241,7 +3982,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
         })));
         return h('section', {className:'muse-card muse-panel', 'aria-label':'Annual dates'}, ...kids);
       };
-      const panel = goalsView === 'followups' ? followupsCard(writes) : goalsView === 'commitments' ? commitmentsCard(writes) : goalsView === 'loops' ? loopsCard(writes) : goalsView === 'dates' ? datesNode() : content;
+      const panel = goalsView === 'calendar' ? calendarCard(writes) : goalsView === 'followups' ? followupsCard(writes) : goalsView === 'commitments' ? commitmentsCard(writes) : goalsView === 'loops' ? loopsCard(writes) : goalsView === 'dates' ? datesNode() : content;
       content = h(React.Fragment, null, seg('Goals and reminders', views, goalsView, setGoalsView, 'tab'),
         h('div', {role:'tabpanel', id:'muse-panel-' + goalsView, 'aria-labelledby':'muse-tab-' + goalsView}, panel));
     }

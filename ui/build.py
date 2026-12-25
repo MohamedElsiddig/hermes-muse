@@ -1,6 +1,7 @@
 """Deterministic stdlib packaging; both SDKs share content views; only Dashboard adds read-only profile selection.
 
 The Dashboard SDK has no chat composer, so its page passes no draft and every in-chat button shows the message to copy.
+Only the Dashboard passes a file download (its authedFetch); the Desktop REST door returns JSON only, so its page has no CSV export.
 Run: python ui/build.py (writes dashboard/dist/index.js and desktop/plugin.js)."""
 
 from pathlib import Path
@@ -26,9 +27,16 @@ function request(path,scope,options) {
  return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile));
 }
 const profileAdmin={list:()=>SDK.fetchJSON('/api/plugins/hermes-muse/profiles?profile=default')};
+// A file download (the subscriptions CSV): the SDK's authenticated fetch, saved through a temporary link.
+const download=typeof SDK.authedFetch==='function'?async (path,scope,name)=>{
+ const res=await SDK.authedFetch('/api/plugins/hermes-muse'+path+'?profile=default&selected_profile='+encodeURIComponent(scope.profile));
+ if(!res.ok) throw new Error('Export failed: HTTP '+res.status);
+ const url=URL.createObjectURL(await res.blob()), a=document.createElement('a');
+ a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}:null;
 """
     + page
-    + "\nwindow.__HERMES_PLUGINS__.register('hermes-muse',makeMusePage(React,useScope,request,null,profileAdmin));\n})();\n"
+    + "\nwindow.__HERMES_PLUGINS__.register('hermes-muse',makeMusePage(React,useScope,request,null,profileAdmin,download));\n})();\n"
 )
 (root / "desktop/plugin.js").write_text(
     """import React from 'react';
