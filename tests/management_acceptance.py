@@ -422,6 +422,61 @@ def goals_part(base):
           and k.store.get(f"goal:{late_slug}")["state"] == "cancelled",
           {"undone": undone.text, "in_chat": detail(in_chat), "too_late": detail(too_late)})
 
+    # v1.0.2 D48: Mark done with evidence, through the same writer as chat's goal_update(status=done, evidence)
+    d_slug, d_undo, d_chat, d_cancelled, d_race = mk("Mark me done"), mk("Done then edit"), mk("Done in chat"), mk("Cancelled goal"), mk("Done race")
+    goals.update(k, d_cancelled, {"status": "cancelled"}, by="user", now=t0)
+    ev = lambda text: {"evidence": text}
+    with patched(write_home=lambda: home, authorize=denied):
+        d_no_token = post(d_slug, "done", json=ev("x"))
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        d_missing_field = post(d_slug, "done", json={})
+        d_blank = post(d_slug, "done", json=ev("   "))
+        d_long = post(d_slug, "done", json=ev("x" * 501))
+        d_extra = post(d_slug, "done", json={"evidence": "x", "status": "active"})
+        d_unknown = post("nope", "done", json=ev("x"))
+        d_on_cancelled = post(d_cancelled, "done", json=ev("x"))
+        d_ok = post(d_slug, "done", json=ev("  commit abc123  "))
+        d_again = post(d_slug, "done", json=ev("other"))
+        d_file = goals.read(home, d_slug)[0]
+        d_undone = post(d_slug, "reopen")
+        d_cancel_after = post(d_cancelled, "reopen")
+        post(d_undo, "done", json=ev("shipped"))
+        goals.update(k, d_undo, {"progress_note": "edited in chat"}, by="user", now=t0)
+        d_edited = post(d_undo, "reopen")
+        goals.update(k, d_chat, {"status": "done", "evidence": "in chat"}, by="user", now=t0)
+        d_chat_undo = post(d_chat, "reopen")
+    home_nodb = make_home(base, "profile-goals-done-nodb", {})
+    with patched(write_home=lambda: home_nodb, authorize=lambda request: None):
+        d_no_db = post(d_slug, "done", json=ev("x"))
+    check("D48 goal done: 401 without the token, 404 unknown goal or no db, 409 for a cancelled goal, 400 with field=evidence for missing, blank or "
+          "over-long evidence (the kernel's message), 400 for another field, no-store",
+          d_no_token.status_code == 401 and d_unknown.status_code == 404 and d_no_db.status_code == 404
+          and d_on_cancelled.status_code == 409 and "cancelled, not open" in detail(d_on_cancelled).get("message", "")
+          and all(r.status_code == 400 and detail(r).get("field") == "evidence" for r in (d_missing_field, d_blank, d_long))
+          and detail(d_blank).get("message") == goals.DONE_NEEDS_EVIDENCE
+          and d_extra.status_code == 400 and detail(d_extra).get("field") == "status"
+          and all(r.headers.get("cache-control") == "no-store" for r in (d_ok, d_blank, d_on_cancelled)),
+          [r.status_code for r in (d_no_token, d_unknown, d_no_db, d_on_cancelled, d_missing_field, d_blank, d_long, d_extra)])
+    check("D48 goal done is goals.update(done, evidence, by user): GOAL.md and mirror done with the trimmed evidence, undo_until 600 s on, a repeat is unchanged",
+          d_ok.status_code == 200 and d_ok.json()["result"] == "done" and abs(d_ok.json()["undo_until"] - time.time() - goals.UNDO) < 30
+          and d_file["status"] == "done" and d_file["evidence"] == "commit abc123"
+          and d_again.json() == {"result": "unchanged", "id": d_slug},
+          [d_ok.text, d_again.text, d_file.get("evidence")])
+    check("D48 undo of done: done -> active inside 10 minutes; 409 after a chat edit, for a goal closed in chat, and for a cancelled goal without a mark",
+          d_undone.status_code == 200 and d_undone.json() == {"result": "reopened", "id": d_slug}
+          and goals.read(home, d_slug)[0]["status"] == "active"
+          and d_edited.status_code == 409 and "reopen it in chat" in detail(d_edited).get("message", "")
+          and k.store.get(f"goal:{d_undo}")["state"] == "done"
+          and d_chat_undo.status_code == 409 and d_cancel_after.status_code == 409,
+          [d_undone.text, detail(d_edited), detail(d_chat_undo), detail(d_cancel_after)])
+    # the race: the mirror says active, GOAL.md already says cancelled (or done); the write re-checks under the lock
+    goals.update(k, d_race, {"status": "cancelled"}, by="user", now=t0)
+    stale_mirror(d_race, "active")
+    racing_done = refused(goals.done_here, k, d_race, "shipped", t0)
+    check("D48 done re-checks GOAL.md under the lock: a goal cancelled in chat after the mirror check stays cancelled",
+          racing_done is not None and "cancelled" in racing_done and goals.read(home, d_race)[0]["status"] == "cancelled",
+          racing_done)
+
 
 def findings_part(base):
     """v1.0.1: POST /findings/{id}/dismiss is the chat's finding dismissal (records.feedback not_useful) behind the host token."""
@@ -471,13 +526,13 @@ def main(base):
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
                     ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
-                    ("/goals/{id}/cancel", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
+                    ("/goals/{id}/cancel", "POST"), ("/goals/{id}/done", "POST"), ("/goals/{id}/reopen", "POST"), ("/findings/{id}/dismiss", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the eighteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the nineteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}

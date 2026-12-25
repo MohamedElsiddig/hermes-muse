@@ -5164,9 +5164,9 @@ test('Checks editor: edit, a used name, remove, a withdrawn read and the 10-chec
 // v1.0.1 D47: Cancel goal on the goal page, with a confirm and a 10-minute Undo.
 async function openGoal(status, onPost, extra = {}) {
   const base = api({goals: [{id: 'ship-it', title: 'Ship it', status}]});
-  const posts = [];
+  const posts = [], bodies = [];
   const request = async (path, scope, options) => {
-    if (options && path.startsWith('/goals/ship-it/')) { posts.push(path); return onPost(path); }
+    if (options && path.startsWith('/goals/ship-it/')) { posts.push(path); bodies.push(options.body); return onPost(path); }
     if (path.startsWith('/goals/ship-it')) return {kind: 'goal', id: 'ship-it', revision: 'r1', metadata: {title: 'Ship it', status, ...extra}, body: 'body', next_offset: null};
     return base(path);
   };
@@ -5175,7 +5175,7 @@ async function openGoal(status, onPost, extra = {}) {
   click(tree, 'Goals');
   tree = await page.settle();
   await buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Ship it')).props.onClick();
-  return {page, posts, tree: await page.settle()};
+  return {page, posts, bodies, tree: await page.settle()};
 }
 const labels = tree => buttons(tree).map(text);
 
@@ -5235,6 +5235,86 @@ test('Cancel goal: a goal waiting on the user (status active, waiting_user, or a
     assert.ok(labels(g.tree).includes('Cancel goal'), JSON.stringify([status, extra]));
     g.page.unmount();
   }
+});
+
+// v1.0.2 D48: Mark done on the goal page asks what shows it is done, then offers the same 10-minute Undo.
+const evidenceInput = tree => nodes(tree).find(n => n.tag === 'input' && n.props.id === 'muse-goal-evidence');
+const donePanel = tree => nodes(tree).find(n => n.props.className === 'muse-confirm' && n.props['aria-label'] === 'Mark this goal done');
+const doneUndo = Date.now() / 1000 + 600;
+
+test('Mark done: shown before Cancel goal on open goals only; the panel asks "What shows it\'s done?" and Mark done stays disabled until there is text', async () => {
+  for (const [status, extra] of [['active', {}], ['waiting', {}], ['active', {waiting_user: true}]]) {
+    const g = await openGoal(status, () => ({}), extra);
+    const names = labels(g.tree);
+    assert.ok(names.indexOf('Mark done') >= 0 && names.indexOf('Mark done') < names.indexOf('Cancel goal'), status);
+    g.page.unmount();
+  }
+  for (const status of ['done', 'cancelled']) {
+    const g = await openGoal(status, () => ({}));
+    assert.ok(!labels(g.tree).includes('Mark done'), status + ' goals have no Mark done');
+    g.page.unmount();
+  }
+  const {page, posts, tree: first} = await openGoal('active', () => ({}));
+  await click(first, 'Mark done');
+  let tree = await page.settle();
+  const panel = donePanel(tree);
+  assert.match(text(panel), /What shows it's done\?/);
+  assert.equal(evidenceInput(tree).props.placeholder, 'A link, file, commit or one thing anyone can check');
+  assert.deepEqual(buttons(panel).map(text), ['Mark done', 'Keep open']);
+  assert.equal(buttons(panel)[0].props.disabled, true);
+  changeInput(evidenceInput(tree), '   ');
+  tree = await page.settle();
+  assert.equal(buttons(donePanel(tree))[0].props.disabled, true, 'blank is not text');
+  changeInput(evidenceInput(tree), 'commit abc123');
+  tree = await page.settle();
+  assert.equal(buttons(donePanel(tree))[0].props.disabled, false);
+  await click(tree, 'Keep open');
+  tree = await page.settle();
+  assert.equal(donePanel(tree), undefined);
+  assert.equal(posts.length, 0);
+  page.unmount();
+});
+
+test('Mark done: confirming posts the trimmed evidence to /done, shows "Goal marked done." with Undo, and Undo posts /reopen', async () => {
+  const {page, posts, bodies, tree: first} = await openGoal('active', path => path.endsWith('/done') ? {result: 'done', id: 'ship-it', undo_until: doneUndo} : {result: 'reopened', id: 'ship-it'});
+  await click(first, 'Mark done');
+  let tree = await page.settle();
+  changeInput(evidenceInput(tree), '  commit abc123 ');
+  tree = await page.settle();
+  await click(donePanel(tree), 'Mark done');
+  tree = await page.settle();
+  assert.deepEqual(posts, ['/goals/ship-it/done']);
+  assert.deepEqual(bodies, [{evidence: 'commit abc123'}]);
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Goal marked done.'));
+  assert.ok(labels(tree).includes('Undo') && !labels(tree).includes('Mark done') && !labels(tree).includes('Cancel goal'));
+  assert.ok(nodes(tree).some(n => n.props.className?.startsWith('muse-badge') && text(n) === 'Done'));
+  await click(tree, 'Undo marking goal done: Ship it');
+  tree = await page.settle();
+  assert.deepEqual(posts, ['/goals/ship-it/done', '/goals/ship-it/reopen']);
+  assert.ok(labels(tree).includes('Mark done') && labels(tree).includes('Cancel goal') && !labels(tree).includes('Undo'));
+  page.unmount();
+});
+
+test('Mark done: a refused write shows the alert and keeps the panel and the typed evidence; Cancel goal and Mark done never show both panels', async () => {
+  const {page, tree: first} = await openGoal('active', () => { throw Object.assign(new Error('status=done needs evidence'), {status: 400}); });
+  await click(first, 'Mark done');
+  let tree = await page.settle();
+  changeInput(evidenceInput(tree), 'a link');
+  tree = await page.settle();
+  await click(donePanel(tree), 'Mark done');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 1);
+  assert.match(text(alerts(tree)[0]), /Could not change the goal/);
+  assert.equal(evidenceInput(tree).props.value, 'a link');
+  await click(tree, 'Cancel goal');
+  tree = await page.settle();
+  assert.equal(donePanel(tree), undefined, 'opening the Cancel confirm closes the done panel');
+  assert.ok(nodes(tree).some(n => n.props.className === 'muse-confirm' && n.props['aria-label'] === 'Confirm cancelling this goal'));
+  await click(tree, 'Mark done');
+  tree = await page.settle();
+  assert.ok(donePanel(tree));
+  assert.ok(!nodes(tree).some(n => n.props['aria-label'] === 'Confirm cancelling this goal'), 'opening the done panel closes the Cancel confirm');
+  page.unmount();
 });
 
 // v1.0.1: the last two cancel-type buttons act directly.
