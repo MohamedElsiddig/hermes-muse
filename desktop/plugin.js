@@ -1121,7 +1121,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
     const [ideaDismiss, setIdeaDismiss] = React.useState(null);
     const ideaDismissPending = React.useRef(false);
     const ideaDismissToken = React.useRef(0);
-    // Cancel goal (D47) on the goal page: {id, stage: confirm|pending|cancelled, undo_until, error}; kept across Back so Undo survives.
+    // Cancel goal (D47) and Mark done (D48) on the goal page: {id, stage: confirm|done_confirm|pending|cancelled|done, evidence, undo_until, error}; kept across Back so Undo survives.
     const [dateAct, setDateAct] = React.useState({confirm: '', pendingId: '', results: {}, errorId: '', error: ''});  // Remove on Annual dates, with its Undo
     const dateActPending = React.useRef(false);
     const [goalAct, setGoalAct] = React.useState(null);
@@ -1837,22 +1837,22 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
       const timer = setTimeout(() => setDateAct(p => ({...p})), Math.max(0, Math.min(...ends) * 1000 - Date.now()) + 250);
       return () => clearTimeout(timer);
     }, [dateAct]);
-    // Cancel goal and its Undo: the server cancels exactly as chat does; Undo works for 10 minutes and only for this cancel.
-    async function actGoal(id, verb) {
+    // Cancel goal, Mark done and their Undo: the server writes exactly as chat does; Undo works for 10 minutes and only for this write.
+    async function actGoal(id, verb, evidence) {
       if (goalActPending.current) return;
       const captured = identity, token = generation.current;
       const stale = () => generation.current !== token || active.current !== captured || !scope.current();
       goalActPending.current = true;
-      setGoalAct(prev => ({...(prev && prev.id === id ? prev : {id}), stage: 'pending', error: ''}));
+      setGoalAct(prev => { const p = prev && prev.id === id ? prev : {id}; return {...p, was: p.stage === 'pending' ? p.was : p.stage, stage: 'pending', error: ''}; });
       try {
-        const value = await request('/goals/' + encodeURIComponent(id) + '/' + verb, scope, {method: 'POST'});
+        const value = await request('/goals/' + encodeURIComponent(id) + '/' + verb, scope, verb === 'done' ? {method: 'POST', body: {evidence: evidence.trim()}} : {method: 'POST'});
         if (stale()) return;
-        const cancelled = verb === 'cancel';
-        setArticle(prev => prev && prev.id === id ? {...prev, metadata: {...prev.metadata, status: cancelled ? 'cancelled' : 'active'}} : prev);
-        setGoalAct(cancelled ? {id, stage: 'cancelled', undo_until: value && value.undo_until, error: ''} : null);
+        const status = verb === 'cancel' ? 'cancelled' : verb === 'done' ? 'done' : 'active';
+        setArticle(prev => prev && prev.id === id ? {...prev, metadata: {...prev.metadata, status}} : prev);
+        setGoalAct(verb === 'reopen' ? null : {id, stage: status, undo_until: value && value.undo_until, error: ''});
         load();
       } catch (e) {
-        if (!stale()) setGoalAct(prev => ({...prev, id, stage: prev && prev.undo_until ? 'cancelled' : '', error: museErrorText(e)}));
+        if (!stale()) setGoalAct(prev => ({...prev, id, stage: verb === 'done' ? 'done_confirm' : prev && prev.undo_until ? prev.was : '', error: museErrorText(e)}));
       } finally {
         goalActPending.current = false;
       }
@@ -3095,9 +3095,21 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('div', {className:'muse-detail-actions'},
             button('Why trace',()=>showWhy(traceId)),
             button(goal?'Discuss or change this goal':'Give feedback in chat',()=>compose(currentArticle,currentArticle.kind,goal?'discuss':'feedback'),busy),
+            goal && (md.status === 'active' || md.status === 'waiting') && !(ga && ga.stage === 'done_confirm') && button('Mark done',()=>setGoalAct({id:currentArticle.id, stage:'done_confirm', evidence:'', error:''}),busy||(ga && ga.stage === 'pending')),
             goal && (md.status === 'active' || md.status === 'waiting') && !(ga && ga.stage === 'confirm') && button('Cancel goal',()=>setGoalAct({id:currentArticle.id, stage:'confirm', error:''}),busy||(ga && ga.stage === 'pending')),
             ga && ga.stage === 'cancelled' && md.status === 'cancelled' && h('span', {role:'status', className:'muse-sub', style:{margin:0}}, 'Goal cancelled.'),
-            ga && ga.stage === 'cancelled' && md.status === 'cancelled' && ga.undo_until * 1000 > Date.now() && button('Undo',()=>actGoal(currentArticle.id, 'reopen'),busy,'secondary',{'aria-label':'Undo cancelling goal: ' + (md.title || currentArticle.id)})),
+            ga && ga.stage === 'cancelled' && md.status === 'cancelled' && ga.undo_until * 1000 > Date.now() && button('Undo',()=>actGoal(currentArticle.id, 'reopen'),busy,'secondary',{'aria-label':'Undo cancelling goal: ' + (md.title || currentArticle.id)}),
+            ga && ga.stage === 'done' && md.status === 'done' && h('span', {role:'status', className:'muse-sub', style:{margin:0}}, 'Goal marked done.'),
+            ga && ga.stage === 'done' && md.status === 'done' && ga.undo_until * 1000 > Date.now() && button('Undo',()=>actGoal(currentArticle.id, 'reopen'),busy,'secondary',{'aria-label':'Undo marking goal done: ' + (md.title || currentArticle.id)})),
+          ga && ga.stage === 'done_confirm' && h('div', {className:'muse-confirm', role:'group', 'aria-label':'Mark this goal done'},
+            h('div', {className:'muse-field'},
+              h('label', {htmlFor:'muse-goal-evidence'}, "What shows it's done?"),
+              h('input', {id:'muse-goal-evidence', type:'text', className:'muse-input', maxLength:500, value:ga.evidence || '', autoFocus:true,
+                placeholder:'A link, file, commit or one thing anyone can check', style:{width:'100%'},
+                onChange:e=>setGoalAct(prev => ({...prev, evidence:e.target.value}))})),
+            h('div', {className:'muse-confirm-actions', style:{marginTop:8}},
+              button('Mark done',()=>actGoal(currentArticle.id, 'done', ga.evidence),!(ga.evidence || '').trim(),'primary'),
+              button('Keep open',()=>setGoalAct(null)))),
           ga && ga.stage === 'confirm' && h('div', {className:'muse-confirm', role:'group', 'aria-label':'Confirm cancelling this goal'},
             h('p', null, 'Cancel this goal? Muse stops checking it, withdraws its unsent questions and stops its watches.'),
             h('div', {className:'muse-confirm-actions'},

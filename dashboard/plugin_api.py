@@ -39,7 +39,7 @@ _commitments = __import__(_package + ".kernel.commitments", fromlist=["close"])
 _followups = __import__(_package + ".kernel.followups", fromlist=["act", "VERBS"])
 _cards = __import__(_package + ".kernel.cards", fromlist=["press", "Refused"])
 _loops = __import__(_package + ".kernel.loops", fromlist=["close"])
-_goals = __import__(_package + ".kernel.goals", fromlist=["cancel_here", "reopen_here"])
+_goals = __import__(_package + ".kernel.goals", fromlist=["cancel_here", "done_here", "reopen_here"])
 _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "CODE_CATEGORIES", "FEEDBACK_VALUES"])
 _ops = __import__(_package + ".kernel.ops", fromlist=["wake", "allow_again"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
@@ -363,34 +363,49 @@ def _commitment_forget_action(home_dir, entity_id):
     return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
 
 
-def _goal_action(home_dir, slug, reopen):
+def _goal_action(home_dir, slug, verb, evidence):
     k, now = _kernel_for(home_dir), time.time()
-    if reopen:
+    if verb == "reopen":
         moved = _kernel_call(_goals.reopen_here, k, slug, now)
         return JSONResponse({"result": "reopened" if moved else "unchanged", "id": slug}, headers=NO_STORE)
-    until = _kernel_call(_goals.cancel_here, k, slug, now)
-    return JSONResponse({"result": "unchanged" if until is None else "cancelled", "id": slug,
+    until = _kernel_call(_goals.done_here, k, slug, evidence, now) if verb == "done" else _kernel_call(_goals.cancel_here, k, slug, now)
+    return JSONResponse({"result": "unchanged" if until is None else "done" if verb == "done" else "cancelled", "id": slug,
                          **({} if until is None else {"undo_until": until})}, headers=NO_STORE)
 
 
 @router.post("/goals/{id}/cancel")
 async def goal_cancel(id: str, request: Request):
-    return await _goal_write(request, id, False)
+    return await _goal_write(request, id, "cancel")
+
+
+@router.post("/goals/{id}/done")
+async def goal_done(id: str, request: Request):
+    return await _goal_write(request, id, "done")
 
 
 @router.post("/goals/{id}/reopen")
 async def goal_reopen(id: str, request: Request):
-    return await _goal_write(request, id, True)
+    return await _goal_write(request, id, "reopen")
 
 
-async def _goal_write(request, slug, reopen):
-    """Cancel a goal, or undo that within 10 minutes (D47); done and every other status change stay in chat."""
+async def _goal_write(request, slug, verb):
+    """Cancel or mark a goal done (with evidence), or undo either within 10 minutes (D47, D48); other status changes stay in chat."""
     try:
         home_dir = _write_prelude(request)
         raw = await _read_body(request)
-        if raw.strip() and _json_object(raw):
+        evidence = None
+        if verb == "done":
+            body = _json_object(raw)
+            if set(body) - {"evidence"}:
+                fail(400, "invalid_argument", "only evidence is accepted here", field=next(iter(set(body) - {"evidence"})))
+            evidence = body.get("evidence")
+            if not isinstance(evidence, str) or not evidence.strip():
+                fail(400, "invalid_argument", _goals.DONE_NEEDS_EVIDENCE, field="evidence")
+            if len(evidence.strip()) > 500:
+                fail(400, "invalid_argument", "evidence must be 1-500 characters", field="evidence")
+        elif raw.strip() and _json_object(raw):
             fail(400, "invalid_argument", "body must be empty or {}", field="body")
-        return await run_in_threadpool(_goal_action, home_dir, slug, reopen)
+        return await run_in_threadpool(_goal_action, home_dir, slug, verb, evidence)
     except HTTPException:
         raise
     except Exception:
