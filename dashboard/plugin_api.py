@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions CSV import and export)."""
+feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions add/update/state/forget, CSV import and export), the merged calendar (GET /calendar) and the bundled logos."""
 
 import importlib.util
 import json
@@ -44,6 +44,8 @@ _notifier = __import__(_package + ".kernel.notifier", fromlist=["category", "COD
 _ops = __import__(_package + ".kernel.ops", fromlist=["wake", "allow_again"])
 _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
 _subscriptions = __import__(_package + ".kernel.subscriptions", fromlist=["import_csv"])
+_calendar_view = __import__(_package + ".kernel.calendar_view", fromlist=["parse_month"])
+_logos = __import__(_package + ".logos", fromlist=["PATH"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
 _kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
 router = APIRouter()
@@ -768,6 +770,108 @@ async def subscriptions_import(request: Request):
     except Exception:
         log.warning("Muse subscriptions import failed", exc_info=True)
         fail(500, "server_error", "unexpected error handling the subscriptions import")
+
+
+@router.get("/calendar")
+def calendar(month: str | None = None, selected_profile: str | None = None):
+    """One local month merged: subscription totals and renewals, mail renewals, reminders, annual dates and goal deadlines."""
+    if month is not None:
+        try:
+            _calendar_view.parse_month(month)
+        except ValueError as exc:
+            fail(400, "invalid_argument", str(exc), field="month")
+    return JSONResponse(read(_views.Views(home(selected_profile)).calendar, month), headers=NO_STORE)
+
+
+@router.get("/subscriptions")
+def subscriptions_list(selected_profile: str | None = None):
+    return JSONResponse(read(_views.Views(home(selected_profile)).subscriptions), headers=NO_STORE)
+
+
+@router.get("/logos.json")
+def logos_json():
+    """The bundled brand logos (Simple Icons, CC0), aliases and quick picks: static, so the browser may keep them."""
+    return Response(_logos.PATH.read_bytes(), media_type="application/json", headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _subscription_action(home_dir, entity_id, do):
+    """Run `do(k, now) -> (row, result)` on a subscription and answer with its code-made facts; a bad field is a 400 naming it."""
+    k, now = _kernel_for(home_dir), time.time()
+    try:
+        e, result = do(k, now)
+    except _subscriptions.FieldError as exc:
+        fail(400, "invalid_argument", str(exc), field=exc.field)
+    except ValueError as exc:
+        fail(409, "conflict", str(exc))
+    except KeyError:
+        fail(404, "not_found", f"unknown subscription {entity_id!r}")
+    except _content.DomainError as exc:
+        map_domain(exc)
+    except (OSError, sqlite3.Error):
+        fail(503, "host_unavailable", "Stored Muse data unavailable; no repair performed")
+    return JSONResponse({"result": result, "id": e["id"], "state": e["state"], "name": e["payload"]["name"],
+                         **_subscriptions.facts(e["payload"], _subscriptions.today_of(k, now))}, headers=NO_STORE)
+
+
+def _subscription_fields(body, required):
+    """The subscription fields of a JSON body, checked against the kernel's own list; the kernel validates every value."""
+    for key in body:
+        if key not in _subscriptions.FIELDS:
+            fail(400, "invalid_argument", f"{key} is not a subscription field; fields: {', '.join(_subscriptions.FIELDS)}", field=key)
+    if required and not body:
+        fail(400, "invalid_argument", "give at least one field to change", field="body")
+    return body
+
+
+async def _subscription_write(request, entity_id, name):
+    try:
+        home_dir = _write_prelude(request)
+        raw = await _read_body(request)
+        if name == "forget":
+            _require_empty(raw)
+            return await run_in_threadpool(_subscription_forget_action, home_dir, entity_id)
+        if name == "state":
+            state = _one_field(raw, "state", _subscriptions.STATES)
+            return await run_in_threadpool(_subscription_action, home_dir, entity_id, lambda k, now: _subscriptions.set_state(k, entity_id, state, now))
+        body = _subscription_fields(_json_object(raw), name == "update")
+        if name == "create":
+            return await run_in_threadpool(_subscription_action, home_dir, None, lambda k, now: _subscriptions.add(k, body, source="dashboard", now=now))
+        return await run_in_threadpool(_subscription_action, home_dir, entity_id, lambda k, now: _subscriptions.update(k, entity_id, body, now))
+    except HTTPException:
+        raise
+    except Exception:
+        log.warning("Muse subscription write failed", exc_info=True)
+        fail(500, "server_error", "unexpected error handling the subscription change")
+
+
+def _subscription_forget_action(home_dir, entity_id):
+    k = _kernel_for(home_dir)
+    e = _kernel_call(lambda: k.store.get(entity_id))
+    if e is None or e["kind"] != "subscription" or e["payload"].get("forgotten"):
+        fail(404, "not_found", f"unknown subscription {entity_id!r}")
+    _kernel_call(_records.forget, k, e, now=time.time())
+    return JSONResponse({"result": "forgotten", "id": entity_id}, headers=NO_STORE)
+
+
+@router.post("/subscriptions")
+async def subscription_create(request: Request):
+    return await _subscription_write(request, None, "create")
+
+
+@router.post("/subscriptions/{id}/update")
+async def subscription_update(id: str, request: Request):
+    return await _subscription_write(request, id, "update")
+
+
+@router.post("/subscriptions/{id}/state")
+async def subscription_state(id: str, request: Request):
+    """Pause, cancel or reactivate; reactivating a cancelled one is also the Undo of a cancel (the next renewal moves to the next date)."""
+    return await _subscription_write(request, id, "state")
+
+
+@router.post("/subscriptions/{id}/forget")
+async def subscription_forget(id: str, request: Request):
+    return await _subscription_write(request, id, "forget")
 
 
 @router.get("/subscriptions/export.csv")

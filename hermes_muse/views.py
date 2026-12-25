@@ -13,7 +13,7 @@ from .content_io import Files, revision
 from . import install
 from .host import HostAdapter, cron as host_cron
 from .host.sessions import redact
-from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, followups, funnel, goals, journal, loops, notifier, ops, subscriptions, why as kernel_why
+from .kernel import calendar_view, candidates, fence, cards, checkins, commitments, dates, deck, followups, funnel, goals, journal, loops, notifier, ops, subscriptions, why as kernel_why
 from .kernel.common import D, clip, preferences
 from .kernel.core import Kernel
 from .kernel.records import FEED_DIR
@@ -378,6 +378,29 @@ class Views:
                           "created": created, "lead": list(dates.LEADS.get(kind, ()))})
         items.sort(key=lambda r: (r["state"] != "active", str(r["label"]).casefold(), r["id"]))
         return page(items, cursor, limit)
+
+    def calendar(self, month=None, now=None):
+        """One local month merged (kernel.calendar_view.month); `month` is YYYY-MM, default the current one. Without a Store: no items
+        and a zero total, nothing created."""
+        now = time.time() if now is None else now
+        local = HostAdapter(self.home).now()
+        today = local.fromtimestamp(now, local.tzinfo).date()
+        year, mon = calendar_view.parse_month(month or f"{today.year}-{today.month:02d}")
+        store = self.store()
+        if store is not None:
+            return calendar_view.month(Kernel(self.home, store=store), f"{year}-{mon:02d}", now)
+        default = preferences(self.home)["subscription_currency"]
+        label = subscriptions.month_total([], year, mon, today)[0]
+        zero = [{"currency": default, "minor": 0, "text": subscriptions.money(0, default)}]
+        return {"month": f"{year}-{mon:02d}", "today": today.isoformat(), "current": (year, mon) == (today.year, today.month), "label": label,
+                "totals": zero, "monthly_equivalent": zero, "items": [], "upcoming": [], "empty": True}
+
+    def subscriptions(self, now=None):
+        """Every subscription that was not forgotten plus the summary (kernel.calendar_view.subscription_list); empty without a Store."""
+        store = self.store()
+        if store is None:
+            return {"items": [], "summary": None}
+        return calendar_view.subscription_list(Kernel(self.home, store=store), time.time() if now is None else now)
 
     def subscriptions_csv(self, now=None):
         """Every subscription that was not forgotten, in any state, as CSV text (kernel.subscriptions.export_csv); None without a Store."""
