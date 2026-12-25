@@ -1,4 +1,6 @@
 # Unreleased
+
+# 1.0.0 — Daily token cap in Settings, How much Save aligned (2026-12-25)
 - Daily token cap in Settings (feat): `token_daily_max` is now Dashboard-editable (`PREFERENCES_UI`); the How much card shows it as Daily token cap after Background model and provider, with No limit / Up to and a stepper in millions of tokens (1 M steps; decimals such as 0.5 allowed; the stored value stays raw tokens). Chat can still set it. No migration.
 - How much save bar (fix): Discard and Save sit at the card's right edge, as in the Briefing and permissions bars.
 
