@@ -122,6 +122,8 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `keep_in_touch` |  | boolean — true nudges you at most once a day about a person page with a Cadence: line you have not mentioned for longer than that |
 | `decision_review` |  | boolean — true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds |
 | `renewals` |  | boolean — true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription |
+| `subscriptions` |  | boolean — true (default) lets Muse offer to track a subscription you mention, remind you before each one renews (7 days and 1 day by default) and add a Renewals line to the morning Briefing; false silences all of it; Muse never pays, cancels or changes a plan |
+| `subscription_currency` |  | string; ≤3 chars — 3-letter ISO code (default USD) used when a subscription is added without a currency |
 | `travel` |  | boolean — true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them |
 | `fence_hq` |  | boolean — true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard |
 | `drafts` |  | boolean — true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn |
@@ -196,13 +198,55 @@ Create a reminder or commitment from what the user said in their current message
 | `every_days` |  | integer; 2–30 |
 | `output` |  | answer / file / draft |
 
+### `subscription_create` (write)
+
+Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.
+
+| field | | type |
+|---|---|---|
+| `quote` | required | string; ≤500 chars — the user's own words from their current message (or the message just offered) that state the price; the amount must appear in it |
+| `name` | required | string; ≤80 chars |
+| `amount` | required | string; ≤20 chars — decimal text in the currency, e.g. 12.99 (no float, no currency sign) |
+| `currency` |  | string; ≤3 chars — 3-letter ISO code; omitted means the profile's subscription_currency |
+| `interval_count` | required | integer; 1–60 |
+| `interval_unit` | required | week / month / year |
+| `next_date` | required | string; ≤10 chars — YYYY-MM-DD: the next renewal as the user gave it; a date that already passed is fine |
+| `category` |  | string; ≤40 chars |
+| `color` |  | string; ≤7 chars — #rrggbb, lower case |
+| `payment_label` |  | string; ≤40 chars — e.g. Visa 4321; never a full card number |
+| `notes` |  | string; ≤500 chars |
+| `auto_renew` |  | boolean — default true; false makes the reminder say is due instead of renews |
+| `heads_up_days` |  | integer; 0–30 — days before a renewal for the first reminder (default 7); one more comes 1 day before |
+
+### `subscription_update` (write)
+
+Change a subscription for the user: any of the create fields, or state alone (active, paused or cancelled; active moves a passed renewal date forward). Forget it with forget. Same rules as subscription_create.
+
+| field | | type |
+|---|---|---|
+| `id` | required | string; ≤200 chars — an id returned by Muse |
+| `state` |  | active / paused / cancelled |
+| `quote` |  | string; ≤500 chars — needed with amount: the user's own words from their current message (or the message just offered) that state the price; the amount must appear in it |
+| `name` |  | string; ≤80 chars |
+| `amount` |  | string; ≤20 chars — decimal text in the currency, e.g. 12.99 (no float, no currency sign) |
+| `currency` |  | string; ≤3 chars — 3-letter ISO code; omitted means the profile's subscription_currency |
+| `interval_count` |  | integer; 1–60 |
+| `interval_unit` |  | week / month / year |
+| `next_date` |  | string; ≤10 chars — YYYY-MM-DD: the next renewal as the user gave it; a date that already passed is fine |
+| `category` |  | string; ≤40 chars |
+| `color` |  | string; ≤7 chars — #rrggbb, lower case |
+| `payment_label` |  | string; ≤40 chars — e.g. Visa 4321; never a full card number |
+| `notes` |  | string; ≤500 chars |
+| `auto_renew` |  | boolean — default true; false makes the reminder say is due instead of renews |
+| `heads_up_days` |  | integer; 0–30 — days before a renewal for the first reminder (default 7); one more comes 1 day before |
+
 ### `forget` (write)
 
 Delete what the user asked Muse to forget; content kinds need expected_revision.
 
 | field | | type |
 |---|---|---|
-| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop / meeting / reply_debt / dated |
+| `kind` | required | signal / interest / idea / commitment / annual_date / opportunity / feed / note / dream / goal_file / suggestion / artifact / claim / detector / open_loop / meeting / reply_debt / dated / subscription |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `expected_revision` |  | string; ≤80 chars |
 
@@ -253,7 +297,7 @@ Read Muse state: one entity or file by id, or a list (query filters, newest firs
 
 | field | | type |
 |---|---|---|
-| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / meeting / reply_debt / dated / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
+| `kind` | required | status / trace / goal / assignment / notice / candidate / finding / feed / interest / idea / commitment / annual_date / watch / source / signal / opportunity / suggestion / claim / detector / decision / open_loop / meeting / reply_debt / dated / subscription / note / dream / alignment / tools_note / working_lessons / preferences / goal_file / artifact / rules / decisions |
 | `id` |  | string; ≤200 chars |
 | `query` |  | string; ≤200 chars |
 | `limit` |  | integer; 1–100 |
@@ -332,6 +376,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `claim` |  | object |
 | `commitment` |  | object |
 | `annual_date` |  | object |
+| `subscription` |  | object |
 | `project` |  | object |
 
 ### patrol

@@ -30,7 +30,7 @@ from .host import ingress
 from .host.cron import key_of
 from .host.sessions import job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import cards, commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, suggestions, upkeep
+from .kernel import cards, commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, subscriptions, suggestions, upkeep
 from .kernel import usage as kernel_usage
 from .kernel.common import D, clip, local_day, one_line, preferences
 
@@ -71,6 +71,12 @@ def suggestion_line(row, tz):
                   "user for the new time first if unknown)")
         return f"{'; '.join(head)}. " + _suggestion_instruction(
             sid, "commitment or reminder", '["Not now","Yes","No","Change time"]', change)
+    if kind == "subscription":
+        head = (f'[Muse suggestion {sid}] Subscription: "{one_line(row.get("name"), suggestions.NAME_MAX)}" '
+                f'{subscriptions.money(row["amount_minor"], row["currency"])} every {suggestions.every(row)}, next renewal {row.get("next_date")}; '
+                f'quote: "{one_line(row.get("quote"), suggestions.QUOTE_MAX)}"')
+        return f"{head}. " + _suggestion_instruction(
+            sid, "subscription", '["Not now","Yes","No"]', ' ("Not now" or a cancelled clarify -> nothing; "Yes" -> value="useful"; "No" -> value="not_useful")')
     name = one_line(row.get("name") or row.get("title"), suggestions.NAME_MAX)
     summary = one_line(row.get("summary"), suggestions.SUMMARY_MAX)
     weekday = row.get("weekday")
@@ -354,6 +360,7 @@ class Hooks:
         if offer and commit:
             lines[lines.index(commit)] = short
         lines += offer
+        lines += self.subscription_offer_hint(session_id, kwargs, now, lines)  # after the reminder offer: it has the room first
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 
@@ -405,6 +412,17 @@ class Hooks:
             return [line] if line else []
         except Exception as exc:
             log.warning("Muse reminder offer skipped: %s", type(exc).__name__)
+            return []
+
+    def subscription_offer_hint(self, session_id, turn, now, taken):
+        """The one-time "Want me to track it?" line for this live message (companion.subscription_offer); a failure costs only it."""
+        try:
+            if migrating(self.k.home):
+                return []
+            line = companion.subscription_offer(self.k, session_id, turn.get("user_message"), turn.get("conversation_history"), now, taken)
+            return [line] if line else []
+        except Exception as exc:
+            log.warning("Muse subscription offer skipped: %s", type(exc).__name__)
             return []
 
     def companion_hint(self, turn, now, taken):

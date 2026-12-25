@@ -7,8 +7,8 @@ import re
 from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact
-from . import claims, commitments, dates, loops, people, suggestions
-from .common import D, count_today, one, patch
+from . import claims, commitments, dates, loops, people, subscriptions, suggestions
+from .common import D, count_today, one, patch, preferences
 from .sources import classify
 from .store import signal_key
 
@@ -17,6 +17,7 @@ QUIET_WAKE_AFTER, QUIET_WAKES_PER_DAY = 300, 3
 ACTIONS = ("add", "update", "done", "drop", "suggest")
 COMMITMENT_FIELDS = ("action", "ref", "kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
+SUBSCRIPTION_FIELDS = ("name", "amount", "currency", "interval_count", "interval_unit", "next_date", "quote")
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ANNUAL_FIELDS = ("label", "month_day", "kind", "quote")
 CLAIM_FIELDS = (*claims.LIMITS, "quote")
@@ -386,6 +387,39 @@ def _apply(k, signal, action, values, now, replayed=False):
                               **{f: extra[f] for f in commitments.EXTRA_FIELDS if f in extra})
 
 
+def _prepare_subscription(k, signal, raw, now):
+    """Validate one subscription object before any write: its quote is the user's own words and holds the amount. Returns the
+    suggestion fields, or the reason it is left out (no renewal date was said, or the switch is off); errors name their field."""
+    if not isinstance(raw, dict):
+        raise ValueError("subscription must be an object")
+    extra = sorted(set(raw) - set(SUBSCRIPTION_FIELDS))
+    if extra:
+        raise ValueError(f"subscription.{extra[0]} is not a field; fields: {', '.join(SUBSCRIPTION_FIELDS)}")
+    for f in ("name", "amount", "interval_count", "interval_unit", "quote"):
+        if raw.get(f) in (None, ""):
+            raise ValueError(f"subscription.{f} is required")
+    quote = dates.text(raw["quote"], "subscription.quote", suggestions.QUOTE_MAX, required=True)
+    if not own_words((signal or {}).get("payload", {}).get("excerpt"), quote):
+        raise ValueError("subscription.quote must be the user's own words from the excerpt")
+    if not subscriptions.amount_in(quote, raw["amount"]):
+        raise ValueError("subscription.amount must be a number written in subscription.quote")
+    if not preferences(k.home)["subscriptions"]:
+        return "subscriptions_off"
+    if not raw.get("next_date"):
+        return "no_date"  # shortcut: a date the user did not say is never guessed; the in-turn offer asks for it, upgrade if intake should ask too
+    own = {f: v for f, v in raw.items() if f != "quote"}
+    try:
+        p = subscriptions.check(own, subscriptions.today_of(k, now), None if "currency" in own else preferences(k.home)["subscription_currency"])
+    except subscriptions.FieldError as exc:
+        raise ValueError(f"subscription.{exc.field}: {exc}") from None
+    return {"name": p["name"], "amount_minor": p["amount_minor"], "currency": p["currency"], "interval_count": p["interval_count"],
+            "interval_unit": p["interval_unit"], "next_date": p["anchor"], "quote": quote}
+
+
+def _apply_subscription(k, signal, values, now):
+    return suggestions.add(k, "subscription", signal["natural_key"], fields=values, now=now)
+
+
 def _apply_project(k, signal, values, now):
     return suggestions.add(k, "project", signal["natural_key"], fields=values, now=now)
 
@@ -396,7 +430,7 @@ def _apply_annual(k, signal, values, now):
 
 
 def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=None, allowed=None, annual_date=None,
-            project=None, claim=None, open_loop=None, allowed_loops=None):
+            project=None, claim=None, open_loop=None, allowed_loops=None, subscription=None):
     """saved / ignored / context; idempotent. A saved item may carry one commitment action (add, suggest, or update/done/drop
     on an id from the packet's context.open_commitments), one annual_date (label, month_day, kind, optional quote), or
     one project (name, summary, optional questions, weekday, hour), validated before any write and applied with the
@@ -413,6 +447,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
         raise ValueError("annual_date is allowed only with disposition=saved")
     if project is not None and disposition != "saved":
         raise ValueError("project is allowed only with disposition=saved")
+    if subscription is not None and disposition != "saved":
+        raise ValueError("subscription is allowed only with disposition=saved")
     if claim is not None and disposition != "saved":
         raise ValueError("claim is allowed only with disposition=saved")
     if open_loop is not None and disposition != "saved":
@@ -434,6 +470,13 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 # the live turn already asked about this message: a hedge is not asked again; an explicit add is kept
                 action, noted = None, {"commitment": "skipped", "commitment_reason": "offered_in_turn"}
         project_values = _prepare_project(e, project) if project is not None else None
+        subscription_values = _prepare_subscription(k, e, subscription, now) if subscription is not None else None
+        if isinstance(subscription_values, str):
+            noted.update(subscription="skipped", subscription_reason=subscription_values)
+            subscription_values = None
+        elif subscription_values is not None and (k.store.meta("subscription_offers") or {}).get(e["natural_key"]):
+            noted.update(subscription="skipped", subscription_reason="offered_in_turn")  # the live turn already asked about this message
+            subscription_values = None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
         claim_values = _prepare_claim(e, claim) if claim is not None else None
         loop_values = (None if open_loop is None else _prepare_loop(
@@ -444,6 +487,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                 _apply(k, e, action, values, now, replayed=True)
             if project_values is not None:
                 _apply_project(k, e, project_values, now)
+            if subscription_values is not None:
+                _apply_subscription(k, e, subscription_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
         else:
@@ -457,6 +502,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                     noted["prepare"], noted["prepare_reason"] = "refused", values["prepare_refused"]
             if project_values is not None:
                 _apply_project(k, e, project_values, now)
+            if subscription_values is not None:
+                _apply_subscription(k, e, subscription_values, now)
             if annual_values is not None:
                 _apply_annual(k, e, annual_values, now)
             if isinstance(claim_values, dict):
@@ -464,7 +511,7 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
             if isinstance(loop_values, str):
                 loop_refused = loop_values
             elif loop_values:
-                owned = loop_values[0] == "add" and (commitment or annual_date or project)
+                owned = loop_values[0] == "add" and (commitment or annual_date or project or subscription)
                 loop_refused = "tracked_elsewhere" if owned else _apply_loop(k, e, *loop_values, now)
     refused = {"claim_refused": claim_values} if isinstance(claim_values, str) else {}
     refused.update({f"note_{f}": v for f, v in noted.items()})

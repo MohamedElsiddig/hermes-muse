@@ -105,6 +105,13 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
                                   month_day={"type": "string", "maxLength": 5, "description": "MM-DD"},
                                   kind=enum(*dates.KINDS),
                                   quote={"type": "string", "maxLength": 500, "description": "the user's own words from the excerpt"}),
+                  subscription=obj(["name", "amount", "interval_count", "interval_unit", "quote"],
+                                   name={"type": "string", "maxLength": 80, "description": "the service, e.g. the name the user gave"},
+                                   amount={"type": "string", "maxLength": 20, "description": "decimal text exactly as the user wrote it, e.g. 12.99"},
+                                   currency={"type": "string", "maxLength": 3, "description": "3-letter ISO code when stated or plain from a symbol; otherwise leave out"},
+                                   interval_count={"type": "integer", "minimum": 1, "maximum": 60}, interval_unit=enum("week", "month", "year"),
+                                   next_date={"type": "string", "maxLength": 10, "description": "YYYY-MM-DD only when the user said when it renews; never guessed"},
+                                   quote={"type": "string", "maxLength": suggestions.QUOTE_MAX, "description": "the user's own words from the excerpt; they must contain the amount"}),
                   project=obj(["name", "summary"],
                               name={"type": "string", "maxLength": suggestions.NAME_MAX, "description": "the venture, business or product name"},
                               summary={"type": "string", "maxLength": suggestions.SUMMARY_MAX, "description": "what it is, its customer, problem and goal"},
@@ -801,7 +808,7 @@ def due_notice_result(k, i, r, now):
 def intake_result(k, item, r, now):
     e = intake.dispose(k, item["ref"], r.get("disposition"), r.get("facts"), r.get("goal_hint"), now,
                        commitment=r.get("commitment"), allowed=item.get("allowed_commitments"),
-                       annual_date=r.get("annual_date"), project=r.get("project"), claim=r.get("claim"),
+                       annual_date=r.get("annual_date"), project=r.get("project"), subscription=r.get("subscription"), claim=r.get("claim"),
                        open_loop=r.get("open_loop"), allowed_loops=item.get("allowed_loops"))
     refused = {"claim": "refused", "claim_reason": e["claim_refused"]} if "claim_refused" in e else {}
     if "loop_refused" in e:

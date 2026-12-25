@@ -13,7 +13,7 @@ from .content_io import Files, revision
 from . import install
 from .host import HostAdapter, cron as host_cron
 from .host.sessions import redact
-from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, followups, funnel, goals, journal, loops, notifier, ops, why as kernel_why
+from .kernel import candidates, fence, cards, checkins, commitments, dates, deck, followups, funnel, goals, journal, loops, notifier, ops, subscriptions, why as kernel_why
 from .kernel.common import D, clip, preferences
 from .kernel.core import Kernel
 from .kernel.records import FEED_DIR
@@ -378,6 +378,15 @@ class Views:
                           "created": created, "lead": list(dates.LEADS.get(kind, ()))})
         items.sort(key=lambda r: (r["state"] != "active", str(r["label"]).casefold(), r["id"]))
         return page(items, cursor, limit)
+
+    def subscriptions_csv(self, now=None):
+        """Every subscription that was not forgotten, in any state, as CSV text (kernel.subscriptions.export_csv); None without a Store."""
+        store = self.store()
+        if store is None:
+            return None
+        local = HostAdapter(self.home).now()
+        today = (local if now is None else local.fromtimestamp(now, local.tzinfo)).date()
+        return subscriptions.export_csv(store.query("subscription"), today)
 
     def findings(self, cursor=None, limit=25):
         """Open conversation-review findings, newest first; the user resolves or dismisses one in chat (feedback)."""

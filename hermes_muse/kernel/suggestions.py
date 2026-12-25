@@ -1,4 +1,4 @@
-"""Suggestions: soft commitments and described projects the user mentioned, confirmed before anything is created.
+"""Suggestions: soft commitments, described projects and subscriptions the user mentioned, confirmed before anything is created.
 
 A suggestion payload is {kind, title, signal_ref, created, notified_at, outcome?, ...}: `kind` is commitment
 (adds what, quote, due_at, due_kind) or project (adds name, summary, questions, weekday, hour); every stored text
@@ -17,11 +17,11 @@ from datetime import datetime, timedelta
 
 from ..content_io import DomainError, Files
 from ..locks import file_lock
-from . import commitments, goals, notifier
+from . import commitments, goals, notifier, subscriptions
 from .common import one, one_line, patch, preferences
 from .store import keys
 
-KINDS = ("commitment", "project")
+KINDS = ("commitment", "project", "subscription")
 PENDING_MAX = 3
 WHAT_MAX, QUOTE_MAX = 300, 500
 NAME_MAX, SUMMARY_MAX = 120, 1000
@@ -32,6 +32,7 @@ RESEARCH_CRITERIA = "A research brief with cited sources, a summary and one conc
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 COMMITMENT_FIELDS = ("what", "quote", "due_at", "due_kind", "timed")
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
+SUBSCRIPTION_FIELDS = ("name", "amount_minor", "currency", "interval_count", "interval_unit", "next_date", "quote")
 
 
 def text(value, field, limit, *, required=False):
@@ -71,6 +72,12 @@ def _fields(kind, fields):
             raise ValueError("a reminder needs due_at")
         return {"kind": "commitment", "title": what, "what": what, "quote": quote, "due_at": due, "due_kind": due_kind,
                 "timed": fields.get("timed") is True and due is not None}
+    if kind == "subscription":  # already validated by subscriptions.check (intake); only the redacted quote is kept here
+        extra = sorted(set(fields) - set(SUBSCRIPTION_FIELDS))
+        if extra:
+            raise ValueError(f"subscription.{extra[0]} is not a field; fields: {', '.join(SUBSCRIPTION_FIELDS)}")
+        return {"kind": "subscription", "title": fields["name"], **{f: fields[f] for f in SUBSCRIPTION_FIELDS[:-1]},
+                "quote": text(fields.get("quote"), "subscription.quote", QUOTE_MAX, required=True)}
     extra = sorted(set(fields) - set(PROJECT_FIELDS))
     if extra:
         raise ValueError(f"project.{extra[0]} is not a field; fields: {', '.join(PROJECT_FIELDS)}")
@@ -100,7 +107,7 @@ def add(k, kind, signal_ref, *, fields, now):
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     signal_ref = str(signal_ref)
     payload = {**_fields(kind, fields), "signal_ref": signal_ref, "created": now, "notified_at": None}
-    key = keys.suggestion_key(kind, signal_ref if kind == "commitment" else payload["name"])
+    key = keys.suggestion_key(kind, payload["name"] if kind == "project" else signal_ref)
     with k.store.atomic():
         store = k.store
         if one(store, "tombstone", key):
@@ -115,9 +122,22 @@ def add(k, kind, signal_ref, *, fields, now):
         if kind == "project" and any(_normalized(g["payload"].get("title")) == _normalized(payload["name"])
                                      for g in store.query("goal")):
             return None
+        if kind == "subscription":
+            held = one(store, "subscription", keys.subscription_key(payload["name"], payload["currency"], payload["interval_count"], payload["interval_unit"]))
+            if held and not held["payload"].get("forgotten"):
+                return None
+            if any(f"{s['payload'].get('name')}|{s['payload'].get('currency')}|{s['payload'].get('interval_count')}|{s['payload'].get('interval_unit')}".casefold()
+                   == f"{payload['name']}|{payload['currency']}|{payload['interval_count']}|{payload['interval_unit']}".casefold()
+                   for s in store.query("suggestion", state="pending") if s["payload"].get("kind") == "subscription"):
+                return None  # one pending suggestion per subscription, whichever message it came from
         if len(store.query("suggestion", state="pending")) >= PENDING_MAX:
             return None
         return store.create("suggestion", key, payload, now=now, reason="suggestion:add")
+
+
+def every(p):
+    """"month", "3 months", "week" ... for a subscription suggestion's text."""
+    return p["interval_unit"] if p["interval_count"] == 1 else f"{p['interval_count']} {p['interval_unit']}s"
 
 
 def notice_text(k, e):
@@ -129,6 +149,9 @@ def notice_text(k, e):
         when = (f" on {datetime.fromtimestamp(p['due_at'], k.tz()).strftime('%Y-%m-%d %H:%M')}"
                 if p.get("due_at") is not None else "")
         return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}? Reply yes or no.'[:notifier.TEXT_MAX]
+    if p.get("kind") == "subscription":
+        return (f"You mentioned {one_line(p.get('name'), NAME_MAX)} at {subscriptions.money(p['amount_minor'], p['currency'])} per {every(p)}. "
+                f"Want me to track it and remind you before it renews? Reply yes or no.")[:notifier.TEXT_MAX]
     name = one_line(p.get("name"), NAME_MAX)
     summary = one_line(p.get("summary"), SUMMARY_MAX)
     weekday = p.get("weekday")
@@ -204,6 +227,20 @@ def accept(k, id, *, now, mark=None):
                               payload={"outcome": "accepted", "commitment_id": c["id"], **extra}, now=now)
                 withdraw_notices(k, id, "suggestion:accepted", now)
                 return moved
+            if p.get("kind") == "subscription":
+                raw = {f: p[f] for f in ("name", "currency", "interval_count", "interval_unit", "next_date")}
+                raw["amount"] = subscriptions.amount_text(p["amount_minor"], p["currency"])
+                held = one(k.store, "subscription", keys.subscription_key(p["name"], p["currency"], p["interval_count"], p["interval_unit"]))
+                if held and not held["payload"].get("forgotten"):
+                    moved = patch(k.store, id, "dismissed", expect=("pending",), reason="suggestion:duplicate_subscription",
+                                  payload={"outcome": "dismissed", "reason": "duplicate_subscription", "duplicate_of": held["id"], **extra}, now=now)
+                    withdraw_notices(k, id, "suggestion:duplicate_subscription", now)
+                    return moved
+                made, _ = subscriptions.add(k, raw, source="suggestion", now=now)
+                moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
+                              payload={"outcome": "accepted", "subscription_id": made["id"], **extra}, now=now)
+                withdraw_notices(k, id, "suggestion:accepted", now)
+                return moved
             weekday = p.get("weekday")
             if weekday is None:
                 created = p.get("created")
@@ -269,6 +306,8 @@ def live_pending(k):
         row = {"id": e["id"], "kind": p.get("kind"), "title": p.get("title") or "", "created": p.get("created")}
         if p.get("kind") == "commitment":
             row.update({f: p.get(f) for f in ("what", "quote", "due_at", "due_kind")})
+        elif p.get("kind") == "subscription":
+            row.update({f: p.get(f) for f in SUBSCRIPTION_FIELDS})
         else:
             row.update({f: p.get(f) for f in ("name", "summary", "questions", "weekday", "hour")})
         out.append(row)
@@ -282,7 +321,8 @@ def due(k, now):
     unsent notices of suggestions that are no longer pending. Invalid preferences raise before anything is marked."""
     pending = [e for e in k.store.query("suggestion", state="pending") if e["payload"].get("notified_at") is None]
     if pending:
-        preferences(k.home)  # invalid metadata fails the step and leaves every suggestion unmarked
+        on = preferences(k.home)["subscriptions"]  # invalid metadata fails the step and leaves every suggestion unmarked
+        pending = [e for e in pending if on or e["payload"].get("kind") != "subscription"]  # off: no subscription is asked about
     handled = 0
     for candidate in pending:
         with k.store.atomic():
@@ -290,8 +330,7 @@ def due(k, now):
             p = e["payload"]
             if e["state"] != "pending" or p.get("notified_at") is not None:
                 continue
-            topic = (notifier.COMMITMENT_SUGGESTION_TOPIC if p.get("kind") == "commitment"
-                     else notifier.RESEARCH_TOPIC)
+            topic = {"commitment": notifier.COMMITMENT_SUGGESTION_TOPIC, "subscription": notifier.SUBSCRIPTIONS_TOPIC}.get(p.get("kind"), notifier.RESEARCH_TOPIC)
             notifier.draft(k, text=notice_text(k, e), priority="ordinary", title=(p.get("title") or "Suggestion")[:TITLE_MAX],
                            notice_key=keys.suggestion_notice_key(e["id"]), topic=topic, kind="tell",
                            evidence=[f"suggestion:{e['id']}"], now=now)

@@ -71,7 +71,7 @@ def _offered(store, p):
     if p.get("kind") == "ask" and not p.get("answer"):
         out += [{"label": str(o), "body": {"choice": str(o)}} for o in p.get("options") or () if str(o)]
     suggestion = _subject(store, p, notifier.COMMITMENT_SUGGESTION_TOPIC, "suggestion") or \
-        _subject(store, p, notifier.RESEARCH_TOPIC, "suggestion")
+        _subject(store, p, notifier.RESEARCH_TOPIC, "suggestion") or _subject(store, p, notifier.SUBSCRIPTIONS_TOPIC, "suggestion")
     commitment = _subject(store, p, notifier.COMMITMENT_TOPIC, "commitment")
     actions = []
     if suggestion and suggestion["state"] == "pending":
@@ -164,7 +164,7 @@ def press(k, card, *, action=None, choice=None, note=None, now):
             subject = _subject(k.store, p, notifier.COMMITMENT_TOPIC, "commitment")
         else:
             subject = _subject(k.store, p, notifier.COMMITMENT_SUGGESTION_TOPIC, "suggestion") or \
-                _subject(k.store, p, notifier.RESEARCH_TOPIC, "suggestion")
+                _subject(k.store, p, notifier.RESEARCH_TOPIC, "suggestion") or _subject(k.store, p, notifier.SUBSCRIPTIONS_TOPIC, "suggestion")
         if subject is None:
             raise Refused("This card does not offer that.")
         if subject["state"] == DONE[action]:

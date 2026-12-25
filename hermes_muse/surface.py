@@ -1,7 +1,7 @@
 """Model surface (design 2.6): one action table from which the tool schemas, argument validation, dispatch
 and the skill's interface reference are all generated; there is no second, hand-written field list.
 
-muse_manage: the main session's 18 user-semantic actions (15 writes, 3 reads). A cron run may use only
+muse_manage: the main session's 20 user-semantic actions (17 writes, 3 reads). A cron run may use only
 read, calendar_view and content_write of notes/dreams/alignment; a delegated child only reads.
 muse_job: a Muse job run's read / observe / submit against the packet in its Script Output; the submit
 result shapes are kernel.packets.SCHEMAS. Code fills every ID, key, next_check and managed revision;
@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, why
+from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, subscriptions, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -51,7 +51,15 @@ RESEARCH = nullable({**obj([], weekday=count(0, 6), every_days=count(1, 30), hou
                      "description": "research brief track: weekday (0-6, Monday 0) or every_days (1-30), hour (0-23, default 9); run_now tests it now; null stops the track"})
 
 
-ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop", "meeting", "reply_debt", "dated")
+QUOTE = text(500, "the user's own words from their current message (or the message just offered) that state the price; the amount must appear in it")
+SUBSCRIPTION = dict(name=text(subscriptions.NAME_MAX), amount=text(20, "decimal text in the currency, e.g. 12.99 (no float, no currency sign)"),
+                    currency=text(3, "3-letter ISO code; omitted means the profile's subscription_currency"),
+                    interval_count=count(1, 60), interval_unit=enum(*subscriptions.UNITS),
+                    next_date=text(10, "YYYY-MM-DD: the next renewal as the user gave it; a date that already passed is fine"),
+                    category=text(subscriptions.SHORT_MAX), color=text(7, "#rrggbb, lower case"), payment_label=text(subscriptions.SHORT_MAX, "e.g. Visa 4321; never a full card number"),
+                    notes=text(subscriptions.NOTES_MAX), auto_renew={**BOOL, "description": "default true; false makes the reminder say is due instead of renews"},
+                    heads_up_days={**count(0, 30), "description": "days before a renewal for the first reminder (default 7); one more comes 1 day before"})
+ENTITY_KINDS = ("goal", "assignment", "notice", "candidate", "finding", "feed", "interest", "idea", "commitment", "annual_date", "watch", "source", "signal", "opportunity", "suggestion", "claim", "detector", "decision", "open_loop", "meeting", "reply_debt", "dated", "subscription")
 CONTENT = {  # kind -> id description; paths under <home>/muse
     "note": "daily:YYYY-MM-DD, person:<name> or group:<name>",
     "dream": "YYYY-MM-DD",
@@ -66,7 +74,7 @@ CONTENT = {  # kind -> id description; paths under <home>/muse
 }
 CRON_CONTENT = ("note", "dream", "alignment")
 WRITABLE = tuple(k for k in CONTENT if k not in ("preferences", "artifact"))
-FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop", "meeting", "reply_debt", "dated")
+FORGETTABLE = ("signal", "interest", "idea", "commitment", "annual_date", "opportunity", "feed", "note", "dream", "goal_file", "suggestion", "artifact", "claim", "detector", "open_loop", "meeting", "reply_debt", "dated", "subscription")
 
 MAIN = {  # action: (kind, summary, data schema)
     "goal_create": ("write", "Create a goal the user accepted in this conversation; same title twice returns the existing goal.",
@@ -121,6 +129,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         keep_in_touch={**BOOL, "description": "true nudges you at most once a day about a person page with a Cadence: line you have not mentioned for longer than that"},
                         decision_review={**BOOL, "description": "true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds"},
                         renewals={**BOOL, "description": "true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription"},
+                        subscriptions={**BOOL, "description": "true (default) lets Muse offer to track a subscription you mention, remind you before each one renews (7 days and 1 day by default) and add a Renewals line to the morning Briefing; false silences all of it; Muse never pays, cancels or changes a plan"},
+                        subscription_currency={"type": "string", "maxLength": 3, "description": "3-letter ISO code (default USD) used when a subscription is added without a currency"},
                         travel={**BOOL, "description": "true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them"},
                         fence_hq={**BOOL, "description": "true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard"},
                         drafts={**BOOL, "description": "true lets the patrol attach a ready-to-send reply draft to a notice; nothing is sent until you say send in your own chat turn"},
@@ -170,6 +180,10 @@ MAIN = {  # action: (kind, summary, data schema)
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
                               repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
+    "subscription_create": ("write", "Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.",
+                             obj(["name", "amount", "interval_count", "interval_unit", "next_date", "quote"], quote=QUOTE, **SUBSCRIPTION)),
+    "subscription_update": ("write", "Change a subscription for the user: any of the create fields, or state alone (active, paused or cancelled; active moves a passed renewal date forward). Forget it with forget. Same rules as subscription_create.",
+                            obj(["id"], id=ID, state=enum(*subscriptions.STATES), quote={**QUOTE, "description": "needed with amount: " + QUOTE["description"]}, **SUBSCRIPTION)),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
                obj(["kind", "id"], kind=enum(*FORGETTABLE), id=ID, expected_revision=text(80))),
     "watch_create": ("write", "Watch something for an open goal on a schedule; the run reports only when the stop condition is met or something changed.",
@@ -202,7 +216,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -380,6 +394,8 @@ def row(e):
         stated = p.get("source_type") == "user_stated"
         label = " ".join(filter(None, (not stated and f"[{p.get('source_type')}]", p.get("subject"), p.get("predicate"),
                                        p.get("value"))))
+    if e["kind"] == "subscription":
+        label = p.get("name")
     return {"id": e["id"], "state": e["state"], "title": str(label)[:200], "updated": e["updated"],
             **({"deadline": e["deadline"]} if e["deadline"] else {})}
 
@@ -431,6 +447,8 @@ class Surface:
             return {"ok": False, "code": "permission_denied", "error": str(exc)}
         except KeyError as exc:
             return {"ok": False, "code": "not_found", "error": str(exc.args[0] if exc.args else exc)}
+        except subscriptions.FieldError as exc:
+            return {"ok": False, "code": "invalid_argument", "error": str(exc), "field": f"data.{exc.field}"}
         except ValueError as exc:
             return {"ok": False, "code": "invalid_argument", "error": str(exc)}
 
@@ -553,6 +571,38 @@ class Surface:
                 **({"what": e["payload"].get("what"), "note": "this message already has this reminder; one reminder per message, "
                     "so nothing new was created (change it with commitment_update)"} if before else {})}
 
+    def muse_manage_subscription_create(self, d, call):
+        now = self.now()
+        self.own_amount(call, d)
+        e, result = subscriptions.add(self.k, {f: v for f, v in d.items() if f != "quote"}, source="chat", now=now)
+        return {"result": result, "id": e["id"], "state": e["state"], **self.subscription_view(e, now)}
+
+    def muse_manage_subscription_update(self, d, call):
+        fields = {f: v for f, v in d.items() if f not in ("id", "state", "quote")}
+        if "amount" in fields:
+            self.own_amount(call, d)
+        if not fields and "state" not in d:
+            raise bad("data.state", "give state, or at least one field to change")
+        if "state" in d and fields:
+            raise bad("data.state", "state cannot be combined with the other fields")
+        e, now = self.entity("subscription", d["id"]), self.now()
+        e, did = subscriptions.set_state(self.k, e["id"], d["state"], now) if "state" in d else subscriptions.update(self.k, e["id"], fields, now)
+        return {"result": "unchanged" if did == "unchanged" else d.get("state", "updated"), "id": e["id"], "state": e["state"], **self.subscription_view(e, now)}
+
+    def own_amount(self, call, d):
+        """A subscription's price is the user's own: `quote` must be their words (this turn, or the message just offered) and
+        must contain the amount, so a price read from mail or a page can never be saved."""
+        if not d.get("quote"):
+            raise bad("data.quote", "is required: the user's own words that state the price")
+        self.own_turn(call, d["quote"], "quote")
+        if not subscriptions.amount_in(d["quote"], d.get("amount")):
+            raise bad("data.amount", "must be a number the user wrote in quote")
+
+    def subscription_view(self, e, now):
+        """What the model repeats of a saved subscription: code-made price and next renewal."""
+        p = e["payload"]
+        return {"name": p["name"], **subscriptions.facts(p, subscriptions.today_of(self.k, now))}
+
     def iso(self, at):
         return datetime.fromtimestamp(at, self.k.tz()).isoformat() if type(at) in (int, float) else None
 
@@ -656,6 +706,8 @@ class Surface:
         user = call.get("kind") == "user"
         if not user and (kind == "decision" or str(d.get("id") or "").startswith("decision:")):
             raise PermissionError("the decision log is read only in the user's own conversation")
+        if not user and (kind == "subscription" or str(d.get("id") or "").startswith("subscription:")):  # amounts are the user's, and job runs may reach the web
+            raise PermissionError("subscriptions are read only in the user's own conversation")
         view = (lambda e: e) if user else claims.veil(self.k)
         if kind == "trace":
             packet_id, ref = d.get("packet_id"), d.get("ref")
@@ -699,6 +751,10 @@ class Surface:
         elif kind == "candidate":
             rows = [row(e) for e in store.query("candidate", state="logged")
                     if not query or any(query in str(e["payload"].get(f) or "").casefold() for f in journal.SEARCH)]
+        elif kind == "subscription":
+            today = subscriptions.today_of(self.k, self.now())
+            rows = [{**row(e), **subscriptions.facts(e["payload"], today)} for e in reversed(store.query(kind))
+                    if not e["payload"].get("forgotten") and (not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold())]
         elif kind == "opportunity":  # query order is newest first already
             rows = [row(e) for e in store.query("opportunity")
                     if not query or query in json.dumps(e["payload"], ensure_ascii=False).casefold()]
@@ -712,7 +768,8 @@ class Surface:
                 break
             items.append(r)
         more = {"next_offset": offset + len(items)} if offset + len(items) < len(rows) else {}
-        return {"kind": kind, "items": items, "total": len(rows), **more}
+        return {"kind": kind, "items": items, "total": len(rows), **more,
+                **({"summary": subscriptions.summary(self.k, self.now())} if kind == "subscription" else {})}
 
     def entity(self, kind, entity_id):
         e = self.k.store.get(entity_id) or one(self.k.store, kind, entity_id) or self.k.store.get(f"{kind}:{entity_id}")
