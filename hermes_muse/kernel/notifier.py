@@ -503,7 +503,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None, exp
         history = k.store.query("notice", natural_key=old["natural_key"])
         if replaced(k.store, old):
             raise ValueError("this notice has already been superseded; use the latest notice for a new development")
-        if old["payload"].get("topic") in RESERVED_TOPICS and not expires:
+        if old["payload"].get("topic") in RESERVED_TOPICS and not (expires and old["payload"].get("topic") == SUBSCRIPTIONS_TOPIC):
             raise PermissionError("a dormancy question or health follow-up cannot be superseded")
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
