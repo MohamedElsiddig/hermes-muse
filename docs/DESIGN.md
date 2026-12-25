@@ -1381,7 +1381,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /goals/{id}/cancel`, `POST /goals/{id}/reopen`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
+`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /goals/{id}/cancel`, `POST /goals/{id}/reopen`, `POST /findings/{id}/dismiss`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
@@ -1493,6 +1493,10 @@ in chat. Cancel on a cancelled goal returns `unchanged`, on a done goal 409, an 
 while nothing else has written the goal (the mark is `meta.goal_undo`, with the GOAL.md revision); otherwise 409 "reopen
 it in chat", which still works at any time. Both writes re-check GOAL.md under the write lock (`goals.update(only_from=...)`: cancel only from active or waiting, reopen only from cancelled), so a goal marked done in chat meanwhile is never overwritten. Undo only reopens the goal: watches, assignments and unsent questions the cancel already closed are not restored. Forgetting the goal file drops its mark. The goal page shows Cancel goal, an inline confirm, then "Goal cancelled." with
 Undo.
+`POST /findings/{id}/dismiss` is the idea route's twin for findings (shared `_dismiss_action`): it calls kernel
+`records.feedback` with `not_useful`, as chat does (open -> dismissed; repeat `unchanged`; resolved 409; non-finding 404).
+Annual dates are removed with the existing `POST /followups/{ref}` (`drop`, then `undo` within 10 minutes), so the Dates card
+needs no route of its own; both cards ask first for Remove and act directly for Dismiss.
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
 after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`; `POST /checkin` takes an empty body and calls kernel `checkins.request` (Check In Now: 409 with
