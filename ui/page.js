@@ -493,8 +493,8 @@ button.muse-cal-cell:hover{background:var(--muse-hover)}
 .muse-cal-v.soft{font-weight:500;color:var(--muse-muted);font-size:.85rem}
 .muse-cal-v.over{color:var(--cal-red);font-weight:700;font-size:.85rem}
 .muse-cal-up .muse-empty{margin:8px 0}
-/* sheets (dialog; bottom sheet on phones) */
-.muse-cal-dlg{width:min(520px,calc(100vw - 32px));max-height:min(88vh,860px);padding:0;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) * 2);background:var(--color-popover,var(--dt-popover,Canvas));color:var(--muse-fg);box-shadow:0 24px 70px rgba(0,0,0,.35);overflow:auto}
+/* sheets (dialog; bottom sheet on phones); explicit margin and inset because host resets (*{margin:0}) drop the UA centering */
+.muse-cal-dlg{position:fixed;inset:0;margin:auto;width:min(520px,calc(100vw - 32px));max-height:min(88vh,860px);padding:0;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) * 2);background:var(--color-popover,var(--dt-popover,Canvas));color:var(--muse-fg);box-shadow:0 24px 70px rgba(0,0,0,.35);overflow:auto}
 .muse-cal-dlg.wide{width:min(700px,calc(100vw - 32px))}
 .muse-cal-dlg::backdrop{background:rgba(2,10,20,.45)}
 @media (max-width:600px){.muse-cal-dlg,.muse-cal-dlg.wide{width:100%;max-width:100%;max-height:90vh;margin:auto 0 0;border-bottom:0;border-radius:18px 18px 0 0}}
