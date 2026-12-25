@@ -54,11 +54,11 @@ const click = (tree, label) => {
   assert.ok(b, 'button ' + label + ' among ' + buttons(tree).map(text).join(' | '));
   return b.props.onClick({preventDefault() {}});
 };
-// v0.9 R14: commitments, open loops and annual dates are Goals sub-tabs; notices stay in Manage. Their lists keep state across the switch.
+// v0.9 R14: commitments, open loops and annual dates are Planner (was Goals) sub-tabs; notices stay in Manage. Their lists keep state across the switch.
 async function goTo(page, view) {
   let tree = await page.settle();
   if (view === 'Manage') { await click(tree, 'Manage'); return page.settle(); }
-  await click(tree, 'Goals');
+  await click(tree, 'Planner');
   tree = await page.settle();
   const tab = nodes(tree).find(n => n.props.role === 'tab' && text(n).replace(/\s*\d+$/, '') === view);
   assert.ok(tab, 'Goals sub-tab ' + view);
@@ -136,6 +136,8 @@ function api(overrides = {}) {
   return async path => {
     const name = path.slice(1).split(/[/?]/)[0];
     if (name === 'health') return {available: false};
+    // Planner opens on the Calendar (1.0.7), so every page that visits it gets an empty month.
+    if (name === 'calendar') return {month: '2026-12', today: '2026-12-24', current: true, label: 'Remaining this month', totals: [], monthly_equivalent: [], items: [], upcoming: [], empty: true};
     const items = data[name] || [];
     return {items, total: items.length, next_cursor: null, days: 7};
   };
@@ -593,9 +595,7 @@ test('Why trace: goal detail asks for the goal:<slug> entity id', async () => {
     return base(path);
   };
   const page = mount(request, null);
-  let tree = await page.settle();
-  click(tree, 'Goals');
-  tree = await page.settle();
+  let tree = await goTo(page, 'Goals');
   const goalRow = buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Ship it'));
   assert.ok(goalRow);
   await goalRow.props.onClick();
@@ -670,7 +670,7 @@ test('Manage tab loads settings with a loading status, fetches no list, and rend
   const page = mount(request, null);
   let tree = await page.settle();
   assert.deepEqual(buttons(tree).filter(b => b.props.className === 'muse-tab').map(b => b.props['aria-label']),
-    ['Feed', 'Ideas', 'Goals', 'Runs', 'Findings', 'Manage']);
+    ['Feed', 'Ideas', 'Planner', 'Runs', 'Findings', 'Manage']);
   calls.length = 0;
   await click(tree, 'Manage');
   tree = await page.settle();
@@ -1091,6 +1091,36 @@ test('Manage hides the Daily brief card when the server does not allow writing i
     assert.ok(!text(tree).includes('Daily brief'));
     page.unmount();
   }
+});
+
+// 1.0.7: Subscription currency in Settings, a select over the add-subscription list plus the saved value, saved with the How much Save.
+test('Settings: Subscription currency renders a labelled select prefilled with the saved value and Save sends subscription_currency', async () => {
+  const fields = {...deliverySchemas, subscription_currency: {type: 'string', maxLength: 3}};
+  const initial = settingsFull({values: {subscription_currency: 'CHF'}, fields}).preferences;
+  const bodies = [];
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') { bodies.push(opts.body); return {preferences: savedPrefs(initial, opts.body, 'r2')}; }
+    if (path === '/settings') return {profile: 'p', capabilities: {writes: Object.keys(fields)}, preferences: initial};
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const select = () => nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-subscription_currency');
+  assert.ok(select(), 'the currency control renders');
+  assert.equal(select().props['aria-label'], 'Subscription currency');
+  assert.equal(select().props.value, 'CHF', 'prefilled with the saved value');
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['CHF', 'USD', 'EUR', 'GBP', 'AED'], 'the form list plus the saved value');
+  assert.ok(text(tree).includes('Used when a subscription has no currency. Totals are never converted.'));
+  select().props.onChange({target: {value: 'EUR'}});
+  tree = await page.settle();
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['EUR', 'CHF', 'USD', 'GBP', 'AED'], 'the saved value stays pickable while a draft differs');
+  await click(tree, 'Save');
+  tree = await page.settle();
+  assert.deepEqual(bodies, [{expected_revision: 'r1', subscription_currency: 'EUR'}]);
+  assert.equal(select().props.value, 'EUR');
+  page.unmount();
 });
 
 test('Proactive delivery Save sends only changed fields with the shared revision, then clears drafts and advances the revision', async () => {
@@ -4227,7 +4257,7 @@ test('R14: Goals shows six sub-tabs (Calendar, then Follow-ups, first) with coun
   await click(tree, 'Manage');
   tree = await page.settle();
   assert.equal(manageCardByLabel(tree, 'Commitments'), undefined, 'Manage no longer has the commitments card');
-  await click(tree, 'Goals tab');
+  await click(tree, 'Planner tab');
   tree = await page.settle();
   const list = nodes(tree).find(n => n.props.role === 'tablist' && n.props['aria-label'] === 'Goals and reminders');
   assert.deepEqual(nodes(list).filter(n => n.props.role === 'tab').map(text), ['Calendar', 'Follow-ups 0', 'Goals 0', 'Commitments 1', 'Open loops 0', 'Dates 1']);
@@ -5193,9 +5223,7 @@ async function openGoal(status, onPost, extra = {}) {
     return base(path);
   };
   const page = mount(request, null);
-  let tree = await page.settle();
-  click(tree, 'Goals');
-  tree = await page.settle();
+  let tree = await goTo(page, 'Goals');
   await buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Ship it')).props.onClick();
   return {page, posts, bodies, tree: await page.settle()};
 }
@@ -5464,15 +5492,18 @@ const calShow = tree => nodes(tree).find(n => n.props.role === 'radiogroup' && n
 const calOpenRow = (scope, title) => buttons(scope).find(b => b.props.className === 'muse-cal-it' && text(nodes(b).find(n => n.props.className === 'muse-cal-t')) === title).props.onClick();
 const cellFor = (tree, start) => buttons(calSection(tree)).find(b => (b.props['aria-label'] || '').startsWith(start));
 
-test('Calendar: first Goals sub-tab (Goals stays the default view) renders the total, cells and Upcoming from GET /calendar', async () => {
+test('Calendar: the Planner tab (no badge) opens on its first sub-tab, Calendar, and renders the total, cells and Upcoming from GET /calendar', async () => {
   const {request, calls} = calApi();
   const page = mount(request, null);
-  let tree = await goTo(page, 'Goals');
+  let tree = await page.settle();
+  assert.ok(!calls.gets.some(p => p.startsWith('/calendar')), 'the calendar loads only when opened');
+  const top = buttons(tree).find(b => b.props.className === 'muse-tab' && b.props['aria-label'] === 'Planner');
+  assert.equal(text(top), 'Planner', 'Planner shows no count badge; its sub-tabs count their own lists');
+  await click(tree, 'Planner');
+  tree = await page.settle();
   const tabs = nodes(nodes(tree).find(n => n.props['aria-label'] === 'Goals and reminders')).filter(n => n.props.role === 'tab');
   assert.equal(text(tabs[0]), 'Calendar');
-  assert.equal(tabs[2].props['aria-selected'], true, 'Goals is still the view the tab opens on');
-  assert.ok(!calls.gets.some(p => p.startsWith('/calendar')), 'the calendar loads only when opened');
-  tree = await goTo(page, 'Calendar');
+  assert.equal(tabs[0].props['aria-selected'], true, 'Planner opens on the Calendar (1.0.7)');
   assert.deepEqual(calls.gets.filter(p => p.startsWith('/calendar') || p === '/logos.json'), ['/calendar', '/logos.json']);
   const cal = calSection(tree);
   assert.equal(text(nodes(cal).find(n => n.props.className === 'muse-cal-amount')), '$17.99');
