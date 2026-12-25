@@ -5598,7 +5598,9 @@ test('Calendar: Track as subscription opens Add with the name and date only and 
 });
 
 test('Calendar: a goal deadline opens the goal, marks it done with evidence, or cancels after a confirm (Undo reopens)', async () => {
-  const {request, calls} = calApi({onPost: () => ({result: 'applied'})});
+  // The goal routes answer done/cancelled with a 10-minute undo_until, reopened, or unchanged.
+  const {request, calls} = calApi({onPost: path => path.endsWith('/reopen') ? {result: 'reopened', id: 'ship-report'}
+    : {result: path.endsWith('/done') ? 'done' : 'cancelled', id: 'ship-report', undo_until: Date.now() / 1000 + 600}});
   const page = mount(request, null);
   let tree = await goTo(page, 'Calendar');
   await calOpenRow(tree, 'Ship the report'); tree = await page.settle();
@@ -5619,7 +5621,7 @@ test('Calendar: a goal deadline opens the goal, marks it done with evidence, or 
   await click(calDialog(tree), 'Undo: Ship the report'); tree = await page.settle();
   assert.deepEqual(calls.posts.at(-1), {path: '/goals/ship-report/reopen', body: undefined, method: 'POST'});
   page.unmount();
-  const second = calApi({onPost: () => ({result: 'applied'})}), page2 = mount(second.request, null);
+  const second = calApi({onPost: () => ({result: 'cancelled', id: 'ship-report', undo_until: Date.now() / 1000 + 600})}), page2 = mount(second.request, null);
   tree = await goTo(page2, 'Calendar');
   await calOpenRow(tree, 'Ship the report'); tree = await page2.settle();
   await click(calDialog(tree), 'Cancel goal'); tree = await page2.settle();
@@ -5627,6 +5629,15 @@ test('Calendar: a goal deadline opens the goal, marks it done with evidence, or 
   await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Cancel goal'); tree = await page2.settle();
   assert.deepEqual(second.calls.posts.at(-1), {path: '/goals/ship-report/cancel', body: undefined, method: 'POST'});
   page2.unmount();
+  // Already closed elsewhere: the server says unchanged and the sheet says so, with no Undo.
+  const third = calApi({onPost: () => ({result: 'unchanged', id: 'ship-report'})}), page3 = mount(third.request, null);
+  tree = await goTo(page3, 'Calendar');
+  await calOpenRow(tree, 'Ship the report'); tree = await page3.settle();
+  await click(calDialog(tree), 'Cancel goal'); tree = await page3.settle();
+  await click(nodes(calDialog(tree)).find(n => n.props.className === 'muse-confirm'), 'Cancel goal'); tree = await page3.settle();
+  assert.match(text(calDialog(tree)), /No change\./);
+  assert.ok(!buttonIn(calDialog(tree), 'Undo: Ship the report'));
+  page3.unmount();
 });
 
 test('Calendar Manage: the renewals switch, stats, 12 bars, create, update only changed fields, pause with Undo, and Forget after a confirm', async () => {

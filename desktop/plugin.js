@@ -2842,7 +2842,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         ...[[0, '#8d929b'], [.35, '#f7f8fa'], [.7, '#cdd0d6'], [1, '#979ca5']].map(([o, c]) => h('stop', {key: o, offset: o, stopColor: c}))))),
       ...Array.from({length: 12}, (_, i) => h('svg', {key: i, viewBox: '0 0 9 26'}, h('ellipse', {cx: 4.5, cy: 20.6, rx: 2.7, ry: 2.1, fill: 'var(--cal-hole)'}),
         h('rect', {x: 1.6, y: 1, width: 5.8, height: 20, rx: 2.9, fill: 'url(#muse-cal-ring)', stroke: 'var(--cal-ring-edge)', strokeWidth: .8}))));
-    const calResult = (res, kind) => !res ? '' : res.result && res.result !== 'applied' && res.result !== 'changed' ? 'No change.'
+    const calResult = (res, kind) => !res ? '' : res.result === 'unchanged' ? 'No change.'
       : res.verb === 'snooze' ? 'Snoozed' + (res.until ? ' until ' + museTime(res.until, true) : '') + '.'
       : res.verb === 'drop' ? (kind === 'date' ? 'Removed.' : 'Dropped.') : res.verb === 'cancel' ? 'Goal cancelled.' : res.verb === 'goal_done' ? 'Goal marked done.'
       : res.verb === 'paused' ? 'Paused.' : res.verb === 'cancelled' ? 'Cancelled.' : 'Done.';
@@ -2870,7 +2870,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         acts = [can('drop') && act('Remove', () => ask('drop:' + i.ref))];
       }
       if (res) {
-        const undo = canWrite && (i.kind === 'goal' || res.undo_until * 1000 > Date.now());  // a closed goal can always reopen
+        const undo = canWrite && res.undo_until * 1000 > Date.now();
         acts = [h('span', {key: 'said', role: 'status', className: 'muse-sub', style: {margin: '0 auto 0 0'}}, calResult(res, i.kind)),
           undo && act('Undo', () => i.kind === 'goal' ? goal('reopen') : follow('undo'), 'secondary', {'aria-label': 'Undo: ' + i.title})];
       } else if (confirm === 'drop:' + i.ref) {
