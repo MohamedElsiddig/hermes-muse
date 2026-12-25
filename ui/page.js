@@ -310,8 +310,8 @@ const MUSE_CSS = `
 .muse-fence>.muse-toggle-row{border-top:0}
 /* 11 Permissions save bar: the note wraps instead of the buttons; both buttons stay together
    at the right edge, as in the delivery bar. */
-:is(.muse-fence,.muse-briefing) .muse-savebar{justify-content:flex-end}
-:is(.muse-fence,.muse-briefing) .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
+:is(.muse-fence,.muse-briefing,.muse-delivery) .muse-savebar{justify-content:flex-end}
+:is(.muse-fence,.muse-briefing,.muse-delivery) .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
 /* 12 the added-commands and added-tools headings: the Add button sits at the right of its heading (actions top right). */
 .muse-fence-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:20px 0 4px}
 .muse-fence-head>h4{margin:0}
