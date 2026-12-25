@@ -375,6 +375,44 @@ def goals_part(base):
           and ask_after == "withdrawn" and watch_after == "stopped" and step[0]["withdrawn"] == 1,
           {"cancelled": cancelled.json(), "again": again.json(), "file": file_after["status"], "mirror": mirror_after,
            "ask": ask_after, "watch": watch_after})
+    # the race: the route decided on the mirror, then chat changed the goal; the write re-checks GOAL.md under the lock
+    real_get = k.store.get
+
+    def stale_mirror(slug_, state):
+        row = dict(real_get(f"goal:{slug_}"), state=state)
+        k.store.get = lambda i: row if i == f"goal:{slug_}" else real_get(i)
+
+    def refused(fn, *args):
+        try:
+            fn(*args)
+        except ValueError as exc:
+            return str(exc)
+        finally:
+            k.store.get = real_get
+    race_slug, reopened_slug, forgotten = mk("Races chat"), mk("Reopened in chat"), mk("Forgotten goal")
+    goals.update(k, race_slug, {"status": "done", "evidence": "shipped"}, by="user", now=t0)
+    stale_mirror(race_slug, "active")  # mirror still says active
+    racing_cancel = refused(goals.cancel_here, k, race_slug, t0)
+    goals.update(k, reopened_slug, {"status": "cancelled"}, by="user", now=t0)
+    goals.update(k, reopened_slug, {"status": "active"}, by="user", now=t0)  # reopened in chat after a cancel
+    k.store.set_meta("goal_undo", {reopened_slug: {"at": t0, "revision": goals.read(home, reopened_slug)[0]["revision"]},
+                                   "old-slug": {"at": t0 - 5 * goals.UNDO, "revision": 1}})
+    stale_mirror(reopened_slug, "cancelled")
+    racing_reopen = refused(goals.reopen_here, k, reopened_slug, t0 + 1)
+    check("D47 the write re-checks GOAL.md under the lock: a goal done in chat after the mirror check stays done; a goal already open "
+          "again is not reopened over",
+          racing_cancel is not None and "done" in racing_cancel and goals.read(home, race_slug)[0]["status"] == "done"
+          and racing_reopen is not None and "cancelled" in racing_reopen
+          and goals.read(home, reopened_slug)[0]["status"] == "active",
+          {"cancel": racing_cancel, "reopen": racing_reopen})
+    goals.cancel_here(k, forgotten, t0)
+    marks = k.store.meta("goal_undo", {})
+    forget_rel = f"workspace/goals/{forgotten}/GOAL.md"
+    __import__(api._package + ".kernel.records", fromlist=["forget_content"]).forget_content(
+        k, forget_rel, api._content.revision(api._content.Files(home).read(forget_rel)), now=t0)
+    check("D47 cancel prunes marks past their window, and forgetting the goal file drops its Undo mark",
+          "old-slug" not in marks and forgotten in marks and forgotten not in k.store.meta("goal_undo", {}),
+          [sorted(marks), sorted(k.store.meta("goal_undo", {}))])
     check("D47 goal reopen: cancelled -> active inside 10 minutes of a Dashboard cancel, repeat unchanged; 409 after the window and for a chat cancel",
           undone.status_code == 200 and undone.json() == {"result": "reopened", "id": slug}
           and undone_twice.json() == {"result": "unchanged", "id": slug}

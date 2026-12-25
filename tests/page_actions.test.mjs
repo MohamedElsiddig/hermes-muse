@@ -5164,12 +5164,12 @@ test('Checks editor: edit, a used name, remove, a withdrawn read and the 10-chec
 });
 
 // v1.0.1 D47: Cancel goal on the goal page, with a confirm and a 10-minute Undo.
-async function openGoal(status, onPost) {
+async function openGoal(status, onPost, extra = {}) {
   const base = api({goals: [{id: 'ship-it', title: 'Ship it', status}]});
   const posts = [];
   const request = async (path, scope, options) => {
     if (options && path.startsWith('/goals/ship-it/')) { posts.push(path); return onPost(path); }
-    if (path.startsWith('/goals/ship-it')) return {kind: 'goal', id: 'ship-it', revision: 'r1', metadata: {title: 'Ship it', status}, body: 'body', next_offset: null};
+    if (path.startsWith('/goals/ship-it')) return {kind: 'goal', id: 'ship-it', revision: 'r1', metadata: {title: 'Ship it', status, ...extra}, body: 'body', next_offset: null};
     return base(path);
   };
   const page = mount(request, null);
@@ -5227,6 +5227,14 @@ test('Cancel goal: a refused cancel shows the alert and keeps the button; done a
   for (const status of ['done', 'cancelled']) {
     const g = await openGoal(status, () => ({}));
     assert.ok(!labels(g.tree).some(l => l.startsWith('Cancel goal')), status + ' goals cannot be cancelled');
+    g.page.unmount();
+  }
+});
+
+test('Cancel goal: a goal waiting on the user (status active, waiting_user, or a status named waiting) can be cancelled too', async () => {
+  for (const [status, extra] of [['active', {waiting_user: true}], ['waiting', {}]]) {
+    const g = await openGoal(status, () => ({}), extra);
+    assert.ok(labels(g.tree).includes('Cancel goal'), JSON.stringify([status, extra]));
     g.page.unmount();
   }
 });
