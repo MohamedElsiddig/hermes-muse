@@ -1,5 +1,9 @@
 # Unreleased
 
+- Planner tab (feat, UI): the top tab "Goals" is now **Planner** on the Dashboard and Desktop (its sub-tabs are unchanged: Calendar, Follow-ups, Goals, Commitments, Open loops, Dates). It has no count badge any more, since it holds several lists and each sub-tab shows its own count. The internal tab id and every route stay the same.
+- Planner opens on Calendar (feat, UI): the first open of the tab lands on the Calendar sub-tab instead of Goals; the last sub-tab you picked is kept while the page stays open.
+- Subscription currency in Settings (feat, UI): Manage → Settings → How much has a Subscription currency select (the add-subscription form's list plus your current value), saved with that group's Save through `PUT /preferences`. "Used when a subscription has no currency. Totals are never converted."
+
 # 1.0.6 — Calendar layout fixes: the sheets sit centered on desktop, and the add form keeps every field in its column (2026-12-25)
 
 - Calendar sheets (fix): the Calendar sheets are centered on desktop under the Hermes Dashboard's CSS reset (the dialog sets its own `margin:auto`, `inset:0` and `position:fixed` instead of relying on the browser default the reset removes); the phone bottom sheet is unchanged.
