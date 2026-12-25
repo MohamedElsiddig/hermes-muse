@@ -62,11 +62,11 @@ The Dashboard and Desktop page lets you choose a profile and browse its Feed, Id
 hermes plugins install MohamedElsiddig/hermes-muse --enable
 ```
 
-Installation uses the selected profile (`hermes -p <profile> plugins install …`); each enabled profile has its own state, jobs and delivery. If you maintain explicit `platform_toolsets` lists, include `muse` where you use the plugin. First load registers one Skill, two tools (`muse_manage`, `muse_job`), seven hooks and one system prompt section, creates Muse's background jobs (listed under How it works) and the `muse-health` check, and adds missing content files from `templates/` without overwriting anything. Start a new conversation to load the prompt section.
+Installation uses the selected profile (`hermes -p <profile> plugins install …`); each enabled profile has its own state, jobs and delivery. If you maintain explicit `platform_toolsets` lists, include `muse` where you use the plugin. First load registers one Skill, two tools (`muse_manage`, `muse_job`), six hooks (seven with `ingest` on) and one system prompt section, creates Muse's background jobs (listed under How it works) and the `muse-health` check, and adds missing content files from `templates/` without overwriting anything. Start a new conversation to load the prompt section.
 
 ## First run
 
-On a new profile the assistant asks about five things once, in your first chat: waking hours and time zone, how chatty to be (Quiet, Normal or Chatty), which helpers to switch on, which sources to use, and where notices go. Nothing is written if you skip it, and "set me up again" repeats it. Muse then works quietly in the background; most days you hear from it only through the Briefing and reminders.
+On a new profile the assistant asks about five things once, in your first chat: waking hours (in your Hermes time zone), how chatty to be (Quiet, Normal or Chatty), which helpers to switch on (Briefing, deadline runway, reply tracking, meeting prep, the interactive assistant), which sources to use, and where notices go. Nothing is written if you skip it, and "set me up again" repeats it. Muse then works quietly in the background; most days you hear from it only through the Briefing and reminders.
 
 ## Cost control
 
@@ -83,7 +83,6 @@ Muse's background checks (looking for new mail and messages, reading your chats 
 - All state stays in the profile (`<profile home>/muse/`). No telemetry. See [SECURITY.md](SECURITY.md).
 
 ### Requirements
-
 
 - Hermes Agent 0.22.3 or later (`requires_hermes: ">=0.22.3"` in `plugin.yaml`). Hermes itself needs Python 3.14.
 - Tested on Hermes 0.22.5 only: CI pins that release and runs the full acceptance set against it.

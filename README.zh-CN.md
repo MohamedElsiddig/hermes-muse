@@ -62,11 +62,11 @@ Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goal
 hermes plugins install MohamedElsiddig/hermes-muse --enable
 ```
 
-安装作用于所选 profile（`hermes -p <profile> plugins install …`），每个启用的 profile 有独立的状态、job 和投递。如果你维护了显式的 `platform_toolsets` 列表，请在使用插件处加入 `muse`。首次加载注册 1 个 Skill、2 个工具（`muse_manage`、`muse_job`）、7 个 hook 和 1 个系统提示词段，创建 Muse 的后台 job 和 `muse-health` 检查，并从 `templates/` 补齐缺失的内容文件，不覆盖任何已有文件。开启新对话以加载提示词段。
+安装作用于所选 profile（`hermes -p <profile> plugins install …`），每个启用的 profile 有独立的状态、job 和投递。如果你维护了显式的 `platform_toolsets` 列表，请在使用插件处加入 `muse`。首次加载注册 1 个 Skill、2 个工具（`muse_manage`、`muse_job`）、6 个 hook（开启 `ingest` 时为 7 个） 和 1 个系统提示词段，创建 Muse 的后台 job 和 `muse-health` 检查，并从 `templates/` 补齐缺失的内容文件，不覆盖任何已有文件。开启新对话以加载提示词段。
 
 ## 首次运行
 
-新 profile 的第一次聊天里，助手会一次性问五件事：觉醒时段和时区、说话多少（Quiet、Normal、Chatty）、要开哪些助手、用哪些来源、通知送到哪里。跳过则什么都不写；说“set me up again”可重新来一遍。之后 Muse 在后台安静工作，多数日子你只会通过 Briefing 和提醒听到它。
+新 profile 的第一次聊天里，助手会一次性问五件事：觉醒时段（按 Hermes 的时区）、说话多少（Quiet、Normal、Chatty）、要开哪些助手（Briefing、截止日跑道、回复追踪、会前准备、交互式助手）、用哪些来源、通知送到哪里。跳过则什么都不写；说“set me up again”可重新来一遍。之后 Muse 在后台安静工作，多数日子你只会通过 Briefing 和提醒听到它。
 
 ## 成本控制
 

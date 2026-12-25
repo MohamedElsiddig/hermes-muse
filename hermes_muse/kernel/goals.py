@@ -178,7 +178,7 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY, only_from=
 
     def mutate(record, body):
         if only_from and state_of(record) not in only_from:
-            raise ValueError(f"goal is {state_of(record)}, not {' or '.join(only_from)}")
+            raise ValueError(f"goal is {state_of(record) or 'unmanaged'}, not {' or '.join(only_from)}")
         for field in allowed - {"progress_note", "assessment", "research"}:
             if field in changes:
                 record[field] = changes[field]
