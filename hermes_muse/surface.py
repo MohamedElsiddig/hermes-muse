@@ -202,7 +202,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 

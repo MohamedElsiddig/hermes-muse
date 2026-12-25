@@ -249,6 +249,8 @@ const MUSE_CSS = `
 .muse-delivery span.muse-limit .muse-stepper>.muse-input{order:2;width:3.5rem;padding:0 4px 0 6px;border:0;border-left:1px solid var(--muse-border);background:transparent;text-align:right}
 .muse-delivery span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;min-width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
 .muse-delivery span.muse-limit .muse-stepper>button:last-child{order:4}
+/* the token cap's unit ("M tokens") is wider than "a day": a narrower box keeps its stepper the same width as the other rows' */
+.muse-delivery span.muse-limit .muse-stepper>#muse-pref-token_daily_max{width:2.75rem}
 /* the box clips overflow, so draw the focus ring inside the button or input */
 .muse-delivery span.muse-limit .muse-stepper>button,.muse-delivery span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
 /* Chrome/Safari reserve room for the native spin arrows (they clipped "180"); − and + replace them, as -moz-appearance:textfield already does in Firefox. */
@@ -738,11 +740,12 @@ const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinar
   time_sensitive_per_day:'Time-sensitive notices a day', urgent_per_day:'Urgent notices a day', blocked_topics:'Topics to keep quiet',
   daily_max:'Muse\'s own messages a day', min_gap_minutes:'Time between messages', bundle_max:'Notices in one message',
   topic_pause_after:'Rest a topic I keep ignoring', topic_pause_days:'Days a topic rests',
-  background_model:'Background model', background_provider:'Background provider'};
+  background_model:'Background model', background_provider:'Background provider', token_daily_max:'Daily token cap'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
 const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];  // free-text settings: trimmed, no spaces, blank = off
 const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
   background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
+  token_daily_max:'Most tokens Muse\'s background checks may use in a day. When reached, they pause until midnight; reading your messages, delivery and your own chats keep working. Leave No limit to never pause. Health warns if no usage is recorded.',
   start_hour:'Outside these hours Muse holds notices until morning.',
   daily_max:'Things Muse spots on its own. Your reminders, dates and the Briefing don\'t count.',
   min_gap_minutes:'Muse bundles what it finds and waits at least this long before the next message.',
@@ -753,7 +756,10 @@ const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routin
   topic_pause_days:'8 to 90 days. “Not useful” and “Stop” always rest a topic for 30 days.',
   blocked_topics:'Muse never notifies you about these.'};
 const MUSE_UNITS = {daily_max:'a day', ordinary_per_day:'a day', time_sensitive_per_day:'a day', urgent_per_day:'a day',
-  topic_pause_after:'ignored', topic_pause_days:'days', bundle_max:'notices'};
+  topic_pause_after:'ignored', topic_pause_days:'days', bundle_max:'notices', token_daily_max:'M tokens'};
+// Fields typed in a larger unit than they are stored in: the box shows millions of tokens (0.5 allowed), the file keeps raw tokens.
+const MUSE_SCALE = {token_daily_max: 1e6};
+const MUSE_ZERO_NONE = ['daily_max', 'token_daily_max'];  // 0 means no limit, so these have no Off
 const MUSE_GAPS = [[0,'No wait'],[15,'15 minutes'],[30,'30 minutes'],[60,'1 hour'],[120,'2 hours'],[180,'3 hours'],[240,'4 hours'],
   [360,'6 hours'],[720,'12 hours'],[1440,'24 hours']];
 // R12 presets (decisions.md Q4): normal = the shipped defaults; null = no limit.
@@ -791,12 +797,12 @@ function museSummaryText(values, writes) {
 }
 // Limit choices a field's schema allows: daily_max reads 0 as no limit, so it has no Off.
 function museLimitChoices(name, schema) {
-  if (name === 'daily_max') return ['none', 'upto'];
+  if (MUSE_ZERO_NONE.includes(name)) return ['none', 'upto'];
   return [...(museIsNullable(schema) ? ['none'] : []), 'upto', ...(schema && schema.minimum === 0 ? ['off'] : [])];
 }
 function museLimitMode(name, raw) {
   const t = String(raw === null || raw === undefined ? '' : raw).trim();
-  return t === '' ? 'none' : t === '0' ? (name === 'daily_max' ? 'none' : 'off') : 'upto';
+  return t === '' ? 'none' : t === '0' ? (MUSE_ZERO_NONE.includes(name) ? 'none' : 'off') : 'upto';
 }
 function museLocalMidnight(now, days) { const d = new Date(now * 1000); d.setHours(24 * (days || 0), 0, 0, 0); return d.getTime() / 1000; }
 // Open commitments due before the next local midnight, overdue ones included; no due date never counts.
@@ -823,6 +829,7 @@ const MUSE_FIELD_HINTS = {start_hour:'Waking window opens at this hour; outside 
   ordinary_per_day:'Blank = unlimited; 0 = off.', time_sensitive_per_day:'Blank = unlimited; 0 = off.',
   urgent_per_day:'0 = off; urgent notices may skip quiet hours.', blocked_topics:'Topics Muse must not notify about.',
   daily_max:'Notices Muse raises on its own; reminders do not count. Blank or 0 = no limit.',
+  token_daily_max:'In millions of tokens; 0.5 is 500,000. Blank or 0 = no limit.',
   min_gap_minutes:'Wait between two such messages; 0 = no wait.', bundle_max:'The rest wait for the next message.',
   topic_pause_after:'0 = never pause for this.',
   topic_pause_days:'At least 8, as any delivered topic already rests 7. For topics you ignore; “not useful” and “stop” still pause for 30 days.'};
@@ -847,7 +854,7 @@ function museSavedTopics(prefs) {
 }
 function museSavedText(prefs, name) {
   const value = museSavedValue(prefs, name);
-  return value === null || value === undefined ? '' : String(value);
+  return value === null || value === undefined ? '' : String(MUSE_SCALE[name] && typeof value === 'number' ? value / MUSE_SCALE[name] : value);
 }
 function museInitialDrafts(prefs) {
   const fields = prefs && prefs.fields && typeof prefs.fields === 'object' && !Array.isArray(prefs.fields) ? prefs.fields : {};
@@ -872,6 +879,12 @@ function museParseNumber(name, schema, raw) {
   if (text === '') {
     if (museIsNullable(schema)) return {ok: true, value: null};
     return {ok: false, error: museRangeText(schema, label)};
+  }
+  const scale = MUSE_SCALE[name];
+  if (scale) {
+    const value = /^\d+(?:\.\d+)?$/.test(text) ? Math.round(Number(text) * scale) : NaN;
+    return Number.isSafeInteger(value) && value >= (schema.minimum || 0) && value <= schema.maximum ? {ok: true, value}
+      : {ok: false, error: label + ' must be a number of millions between ' + (schema.minimum || 0) / scale + ' and ' + schema.maximum / scale + ', for example 0.5.'};
   }
   if (!/^-?\d+(?:\.0+)?$/.test(text)) return {ok: false, error: museRangeText(schema, label)};
   const value = Number(text);
@@ -2648,18 +2661,18 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             // The number input stays the real control (typing, validation and errors unchanged); − and + only step it.
             function numberControl(name, off) {
               const info = fieldInfo[name], dis = disabled || Boolean(off), schema = info.schema, inputId = 'muse-pref-' + name, hintId = inputId + '-hint';
-              const step = name === 'min_gap_minutes' ? 15 : 1, cur = info.parsed.ok && typeof info.parsed.value === 'number' ? info.parsed.value : null;
+              const scale = MUSE_SCALE[name] || 1, step = name === 'min_gap_minutes' ? 15 : scale, cur = info.parsed.ok && typeof info.parsed.value === 'number' ? info.parsed.value : null;
               const bump = d => {
                 const base = cur === null ? (typeof schema.minimum === 'number' ? schema.minimum : 0) : cur + d;
-                updateNumberDraft(name, String(Math.min(typeof schema.maximum === 'number' ? schema.maximum : Infinity, Math.max(typeof schema.minimum === 'number' ? schema.minimum : 0, base))));
+                updateNumberDraft(name, String(Math.min(typeof schema.maximum === 'number' ? schema.maximum : Infinity, Math.max(typeof schema.minimum === 'number' ? schema.minimum : 0, base)) / scale));
               };
               return h('span', {key: name, className:'muse-field' + (off ? ' muse-idle' : '')},
                 h('label', {htmlFor: inputId, className:'muse-sr'}, museFieldLabel(name)),
                 h('span', {className:'muse-limit'},
                   h('span', {className:'muse-stepper'},
                     h('button', {type:'button', disabled: dis || (cur !== null && cur <= schema.minimum), 'aria-label':'Decrease ' + museFieldLabel(name), onClick: () => bump(-step)}, '−'),
-                    h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: schema.minimum, max: schema.maximum,
-                      step: 1, inputMode:'numeric', disabled: dis, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + inputId + '-error',
+                    h('input', {id: inputId, className:'muse-input', type:'number', value: info.raw, min: scale === 1 ? schema.minimum : schema.minimum / scale, max: scale === 1 ? schema.maximum : schema.maximum / scale,
+                      step: scale === 1 ? 1 : 'any', inputMode: scale === 1 ? 'numeric' : 'decimal', disabled: dis, 'aria-describedby': info.parsed.ok ? hintId : hintId + ' ' + inputId + '-error',
                       'aria-invalid': info.parsed.ok ? undefined : true, onChange: e => updateNumberDraft(name, e.target.value)}),
                     h('button', {type:'button', disabled: dis || (cur !== null && cur >= schema.maximum), 'aria-label':'Increase ' + museFieldLabel(name), onClick: () => bump(step)}, '+')),
                   (MUSE_UNITS[name] || name === 'min_gap_minutes') && h('span', {className:'muse-unit'}, name === 'min_gap_minutes' ? (cur === null ? 'min' : museGapText(cur)) : MUSE_UNITS[name])),
@@ -2668,7 +2681,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const limitNode = name => {
               const info = fieldInfo[name], choices = museLimitChoices(name, info.schema), mode = museLimitMode(name, info.raw);
               const text = {none: name === 'topic_pause_after' ? 'Never' : 'No limit', upto: name === 'topic_pause_after' ? 'After' : 'Up to', off: name === 'topic_pause_after' ? 'Never' : 'Off'};
-              const fallback = String(MUSE_PACE.normal[name] || museSavedValue(prefs, name) || info.schema.default || 1);
+              const fallback = MUSE_SCALE[name] ? (museSavedValue(prefs, name) ? museSavedText(prefs, name) : '1')
+                : String(MUSE_PACE.normal[name] || museSavedValue(prefs, name) || info.schema.default || 1);
               const pick = v => updateNumberDraft(name, v === 'none' ? noneRaw(name) : v === 'off' ? '0' : mode === 'upto' ? info.raw : fallback);
               const radios = choices.length > 1 && h('div', {role:'radiogroup', 'aria-label': museFieldLabel(name), className:'muse-limit'},
                 ...choices.map(v => h('button', {key: v, type:'button', role:'radio', className:'muse-choice', 'aria-checked': mode === v, disabled, onClick: () => pick(v)}, text[v])));
@@ -2680,7 +2694,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
             const paceNode = paceFields.length > 0 && setRow('pace', 'Pace', 'Quiet: one message a day at most, 4 h apart. Normal: up to 3, 3 h apart. Chatty: up to 6, 1 h apart.',
               seg('Pace', [['quiet', 'Quiet'], ['normal', 'Normal'], ['chatty', 'Chatty'], ['custom', 'Custom']], draftPace,
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
-            const LIMITS = ['daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
+            const LIMITS = ['daily_max', 'token_daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
             const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n));
             const textNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name],
               h('span', {className:'muse-field muse-text'}, h('input', {id:'muse-pref-' + name, className:'muse-input', type:'text', value: fieldInfo[name].raw, maxLength: 200, disabled,
