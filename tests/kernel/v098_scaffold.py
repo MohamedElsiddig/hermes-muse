@@ -18,8 +18,8 @@ def part_v098_scaffold(base):
 
     # -- the dated kind ---------------------------------------------------------------------------
     m = MACHINES["dated"]
-    check("v098 kind `dated`: 28 kinds, SCHEMA stays 1; upcoming exits to expired by a code-set deadline, done/dismissed/expired are end states",
-          len(MACHINES) == 28 and store_module.SCHEMA == 1 and m.initial == "upcoming" and m.ttl == {"upcoming": (None, "expired")}
+    check("v098 kind `dated`: 29 kinds (28 before `subscription`), SCHEMA stays 1; upcoming exits to expired by a code-set deadline, done/dismissed/expired are end states",
+          len(MACHINES) == 29 and store_module.SCHEMA == 1 and m.initial == "upcoming" and m.ttl == {"upcoming": (None, "expired")}
           and {e for e in m.edges} == {("upcoming", "done"), ("upcoming", "dismissed"), ("upcoming", "expired")}, len(MACHINES))
     key = store_keys.dated_key("mail:work", "u1", "trial_ends")
     check("v098 keys: dated key is stable per source, upstream id and type; notice keys read dated:<hex>:<lead>, touch:<h>:<day>, decision:<h>:<day>",

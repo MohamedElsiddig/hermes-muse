@@ -1350,7 +1350,7 @@ def part_quieting(base):
     topic_cat = {"health": notifier.HEALTH_TOPIC, "fade": notifier.FADE_TOPIC, "brief": notifier.BRIEF_TOPIC,
                  "dates": notifier.DATES_TOPIC, "commitment": notifier.COMMITMENT_TOPIC,
                  "commitment_suggestion": notifier.COMMITMENT_SUGGESTION_TOPIC, "research": notifier.RESEARCH_TOPIC, "ingest": notifier.INGEST_TOPIC, "open_loop": notifier.LOOP_TOPIC,
-                 "checkin": notifier.CHECKIN_TOPIC, "meeting": notifier.MEETING_TOPIC}
+                 "checkin": notifier.CHECKIN_TOPIC, "meeting": notifier.MEETING_TOPIC, "subscription": notifier.SUBSCRIPTIONS_TOPIC}
 
     def new_kernel(name, **overrides):
         clock = [T0]
@@ -1400,7 +1400,7 @@ def part_quieting(base):
     mapped = [(notifier.category(p), want) for p, want in cat_cases]
     check("K6 category: code topics map by topic; model notices map assignment before goal, then feed, else patrol",
           all(got == want for got, want in mapped)
-          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop", "checkin", "meeting"}
+          and set(notifier.CODE_CATEGORIES) == {"health", "fade", "brief", "dates", "commitment", "commitment_suggestion", "research", "ingest", "open_loop", "checkin", "meeting", "subscription"}
           and tuple(notifier.MODEL_CATEGORIES) == ("assignment", "goal", "feed", "lookback", "patrol")
           and notifier.FEEDBACK_VALUES == ("useful", "not_useful", "stop")
           and notifier.FEEDBACK_CAP == 100 and notifier.LEARN_WINDOW == 30 * D,

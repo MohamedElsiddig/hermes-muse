@@ -1,0 +1,473 @@
+"""Kernel acceptance part: 1.0.3 subscriptions (the maths and the build brief's fixture, reminders, the F10 overlap, the Briefing line,
+forget and revive, CSV import and export), synthetic data only; today is frozen at 2026-12-24, Asia/Dubai."""
+import csv
+import io
+from datetime import date
+from zoneinfo import ZoneInfo
+
+from kernel._common import *  # noqa: E402,F401,F403
+
+DUBAI = ZoneInfo("Asia/Dubai")
+
+
+def part_subscriptions(base):
+    from hermes_muse.content_io import DomainError
+    from hermes_muse.kernel import brief, dated, subscriptions as subs
+    from hermes_muse.kernel.common import one
+
+    def local(y, m, d, hour=12):
+        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+
+    clock = [local(2026, 12, 24)]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        host = FakeHost(lambda: clock[0])
+        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
+        return Kernel(make_home(base / name, {"subscriptions": True, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0]), host
+
+    def add(k, name, amount, day, unit="month", count=1, now=None, **more):
+        return subs.add(k, {"name": name, "amount": amount, "interval_count": count, "interval_unit": unit, "next_date": day, **more},
+                        source="chat", now=now or clock[0])[0]
+
+    def rule(anchor, unit="month", count=1, amount=1000, currency="USD"):
+        a = date.fromisoformat(anchor)
+        return {"anchor": anchor, "anchor_day": a.day, "interval_unit": unit, "interval_count": count, "amount_minor": amount, "currency": currency}
+
+    def refused(fn, field):
+        try:
+            fn()
+        except subs.FieldError as exc:
+            return exc.field == field and field in str(exc)
+        return False
+
+    def reminders(k):
+        return [n for n in k.store.query("notice") if n["payload"].get("topic") == notifier.SUBSCRIPTIONS_TOPIC]
+
+    # -- the brief's fixture: four monthly USD rows, today 24 Dec -------------------------------------------
+    k, host = world("fixture")
+    for name, amount, day in (("Spotify", "12.99", "2026-12-18"), ("Figma", "16.00", "2026-12-21"), ("Dropbox", "11.99", "2026-12-24"),
+                              ("Netflix", "17.99", "2026-12-28")):
+        add(k, name, amount, day)
+    s = subs.summary(k, clock[0])
+    check("subs fixture: December remaining $29.98, monthly equivalent $58.97, upcoming Dropbox then Netflix, next renewal Dropbox today",
+          s["label"] == "Remaining this month" and [t["text"] for t in s["totals"]] == ["USD 29.98"]
+          and [t["text"] for t in s["monthly_equivalent"]] == ["USD 58.97"] and [u["name"] for u in s["upcoming"]] == ["Dropbox", "Netflix"]
+          and s["next_renewal"]["name"] == "Dropbox" and s["next_renewal"]["date"] == "2026-12-24", s)
+    ps, today = [e["payload"] for e in subs.active(k)], date(2026, 12, 24)
+    jan = subs.month_total(ps, 2027, 1, today)
+    check("subs fixture: January is due $58.97 on Jan 18, 21, 24 and 28; going back to December gives $29.98 again",
+          jan == ("Due in January", {"USD": 5897}) and sorted(d.day for p in ps for d in subs.occurrences(p, date(2027, 1, 1), date(2027, 2, 1))) == [18, 21, 24, 28]
+          and subs.month_total(ps, 2026, 12, today) == ("Remaining this month", {"USD": 2998}), jan)
+    check("subs fixture: a month before the first renewal is empty (nothing before the anchor), and a past month counts whole",
+          subs.month_total(ps, 2026, 11, today) == ("Paid in November", {}) and subs.month_total(ps, 2026, 12, date(2027, 1, 5)) == ("Paid in December", {"USD": 5897}), None)
+    twelve = subs.next_12_months(ps, today)
+    check("subs fixture: next 12 months starts with the remaining December, then whole months",
+          len(twelve) == 12 and twelve[0] == ("2026-12", {"USD": 2998}) and twelve[1] == ("2027-01", {"USD": 5897}) and twelve[-1][0] == "2027-11", twelve[:2])
+
+    # -- the date maths ---------------------------------------------------------------------------------
+    jan31 = rule("2027-01-31")
+    check("subs maths: Jan 31 monthly clamps to Feb 28 2027 and comes back to Mar 31; Jan 31 2028 goes to Feb 29",
+          [subs.nth(jan31, i).isoformat() for i in (1, 2)] == ["2027-02-28", "2027-03-31"] and subs.nth(rule("2028-01-31"), 1).isoformat() == "2028-02-29", None)
+    leap = rule("2028-02-29", "year")
+    check("subs maths: yearly Feb 29 2028 goes to Feb 28 2029 and back to Feb 29 2032",
+          [subs.nth(leap, i).isoformat() for i in (1, 4)] == ["2029-02-28", "2032-02-29"], None)
+    check("subs maths: quarterly Dec 15 goes to Mar 15, Jun 15, Sep 15",
+          [subs.nth(rule("2026-12-15", count=3), i).isoformat() for i in (1, 2, 3)] == ["2027-03-15", "2027-06-15", "2027-09-15"], None)
+    check("subs maths: weekly and biweekly cross the year end",
+          [d.isoformat() for d in subs.occurrences(rule("2026-12-28", "week"), date(2026, 12, 28), date(2027, 1, 12))] == ["2026-12-28", "2027-01-04", "2027-01-11"]
+          and [d.isoformat() for d in subs.occurrences(rule("2026-12-28", "week", 2), date(2026, 12, 28), date(2027, 1, 12))] == ["2026-12-28", "2027-01-11"], None)
+    wrong = []
+    for r in (jan31, leap, rule("2026-12-15", count=3), rule("2026-12-28", "week", 2), rule("2026-03-30", "month", 5), rule("2024-02-29", "year", 2)):
+        brute, i = [], 0
+        while len(brute) < 40:
+            brute.append(subs.nth(r, i))
+            i += 1
+        first = date.fromisoformat(r["anchor"])
+        for step in range(-5, 2200, 13):
+            day = first + timedelta(days=step)
+            want = next((d for d in brute if d >= day), None)
+            if want is not None and subs.next_on_or_after(r, day) != want:
+                wrong.append((r, day))
+    check("subs maths: next_on_or_after agrees with stepping through nth for every rule shape", not wrong, wrong[:2])
+    yearly = rule("2027-03-10", "year", amount=12000)
+    check("subs maths: a yearly plan is due only in its month and gives 1/12 per month",
+          subs.month_total([yearly], 2027, 3, today)[1] == {"USD": 12000} and subs.month_total([yearly], 2027, 1, today)[1] == {}
+          and subs.monthly_equivalent([yearly]) == {"USD": 1000} and subs.monthly_equivalent([rule("2027-01-01", "week", amount=1200)]) == {"USD": 5200}, None)
+    mixed = [rule("2027-01-05", amount=1000), rule("2027-01-06", amount=4000, currency="AED")]
+    check("subs maths: AED and USD stay separate and are never converted", subs.month_total(mixed, 2027, 1, today)[1] == {"USD": 1000, "AED": 4000}
+          and subs.monthly_equivalent(mixed) == {"USD": 1000, "AED": 4000}, None)
+    check("subs maths: money() is the one formatter, with the currency's own decimals",
+          subs.money(1299, "USD") == "USD 12.99" and subs.money(1500, "JPY") == "JPY 1500" and subs.money(1500, "KWD") == "KWD 1.500", None)
+
+    # -- paused and cancelled rows project nothing; reactivation rolls forward ----------------------------
+    netflix = one(k.store, "subscription", subs.keys.subscription_key("Netflix", "USD", 1, "month"))
+    subs.set_state(k, netflix["id"], "paused", clock[0])
+    check("subs state: a paused row leaves the totals and the upcoming list",
+          [t["text"] for t in subs.summary(k, clock[0])["totals"]] == ["USD 11.99"], subs.summary(k, clock[0])["totals"])
+    check("subs state: paused -> same state is unchanged, cancelled -> paused is refused, cancelled -> active works",
+          subs.set_state(k, netflix["id"], "paused", clock[0])[1] == "unchanged" and subs.set_state(k, netflix["id"], "cancelled", clock[0])[1] == "changed"
+          and subs.summary(k, clock[0])["totals"][0]["minor"] == 1199, None)
+    try:
+        subs.set_state(k, netflix["id"], "paused", clock[0])
+        cancelled_pause = False
+    except ValueError:
+        cancelled_pause = True
+    later = local(2027, 2, 1)
+    subs.set_state(k, netflix["id"], "active", later)
+    back = k.store.get(netflix["id"])
+    check("subs state: a cancelled row cannot be paused; reactivating after its date rolls the anchor to the next renewal (28 Feb), keeping day 28",
+          cancelled_pause and back["state"] == "active" and back["payload"]["anchor"] == "2027-02-28" and back["payload"]["anchor_day"] == 28, back["payload"])
+
+    # -- validation: every error names its field ----------------------------------------------------------
+    good = {"name": "Test", "amount": "1.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-12-30"}
+    chk = lambda **more: (lambda: subs.check({**good, **more}, today, "USD"))  # noqa: E731
+    check("subs check: floats, signs, exponents and more decimals than the currency allows are refused",
+          refused(chk(amount=12.99), "amount") and refused(chk(amount="-1"), "amount") and refused(chk(amount="1e3"), "amount")
+          and refused(chk(amount="1.234"), "amount") and refused(chk(amount="100.5", currency="JPY"), "amount")
+          and subs.check({**good, "amount": "1.234", "currency": "KWD"}, today, "USD")["amount_minor"] == 1234, None)
+    check("subs check: the interval, the date window and the colour are validated",
+          refused(chk(interval_count=0), "interval_count") and refused(chk(interval_count=61), "interval_count") and refused(chk(interval_unit="day"), "interval_unit")
+          and refused(chk(next_date="2026-02-30"), "next_date") and refused(chk(next_date="2024-01-01"), "next_date") and refused(chk(next_date="2035-01-01"), "next_date")
+          and refused(chk(next_date="20261230"), "next_date") and refused(chk(color="#FFF"), "color") and refused(chk(heads_up_days=31), "heads_up_days")
+          and refused(chk(auto_renew="yes"), "auto_renew") and refused(chk(currency="usd"), "currency") and refused(chk(surprise=1), "surprise")
+          and refused(lambda: subs.check({k_: v for k_, v in good.items() if k_ != "amount"}, today, "USD"), "amount"), None)
+    check("subs check: a card number is refused in the payment label and notes, a label such as Visa 4321 is fine",
+          refused(chk(payment_label="4111 1111 1111 1111"), "payment_label") and refused(chk(notes="card 4111-1111-1111-1111"), "notes")
+          and subs.check({**good, "payment_label": "Visa 4321"}, today, "USD")["payment_label"] == "Visa 4321", None)
+    check("subs check: a name is redacted and 1 to 80 characters; today's window allows a date a few days back",
+          refused(chk(name=""), "name") and refused(chk(name="x" * 81), "name") and subs.check({**good, "next_date": "2026-12-18"}, today, "USD")["anchor"] == "2026-12-18", None)
+
+    # -- add: idempotent, the user's own add revives ------------------------------------------------------
+    again, result = subs.add(k, {**good, "name": "Spotify", "amount": "12.99", "next_date": "2026-12-18"}, source="chat", now=clock[0])
+    other = subs.add(k, {**good, "name": "spotify!", "amount": "9.00", "next_date": "2027-01-02"}, source="dashboard", now=clock[0])
+    check("subs add: the same name, currency and interval returns the existing row; letters and digits decide the name",
+          result == "existing" and other[1] == "existing" and other[0]["id"] == again["id"] and other[0]["payload"]["amount_minor"] == 1299, result)
+    check("subs add: without a currency the preference is used", add(k, "Gym", "30.00", "2026-12-30")["payload"]["currency"] == "USD"
+          and subs.add(k, {**good, "name": "Local", "currency": "AED"}, source="chat", now=clock[0])[0]["payload"]["currency"] == "AED", None)
+    spotify = again
+
+    # -- update ---------------------------------------------------------------------------------------------
+    up, did = subs.update(k, spotify["id"], {"amount": "13.99"}, clock[0])
+    check("subs update: an amount edit changes amount_minor, keeps the key; the same value again is unchanged",
+          did == "updated" and up["payload"]["amount_minor"] == 1399 and up["natural_key"] == spotify["natural_key"]
+          and subs.update(k, spotify["id"], {"amount": "13.99"}, clock[0])[1] == "unchanged", up["payload"])
+    check("subs update: a new currency needs an amount; an unknown id is not found",
+          refused(lambda: subs.update(k, spotify["id"], {"currency": "EUR"}, clock[0]), "amount")
+          and subs.update(k, spotify["id"], {"currency": "EUR", "amount": "13.99"}, clock[0])[0]["payload"]["currency"] == "EUR", None)
+    try:
+        subs.update(k, "subscription:nope", {"notes": "x"}, clock[0])
+        missing = False
+    except KeyError:
+        missing = True
+    check("subs update: an unknown id is KeyError", missing, None)
+
+    # -- reminders ---------------------------------------------------------------------------------------
+    r, host_r = world("reminders")
+    n1 = add(r, "Netflix", "17.99", "2026-12-28")
+    n2 = add(r, "Hulu", "9.00", "2026-12-28")
+    add(r, "Later", "5.00", "2027-02-10")
+    clock[0] = local(2026, 12, 21, 3)
+    r.tick()
+    check("subs reminders: the 7-day lead (21 Dec) is drafted once per renewal; a second tick adds none",
+          len(reminders(r)) == 2 and r.tick() and len(reminders(r)) == 2, [n["natural_key"] for n in reminders(r)])
+    first = reminders(r)[0]
+    check("subs reminders: code topic, evidence is the row id, key subscription:<id>:<date>:<lead>, held for the waking hours, expiry at the end of that day",
+          first["payload"]["topic"] == "muse-subscriptions" and first["payload"]["evidence"] in ([n1["id"]], [n2["id"]])
+          and first["natural_key"] in (f"subscription:{n1['id']}:2026-12-28:7", f"subscription:{n2['id']}:2026-12-28:7")
+          and first["payload"]["next_eligible"] >= local(2026, 12, 21, 9) and first["deadline"] <= local(2026, 12, 22, 0) + 1, [first["payload"], first["deadline"]])
+    clock[0] = local(2026, 12, 27, 12)
+    r.tick()
+    new = [n for n in reminders(r) if n["natural_key"].endswith(":1")]
+    texts = sorted(n["payload"]["text"] for n in new)
+    check("subs reminders: the 1-day lead says renews tomorrow, the amount and that Muse never changes anything",
+          len(new) == 2 and texts[0].startswith("Hulu renews tomorrow (Monday 28 Dec): USD 9.00. Cancel or keep it yourself; I never change subscriptions.")
+          and "Netflix renews tomorrow" in texts[1] and "USD 17.99" in texts[1], texts)
+    msg = run_deliver(r, host_r)
+    check("subs reminders: same-day renewals are separate notices that muse-deliver joins into one message", "Hulu renews" in msg and "Netflix renews" in msg and msg.count("USD") >= 2, msg)
+    clock[0] = local(2026, 12, 28, 12)
+    r.tick()
+    check("subs reminders: nothing is drafted on the day itself (a lead is only 7 or 1 days before), and a missed lead is never sent late",
+          len(reminders(r)) == 4, len(reminders(r)))
+    off, _ = world("off", subscriptions=False)
+    clock[0] = local(2026, 12, 24)
+    add(off, "Netflix", "17.99", "2026-12-28")
+    clock[0] = local(2026, 12, 27, 12)
+    off.tick()
+    check("subs reminders: with the switch off nothing is drafted, the Renewals line is empty and rows are still stored",
+          reminders(off) == [] and subs.brief_line(off, clock[0], DUBAI) == [] and len(off.store.query("subscription")) == 1, None)
+    # an edit withdraws the unsent reminders of that row, and the new date makes a new key
+    e, host_e = world("edit")
+    clock[0] = local(2026, 12, 24)
+    row = add(e, "Cloud", "5.00", "2026-12-31", heads_up_days=7)
+    e.tick()
+    held = reminders(e)
+    subs.update(e, row["id"], {"next_date": "2027-01-15"}, clock[0])
+    check("subs reminders: a new date withdraws the unsent reminder, and it is drafted afresh for the new date",
+          len(held) == 1 and e.store.get(held[0]["id"])["state"] == "withdrawn", [n["state"] for n in held])
+    clock[0] = local(2027, 1, 14, 12)
+    e.tick()
+    check("subs reminders: the reminder for the new date comes on its lead day", any(n["natural_key"].endswith("2027-01-15:1") for n in reminders(e)), [n["natural_key"] for n in reminders(e)])
+    # reactivation after a missed date sends nothing late
+    clock[0] = local(2026, 12, 24)
+    late = add(e, "Paused", "3.00", "2026-12-25", now=clock[0])
+    subs.set_state(e, late["id"], "paused", clock[0])
+    clock[0] = local(2027, 3, 1)
+    subs.set_state(e, late["id"], "active", clock[0])
+    before = len(reminders(e))
+    e.tick()
+    check("subs reminders: reactivating past the anchor rolls forward and drafts no late reminder",
+          e.store.get(late["id"])["payload"]["anchor"] == "2027-03-25" and len(reminders(e)) == before, e.store.get(late["id"])["payload"]["anchor"])
+
+    # -- F10 overlap -----------------------------------------------------------------------------------------
+    f, host_f = world("overlap", renewals=True)
+    clock[0] = local(2026, 12, 24)
+    pk = f.build_packet("patrol", clock[0])
+    f.observe(pk["id"], "mail:work", [{"title": "iCloud+ plan renews", "upstream_id": "i1", "dated": {"type": "renews", "at": local(2026, 12, 30)}}], now=clock[0])
+    icloud = add(f, "iCloud", "2.99", "2026-12-30")
+    clock[0] = local(2026, 12, 29, 12)
+    f.tick()
+    said = [n for n in f.store.query("notice") if n["payload"].get("topic") in (notifier.DATES_TOPIC, notifier.SUBSCRIPTIONS_TOPIC) and n["state"] != "withdrawn"]
+    check("subs F10: a renewal a subscription covers is reminded once, by the subscription, and the Follow-ups row is gone",
+          [n["payload"]["topic"] for n in said] == ["muse-subscriptions"] and dated.items(f, clock[0]) == [], [(n["payload"]["topic"], n["natural_key"]) for n in said])
+    subs.set_state(f, icloud["id"], "paused", clock[0])
+    f.tick()
+    check("subs F10: pausing the subscription brings the F10 reminder back, and the Follow-ups row too",
+          any(n["natural_key"].startswith("dated:") for n in f.store.query("notice")) and len(dated.items(f, clock[0])) == 1, None)
+    g, _ = world("overlap-off", renewals=True, subscriptions=False)
+    clock[0] = local(2026, 12, 24)
+    pk = g.build_packet("patrol", clock[0])
+    g.observe(pk["id"], "mail:work", [{"title": "iCloud renews", "upstream_id": "i1", "dated": {"type": "renews", "at": local(2026, 12, 30)}}], now=clock[0])
+    add(g, "iCloud", "2.99", "2026-12-30")
+    check("subs F10: with subscriptions off the mail row is not silenced, and a name under 3 letters or 4 days away never matches",
+          len(dated.items(g, clock[0])) == 1 and not subs.covers([rule("2026-12-30") | {"name": "AB"}], "AB plan renews", date(2026, 12, 30))
+          and not subs.covers([rule("2026-12-30") | {"name": "iCloud"}], "iCloud renews", date(2026, 12, 20))
+          and subs.covers([rule("2026-12-30") | {"name": "iCloud"}], "iCloud+ plan renews", date(2026, 12, 27)), None)
+
+    # -- the Briefing line ---------------------------------------------------------------------------------
+    clock[0] = local(2026, 12, 24)
+    check("subs brief: one Renewals line for today and the next 3 days, from code; Gym (30 Dec) is out of range",
+          subs.brief_line(k, clock[0], DUBAI) == ["Renewals: Dropbox USD 11.99 today"], subs.brief_line(k, clock[0], DUBAI))
+    clock[0] = local(2026, 12, 26)
+    check("subs brief: two days later both 28 Dec renewals are named, by date then name, and the morning Briefing sections carry the line",
+          subs.brief_line(r, clock[0], DUBAI) == ["Renewals: Hulu USD 9.00 Mon 28 Dec; Netflix USD 17.99 Mon 28 Dec"]
+          and subs.brief_line(r, clock[0], DUBAI)[0] in brief.sections(r, clock[0], DUBAI, "morning", []), subs.brief_line(r, clock[0], DUBAI))
+
+    # -- forget and revive ---------------------------------------------------------------------------------
+    clock[0] = local(2026, 12, 21, 3)
+    h, host_h = world("forget")
+    clock[0] = local(2026, 12, 24)
+    doomed = add(h, "Secretflix", "17.99", "2026-12-28", notes="my notes")
+    clock[0] = local(2026, 12, 27, 12)
+    h.tick()
+    note = reminders(h)[0]
+    records.forget(h, h.store.get(doomed["id"]), now=clock[0])
+    gone = h.store.get(doomed["id"])
+    check("subs forget: the row is scrubbed and cancelled, a tombstone is left, the reminder text is blanked and nothing is listed",
+          gone["state"] == "cancelled" and gone["payload"]["name"] == "" and gone["payload"]["amount_minor"] is None and gone["payload"]["notes"] == ""
+          and one(h.store, "tombstone", doomed["natural_key"]) is not None and "Secretflix" not in notifier.text_of(h.store.get(note["id"])["payload"])
+          and h.store.get(note["id"])["state"] in ("withdrawn", "superseded", "expired") and subs.summary(h, clock[0])["upcoming"] == []
+          and subs.export_csv(h.store.query("subscription"), date(2026, 12, 27)).count("\n") == 1, [gone["payload"], h.store.get(note["id"])["state"]])
+    revived, how = subs.add(h, {**good, "name": "Secretflix", "amount": "18.50", "next_date": "2026-12-29"}, source="chat", now=clock[0])
+    check("subs forget: the user's own later add brings the row back, new payload, same id, tombstone kept",
+          how == "revived" and revived["id"] == doomed["id"] and revived["state"] == "active" and revived["payload"]["amount_minor"] == 1850
+          and not revived["payload"]["forgotten"] and one(h.store, "tombstone", doomed["natural_key"]) is not None, revived["payload"])
+
+    # -- CSV -------------------------------------------------------------------------------------------------
+    c, _ = world("csv")
+    clock[0] = local(2026, 12, 24)
+    add(c, "Existing", "1.00", "2026-12-30")
+    head = ",".join(subs.COLUMNS)
+    body = ("\ufeff" + head + "\r\n"
+            "Alpha,12.99,USD,1,month,2026-12-30,,Fun,#aabbcc,Visa 4321,note,true,5\r\n"
+            "Beta,abc,USD,1,month,2026-12-30,,,,,,,\r\n"
+            "Existing,1.00,USD,1,month,2026-12-30,,,,,,,\r\n"
+            "Gamma,50,AED,1,year,2027-03-01,paused,,,,,false,\r\n"
+            "Alpha,12.99,USD,1,month,2026-12-30,,,,,,,\r\n"
+            "Delta,5.00,USD,x,month,2026-12-30,,,,,,,\r\n")
+    preview = subs.import_csv(c, body, False, clock[0])
+    status = {r["line"]: r["status"] for r in preview["rows"]}
+    check("subs csv: a preview reports ok, error and existing per line with the field of an error, and writes nothing",
+          status == {2: "ok", 3: "error", 4: "existing", 5: "ok", 6: "existing", 7: "error"} and preview["counts"] == {"ok": 2, "existing": 2, "error": 2}
+          and preview["rows"][1]["field"] == "amount" and preview["rows"][5]["field"] == "interval_count" and len(c.store.query("subscription")) == 1, preview)
+    done = subs.import_csv(c, body, True, clock[0])
+    rows = {e["payload"]["name"]: e for e in c.store.query("subscription")}
+    check("subs csv: confirm imports only the ok rows (source import), a non-active state is applied, and the same file again imports nothing",
+          done["counts"] == {"ok": 2, "existing": 2, "error": 2} and set(rows) == {"Existing", "Alpha", "Gamma"} and rows["Alpha"]["payload"]["source"] == "import"
+          and rows["Gamma"]["state"] == "paused" and rows["Gamma"]["payload"]["auto_renew"] is False and rows["Alpha"]["payload"]["heads_up_days"] == 5
+          and subs.import_csv(c, body, True, clock[0])["counts"]["ok"] == 0, done["counts"])
+
+    def header_error(text):
+        try:
+            subs.import_csv(c, text, False, clock[0])
+        except DomainError as exc:
+            return exc.details.get("field") == "csv"
+        return False
+
+    check("subs csv: an unknown or missing column, a repeated column and more than 200 rows are one whole-file error on csv",
+          header_error("name,amount,evil\r\nA,1,2\r\n") and header_error("name,amount\r\nA,1\r\n") and header_error(head + ",name\r\n")
+          and header_error(head + "\r\n" + "A,1.00,USD,1,month,2026-12-30,,,,,,,\r\n" * 201) and header_error(""), None)
+    exported = subs.export_csv(c.store.query("subscription"), date(2026, 12, 24))
+    parsed = list(csv.DictReader(io.StringIO(exported)))
+    check("subs csv: the export lists every row in any state with its next renewal and imports back to the same rows",
+          {r["name"] for r in parsed} == {"Existing", "Alpha", "Gamma"} and {r["name"]: r["state"] for r in parsed}["Gamma"] == "paused" and {r["name"]: r["amount"] for r in parsed}["Alpha"] == "12.99", parsed)
+    c2, _ = world("csv2")
+    again = subs.import_csv(c2, exported, True, clock[0])
+    check("subs csv: an export imports back into an empty profile with no error",
+          again["counts"] == {"ok": 3, "existing": 0, "error": 0} and len(c2.store.query("subscription")) == 3, again["counts"])
+    c3, _ = world("csv3")
+    add(c3, "=HYPERLINK(1)", "1.00", "2026-12-30")
+    add(c3, "Plain", "2.00", "2026-12-30", notes="@home")
+    cells = {row[0].lstrip("'"): row for row in csv.reader(io.StringIO(subs.export_csv(c3.store.query("subscription"), date(2026, 12, 24))))}
+    check("subs csv: a cell a spreadsheet would run as a formula gets a leading apostrophe",
+          cells["=HYPERLINK(1)"][0] == "'=HYPERLINK(1)" and cells["Plain"][10] == "'@home" and cells["Plain"][0] == "Plain", cells)
+
+    # -- isolation ---------------------------------------------------------------------------------------------
+    check("subs isolation: another profile sees none of these rows", len(c3.store.query("subscription")) == 2 and len(world("clean")[0].store.query("subscription")) == 0, None)
+    clock[0] = local(2026, 12, 24)
+    return k
+
+
+def part_subscription_pickup(base):
+    """1.0.3 natural pickup: the in-turn offer (its gates, one by one) and the intake suggestion (validation, notice, accept,
+    duplicate, offered in the turn, switch off), synthetic data only."""
+    import hashlib
+    from hermes_muse.kernel import companion, subscriptions as subs, suggestions
+    from hermes_muse.kernel.common import one
+    from hermes_muse.kernel.store import keys as store_keys
+
+    clock = [T0]
+
+    def world(name, **prefs):
+        (base / name).mkdir()
+        host = FakeHost(lambda: clock[0])
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
+        home = make_home(base / name, {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs})
+        return Kernel(home, adapter=host, clock=lambda: clock[0]), host, home
+
+    def turn_of(host, ref="s1:1", machinery=False):
+        host.sessions.live_turn = lambda session_id: {"ref": ref, "text": "", "machinery": machinery}
+
+    def offer(k, host, text, ref="s1:1", history=(), taken=(), machinery=False, session="s1"):
+        turn_of(host, ref, machinery)
+        return companion.subscription_offer(k, session, text, list(history), clock[0], taken)
+
+    k, host, home = world("offer")
+    said = "I pay $15.99 a month for Netflix"
+    hits = ["I pay $15.99 a month for Netflix", "My gym membership is 30.00 AED per month", "I just signed up for Notion", "it is €4,99/mo for the cloud plan",
+            "I subscribed to a newsletter, 12 USD yearly"]
+    misses = ["What is the weather like today?", "The budget is $5000 for the whole trip", "I need to renew the domain next week", "Thanks, that is great"]
+    check("subs offer: the hint needs an amount and a recurring cue, or signed up for / subscribed to",
+          all(companion.SUB_HINT.search(t) for t in hits) and not any(companion.SUB_HINT.search(t) for t in misses),
+          [t for t in hits if not companion.SUB_HINT.search(t)] + [t for t in misses if companion.SUB_HINT.search(t)])
+    first = offer(k, host, said)
+    marks = k.store.meta(companion.SUB_OFFERS) or {}
+    check("subs offer: a live private message gets the line once, with Not now first and subscription_create, and the message is marked (id and time only)",
+          first and first.startswith("[Muse subscription offer]") and '["Not now","Yes","No","Change details"]' in first and "subscription_create" in first
+          and list(marks) == ["s1:1"] and set(marks["s1:1"]) == {"at"} and offer(k, host, said) is None, marks)
+    check("subs offer: a reply or another message in the same session within 10 minutes gets none, and after 10 minutes it does",
+          offer(k, host, "I also pay $9.99 a month for Hulu", ref="s1:2") is None
+          and (clock.__setitem__(0, T0 + 700) or offer(k, host, "I also pay $9.99 a month for Hulu", ref="s1:3")) is not None, None)
+    clock[0] = T0
+    gates = {}
+    k2, h2, _ = world("offer-off", subscriptions=False)
+    gates["switch off"] = offer(k2, h2, said)
+    k3, h3, _ = world("offer-quiet", proactive=False)
+    gates["proactive off"] = offer(k3, h3, said)
+    k4, h4, _ = world("offer-blocked", blocked_topics=["muse-subscriptions"])
+    gates["blocked topic"] = offer(k4, h4, said)
+    k5, h5, _ = world("offer-gates")
+    gates["machinery"] = offer(k5, h5, said, machinery=True)
+    h5.sessions.live_turn = lambda session_id: None
+    gates["no live row"] = companion.subscription_offer(k5, "s1", said, [], clock[0])
+    gates["answers a Muse delivery"] = offer(k5, h5, said, history=[{"role": "user", "display_kind": "internal_notification",
+                                                                    "content": '[Cronjob "muse-deliver" output — scheduled job]\n\nNetflix renews tomorrow'}])
+    gates["budget"] = offer(k5, h5, said, taken=["x" * 1450])
+    add_k, _ = subs.add(k5, {"name": "Netflix", "amount": "15.99", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-15"}, source="chat", now=clock[0])
+    gates["names a tracked subscription"] = offer(k5, h5, said)
+    check("subs offer: the switch, proactive, a blocked muse-subscriptions topic, a machinery turn, no live row, a reply to a delivery, a full budget and an already tracked name each give no offer and no mark",
+          all(v is None for v in gates.values()) and not (k2.store.meta(companion.SUB_OFFERS) or {}) and not (k5.store.meta(companion.SUB_OFFERS) or {}), gates)
+    host.add("s1", "user", said, T0)
+    check("subs offer: companion.offered finds the message a subscription offer was made for, so the quote of subscription_create may come from it",
+          (companion.offered(k, "s1", T0 + 60) or {}).get("text") == said and companion.offered(k, "s1", T0 + 1400) is None, companion.offered(k, "s1", T0 + 60))
+
+    # -- intake suggestion ---------------------------------------------------------------------------------
+    k, host, home = world("pickup")
+    m1 = host.add("chat", "user", "I pay $15.99 a month for Netflix, it renews on 2026-11-15.", T0 - 100)
+    m2 = host.add("chat", "user", "I pay for Spotify, about fifteen bucks a month.", T0 - 90)
+    m3 = host.add("chat", "user", "I pay $9.00 a month for Hulu.", T0 - 80)
+    m4 = host.add("chat", "user", "Netflix is $15.99 a month and renews 2026-11-15 as I said.", T0 - 70)
+    m5 = host.add("chat", "user", "I pay $5.00 a month for Cloudy, renews 2026-11-20.", T0 - 60)
+    m6 = host.add("chat", "user", "Still paying $15.99 a month for Netflix.", T0 - 10)
+    k.tick()
+    pk = k.build_packet("intake")
+    sub = {"name": "Netflix", "amount": "15.99", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-15", "quote": "I pay $15.99 a month for Netflix"}
+    submit = lambda ref, result: k.submit(pk["id"], [{"ref": ref, **result}])[0]  # noqa: E731
+    check("subs pickup: the intake schema carries a subscription object with the amount and the quote required",
+          packets.SCHEMAS["intake"]["properties"]["subscription"]["required"] == ["name", "amount", "interval_count", "interval_unit", "quote"], None)
+    noamount = submit(m2, {"disposition": "saved", "subscription": {**sub, "name": "Spotify", "quote": "I pay for Spotify"}})
+    notmine = submit(m2, {"disposition": "saved", "subscription": {**sub, "name": "Spotify", "quote": "fifteen bucks forever", "amount": "15.00"}})
+    notsaved = submit(m2, {"disposition": "context", "subscription": sub})
+    check("subs pickup: a quote without the amount, a quote that is not the user's words and a disposition other than saved are errors that name the field; the signal stays new",
+          "subscription.amount" in noamount.get("error", "") and "subscription.quote" in notmine.get("error", "") and "disposition=saved" in notsaved.get("error", "")
+          and k.store.query("signal", natural_key=m2)[0]["state"] == "new" and not k.store.query("suggestion"), [noamount, notmine, notsaved])
+    nodate = submit(m3, {"disposition": "saved", "subscription": {**sub, "name": "Hulu", "amount": "9.00", "next_date": None, "quote": "I pay $9.00 a month for Hulu"}})
+    check("subs pickup: without a renewal date nothing is suggested or guessed; the signal is still disposed and the result says why",
+          nodate["state"] == "disposed" and nodate["subscription"] == "skipped" and nodate["subscription_reason"] == "no_date" and not k.store.query("suggestion"), nodate)
+    made = submit(m1, {"disposition": "saved", "subscription": sub})
+    rows = k.store.query("suggestion")
+    key = "suggest:subscription:" + hashlib.sha256(m1.encode()).hexdigest()[:24]
+    check("subs pickup: a saved message with a subscription makes one pending suggestion with the exact key; no subscription yet",
+          made["state"] == "disposed" and len(rows) == 1 and rows[0]["natural_key"] == key and rows[0]["state"] == "pending"
+          and rows[0]["payload"]["kind"] == "subscription" and rows[0]["payload"]["amount_minor"] == 1599 and rows[0]["payload"]["next_date"] == "2026-11-15"
+          and not k.store.query("subscription"), rows[0]["payload"] if rows else made)
+    k.tick()
+    notice = [n for n in k.store.query("notice") if n["payload"].get("evidence") == [f"suggestion:{rows[0]['id']}"]]
+    check("subs pickup: the tick asks once under the muse-subscriptions topic, in code-made words",
+          len(notice) == 1 and notice[0]["payload"]["topic"] == "muse-subscriptions"
+          and notice[0]["payload"]["text"] == "You mentioned Netflix at USD 15.99 per month. Want me to track it and remind you before it renews? Reply yes or no."
+          and suggestions.live_pending(k)[0]["amount_minor"] == 1599, notice[0]["payload"] if notice else None)
+    dup = submit(m4, {"disposition": "saved", "subscription": {**sub, "quote": "Netflix is $15.99 a month"}})
+    check("subs pickup: the same subscription mentioned again while one is pending creates no second suggestion", dup["state"] == "disposed" and len(k.store.query("suggestion")) == 1, dup)
+    done = records.feedback(k, k.store.get(rows[0]["id"]), "useful", now=clock[0])
+    made_sub = k.store.query("subscription")
+    check("subs pickup: feedback useful creates the subscription (source suggestion, the stated price and date) and closes the suggestion",
+          len(made_sub) == 1 and made_sub[0]["payload"]["amount_minor"] == 1599 and made_sub[0]["payload"]["anchor"] == "2026-11-15" and made_sub[0]["payload"]["source"] == "suggestion"
+          and k.store.get(rows[0]["id"])["state"] == "accepted" and k.store.get(rows[0]["id"])["payload"]["subscription_id"] == made_sub[0]["id"], done)
+    again = submit(m6, {"disposition": "saved", "subscription": {**sub, "quote": "paying $15.99 a month for Netflix"}})
+    check("subs pickup: a subscription that is already tracked is not suggested again", again["state"] == "disposed" and len(k.store.query("suggestion")) == 1, again)
+    # a duplicate made in chat after the suggestion was asked: accepting it dismisses it
+    pend = submit(m5, {"disposition": "saved", "subscription": {
+        **sub, "name": "Cloudy", "amount": "5.00", "next_date": "2026-11-20", "quote": "I pay $5.00 a month for Cloudy"}})
+    cloudy = [e for e in k.store.query("suggestion", state="pending")]
+    subs.add(k, {"name": "Cloudy", "amount": "5.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-20"}, source="chat", now=clock[0])
+    out = records.feedback(k, cloudy[0], "useful", now=clock[0])
+    check("subs pickup: accepting a suggestion whose subscription now exists dismisses it as a duplicate and creates nothing new",
+          pend["state"] == "disposed" and k.store.get(cloudy[0]["id"])["state"] == "dismissed" and k.store.get(cloudy[0]["id"])["payload"]["reason"] == "duplicate_subscription"
+          and len(k.store.query("subscription")) == 2, out)
+
+    # -- offered in the turn: intake does not ask again; the switch off silences everything --------------------
+    k, host, home = world("offered")
+    m = host.add("chat", "user", "I pay $12.00 a month for Cloudbox, renews 2026-11-12.", T0 - 50)
+    k.tick()
+    k.store.set_meta(companion.SUB_OFFERS, {m: {"at": T0 - 40}})
+    pk = k.build_packet("intake")
+    skipped = k.submit(pk["id"], [{"ref": m, "disposition": "saved", "subscription": {**sub, "name": "Cloudbox", "amount": "12.00", "next_date": "2026-11-12", "quote": "I pay $12.00 a month for Cloudbox"}}])[0]
+    check("subs pickup: a message already offered in the turn gets no suggestion (offered_in_turn); the signal is disposed",
+          skipped["state"] == "disposed" and skipped["subscription_reason"] == "offered_in_turn" and not k.store.query("suggestion"), skipped)
+    k, host, home = world("switch")
+    m = host.add("chat", "user", "I pay $12.00 a month for Cloudbox, renews 2026-11-12.", T0 - 50)
+    m7 = host.add("chat", "user", "I pay $7.00 a month for Quickbox, renews 2026-11-12.", T0 - 45)
+    k.tick()
+    pk = k.build_packet("intake")
+    body = lambda name, amount: {"disposition": "saved", "subscription": {**sub, "name": name, "amount": amount, "next_date": "2026-11-12", "quote": f"I pay ${amount} a month for {name}"}}  # noqa: E731
+    k.submit(pk["id"], [{"ref": m, **body("Cloudbox", "12.00")}])
+    (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text('<!-- hermes-muse {"start_hour": 0, "end_hour": 24, "subscriptions": false} -->\n', encoding="utf-8")
+    k.tick()
+    silent = k.submit(pk["id"], [{"ref": m7, **body("Quickbox", "7.00")}])[0]
+    pending = k.store.query("suggestion", state="pending")
+    check("subs pickup: with the switch off a pending suggestion is not asked, and a new one is left out (subscriptions_off)",
+          len(pending) == 1 and pending[0]["payload"]["notified_at"] is None and silent["subscription_reason"] == "subscriptions_off"
+          and not [n for n in k.store.query("notice") if n["payload"].get("topic") == "muse-subscriptions"], silent)
+    return k

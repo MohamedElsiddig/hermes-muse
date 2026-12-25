@@ -15,8 +15,8 @@ def part_v07_scaffold(base):
     # -- tables ---------------------------------------------------------------------------------
     kp = Kernel(make_home(base / "purge", {}), adapter=FakeHost(lambda: T0), clock=lambda: T0)
     m, r = MACHINES["meeting"], MACHINES["reply_debt"]
-    check("v07 two new Store kinds (27 then; 28 with `dated` in v0.9.8), SCHEMA stays 1; each timed state has a deadline owner and an exit",
-          len(MACHINES) == 28 and store_module.SCHEMA == 1
+    check("v07 two new Store kinds (27 then; 28 with `dated` in v0.9.8; 29 with `subscription` in 1.0.3), SCHEMA stays 1; each timed state has a deadline owner and an exit",
+          len(MACHINES) == 29 and store_module.SCHEMA == 1
           and m.initial == "upcoming" and m.ttl == {"upcoming": (None, "done"), "cancelled": (None, "done")} and ("cancelled", "upcoming") in m.edges
           and r.initial == "open" and r.ttl == {"open": (None, "expired"), "closed": (None, "expired")} and ("closed", "open") in r.edges
           and not any(a == "expired" for a, _ in r.edges), 
