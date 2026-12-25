@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.6 — Calendar layout fixes: the sheets sit centered on desktop, and the add form keeps every field in its column (2026-12-25)
+
 - Calendar sheets (fix): the Calendar sheets are centered on desktop under the Hermes Dashboard's CSS reset (the dialog sets its own `margin:auto`, `inset:0` and `position:fixed` instead of relying on the browser default the reset removes); the phone bottom sheet is unchanged.
 - Calendar form (fix): in the Add/Edit subscription form, Next renewal no longer runs into Remind me (days before) on Hermes Desktop (WebKit): each field's own grid column and its inputs and selects can shrink to their column (`minmax(0,1fr)`, `min-width:0`), so WebKit's wide intrinsic date-input width cannot push past it.
 
