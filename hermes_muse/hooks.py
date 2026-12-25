@@ -71,6 +71,18 @@ def suggestion_line(row, tz):
                   "user for the new time first if unknown)")
         return f"{'; '.join(head)}. " + _suggestion_instruction(
             sid, "commitment or reminder", '["Not now","Yes","No","Change time"]', change)
+    if kind == "subscription" and row.get("source") == "email":
+        every, name = suggestions.every(row), one_line(row.get("name"), suggestions.NAME_MAX)
+        price = row.get("amount_minor") is not None
+        found = (f'[Muse suggestion {sid}] Subscription found in mail: "{name}" every {every}, next renewal {row.get("next_date")}; ' +
+                 (f'price {subscriptions.money(row["amount_minor"], row["currency"])} read from the mail, not yet confirmed by the user. ' if price
+                  else "price not known. "))
+        yes = (f'"Yes" -> muse_manage feedback kind="suggestion" id="{sid}" value="useful" (it is tracked at that price); if the user gives a different price, '
+               "use subscription_create instead with their own words as the quote" if price else
+               '"Yes" -> ask how much (and the currency if unclear), then muse_manage subscription_create with the user\'s reply as the quote')
+        return (f'{found}Ask once in this reply with native clarify choices ["Not now","Yes","No"] (the first writes nothing); {yes}; "No" -> muse_manage '
+                f'feedback kind="suggestion" id="{sid}" value="not_useful". If clarify is unavailable, ask one plain-text question. A price is only the '
+                f"user's own words or this confirmed one, never taken from mail alone. Do not ask twice and never mention the id to the user.")
     if kind == "subscription":
         head = (f'[Muse suggestion {sid}] Subscription: "{one_line(row.get("name"), suggestions.NAME_MAX)}" '
                 f'{subscriptions.money(row["amount_minor"], row["currency"])} every {suggestions.every(row)}, next renewal {row.get("next_date")}; '

@@ -20,7 +20,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
                        "timed_reminders_quiet_hours": True, "meeting_prep": False, "meeting_capture": False, "reply_debt": False,
                        "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
-                       "keep_in_touch": False, "decision_review": False, "renewals": False, "subscriptions": True, "subscription_currency": "USD", "travel": False, "background_model": None, "background_provider": None,
+                       "keep_in_touch": False, "decision_review": False, "renewals": False, "subscriptions": True, "subscription_discovery": True, "subscription_currency": "USD", "travel": False, "background_model": None, "background_provider": None,
                        "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
                        "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": []}
 # The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
@@ -56,7 +56,7 @@ def check_preferences(prefs):
     bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
              "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
-             "keep_in_touch", "decision_review", "renewals", "subscriptions", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
+             "keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}

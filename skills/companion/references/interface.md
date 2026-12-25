@@ -123,6 +123,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `decision_review` |  | boolean — true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds |
 | `renewals` |  | boolean — true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription |
 | `subscriptions` |  | boolean — true (default) lets Muse offer to track a subscription you mention, remind you before each one renews (7 days and 1 day by default) and add a Renewals line to the morning Briefing; false silences all of it; Muse never pays, cancels or changes a plan |
+| `subscription_discovery` |  | boolean — true (default) lets the patrol spot a new subscription in a charge, receipt or renewal mail and ask once whether to track it, with the price the mail shows for you to confirm; needs subscriptions; false stops it; Muse never pays, cancels, replies or marks mail read |
 | `subscription_currency` |  | string; ≤3 chars — 3-letter ISO code (default USD) used when a subscription is added without a currency |
 | `travel` |  | boolean — true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them |
 | `fence_hq` |  | boolean — true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard |
@@ -346,7 +347,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 |---|---|---|
 | `packet_id` | required | string; ≤200 chars — an id returned by Muse |
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
-| `items` | required | array; of {upstream_id, title*, ts, url, event, reply, dated} |
+| `items` | required | array; of {upstream_id, title*, ts, url, event, reply, dated, subscription} |
 | `measure` |  | object |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
 | `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |

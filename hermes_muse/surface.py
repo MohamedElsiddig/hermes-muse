@@ -130,6 +130,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         decision_review={**BOOL, "description": "true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds"},
                         renewals={**BOOL, "description": "true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription"},
                         subscriptions={**BOOL, "description": "true (default) lets Muse offer to track a subscription you mention, remind you before each one renews (7 days and 1 day by default) and add a Renewals line to the morning Briefing; false silences all of it; Muse never pays, cancels or changes a plan"},
+                        subscription_discovery={**BOOL, "description": "true (default) lets the patrol spot a new subscription in a charge, receipt or renewal mail and ask once whether to track it, with the price the mail shows for you to confirm; needs subscriptions; false stops it; Muse never pays, cancels, replies or marks mail read"},
                         subscription_currency={"type": "string", "maxLength": 3, "description": "3-letter ISO code (default USD) used when a subscription is added without a currency"},
                         travel={**BOOL, "description": "true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them"},
                         fence_hq={**BOOL, "description": "true lets Muse job runs use the Hermes HQ app's read-only device tools (location, calendar, reminders, alarms, health summary, photo search, music now, contacts, motion); false (default) refuses them. Chat may only turn it off; turning it on is done in the Dashboard"},
@@ -216,7 +217,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -235,6 +236,13 @@ DATED = obj(["type", "at"], type=enum(*dated.ALL), at={"type": "number", "descri
             ends={"type": "number", "description": "epoch seconds it ends (a trip's return), not before at"})
 DATED["description"] = ("a trip leg, a trial end, a renewal or an expiry named in a mail or message, from the type list only; dates only: never an amount, "
                         "card number, booking code or address")
+SUBSCRIPTION_HINT = obj(["name", "interval_count", "interval_unit"], name=text(subscriptions.NAME_MAX, "the service as the mail names it, without an amount or code"),
+                        interval_count=count(1, 60), interval_unit=enum(*subscriptions.UNITS),
+                        on={"type": "number", "description": "epoch seconds of the charge or renewal date the mail states; omit to use the mail's own time"},
+                        amount=text(20, "the price the mail shows, decimal text (17.99), only when it is plain; the user confirms it"),
+                        currency=text(3, "3-letter ISO code of that price"))
+SUBSCRIPTION_HINT["description"] = ("only on a charge, receipt or renewal mail from a service the user pays for: the service, how often it bills and, "
+                                    "if plain, its price; never a card number, code or address")
 
 JOB_ACTIONS = {
     "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",
@@ -245,7 +253,7 @@ JOB_ACTIONS = {
                     items={"type": "array", "maxItems": packets.OBSERVE_MAX, "items": obj(
                         ["title"], upstream_id=text(500, "message-id, event id+revision, reminder id or URL"),
                         title=text(300), ts={"type": "number", "description": "epoch seconds"}, url=text(1000),
-                        event=EVENT, reply=REPLY, dated=DATED)},
+                        event=EVENT, reply=REPLY, dated=DATED, subscription=SUBSCRIPTION_HINT)},
                     measure=obj(["value"], value=nullable({"type": "number", "description": "the number read, null when there is only text"}),
                                 text=text(200, "what was read, short (e.g. 84% used)")),
                     limitation_code=text(64, "a stable code when the source could only be read partly"),

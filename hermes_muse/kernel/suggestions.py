@@ -1,4 +1,4 @@
-"""Suggestions: soft commitments, described projects and subscriptions the user mentioned, confirmed before anything is created.
+"""Suggestions: soft commitments, described projects and subscriptions the user mentioned (or the patrol saw in a mail), confirmed before anything is created.
 
 A suggestion payload is {kind, title, signal_ref, created, notified_at, outcome?, ...}: `kind` is commitment
 (adds what, quote, due_at, due_kind) or project (adds name, summary, questions, weekday, hour); every stored text
@@ -11,9 +11,10 @@ suggestion (key suggestion:<id>, evidence suggestion:<id>, topic muse-commitment
 deterministic redacted text) and marks notified_at even when the notice is withdrawn by preferences or
 blocked_topics (invalid preferences fail the step first); non-pending suggestions have their unsent notices
 withdrawn. `accept` (the user said yes) creates the commitment or goal + research metadata + files/BRIEF.md in
-one transaction (duplicate commitment: dismissed with duplicate_of); `dismiss` (no) is permanent.
+one transaction (duplicate commitment: dismissed with duplicate_of); `dismiss` (no) is permanent. `from_mail` (1.0.5) adds a subscription
+suggestion found in a charge mail (source email, key per service name, price only proposed); `tracked` closes it when the user adds the subscription.
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from ..content_io import DomainError, Files
 from ..locks import file_lock
@@ -128,8 +129,11 @@ def add(k, kind, signal_ref, *, fields, now):
                 return None
             if any(keys.subscription_key(s["payload"]["name"], s["payload"]["currency"], s["payload"]["interval_count"], s["payload"]["interval_unit"])
                    == keys.subscription_key(payload["name"], payload["currency"], payload["interval_count"], payload["interval_unit"])
-                   for s in store.query("suggestion", state="pending") if s["payload"].get("kind") == "subscription" and s["payload"].get("name")):
+                   for s in store.query("suggestion", state="pending") if s["payload"].get("kind") == "subscription" and s["payload"].get("source") != "email"):
                 return None  # one pending suggestion per subscription, whichever message it came from
+            if any(subscriptions.related(payload["name"], s["payload"].get("name") or "")
+                   for s in store.query("suggestion", state="pending") if s["payload"].get("source") == "email"):
+                return None
         if len(store.query("suggestion", state="pending")) >= PENDING_MAX:
             return None
         return store.create("suggestion", key, payload, now=now, reason="suggestion:add")
@@ -149,6 +153,12 @@ def notice_text(k, e):
         when = (f" on {datetime.fromtimestamp(p['due_at'], k.tz()).strftime('%Y-%m-%d %H:%M')}"
                 if p.get("due_at") is not None else "")
         return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}? Reply yes or no.'[:notifier.TEXT_MAX]
+    if p.get("source") == "email":
+        name, seen = one_line(p.get("name"), NAME_MAX), f"every {every(p)}, next on {subscriptions._short(date.fromisoformat(p['next_date']))}"
+        if p.get("amount_minor") is None:
+            return f"Want me to track {name}? Your mail shows it renews {seen}. Reply yes and tell me the amount, or no."[:notifier.TEXT_MAX]
+        return (f"Want me to track {name}? Your mail shows {subscriptions.money(p['amount_minor'], p['currency'])} {seen}. "
+                f"Reply yes, or tell me the right price.")[:notifier.TEXT_MAX]
     if p.get("kind") == "subscription":
         return (f"You mentioned {one_line(p.get('name'), NAME_MAX)} at {subscriptions.money(p['amount_minor'], p['currency'])} per {every(p)}. "
                 f"Want me to track it and remind you before it renews? Reply yes or no.")[:notifier.TEXT_MAX]
@@ -228,6 +238,8 @@ def accept(k, id, *, now, mark=None):
                 withdraw_notices(k, id, "suggestion:accepted", now)
                 return moved
             if p.get("kind") == "subscription":
+                if p.get("amount_minor") is None:  # only an email suggestion can lack one
+                    raise ValueError("this one needs its amount: ask the user how much it costs, then use subscription_create with their own words as the quote")
                 raw = {f: p[f] for f in ("name", "currency", "interval_count", "interval_unit", "next_date")}
                 raw["amount"] = subscriptions.amount_text(p["amount_minor"], p["currency"])
                 held = one(k.store, "subscription", keys.subscription_key(p["name"], p["currency"], p["interval_count"], p["interval_unit"]))
@@ -292,18 +304,66 @@ def dismiss(k, id, reason, now, *, mark=None):
         return moved
 
 
+def _asked(prefs, e):
+    """Whether the switches let this suggestion be asked about: subscription ones need `subscriptions`, mail-found ones `subscription_discovery` too."""
+    p = e["payload"]
+    return p.get("kind") != "subscription" or prefs["subscriptions"] and (p.get("source") != "email" or prefs["subscription_discovery"])
+
+
+def from_mail(k, hint, ts, now):
+    """One pending suggestion for a service a charge, receipt or renewal mail names (`hint` is subscriptions.capture's result, `ts` the
+    mail's time): None unless it is new. Skipped when the user already tracks that service (any state), it was forgotten, asked about
+    before (one ask per name, ever, whatever the answer), another mail suggestion is pending or PENDING_MAX are. The price, when the mail had one, is only proposed: the subscription gets it when the user says yes."""
+    at = hint["on"] if hint["on"] is not None else ts
+    if at is None:
+        return None
+    today, day = subscriptions.today_of(k, now), datetime.fromtimestamp(at, k.tz()).date()
+    try:
+        subscriptions._day(day.isoformat(), today)
+    except subscriptions.FieldError:
+        return None
+    rule = {"anchor": day.isoformat(), "anchor_day": day.day, **{f: hint[f] for f in ("interval_count", "interval_unit")}}
+    name, key = hint["name"], keys.subscription_suggestion_key(hint["name"])
+    with k.store.atomic():
+        store = k.store
+        if any(subscriptions.related(name, e["payload"].get("name") or "") for e in store.query("subscription") if not e["payload"].get("forgotten")):
+            return None
+        if one(store, "tombstone", key):
+            return None
+        if any(e["payload"].get("kind") == "subscription" and subscriptions.related(name, e["payload"].get("name") or "") for e in store.query("suggestion")):
+            return None  # asked about before (any answer) or asked about now, under the same or a related name
+        pending = store.query("suggestion", state="pending")
+        if any(e["payload"].get("source") == "email" for e in pending) or len(pending) >= PENDING_MAX:
+            return None
+        payload = {"kind": "subscription", "source": "email", "title": name, "name": name, "interval_count": hint["interval_count"],
+                   "interval_unit": hint["interval_unit"], "next_date": subscriptions.next_on_or_after(rule, today).isoformat(),
+                   "signal_ref": None, "created": now, "notified_at": None,
+                   **{f: hint[f] for f in ("amount_minor", "currency") if f in hint}}
+        return store.create("suggestion", key, payload, now=now, reason="suggestion:mail")
+
+
+def tracked(k, row, now):
+    """A subscription was added by the user (chat, Dashboard or import): the pending mail suggestions that name it are answered, so
+    nobody has to say yes twice. The caller holds the Store transaction."""
+    for e in k.store.query("suggestion", state="pending"):
+        if e["payload"].get("source") == "email" and subscriptions.related(row["payload"].get("name") or "", e["payload"].get("name") or ""):
+            patch(k.store, e["id"], "accepted", expect=("pending",), reason="suggestion:tracked",
+                  payload={"outcome": "accepted", "subscription_id": row["id"]}, now=now)
+            withdraw_notices(k, e["id"], "suggestion:tracked", now)
+
+
 def live_pending(k):
     """Pending suggestions whose notice is live (drafted/scheduled/sending/sent), oldest first, at most PENDING_MAX.
     Read-only: hooks show these lines each user turn without changing any state."""
     rows = sorted(k.store.query("suggestion", state="pending"),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
     try:
-        subscribing = preferences(k.home)["subscriptions"]
+        prefs = preferences(k.home)
     except ValueError:  # invalid preferences hold every notice anyway
-        subscribing = True
+        prefs = {"subscriptions": True, "subscription_discovery": True}
     out = []
     for e in rows:
-        if e["payload"].get("kind") == "subscription" and not subscribing:
+        if not _asked(prefs, e):
             continue
         notice = one(k.store, "notice", keys.suggestion_notice_key(e["id"]))
         if notice is None or notice["state"] not in notifier.LIVE:
@@ -313,7 +373,7 @@ def live_pending(k):
         if p.get("kind") == "commitment":
             row.update({f: p.get(f) for f in ("what", "quote", "due_at", "due_kind")})
         elif p.get("kind") == "subscription":
-            row.update({f: p.get(f) for f in SUBSCRIPTION_FIELDS})
+            row.update({f: p.get(f) for f in (*SUBSCRIPTION_FIELDS, "source")})
         else:
             row.update({f: p.get(f) for f in ("name", "summary", "questions", "weekday", "hour")})
         out.append(row)
@@ -327,8 +387,8 @@ def due(k, now):
     unsent notices of suggestions that are no longer pending. Invalid preferences raise before anything is marked."""
     pending = [e for e in k.store.query("suggestion", state="pending") if e["payload"].get("notified_at") is None]
     if pending:
-        on = preferences(k.home)["subscriptions"]  # invalid metadata fails the step and leaves every suggestion unmarked
-        pending = [e for e in pending if on or e["payload"].get("kind") != "subscription"]  # off: no subscription is asked about
+        prefs = preferences(k.home)  # invalid metadata fails the step and leaves every suggestion unmarked
+        pending = [e for e in pending if _asked(prefs, e)]  # off: no subscription (or no mail-found one) is asked about
     handled = 0
     for candidate in pending:
         with k.store.atomic():

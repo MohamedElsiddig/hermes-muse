@@ -398,6 +398,7 @@ TEMPLATE_REVISIONS = (
     "c6b6a803e4e743c46f794eb619d26e1b52594a682e4eebb8a3b221aedee0b755",  # 0.9.8 (with the background model keys)
     "28214fb3f582ae9f66b720d7f79db045adc07e08022bede47ec3da2a7b54a599",  # 0.9.9 (Briefing keys, weekly plan, calendar guard, checks)
     "d4cf87b13dde5890b8b0bb156359d8c886f20ed1011a5451bc96a00659b70869",  # 1.0.3 (subscriptions keys)
+    "c6549be02bb55b70742ba43056970d38862d0d0546356d96482e526f785e18be",  # 1.0.5 (subscription_discovery)
 )
 
 

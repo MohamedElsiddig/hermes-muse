@@ -23,7 +23,7 @@ from typing import Callable, NamedTuple
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import commitments, dated, dates, loops, notifier, reviews, suggestions, touch
+from . import commitments, dated, dates, loops, notifier, reviews, subscriptions, suggestions, touch
 from .common import D, clip, opening, patch, preferences
 from .store import keys
 
@@ -256,8 +256,19 @@ def _date_undo(k, ref, now):
 
 # -- suggestion -------------------------------------------------------------------------------------
 def _suggestion_items(k, now):
-    return [_row(e, e["payload"].get("title"), e["payload"].get("due_at"))
-            for e in k.store.query("suggestion", state="pending") if not e["payload"].get("forgotten")]
+    out = []
+    for e in k.store.query("suggestion", state="pending"):
+        p = e["payload"]
+        if p.get("forgotten"):
+            continue
+        row = _row(e, p.get("title"), p.get("due_at"))
+        if p.get("source") == "email":  # found in mail: the user tracks it in the Dashboard's own form (the price is theirs to confirm) or drops it
+            row["verbs"] = ["drop"]
+            row["track"] = {"name": p["name"], "interval_count": p["interval_count"], "interval_unit": p["interval_unit"], "next_date": p["next_date"],
+                            "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]) if p.get("amount_minor") is not None else "",
+                            "currency": p.get("currency") or ""}
+        out.append(row)
+    return out
 
 
 def _suggestion_act(k, ref, verb, now):

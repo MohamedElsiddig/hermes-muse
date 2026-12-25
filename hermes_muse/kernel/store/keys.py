@@ -210,6 +210,12 @@ def subscription_key(name, currency, interval_count, interval_unit):
     return "sub:" + hashlib.sha256(f"{norm}|{currency}|{int(interval_count)} {interval_unit}".encode()).hexdigest()[:24]
 
 
+def subscription_suggestion_key(name):
+    """The one suggestion found in mail for a service name, ever: the name casefolded to letters and digits, as subscription_key does."""
+    norm = "".join(c for c in str(name).casefold() if c.isalnum())
+    return "suggest:subscription:" + hashlib.sha256(f"email:{norm}".encode()).hexdigest()[:24]
+
+
 def subscription_notice_key(entity_id, day, lead):
     """The reminder of one subscription renewal (its local date, ISO) at one lead in days."""
     return f"subscription:{entity_id}:{day}:{int(lead)}"

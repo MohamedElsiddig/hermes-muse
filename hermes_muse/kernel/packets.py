@@ -15,7 +15,7 @@ import json
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, subscriptions, suggestions, upkeep
 from .common import D, H, local_day, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -39,7 +39,7 @@ JOBS = {  # cron period, packet lease, fixed items per packet (a batch when drai
 }
 # Optional extra fields of an observed item and the switches that keep them (empty: dropped, as in v0.6.1).
 CAPTURE = {"event": ("meeting_prep", "meeting_capture", "calendar_guard"), "reply": ("reply_debt", "drafts"),
-           "dated": ("travel", "renewals")}
+           "dated": ("travel", "renewals"), "subscription": ("subscription_discovery",)}
 EVENT_RESPONSES = ("accepted", "tentative", "declined", "needs_action", "none")
 REPLY_OWED = ("user", "other", "none")
 REPLY_WITH_MAX, ADDRESS_MAX = 10, 320
@@ -264,7 +264,10 @@ def switches(k):
         prefs = preferences(k.home)
     except ValueError:  # invalid preferences hold every notice anyway
         return set()
-    return {name for names in CAPTURE.values() for name in names if prefs.get(name)}
+    on = {name for names in CAPTURE.values() for name in names if prefs.get(name)}
+    if not prefs.get("subscriptions"):  # discovery works only with subscriptions on
+        on.discard("subscription_discovery")
+    return on
 
 
 def capture_fields(on):
@@ -324,7 +327,7 @@ def _reply(raw, path):
 
 
 def capture_extras(k, fields, items, clean, now, on):
-    """Per observed item (same order as `clean`), the `event`, `reply` and `dated` it keeps: only the fields the switches ask for, and
+    """Per observed item (same order as `clean`), the `event`, `reply`, `dated` and `subscription` it keeps: only the fields the switches ask for, and
     never one whose words are Sensitive or name a hidden person; anything else is dropped without an error."""
     extras = [{} for _ in clean]
     if not fields:
@@ -336,7 +339,8 @@ def capture_extras(k, fields, items, clean, now, on):
                 continue
             path = f"items[{i}].{field}"
             value = {"event": lambda: _event(raw[field], path, now), "reply": lambda: _reply(raw[field], path),
-                     "dated": lambda: dated.capture(raw[field], path, now, on)}[field]()
+                     "dated": lambda: dated.capture(raw[field], path, now, on),
+                     "subscription": lambda: subscriptions.capture(raw[field], path)}[field]()
             if value is None or field == "dated" and not item["upstream_id"]:  # a dated row is keyed by the source's own item id
                 continue
             words = f"{item['title']} {value.get('name', '')}".strip()
@@ -698,12 +702,15 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
             if duplicate:
                 item["duplicate"] = True
                 journal.record(k, packet["id"], item["ref"], item, "duplicate", now=now)
+            hint = extra.pop("subscription", None)  # acted on below, never kept in the packet
             item.update(extra)
             observed.append(item)
             if "event" in item:
                 meetings.observed(k, item, now)
             if "dated" in item:
                 dated.observed(k, item, now)
+            if hint and sources.is_mail(source_id):
+                suggestions.from_mail(k, hint, item["ts"], now)
             if "reply" in item and "reply_debt" in on:
                 replies.observed(k, item, now)
             if not duplicate:

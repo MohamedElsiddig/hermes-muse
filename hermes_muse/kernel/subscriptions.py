@@ -2,7 +2,7 @@
 
 A `subscription` payload is {name, amount_minor, currency, interval_count, interval_unit, anchor, anchor_day, category, color,
 payment_label, notes, auto_renew, heads_up_days, source, created}. Only the user's own words create or change one (chat, the
-Dashboard or a CSV import); Muse never takes an amount from mail. `amount_minor` is an integer in the currency's minor units, never
+Dashboard or a CSV import, or a yes to a suggestion): a price Muse read from mail is only a proposal on a pending suggestion (1.0.5). `amount_minor` is an integer in the currency's minor units, never
 a float, and amounts of different currencies are never converted or added. The natural key is `sub:<sha256(name|currency|interval)>`.
 `anchor` is the first renewal date entered (nothing falls before it); every date is computed from it directly (`nth`), so the
 clamp of a 31st never drifts. Forget scrubs the row, leaves a tombstone and withdraws its reminders; the user's own later add
@@ -23,6 +23,7 @@ from fractions import Fraction
 
 from ..calendar import local_boundary
 from ..content_io import DomainError
+from ..host.sessions import redact
 from . import dates, notifier
 from .common import D, one, patch, preferences
 from .store import keys
@@ -161,13 +162,15 @@ PRICE = re.compile(rf"[$€£¥]\s?({_NUM})|({_NUM})\s?(?:{_WORD}|[$€£¥])|\b
 def amount_in(quote, amount):
     """Whether the number `amount` ("12.99") is the price written in the user's words `quote`: a number beside a currency symbol or
     code, or followed by a recurring cue ("a month", "/mo"). Only when there is none, a bare decimal counts; never a whole number
-    such as a day of the month ("15th") or a count ("every 1 month"). 12,99 reads as 12.99, never 1299. Keeps a price from mail out."""
+    such as a day of the month ("15th") or a count ("every 1 month"), unless the whole reply is that number. 12,99 reads as 12.99, never 1299. Keeps a price from mail out."""
     try:
         want = Decimal(str(amount).strip())
     except ArithmeticError:
         return False
     text = str(quote)[:4000]
     tokens = [next(g for g in m.groups() if g) for m in PRICE.finditer(text)] or re.findall(r"\b\d+[.,]\d+\b", text)
+    if not tokens and re.fullmatch(rf"\s*{_NUM}\s*", text):  # a reply that is only a number ("15") is the price; "15th" is not
+        tokens = [text.strip()]
     for token in tokens:
         token = token.rstrip(",.")
         try:
@@ -187,6 +190,46 @@ def mentioned(k, message):
         if len("".join(name)) >= 3 and any(words[i:i + len(name)] == name for i in range(len(words) - len(name) + 1)):
             return True
     return False
+
+
+def related(a, b):
+    """Whether two service names are one service: the words of the shorter are a run of the longer's ("Netflix" and "Netflix Premium")."""
+    x, y = sorted((_tokens(a), _tokens(b)), key=len)
+    return len("".join(x)) >= 3 and any(y[i:i + len(x)] == x for i in range(len(y) - len(x) + 1))
+
+
+HINT = ("name", "interval_count", "interval_unit", "on", "amount", "currency")
+
+
+def capture(raw, path):
+    """The kept form of a patrol's `subscription` hint on a charge, receipt or renewal mail: {name, interval_count, interval_unit, on,
+    [amount_minor, currency]}; None when the name is empty once amounts and codes are stripped. A malformed hint is a ValueError that
+    names the field. The price is only a proposal the user confirms: a bad or incomplete one is dropped and the hint kept."""
+    from . import dated  # dated imports this module
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must be an object")
+    extra = sorted(set(raw) - set(HINT))
+    if extra:
+        raise ValueError(f"{path}.{extra[0]} is not a field; fields: {', '.join(HINT)}")
+    if not (type(raw.get("interval_count")) is int and 1 <= raw["interval_count"] <= 60):
+        raise ValueError(f"{path}.interval_count must be a whole number from 1 to 60")
+    if raw.get("interval_unit") not in UNITS:
+        raise ValueError(f"{path}.interval_unit must be one of {', '.join(UNITS)}")
+    on = raw.get("on")
+    if on is not None and (type(on) not in (int, float) or on != on or abs(on) == float("inf")):
+        raise ValueError(f"{path}.on must be a number (epoch seconds)")
+    name = dated.plain(redact(str(raw.get("name") or "")))[:NAME_MAX].strip()
+    if not name:
+        return None
+    out = {"name": name, "interval_count": raw["interval_count"], "interval_unit": raw["interval_unit"], "on": None if on is None else float(on)}
+    if raw.get("amount") is not None and isinstance(raw.get("currency"), str) and CURRENCY.fullmatch(raw["currency"]):
+        try:
+            cents = minor(raw["amount"], raw["currency"])
+            if cents > 0:
+                out.update(amount_minor=cents, currency=raw["currency"])
+        except FieldError:
+            pass
+    return out
 
 
 # -- maths (pure: payload dicts and profile-local dates) ----------------------------------------------
@@ -369,10 +412,15 @@ def add(k, raw, *, source, now, anchor_day=None):
     with k.store.atomic():
         row = one(k.store, "subscription", key)
         if row is None:
-            return k.store.create("subscription", key, payload, now=now, reason=f"subscription:{source}"), "created"
-        if not row["payload"].get("forgotten"):
-            return row, "existing"
-        return patch(k.store, row["id"], "active", expect=("cancelled",), reason="subscription:revive", payload={**payload, "forgotten": False}, now=now), "revived"
+            made, result = k.store.create("subscription", key, payload, now=now, reason=f"subscription:{source}"), "created"
+        elif not row["payload"].get("forgotten"):
+            made, result = row, "existing"
+        else:
+            made, result = patch(k.store, row["id"], "active", expect=("cancelled",), reason="subscription:revive", payload={**payload, "forgotten": False}, now=now), "revived"
+        if source != "suggestion":  # a yes to a suggestion closes it itself
+            from . import suggestions  # suggestions imports this module
+            suggestions.tracked(k, made, now)
+        return made, result
 
 
 def update(k, entity_id, fields, now):
