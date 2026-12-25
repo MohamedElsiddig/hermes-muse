@@ -958,7 +958,7 @@ def part_subscription_discovery(base):
     mail(k11, pk11, "Netflix")
     check("discovery: forgetting a subscription also blocks a mail suggestion for it", not k11.store.query("suggestion") and one(k11.store, "tombstone", store_keys.subscription_suggestion_key("Netflix")), None)
 
-    check("discovery: a reply that is only a number is a price, a day of the month is not",
-          subs.amount_in("15", "15") and subs.amount_in(" 15.50 ", "15.50") and not subs.amount_in("15th", "15") and not subs.amount_in("on the 15th", "15")
-          and subs.amount_in("$15 a month", "15"), None)
+    check("discovery: a whole reply that is only a number is a bare number (gated by the surface), a day of the month is not, and amount_in never takes one",
+          subs.bare_number("15", "15") and subs.bare_number(" 15.50 ", "15.50") and not subs.bare_number("15th", "15") and not subs.bare_number("on the 15th", "15")
+          and not subs.amount_in("15", "15") and subs.amount_in("$15 a month", "15"), None)
     return k

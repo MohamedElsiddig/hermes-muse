@@ -67,6 +67,10 @@ PARTS = (
 )
 
 
+from kernel.discovery_review import part_subscription_discovery_review  # noqa: E402
+PARTS = (*PARTS, ("subscription_discovery_review", part_subscription_discovery_review))
+
+
 def main(only=()):
     unknown = [n for n in only if n not in dict(PARTS)]
     if unknown:
