@@ -5162,3 +5162,71 @@ test('Checks editor: edit, a used name, remove, a withdrawn read and the 10-chec
   assert.equal(buttonIn(fenceCard(full.tree), 'Add check').props.disabled, true, 'at most 10');
   full.page.unmount();
 });
+
+// v1.0.1 D47: Cancel goal on the goal page, with a confirm and a 10-minute Undo.
+async function openGoal(status, onPost) {
+  const base = api({goals: [{id: 'ship-it', title: 'Ship it', status}]});
+  const posts = [];
+  const request = async (path, scope, options) => {
+    if (options && path.startsWith('/goals/ship-it/')) { posts.push(path); return onPost(path); }
+    if (path.startsWith('/goals/ship-it')) return {kind: 'goal', id: 'ship-it', revision: 'r1', metadata: {title: 'Ship it', status}, body: 'body', next_offset: null};
+    return base(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  click(tree, 'Goals');
+  tree = await page.settle();
+  await buttons(tree).find(b => b.props.className === 'muse-row' && text(b).includes('Ship it')).props.onClick();
+  return {page, posts, tree: await page.settle()};
+}
+const labels = tree => buttons(tree).map(text);
+
+test('Cancel goal: an open goal has Cancel goal (no more "in chat"); Confirm explains and Keep goal backs out without a request', async () => {
+  const {page, posts, tree: first} = await openGoal('active', () => ({}));
+  assert.ok(labels(first).includes('Cancel goal') && labels(first).includes('Discuss or change this goal'));
+  assert.ok(!labels(first).includes('Cancel goal in chat'));
+  await click(first, 'Cancel goal');
+  let tree = await page.settle();
+  const box = nodes(tree).find(n => n.props.className === 'muse-confirm');
+  assert.match(text(box), /Muse stops checking it, withdraws its unsent questions and stops its watches/);
+  assert.deepEqual(buttons(box).map(text), ['Cancel goal', 'Keep goal']);
+  await click(tree, 'Keep goal');
+  tree = await page.settle();
+  assert.equal(nodes(tree).find(n => n.props.className === 'muse-confirm'), undefined);
+  assert.equal(posts.length, 0);
+  page.unmount();
+});
+
+test('Cancel goal: confirming posts /cancel, shows "Goal cancelled." with Undo, and Undo posts /reopen', async () => {
+  const {page, posts, tree: first} = await openGoal('active', path => path.endsWith('/cancel') ? {result: 'cancelled', id: 'ship-it', undo_until: Date.now() / 1000 + 600} : {result: 'reopened', id: 'ship-it'});
+  await click(first, 'Cancel goal');
+  let tree = await page.settle();
+  await click(nodes(tree).find(n => n.props.className === 'muse-confirm'), 'Cancel goal');
+  tree = await page.settle();
+  assert.deepEqual(posts, ['/goals/ship-it/cancel']);
+  assert.ok(nodes(tree).some(n => n.props.role === 'status' && text(n) === 'Goal cancelled.'));
+  assert.ok(labels(tree).includes('Undo') && !labels(tree).includes('Cancel goal'), 'Undo replaces Cancel goal; the badge says Cancelled');
+  assert.ok(nodes(tree).some(n => n.props.className?.startsWith('muse-badge') && text(n) === 'Cancelled'));
+  await click(tree, 'Undo cancelling goal: Ship it');
+  tree = await page.settle();
+  assert.deepEqual(posts, ['/goals/ship-it/cancel', '/goals/ship-it/reopen']);
+  assert.ok(labels(tree).includes('Cancel goal') && !labels(tree).includes('Undo'));
+  page.unmount();
+});
+
+test('Cancel goal: a refused cancel shows the alert and keeps the button; done and cancelled goals have no Cancel goal', async () => {
+  const {page, tree: first} = await openGoal('active', () => { throw Object.assign(new Error('goal is done, not open'), {status: 409}); });
+  await click(first, 'Cancel goal');
+  let tree = await page.settle();
+  await click(nodes(tree).find(n => n.props.className === 'muse-confirm'), 'Cancel goal');
+  tree = await page.settle();
+  assert.equal(alerts(tree).length, 1);
+  assert.match(text(alerts(tree)[0]), /Could not change the goal/);
+  assert.ok(labels(tree).includes('Cancel goal'));
+  page.unmount();
+  for (const status of ['done', 'cancelled']) {
+    const g = await openGoal(status, () => ({}));
+    assert.ok(!labels(g.tree).some(l => l.startsWith('Cancel goal')), status + ' goals cannot be cancelled');
+    g.page.unmount();
+  }
+});

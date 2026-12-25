@@ -319,6 +319,72 @@ def commitment_update_part(base):
           [unauth.status_code, detail(mig), detail(nodb), detail(corrupt)])
 
 
+def goals_part(base):
+    """v1.0.1 D47: POST /goals/{id}/cancel and /reopen call the kernel writers chat uses (goals.update by the user)."""
+    goals = api._goals
+    notifier = api._notifier
+    assignments = __import__(api._package + ".kernel.assignments", fromlist=["sweep"])
+    home = make_home(base, "profile-goals", {"start_hour": 0, "end_hour": 24})
+    t0 = time.time()
+    k = api._kernel_mod.Kernel(home, adapter=StubHost(lambda: t0), clock=lambda: t0)
+    mk = lambda title: goals.create(k, title=title, criteria="done", session_id="s1", by="user", now=t0)["goal_id"]
+    slug, chat_slug, done_slug, late_slug = mk("Ship it"), mk("Chat cancelled"), mk("Finished"), mk("Late undo")
+    ask = notifier.draft(k, text="Still want this?", priority="ordinary", title="Ask", notice_key=f"goal:{slug}:fade:1:0",
+                         kind="ask", goal_id=slug, now=t0)
+    watch = goals.add_watch(k, slug, 1, job_id="job-w", key="w-key", schedule="0 9 * * *", check="c", stop_condition="s", now=t0)
+    goals.update(k, chat_slug, {"status": "cancelled"}, by="user", now=t0)
+    goals.update(k, done_slug, {"status": "done", "evidence": "shipped"}, by="user", now=t0)
+
+    def denied(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    post = lambda gid, verb, **kw: client.post(f"/goals/{gid}/{verb}", **kw)
+    with patched(write_home=lambda: home, authorize=denied):
+        no_token = post(slug, "cancel")
+    with patched(write_home=lambda: home, authorize=lambda request: None):
+        bad_body = post(slug, "cancel", json={"x": 1})
+        empty_ok = post(done_slug, "cancel", json={})
+        cancelled = post(slug, "cancel")
+        again = post(slug, "cancel")
+        step = assignments.sweep(k, time.time()), goals.watches(k, time.time())
+        file_after = goals.read(home, slug)[0]
+        mirror_after, ask_after, watch_after = (k.store.get(i)["state"] for i in (f"goal:{slug}", ask["id"], watch["id"]))
+        undone = post(slug, "reopen")
+        undone_twice = post(slug, "reopen")
+        in_chat = post(chat_slug, "reopen")
+        missing = post("nope", "cancel")
+        cancel_c = post(late_slug, "cancel")
+        with patched(time=SimpleNamespace(time=lambda: time.time() + goals.UNDO + 5)):
+            too_late = post(late_slug, "reopen")
+    home_nodb = make_home(base, "profile-goals-nodb", {})
+    with patched(write_home=lambda: home_nodb, authorize=lambda request: None):
+        no_db = post(slug, "cancel")
+    followups = __import__(api._package + ".kernel.followups", fromlist=["UNDO"])
+    check("D47 goal cancel: 401 without the token, 404 without state-v2.db or goal, 409 for a done goal, 400 for a non-empty body, no-store",
+          no_token.status_code == 401 and no_db.status_code == 404 and missing.status_code == 404
+          and empty_ok.status_code == 409 and "done, not open" in detail(empty_ok).get("message", "")
+          and bad_body.status_code == 400 and detail(bad_body).get("field") == "body"
+          and cancelled.headers.get("cache-control") == "no-store" and empty_ok.headers.get("cache-control") == "no-store"
+          and goals.UNDO == followups.UNDO,
+          [no_token.status_code, no_db.status_code, missing.status_code, empty_ok.text])
+    check("D47 goal cancel is goals.update(cancelled, by user): GOAL.md and mirror cancelled, cancelled_by user, undo_until 600 s on, "
+          "a repeat is unchanged, and the next tick withdraws the unsent ask and stops the watch",
+          cancelled.status_code == 200 and cancelled.json()["result"] == "cancelled"
+          and abs(cancelled.json()["undo_until"] - time.time() - goals.UNDO) < 30
+          and file_after["status"] == "cancelled" and file_after["cancelled_by"] == "user" and mirror_after == "cancelled"
+          and again.json() == {"result": "unchanged", "id": slug}
+          and ask_after == "withdrawn" and watch_after == "stopped" and step[0]["withdrawn"] == 1,
+          {"cancelled": cancelled.json(), "again": again.json(), "file": file_after["status"], "mirror": mirror_after,
+           "ask": ask_after, "watch": watch_after})
+    check("D47 goal reopen: cancelled -> active inside 10 minutes of a Dashboard cancel, repeat unchanged; 409 after the window and for a chat cancel",
+          undone.status_code == 200 and undone.json() == {"result": "reopened", "id": slug}
+          and undone_twice.json() == {"result": "unchanged", "id": slug}
+          and goals.read(home, slug)[0]["status"] == "active" and goals.read(home, slug)[0]["cancelled_by"] is None
+          and in_chat.status_code == 409 and "reopen it in chat" in detail(in_chat).get("message", "")
+          and cancel_c.status_code == 200 and too_late.status_code == 409
+          and k.store.get(f"goal:{late_slug}")["state"] == "cancelled",
+          {"undone": undone.text, "in_chat": detail(in_chat), "too_late": detail(too_late)})
+
+
 def main(base):
     common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
@@ -327,13 +393,14 @@ def main(base):
                     ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                     ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                     ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST")}
+                    ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
+                    ("/goals/{id}/cancel", "POST"), ("/goals/{id}/reopen", "POST")}
     non_read = [(path, methods) for path, methods in routes if set(methods) - {"GET", "HEAD"}]
     declared_writes = {(path, m) for path, methods in routes for m in methods if m not in ("GET", "HEAD")}
     write_paths = {path for path, _ in write_routes}
     pref_methods = sorted(next((methods for path, methods in routes if path == "/preferences"), []))
     settings_methods = sorted(next((methods for path, methods in routes if path == "/settings"), []))
-    check("M0 route allowlist: every route GET/HEAD except the fifteen write routes; GET /settings exists; capabilities report settings and writes without read_only",
+    check("M0 route allowlist: every route GET/HEAD except the seventeen write routes; GET /settings exists; capabilities report settings and writes without read_only",
           declared_writes == write_routes and pref_methods == ["PUT"] and settings_methods == ["GET"]
           and not (write_paths & {p for p, m in routes if set(m) & {"GET", "HEAD"}})
           and {"/candidates", "/assignments", "/watches", "/sources", "/interests", "/annual-dates"}
@@ -2126,6 +2193,7 @@ if HAVE_FASTAPI:
         base = Path(tmp).resolve()
         main(base)
         commitment_update_part(base)
+        goals_part(base)
         old_require, api._host.require_token = api._host.require_token, lambda request: None
         try:
             cards_part(base)

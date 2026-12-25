@@ -918,7 +918,8 @@ def part_views(home):
                       ("/commitments/{id}/close", "POST"), ("/commitments/{id}/forget", "POST"), ("/commitments/{id}/update", "POST"),
                       ("/ideas/{id}/dismiss", "POST"), ("/learning/reset", "POST"), ("/notices/{id}/answer", "POST"),
                       ("/loops/{id}", "POST"), ("/loops/{id}/forget", "POST"), ("/checkin", "POST"), ("/notices/{id}/card", "POST"),
-                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST")}
+                      ("/ops/scan", "POST"), ("/ops/topics/allow", "POST"), ("/followups/{ref}", "POST"),
+                      ("/goals/{id}/cancel", "POST"), ("/goals/{id}/reopen", "POST")}
 
     def route_methods_ok():
         return all(m in ("GET", "HEAD") or (r.path, m) in allowed_writes
@@ -983,7 +984,7 @@ def part_views(home):
           and "why" in features and {"/why", "/why/{object_id}", "/decisions"} <= paths and route_methods_ok(),
           {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
            "missing": missing})
-    check("dashboard: route allowlist is GET/HEAD plus the 7 write routes (PUT /preferences, 6 POSTs); /settings and /preferences exist and /preferences has no GET",
+    check("dashboard: route allowlist is GET/HEAD plus the write routes in the allowed table (PUT /preferences and the POSTs, incl. goal cancel/reopen); /settings and /preferences exist and /preferences has no GET",
           route_methods_ok() and {"/settings", "/preferences", "/health", "/profiles"} <= paths
           and "settings" in features and caps.get("writes") == ["preferences"] and "read_only" not in caps
           and not any(r.path == "/preferences" and (r.methods & {"GET", "HEAD"}) for r in api.router.routes),
