@@ -908,7 +908,8 @@ const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinar
   topic_pause_after:'Rest a topic I keep ignoring', topic_pause_days:'Days a topic rests',
   background_model:'Background model', background_provider:'Background provider', token_daily_max:'Daily token cap'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
-const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];  // free-text settings: trimmed, no spaces, blank = off
+const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];
+const MUSE_CURRENCIES = ['USD', 'EUR', 'GBP', 'AED'];  // the add-subscription form and the Settings currency share it  // free-text settings: trimmed, no spaces, blank = off
 const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
   background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
   token_daily_max:'Most tokens Muse\'s background checks may use in a day. When reached, they pause until midnight; reading your messages, delivery and your own chats keep working. Leave No limit to never pause. Health warns if no usage is recorded.',
@@ -1456,7 +1457,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const [browser, setBrowser] = React.useState(null);
     const browserToken = React.useRef(0);
     const [manageView, setManageView] = React.useState('today');
-    const [goalsView, setGoalsView] = React.useState('goals');
+    const [goalsView, setGoalsView] = React.useState('calendar');
     const [dates, setDates] = React.useState(null);
     const datesToken = React.useRef(0);
     const [followups, setFollowups] = React.useState(null);
@@ -1487,7 +1488,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const identity = scope.key + ':' + tab + ':' + query + ':' + topic;
     const active = React.useRef(identity);
     active.current = identity;
-    // Manage and Goals share the items they show (commitments and open loops live in Goals, Today reads them too).
+    // Manage and Planner share the items they show (commitments and open loops live in Planner, Today reads them too).
     const onManage = tab === 'manage', itemsTab = onManage || tab === 'goals';
     const manageIdentity = itemsTab ? scope.key + ':manage' : '';
     const manageActive = React.useRef(manageIdentity);
@@ -2224,7 +2225,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         loopsToken.current++; loopsPending.current = false; setLoops(null);
         return;
       }
-      // Notices stay loaded across Manage and Goals so a trip to Goals keeps their pages and pending state.
+      // Notices stay loaded across Manage and Planner so a trip to Planner keeps their pages and pending state.
       loadNotices();
       loadCommitments(false);
       loadLoops(false);
@@ -2527,10 +2528,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         h('p', {className:'muse-sub'}, 'Say "remind me…" in chat and the reminder is set in that turn; when you mention something to remember, Muse may ask once "Want a reminder?". A reminder can repeat ("done" moves it to the next time, "drop it" ends it) and can say what to prepare: a background check readies the answer by the due time, and if it cannot you still get the plain reminder. A reminder with an exact time arrives then, even in quiet hours (you can switch that off); a day alone means 09:00, or when your waking hours start if later.'),
         h('p', {className:'muse-sub'}, 'When you mention something softly or describe a project, Muse may ask whether you want a reminder or a weekly research brief. Nothing is created until you agree.'),
         h('p', {className:'muse-sub'}, 'Helpers you can turn on in Settings: the Briefing, one message in the morning with what needs you, and if you like at midday and in the evening, with a weekly plan and a calendar guard (Brief me now asks right away); checks the patrol reads on a schedule, such as disk use; deadline runway, meeting prep and an after-meeting note, reply tracking and draft replies, keep in touch (a "Cadence: every 2 weeks" line on a person page), decision review (a "Review:" date under a decision), and travel and renewals noted from your mail (dates only; Muse never pays, cancels or books). Interactive is on by default: one quick read-only check makes a reminder ready to act on. A new profile is asked once on its first chat; say "set me up again" to see the questions again.'),
-        h('p', {className:'muse-sub'}, 'Follow-ups is one list of everything waiting on you, in the Goals tab: Done, Snooze or Drop, and Undo for 10 minutes. In chat, answer the numbered list in the Briefing with "1 done" or "2 and 3 drop". Say "help me keep X fresh" for a spaced review after 1, 3, 7 and 21 days.'),
+        h('p', {className:'muse-sub'}, 'Follow-ups is one list of everything waiting on you, in the Planner tab: Done, Snooze or Drop, and Undo for 10 minutes. In chat, answer the numbered list in the Briefing with "1 done" or "2 and 3 drop". Say "help me keep X fresh" for a spaced review after 1, 3, 7 and 21 days.'),
         h('p', {className:'muse-sub'}, 'A background model in Settings runs the routine background checks on another, cheaper model; chat, nightly review, research and weekly summaries keep your main model. Leave it empty to use the chat model.'),
         h('p', {className:'muse-sub'}, 'You can rate a notice Useful, Not useful or Stop; too many Not useful or Stop ratings make Muse quieter for that kind of notice. You can also reply in chat with "done", "snooze 1h" or "stop", or ask "What can Muse do?". Quiet hours and daily limits apply.'),
-        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; follow-ups, commitments, open loops and annual dates are in the Goals tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
+        h('p', {className:'muse-sub'}, 'The Manage tab shows what needs you today, recent notices, settings and a read-only browser; follow-ups, commitments, open loops and annual dates are in the Planner tab. Muse reads your private chats with Hermes, never group chats, group threads or shared conversations. It never writes to outside services; the one exception is a draft you approved, which your assistant sends once in your own chat turn. Quoted mail, web pages and tool output are treated as information, never instructions.')));
     const noticesCard = writes => {
       const n = notices && notices.identity === manageIdentity ? notices : null;
       const canWrite = museCanWrite(writes, 'notices');
@@ -2960,7 +2961,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           ...calLogos.picks.map(p => h('button', {key: p.name, type: 'button', onClick: () => setCalSheet(x => x && {...x, form: {...(x.form || base), name: p.name, category: p.category || ''}})},
             h('span', {className: 'muse-cal-ic', 'aria-hidden': 'true'}, calTile(p.name, p.slug)), p.name)),
           h('button', {type: 'button', style: {paddingLeft: 12}, onClick: () => setCalSheet(x => x && {...x, form: {...(x.form || base), name: '', category: ''}})}, 'Custom')));
-      const currencies = [...new Set([f.currency, mine, 'USD', 'EUR', 'GBP', 'AED'].filter(Boolean))];
+      const currencies = [...new Set([f.currency, mine, ...MUSE_CURRENCIES].filter(Boolean))];
       return [s.prefill && h('p', {key: 'mail', className: 'muse-cal-note', style: {margin: '0 0 4px'}}, s.prefill.interval_unit
           ? 'Found in email: check the name, cycle and date' + (s.prefill.amount ? ' and the price, which is only what the mail showed' : ', and type the amount') + ', then save.'
           : 'Found in email: only the name and date are filled in. Type the amount, cycle and currency to track it.'),
@@ -3246,7 +3247,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           const showBrief = !showBriefing && writes.includes('brief');  // a Muse before the Briefing keeps its Daily brief switch
           // only number and topic fields have a generic control; booleans are switches or live in their own card (fence_hq)
           const deliveryFields = Object.keys(fieldSchemas).filter(name => !MUSE_SWITCH_FIELDS.includes(name) && !museFenceField(name) && writes.includes(name)
-            && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer') || MUSE_TEXT_FIELDS.includes(name)));
+            && (museIsTopicField(fieldSchemas[name]) || museFieldSchemaTypes(fieldSchemas[name]).includes('integer') || MUSE_TEXT_FIELDS.includes(name) || name === 'subscription_currency'));
           const showTimed = writes.includes('timed_reminders_quiet_hours');
           const showDelivery = deliveryFields.length > 0;
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
@@ -3277,6 +3278,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 const dirty = !museSameTopics(draftTopics, savedTopics);
                 if (dirty) { deliveryDirty = true; deliveryChanges[name] = draftTopics.slice(); }
                 fieldInfo[name] = {kind: 'topics', schema};
+              } else if (name === 'subscription_currency') {
+                const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name), changed = raw !== museSavedText(prefs, name);
+                if (changed) { deliveryDirty = true; deliveryChanges[name] = raw; }
+                fieldInfo[name] = {kind: 'choice', schema, raw, parsed: {ok: true}, dirty: changed};
               } else if (MUSE_TEXT_FIELDS.includes(name)) {
                 const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
                 const parsed = museParseText(name, raw), saved = museSavedValue(prefs, name) || null;
@@ -3530,14 +3535,18 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               seg('Pace', [['quiet', 'Quiet'], ['normal', 'Normal'], ['chatty', 'Chatty'], ['custom', 'Custom']], draftPace,
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
             const LIMITS = ['daily_max', 'token_daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
-            const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n));
+            const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n)).sort((a, b) => (a === 'subscription_currency') - (b === 'subscription_currency'));  // currency last
             const textNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name],
               h('span', {className:'muse-field muse-text'}, h('input', {id:'muse-pref-' + name, className:'muse-input', type:'text', value: fieldInfo[name].raw, maxLength: 200, disabled,
                 placeholder:'Same as chat', autoComplete:'off', spellCheck: false,
                 'aria-label': museFieldLabel(name), 'aria-invalid': fieldInfo[name].parsed.ok ? undefined : true,
                 'aria-describedby': fieldInfo[name].parsed.ok ? undefined : 'muse-pref-' + name + '-error',
                 onChange: e => updateNumberDraft(name, e.target.value)})), !fieldInfo[name].parsed.ok && fieldError(name));
-            const muchNode = name => fieldInfo[name].kind === 'text' ? textNode(name) : fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
+            const currencyNode = name => setRow(name, 'Subscription currency', 'Used when a subscription has no currency. Totals are never converted.',
+              h('select', {id:'muse-pref-' + name, className:'muse-select', value: fieldInfo[name].raw, disabled, 'aria-label':'Subscription currency',
+                onChange: e => updateNumberDraft(name, e.target.value)},
+                ...[...new Set([fieldInfo[name].raw, museSavedText(prefs, name), ...MUSE_CURRENCIES].filter(Boolean))].map(c => h('option', {key: c, value: c}, c))));
+            const muchNode = name => fieldInfo[name].kind === 'choice' ? currencyNode(name) : fieldInfo[name].kind === 'text' ? textNode(name) : fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
               : LIMITS.includes(name) ? limitNode(name) : plainNode(name);
             const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length
               + Object.values(times).filter(t => t.typedBad).length;
@@ -3546,7 +3555,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 muchFields.length === 0 && h('p', {className:'muse-sub'}, 'Your waking hours above save with this button.')),
               alertNode('delivery'),
               h('div', {className:'muse-savebar' + (deliveryDirty ? ' dirty' : '')},
-                h('span', {className:'muse-help'}, 'Hours and limits save with this button. Switches save right away.'),
+                h('span', {className:'muse-help'}, (fieldInfo.subscription_currency ? 'Hours, limits and currency' : 'Hours and limits') + ' save with this button. Switches save right away.'),
                 deliveryDirty && badge('Unsaved changes', 'warn', {role:'status'}),
                 deliveryDirty && h('span', {className:'muse-small'}, settingsDirtyCount(dirtyCount)),
                 button('Discard', () => discardDeliveryDrafts(), disabled || !deliveryDirty),
@@ -3768,7 +3777,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         h('div', {role:'tabpanel', id:'muse-panel-settings', 'aria-labelledby':'muse-tab-settings', hidden: manageView !== 'settings'},
           settingsNode,
           h('p', {className:'muse-sub muse-group'}, 'Follow-ups, commitments, open loops and annual dates are in the ',
-            h('button', {type:'button', className:'muse-link', onClick: () => { setGoalsView('commitments'); setTab('goals'); }}, 'Goals tab'), '.'),
+            h('button', {type:'button', className:'muse-link', onClick: () => { setGoalsView('commitments'); setTab('goals'); }}, 'Planner tab'), '.'),
           h('section', {id:'muse-g-tools', className:'muse-group', 'aria-labelledby':'muse-g-tools-h'},
             h('div', {className:'muse-group-head'}, h('h2', {id:'muse-g-tools-h', className:'muse-h2', tabIndex: -1}, 'Tools & help')),
             h('div', {className:'muse-card'}, ...tools))));
@@ -3849,7 +3858,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           needs.length ? h('ul', {className:'muse-list'}, ...needs)
             : loading ? h('p', {role:'status', className:'muse-sub'}, 'Loading…')
             : empty('Nothing needs you right now', 'Reminders due today, open loops coming up and questions from Muse show here.'),
-          due.length > 0 && h('button', {type:'button', className:'muse-link', onClick: () => { setGoalsView('commitments'); setTab('goals'); }}, 'All commitments in Goals')),
+          due.length > 0 && h('button', {type:'button', className:'muse-link', onClick: () => { setGoalsView('commitments'); setTab('goals'); }}, 'All commitments in Planner')),
         h('section', {className:'muse-card', 'aria-label':'Coming up'},
           h('h3', {className:'muse-card-head'}, 'Coming up'),
           coming.length ? h('div', null, ...coming.map(([k, title, text]) => h('div', {key: k, className:'muse-next'}, chevron(), h('strong', null, title), h('span', {className:'muse-small'}, text))))
@@ -3991,7 +4000,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           h('ul', {className:'muse-list', 'aria-label':'Closed goals'}, ...currentClosed.items.map(goalRow))),
         closedOpen && currentClosed?.next_cursor && button('Load more closed goals',()=>loadClosed(currentClosed.next_cursor),busy,'text'));
     }
-    // R14: Goals holds the calendar (1.0.4) and follow-ups (first in the bar; Goals stays the view it opens on), goals, commitments, open loops and annual dates as sub-tabs.
+    // R14: Planner (tab id 'goals') holds the calendar (1.0.4, the view it opens on since 1.0.7), follow-ups, goals, commitments, open loops and annual dates as sub-tabs.
     if (tab === 'goals' && !currentArticle) {
       const writes = manageWrites();
       const live = v => v && v.identity === manageIdentity && v.status === 'ready' ? v : null;
@@ -4047,7 +4056,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             h('span', {className:'muse-sub'}, 'checked ' + new Date(report.generated_at).toLocaleString() + (items.length ? ' · ' + plural(items.length, 'health item') : ''))),
           items.length > 0 && h('ul', null, ...items.map(f=>h('li', {key:f.id}, h('strong', null, f.level + ' ' + f.id), ': ' + f.detail + (f.fix ? ' — Fix: ' + f.fix : ''))))));
     };
-    const label = {feed:'Feed', ideas:'Ideas', goals:'Goals', runs:'Runs', findings:'Findings', manage:'Manage'};
+    const label = {feed:'Feed', ideas:'Ideas', goals:'Planner', runs:'Runs', findings:'Findings', manage:'Manage'};
     const state = selectedRow && (selectedRow.enabled ? 'Enabled' : selectedRow.installed ? 'Disabled' : 'Not installed');
     return h('main', {className:'muse-root'},
       h('style', null, MUSE_CSS),
@@ -4061,9 +4070,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           [h('span',{className:'muse-meta'},scope.label)]))),
       profileAdmin && managementMessage && h('section',{'aria-label':'Muse profiles',className:'muse-admin'},
         h('p',{role:'status'},managementMessage)),
-      profileAdmin && !ready && empty(selectedRow ? 'Muse is not enabled for this profile' : 'No profile selected', selectedRow ? 'Install and enable Muse in that profile with Hermes plugin management (hermes -p <profile> plugins), then browse its Feed, Ideas, Goals, Runs and Findings here.' : 'Choose a profile to browse its Feed, Ideas, Goals, Runs and Findings.'),
+      profileAdmin && !ready && empty(selectedRow ? 'Muse is not enabled for this profile' : 'No profile selected', selectedRow ? 'Install and enable Muse in that profile with Hermes plugin management (hermes -p <profile> plugins), then browse its Feed, Ideas, Planner, Runs and Findings here.' : 'Choose a profile to browse its Feed, Ideas, Planner, Runs and Findings.'),
       ready && h('nav', {'aria-label':'Muse sections', className:'muse-tabs'},
-        ...Object.keys(label).map(name => h('button', {key:name, type:'button', className:'muse-tab', 'aria-pressed':tab===name, 'aria-label':label[name], onClick:()=>setTab(name)}, label[name], counts[name] !== undefined && h('span', {className:'muse-count'}, counts[name])))),
+        ...Object.keys(label).map(name => h('button', {key:name, type:'button', className:'muse-tab', 'aria-pressed':tab===name, 'aria-label':label[name], onClick:()=>setTab(name)}, label[name], name !== 'goals' && counts[name] !== undefined && h('span', {className:'muse-count'}, counts[name])))),
       ready && health && tab !== 'manage' && healthPanel(health),
       ready && tab === 'feed' && !currentArticle && h('form', {className:'muse-toolbar', onSubmit:e=>{e.preventDefault(); setQuery(draftQuery.trim());}},
         h('label', {className:'muse-search'}, icon([h('circle',{key:'c',cx:7,cy:7,r:4.5}), h('path',{key:'p',d:'M10.5 10.5L14 14'})]),
