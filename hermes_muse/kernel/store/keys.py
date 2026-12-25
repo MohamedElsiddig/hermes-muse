@@ -216,6 +216,13 @@ def subscription_suggestion_key(name):
     return "suggest:subscription:" + hashlib.sha256(f"email:{norm}".encode()).hexdigest()[:24]
 
 
+def subscription_head_key(name):
+    """The tombstone key of a forgotten service's first word (not its name), so a related name ("Netflix Premium") is not asked about
+    either. None when the name has no word of 3 or more letters."""
+    words = [w for w in re.findall(r"[^\W_]+", str(name).casefold()) if w not in ("the", "a", "an", "my", "your")]
+    return "suggest-head:" + hashlib.sha256(words[0].encode()).hexdigest()[:24] if words and len(words[0]) >= 3 else None
+
+
 def subscription_notice_key(entity_id, day, lead):
     """The reminder of one subscription renewal (its local date, ISO) at one lead in days."""
     return f"subscription:{entity_id}:{day}:{int(lead)}"

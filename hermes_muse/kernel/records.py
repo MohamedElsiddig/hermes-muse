@@ -186,13 +186,20 @@ def _forget_annual_date(k, e, now):
     _forget_drawn(k, f"annual_date:{e['id']}", now, brief._label(e["payload"].get("label")))
 
 
+def _block_mail(store, name, now):
+    """Tombstones that stop a mail suggestion for this service: its own key and its first word's (no name is kept)."""
+    if name:
+        for key in (keys.subscription_suggestion_key(name), keys.subscription_head_key(name)):
+            if key:
+                store.create("tombstone", key, {"kind": "suggestion", "at": now}, now=now)
+
+
 def _forget_subscription(k, e, now):
     """Scrub one subscription (active/paused -> cancelled, a cancelled row patched in place), leave its tombstone and withdraw its
     unsent reminders; the sent ones' words and every Briefing that listed it are blanked. Caller holds the Store transaction."""
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "subscription", "at": now}, now=now)
-    if e["payload"].get("name"):  # a mail suggestion can never rebuild it
-        store.create("tombstone", keys.subscription_suggestion_key(e["payload"]["name"]), {"kind": "suggestion", "at": now}, now=now)
+    _block_mail(store, e["payload"].get("name"), now)  # a mail suggestion can never rebuild it
     scrub = {"name": "", "notes": "", "payment_label": "", "category": "", "color": "", "amount_minor": None, "forgotten": True}
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "cancelled", expect=("active", "paused"), reason="forget", payload=scrub, now=now) or \
@@ -206,6 +213,8 @@ def _forget_suggestion(k, e, now):
     any unsent notice naming it. Caller holds the Store transaction."""
     store = k.store
     store.create("tombstone", e["natural_key"], {"kind": "suggestion", "at": now}, now=now)
+    if e["payload"].get("source") == "email":
+        _block_mail(store, e["payload"].get("name"), now)
     scrub = {"title": "", "what": "", "quote": "", "name": "", "summary": "", "questions": [], "amount_minor": None, "currency": None, "next_date": None, "feedback": None, "forgotten": True}
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dismissed", expect=("pending",), reason="forget", payload=scrub, now=now) or \

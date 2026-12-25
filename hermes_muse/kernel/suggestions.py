@@ -33,6 +33,7 @@ RESEARCH_CRITERIA = "A research brief with cited sources, a summary and one conc
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 COMMITMENT_FIELDS = ("what", "quote", "due_at", "due_kind", "timed")
 PROJECT_FIELDS = ("name", "summary", "questions", "weekday", "hour")
+BLANK = {"amount_minor": None, "currency": None}  # a price read from mail is not kept once the suggestion is over
 SUBSCRIPTION_FIELDS = ("name", "amount_minor", "currency", "interval_count", "interval_unit", "next_date", "quote")
 
 
@@ -299,7 +300,7 @@ def dismiss(k, id, reason, now, *, mark=None):
         if e["state"] != "pending":
             raise ValueError(f"suggestion is {e['state']}, not pending")
         moved = patch(k.store, id, "dismissed", expect=("pending",), reason=f"suggestion:{reason}",
-                      payload={"outcome": "dismissed", "reason": str(reason)[:100], **dict(mark or {})}, now=now)
+                      payload={"outcome": "dismissed", "reason": str(reason)[:100], **BLANK, **dict(mark or {})}, now=now)
         withdraw_notices(k, id, f"suggestion:{reason}", now)
         return moved
 
@@ -328,7 +329,8 @@ def from_mail(k, hint, ts, now):
         store = k.store
         if any(subscriptions.related(name, e["payload"].get("name") or "") for e in store.query("subscription") if not e["payload"].get("forgotten")):
             return None
-        if one(store, "tombstone", key):
+        head = keys.subscription_head_key(name)
+        if one(store, "tombstone", key) or head and one(store, "tombstone", head):
             return None
         if any(e["payload"].get("kind") == "subscription" and subscriptions.related(name, e["payload"].get("name") or "") for e in store.query("suggestion")):
             return None  # asked about before (any answer) or asked about now, under the same or a related name
@@ -342,11 +344,24 @@ def from_mail(k, hint, ts, now):
         return store.create("suggestion", key, payload, now=now, reason="suggestion:mail")
 
 
+def awaiting_price(k, name, currency):
+    """Whether a pending mail suggestion with no price is waiting for the user's answer under a name related to `name`, and `currency`
+    (None: the profile's) is the profile's own, so a bare number can only mean that suggestion's price."""
+    try:
+        own = preferences(k.home)["subscription_currency"]
+    except ValueError:
+        return False
+    return (currency or own) == own and any(r.get("source") == "email" and r.get("amount_minor") is None and subscriptions.related(name or "", r.get("name") or "")
+                                            for r in live_pending(k))
+
+
 def tracked(k, row, now):
     """A subscription was added by the user (chat, Dashboard or import): the pending mail suggestions that name it are answered, so
     nobody has to say yes twice. The caller holds the Store transaction."""
     for e in k.store.query("suggestion", state="pending"):
-        if e["payload"].get("source") == "email" and subscriptions.related(row["payload"].get("name") or "", e["payload"].get("name") or ""):
+        p = e["payload"]
+        if p.get("source") == "email" and subscriptions.related(row["payload"].get("name") or "", p.get("name") or "") \
+                and (p.get("interval_unit"), p.get("interval_count")) in ((row["payload"].get("interval_unit"), row["payload"].get("interval_count")), (None, None)):
             patch(k.store, e["id"], "accepted", expect=("pending",), reason="suggestion:tracked",
                   payload={"outcome": "accepted", "subscription_id": row["id"]}, now=now)
             withdraw_notices(k, e["id"], "suggestion:tracked", now)
@@ -405,4 +420,6 @@ def due(k, now):
     for e in k.store.query("suggestion"):
         if e["state"] != "pending":
             withdraw_notices(k, e["id"], "suggestion_closed", now)
+        if e["state"] == "expired" and (e["payload"].get("amount_minor") is not None or e["payload"].get("currency") is not None):
+            patch(k.store, e["id"], reason="suggestion:blank", payload=BLANK, now=now)  # idempotent: only a row that still holds a price
     return handled

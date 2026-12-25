@@ -15,13 +15,15 @@ from .common import H, patch
 from .store.keys import SOURCE_ID
 
 # Seconds between checks per kind; plugin setting `source_intervals` ({id or kind: minutes}) overrides.
-INTERVALS = {"calendar": 2 * H, "mail": 30 * 60, "reminders": H, "web": 6 * H, "rss": 6 * H}
+MAIL_KINDS = frozenset({"mail", "gmail", "email", "outlook", "imap", "himalaya", "exchange", "proton", "icloud", "fastmail", "yahoo", "zoho"})  # source kinds that read mail
+INTERVALS = {"calendar": 2 * H, **dict.fromkeys(MAIL_KINDS, 30 * 60), "reminders": H, "web": 6 * H, "rss": 6 * H}
 DEFAULT_INTERVAL = H
-MAIL_KINDS = frozenset({"mail", "gmail", "email", "outlook", "imap", "himalaya", "exchange"})  # source kinds that read mail
 
 
 def is_mail(source_id):
     return source_id.partition(":")[0] in MAIL_KINDS
+
+
 LIMITED_AFTER, FAILING_ALERT = 5, 3
 BACKOFF_CAP = RATE_LIMIT_STOP = 24 * H
 RATE_LIMIT, NOT_CONNECTED = "rate_limit:", "not connected:"

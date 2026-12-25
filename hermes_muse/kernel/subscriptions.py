@@ -162,15 +162,13 @@ PRICE = re.compile(rf"[$€£¥]\s?({_NUM})|({_NUM})\s?(?:{_WORD}|[$€£¥])|\b
 def amount_in(quote, amount):
     """Whether the number `amount` ("12.99") is the price written in the user's words `quote`: a number beside a currency symbol or
     code, or followed by a recurring cue ("a month", "/mo"). Only when there is none, a bare decimal counts; never a whole number
-    such as a day of the month ("15th") or a count ("every 1 month"), unless the whole reply is that number. 12,99 reads as 12.99, never 1299. Keeps a price from mail out."""
+    such as a day of the month ("15th") or a count ("every 1 month"). 12,99 reads as 12.99, never 1299. Keeps a price from mail out."""
     try:
         want = Decimal(str(amount).strip())
     except ArithmeticError:
         return False
     text = str(quote)[:4000]
     tokens = [next(g for g in m.groups() if g) for m in PRICE.finditer(text)] or re.findall(r"\b\d+[.,]\d+\b", text)
-    if not tokens and re.fullmatch(rf"\s*{_NUM}\s*", text):  # a reply that is only a number ("15") is the price; "15th" is not
-        tokens = [text.strip()]
     for token in tokens:
         token = token.rstrip(",.")
         try:
@@ -179,6 +177,16 @@ def amount_in(quote, amount):
         except ArithmeticError:
             pass
     return False
+
+
+def bare_number(quote, amount):
+    """Whether the whole reply `quote` is just the number `amount` ("15"). Only a price asked for in the same breath may be a bare
+    number (see surface.own_amount); `amount_in` never accepts one."""
+    text = str(quote)[:200]
+    try:
+        return bool(re.fullmatch(rf"\s*{_NUM}\s*", text)) and Decimal(text.strip().replace(",", "")) == Decimal(str(amount).strip())
+    except ArithmeticError:
+        return False
 
 
 def mentioned(k, message):
@@ -218,7 +226,7 @@ def capture(raw, path):
     on = raw.get("on")
     if on is not None and (type(on) not in (int, float) or on != on or abs(on) == float("inf")):
         raise ValueError(f"{path}.on must be a number (epoch seconds)")
-    name = dated.plain(redact(str(raw.get("name") or "")))[:NAME_MAX].strip()
+    name = " ".join(re.sub(r"[\"'`\u2018\u2019\u201c\u201d]", "", dated.plain(redact(str(raw.get("name") or "")))).split())[:NAME_MAX]
     if not name:
         return None
     out = {"name": name, "interval_count": raw["interval_count"], "interval_unit": raw["interval_unit"], "on": None if on is None else float(on)}

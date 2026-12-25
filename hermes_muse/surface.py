@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, subscriptions, why
+from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, subscriptions, suggestions, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -581,7 +581,7 @@ class Surface:
 
     def muse_manage_subscription_create(self, d, call):
         now = self.now()
-        self.own_amount(call, d)
+        self.own_amount(call, d, bare=True)
         e, result = subscriptions.add(self.k, {f: v for f, v in d.items() if f != "quote"}, source="chat", now=now)
         return {"result": result, "id": e["id"], "state": e["state"], **self.subscription_view(e, now)}
 
@@ -597,13 +597,15 @@ class Surface:
         e, did = subscriptions.set_state(self.k, e["id"], d["state"], now) if "state" in d else subscriptions.update(self.k, e["id"], fields, now)
         return {"result": "unchanged" if did == "unchanged" else d.get("state", "updated"), "id": e["id"], "state": e["state"], **self.subscription_view(e, now)}
 
-    def own_amount(self, call, d):
+    def own_amount(self, call, d, bare=False):
         """A subscription's price is the user's own: `quote` must be their words (this turn, or the message just offered) and
-        must contain the amount, so a price read from mail or a page can never be saved."""
+        must contain the amount, so a price read from mail or a page can never be saved. Only on create (`bare`) may the whole reply be
+        just the number, and only as the answer to a mail suggestion that is waiting for its price, in the profile's own currency."""
         if not d.get("quote"):
             raise bad("data.quote", "is required: the user's own words that state the price")
         self.own_turn(call, d["quote"], "quote")
-        if not subscriptions.amount_in(d["quote"], d.get("amount")):
+        if not subscriptions.amount_in(d["quote"], d.get("amount")) and not (
+                bare and subscriptions.bare_number(d["quote"], d.get("amount")) and suggestions.awaiting_price(self.k, d.get("name"), d.get("currency"))):
             raise bad("data.amount", "must be a number the user wrote in quote")
 
     def subscription_view(self, e, now):

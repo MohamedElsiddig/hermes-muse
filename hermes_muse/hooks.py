@@ -82,7 +82,9 @@ def suggestion_line(row, tz):
                '"Yes" -> ask how much (and the currency if unclear), then muse_manage subscription_create with the user\'s reply as the quote')
         return (f'{found}Ask once in this reply with native clarify choices ["Not now","Yes","No"] (the first writes nothing); {yes}; "No" -> muse_manage '
                 f'feedback kind="suggestion" id="{sid}" value="not_useful". If clarify is unavailable, ask one plain-text question. A price is only the '
-                f"user's own words or this confirmed one, never taken from mail alone. Do not ask twice and never mention the id to the user.")
+                f"user's own words or this confirmed one, never taken from mail alone. Your question must state "
+                f"{('the mail price ' + subscriptions.money(row['amount_minor'], row['currency']) + ' and ') if price else ''}the next renewal date {row.get('next_date')}"
+                f'{"" if price else " and that no price is known"}; a yes to a bare "Track {name}?" is never recorded. Do not ask twice and never mention the id to the user.')
     if kind == "subscription":
         head = (f'[Muse suggestion {sid}] Subscription: "{one_line(row.get("name"), suggestions.NAME_MAX)}" '
                 f'{subscriptions.money(row["amount_minor"], row["currency"])} every {suggestions.every(row)}, next renewal {row.get("next_date")}; '

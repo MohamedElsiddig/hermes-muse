@@ -65,6 +65,12 @@ def _blocked(store, adapter, e):
     return None
 
 
+def _needs_price(suggestion):
+    """A subscription found in mail without a price: there is nothing to say yes to until the user gives it in chat."""
+    p = suggestion["payload"]
+    return p.get("source") == "email" and p.get("amount_minor") is None
+
+
 def _offered(store, p):
     """The request bodies the card's buttons send, with their labels."""
     out = []
@@ -75,7 +81,7 @@ def _offered(store, p):
     commitment = _subject(store, p, notifier.COMMITMENT_TOPIC, "commitment")
     actions = []
     if suggestion and suggestion["state"] == "pending":
-        actions = SUGGESTION
+        actions = SUGGESTION[1:] if _needs_price(suggestion) else SUGGESTION
     elif commitment and commitment["state"] == "open":
         actions = COMMITMENT
     elif notifier.category(p) not in notifier.CODE_CATEGORIES and not p.get("feedback"):
@@ -169,6 +175,8 @@ def press(k, card, *, action=None, choice=None, note=None, now):
             raise Refused("This card does not offer that.")
         if subject["state"] == DONE[action]:
             return unchanged
+        if action == "accept" and _needs_price(subject):
+            raise Refused("Tell me the price in chat first.")
         if subject["state"] != ("open" if subject["kind"] == "commitment" else "pending"):
             raise Refused(f"That {subject['kind']} is already {subject['state']}.")
         try:
