@@ -329,6 +329,7 @@ def forget_content(k, rel, expected_revision, *, now):
     if goal:
         with k.store.atomic():
             checkins.scrub(k, {goal}, now)
+            k.store.set_meta("goal_undo", {s: m for s, m in k.store.meta("goal_undo", {}).items() if s != goal})
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive

@@ -80,7 +80,7 @@ const MUSE_CSS = `
 .muse-health ul{margin:8px 0 0;padding-left:20px;font-size:.85rem;color:var(--muse-soft)}
 .muse-article-head{margin:0 0 24px;padding-bottom:16px;border-bottom:1px solid var(--muse-border)}
 .muse-detail-title{margin:16px 0 8px;font-size:1.5rem;line-height:1.3}
-.muse-detail-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px;padding-top:16px;border-top:1px solid var(--muse-border)}
+.muse-detail-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:24px;padding-top:16px;border-top:1px solid var(--muse-border)}
 .muse-prose{max-width:68ch}
 .muse-section{margin:24px 0 0}
 .muse-sh{margin:0 0 8px;font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muse-muted)}
@@ -3064,7 +3064,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin) {
           h('div', {className:'muse-detail-actions'},
             button('Why trace',()=>showWhy(traceId)),
             button(goal?'Discuss or change this goal':'Give feedback in chat',()=>compose(currentArticle,currentArticle.kind,goal?'discuss':'feedback'),busy),
-            goal && md.status === 'active' && !(ga && ga.stage === 'confirm') && button('Cancel goal',()=>setGoalAct({id:currentArticle.id, stage:'confirm', error:''}),busy||(ga && ga.stage === 'pending')),
+            goal && (md.status === 'active' || md.status === 'waiting') && !(ga && ga.stage === 'confirm') && button('Cancel goal',()=>setGoalAct({id:currentArticle.id, stage:'confirm', error:''}),busy||(ga && ga.stage === 'pending')),
             ga && ga.stage === 'cancelled' && md.status === 'cancelled' && h('span', {role:'status', className:'muse-sub', style:{margin:0}}, 'Goal cancelled.'),
             ga && ga.stage === 'cancelled' && md.status === 'cancelled' && ga.undo_until * 1000 > Date.now() && button('Undo',()=>actGoal(currentArticle.id, 'reopen'),busy,'secondary',{'aria-label':'Undo cancelling goal: ' + (md.title || currentArticle.id)})),
           ga && ga.stage === 'confirm' && h('div', {className:'muse-confirm', role:'group', 'aria-label':'Confirm cancelling this goal'},

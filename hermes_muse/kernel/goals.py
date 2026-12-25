@@ -161,10 +161,11 @@ def sync(k, now):
     return changed
 
 
-def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
+def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY, only_from=None):
     """goal_update. Only the user changes status and settings; cron appends progress/assessment; Muse's fade
     may only cancel; an assignment closes or reopens the goal its rule made. Done always carries evidence.
-    next_check moves to now + 1 day unless the user sets it."""
+    next_check moves to now + 1 day unless the user sets it. only_from: states the GOAL.md must still be in, checked under
+    the write lock (the Dashboard's cancel and undo, which decided on the mirror before it)."""
     allowed, statuses = WRITERS.get(by, (CRON_FIELDS, ()))
     if set(changes) - allowed:
         raise PermissionError(f"{by} may not change {', '.join(sorted(set(changes) - allowed))}")
@@ -176,6 +177,8 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
         raise ValueError(f"assessment must be one of {', '.join(ASSESSMENTS)}")
 
     def mutate(record, body):
+        if only_from and state_of(record) not in only_from:
+            raise ValueError(f"goal is {state_of(record)}, not {' or '.join(only_from)}")
         for field in allowed - {"progress_note", "assessment", "research"}:
             if field in changes:
                 record[field] = changes[field]
@@ -200,6 +203,11 @@ def update(k, slug, changes, *, by="user", now, check_in=CHECK_EVERY):
 UNDO = 600  # seconds; the same window as followups.UNDO (not imported: followups depends on goals)
 
 
+def undo_marks(k, now):
+    """meta.goal_undo without the marks whose window has closed."""
+    return {s: m for s, m in k.store.meta("goal_undo", {}).items() if 0 <= now - m["at"] <= UNDO}
+
+
 def cancel_here(k, slug, now):
     """The Dashboard's Cancel goal: chat's goal_update(status=cancelled) with the Undo mark of this write kept in
     meta.goal_undo. Returns the undo deadline, or None when the goal was already cancelled. Done stays chat-only."""
@@ -210,9 +218,9 @@ def cancel_here(k, slug, now):
         return None
     if e["state"] not in OPEN:
         raise ValueError(f"goal is {e['state']}, not open")
-    record = update(k, slug, {"status": "cancelled"}, by="user", now=now)
-    marks = {s: m for s, m in k.store.meta("goal_undo", {}).items() if now - m["at"] <= UNDO}
-    k.store.set_meta("goal_undo", {**marks, slug: {"at": now, "revision": record["revision"]}})
+    record = update(k, slug, {"status": "cancelled"}, by="user", now=now, only_from=OPEN)
+    with k.store.atomic():
+        k.store.set_meta("goal_undo", {**undo_marks(k, now), slug: {"at": now, "revision": record["revision"]}})
     return now + UNDO
 
 
@@ -227,8 +235,9 @@ def reopen_here(k, slug, now):
     mark, found = k.store.meta("goal_undo", {}).get(slug), read(k.home, slug)
     if e["state"] != "cancelled" or not mark or not found or not 0 <= now - mark["at"] <= UNDO or found[0].get("revision") != mark["revision"]:
         raise ValueError("this goal was not cancelled from the Dashboard in the last 10 minutes; reopen it in chat")
-    update(k, slug, {"status": "active"}, by="user", now=now)
-    k.store.set_meta("goal_undo", {s: m for s, m in k.store.meta("goal_undo", {}).items() if s != slug})
+    update(k, slug, {"status": "active"}, by="user", now=now, only_from=("cancelled",))
+    with k.store.atomic():
+        k.store.set_meta("goal_undo", {s: m for s, m in undo_marks(k, now).items() if s != slug})
     return True
 
 
