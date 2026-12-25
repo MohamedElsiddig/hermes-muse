@@ -3749,6 +3749,46 @@ test('Toggling a proactive feature PUTs only that field with the shared revision
   page.unmount();
 });
 
+// 1.0.7: Subscriptions and Spot subscriptions in email are switches here; discovery is greyed while Subscriptions is off.
+test('Subscriptions switches: both save right away; Spot subscriptions in email is disabled with a note while Subscriptions is off', async () => {
+  const SUBS = ['subscriptions', 'subscription_discovery'];
+  const data = (values, revision) => {
+    const d = featureData({subscriptions: true, subscription_discovery: true, ...values}, ['brief', ...FEATURES, ...SUBS], revision);
+    for (const f of SUBS) d.preferences.fields[f] = {type: 'boolean'};
+    return d;
+  };
+  const puts = [];
+  let current = data({}, 'r1');
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return current;
+    if (path === '/preferences') { puts.push(options.body); const {expected_revision, ...rest} = options.body; current = data({...current.preferences.values, ...rest}, 'r' + (puts.length + 1)); return {preferences: current.preferences}; }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const sw = id => featureSwitches(tree).find(i => i.props.id === 'muse-feature-' + id);
+  const label = id => text(nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(sw(id))));
+  assert.match(label('subscriptions'), /^Subscriptions.*reminds you before renewals/);
+  assert.match(label('subscription_discovery'), /^Spot subscriptions in email.*price for you to confirm/);
+  assert.equal(sw('subscription_discovery').props.disabled, false);
+  sw('subscriptions').props.onChange({target: {checked: false}});
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', subscriptions: false}], 'saved right away, alone');
+  assert.equal(sw('subscription_discovery').props.disabled, true, 'greyed while Subscriptions is off');
+  const note = nodes(tree).find(n => n.props.id === 'muse-feature-subscription_discovery-off');
+  assert.equal(text(note), 'Turn on Subscriptions to use this.');
+  assert.ok(sw('subscription_discovery').props['aria-describedby'].split(' ').includes(note.props.id), 'the note is announced with the switch');
+  sw('subscriptions').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.equal(sw('subscription_discovery').props.disabled, false);
+  sw('subscription_discovery').props.onChange({target: {checked: false}});
+  tree = await page.settle();
+  assert.deepEqual(puts.at(-1), {expected_revision: 'r3', subscription_discovery: false});
+  page.unmount();
+});
+
 test('Proactive features card lists only the switches the server lets the page write, and none without writes', async () => {
   for (const [writes, expected] of [[['brief', 'runway'], ['muse-feature-runway']], [['brief'], []], [['start_hour'], []]]) {
     const request = async path => path === '/settings' ? featureData({}, writes) : api()(path);
@@ -5843,6 +5883,24 @@ test('Calendar Manage: CSV import previews first and imports only on confirm; Ex
   await click(calDialog(tree), 'Export CSV'); tree = await page2.settle();
   assert.deepEqual(downloads, [['/subscriptions/export.csv', 'p', 'subscriptions.csv']]);
   page2.unmount();
+});
+
+// 1.0.7: Planner opens on the Calendar, so a badly shaped month must show the card's error, never break the page.
+test('Calendar: a malformed /calendar answer shows the load error with Retry, and the other sub-tabs still work', async () => {
+  for (const bad of [{...CAL, items: null}, (({totals, ...rest}) => rest)(CAL), null, {items: []}]) {
+    const {request} = calApi({calendar: () => bad});
+    const page = mount(request, null);
+    let tree = await page.settle();
+    await click(tree, 'Planner');
+    tree = await page.settle();
+    assert.match(text(alerts(calSection(tree))[0]), /Could not load the calendar\./);
+    assert.ok(buttonIn(calSection(tree), 'Retry'));
+    tree = await goTo(page, 'Goals');
+    assert.ok(nodes(tree).some(n => n.props.id === 'muse-panel-goals'), 'Goals still opens');
+    tree = await goTo(page, 'Follow-ups');
+    assert.ok(nodes(tree).some(n => n.props.id === 'muse-panel-followups'), 'Follow-ups still opens');
+    page.unmount();
+  }
 });
 
 test('Calendar: empty state, loading and a load error with Retry', async () => {
