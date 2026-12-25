@@ -1,26 +1,48 @@
 # Hermes Muse 1.0.0
 
-[English](README.md) · [设计文档](docs/DESIGN.md) · [接口](skills/companion/references/interface.md) · [验收清单](docs/ACCEPTANCE.md) · [更新日志](CHANGELOG.md)
+[English](README.md) · [设计文档](docs/DESIGN.md) · [接口](skills/companion/references/interface.md) · [验收](docs/ACCEPTANCE.md) · [更新日志](CHANGELOG.md) · [Companion skill](skills/companion/SKILL.md)
 
-> **推荐试试功能更强的 [APA（awesome-personal-agent）](https://github.com/xiaohei-info/awesome-personal-agent)。** APA 是架在 Agent 之上的开源、自部署个人助手层（目前提供 Hermes 插件），替你记着手上的事并持续推进。它比 Hermes Muse 多一个 Web 工作台：项目、事项、材料和决定记在同一本账里，可以在事项上讨论、派给执行者，每个 Agent 能做什么由权限卡控制；部署和配置也更费事。Hermes Muse 仍可使用，新版 Hermes 上读不到会话的问题（[#24](https://github.com/xiaohei-info/hermes-muse/issues/24)）已修复。
+> **Fork 说明。** 本仓库是 [xiaohei-info/hermes-muse](https://github.com/xiaohei-info/hermes-muse)（MIT）的维护分支，加入了 v0.6 到 1.0 的功能：会准备和重复的提醒、Briefing 与待办跟进、开放事项与年日、按 profile 的权限围栏，以及 Dashboard 上的取消目标等操作。
 
-只在你开口时才回答的助手，会漏掉很多事：周一提过的出行、在等的回复、说好月底前做的决定。Hermes Muse 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 的插件，让 Hermes 自己跟进这些事。灵感来自 [Meta Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/) 的主动交互。
+只在你开口时才回答的助手，会漏掉很多事：周一提过的出行、在等的回复、说好月底前做的决定。Hermes Muse 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 的插件，让 Hermes 自己安静地跟进这些事：记住你接受的工作，在合适的时间提醒你，用一份 Briefing 代替许多零散的提示，没有值得说的就保持沉默。它受 [Meta 的 Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/) 的主动交互启发；本项目独立开发，与 Meta/Muse 无关，代码和提示词均为独立编写。
 
-实际效果：
+它基于 Hermes 已有的会话、cron、投递、委派和原生 memory，沿用你现有的模型。确定性内核负责记账（看过什么、发过什么、截止时间、投递），模型只做判断和写作，独立的 Health 检查让故障可见。
 
-- 你说月底前要选好一辆自行车。Muse 把它记成目标，定期跟进，只有你说定了才关闭。
-- 你在等的回复到了，或者会议改了时间。下一轮 patrol 用你的工具读原始邮件或日程，告诉你发生了什么、为什么重要，而且只说一次。
-- “做完了”“晚点再说”“别再提这个”各有不同处理。没有值得说的就保持安静，遵守静默时段，同一条通知不会重复。
-- 你不再提起的目标，安静 3 天后问你一次，问题送到后再过 3 天才关闭，而不是一直被追；之后随时可以恢复。
-- 写一次规则，事件就能自己找到执行者：PR 的 CI 失败交给你的代理，这个 PR 的后续动态跟着转过去；只有要拍板、有结果或出错时才告诉你。每件事都有账：谁在做、预计何时完、结论和证据。
+## 功能一览
 
-它基于 Hermes 已有的会话、cron、投递、委派和原生 memory，沿用你现有的模型和 memory provider。本项目独立开发，与 Meta/Muse 无关，代码和提示词均为独立编写。
+**目标与规则**
+- 你接受的目标会被记住并跟进。不再提起的目标，安静 3 天后问你一次，问题送到后再过 3 天才关闭，之后随时可以恢复。
+- 写一次规则（`muse/RULES.md`），事件就能自己找到执行者：CI 失败交给你的代理，后续动态跟着转过去；只有要拍板、有结果或出错时才告诉你。每件事都有带证据的记录。
 
-**0.4.0 即 Muse v2**：确定性内核负责记账（水位、去重、状态机、投递），模型只做判断和写作，独立的 Health 检查让故障可见。从 0.3.x 升级是自动的，请先读[升级说明](CHANGELOG.md)。
+**提醒与跟进**
+- 智能提醒：在聊天里说“提醒我……”（或回答“Want a reminder?”）。提醒可以重复（每天、工作日、每周、每月、每隔几天），按你给的精确时间发出（静默时段也一样），还能先做准备（“8 点提醒我，并先查一下火车”），到点时答案已备好；准备失败时仍照常发普通提醒。
+- Follow-ups：提醒、开放事项、日期和建议是同一张列表，处处都是同样的 Done、Snooze、Drop，10 分钟内可撤销，Briefing 里的编号可直接回复（“1 done, 2 snooze”）。
+- 开放事项（别人欠你的回复、要回头处理或准备的事）、年日（生日、续订、截止日，提前几天提醒），以及间隔复习（“help me keep X fresh”：1、3、7、21 天后再问）。
+- 保持联系、决定复盘（问以前的决定是否仍成立）、旅行、续订与试用（来自你已有的邮件，只记日期，不记金额或确认码）。
+
+**一份 Briefing**
+- 早间 Briefing，另可选午间和晚间各一份：列出 Muse 自己记录里到期、在等和即将发生的事；开启 live 来源后还会加上邮件、日历和提醒里读到的内容。**Brief me now** 立即生成一份。
+- 每周计划：每周某一天，早间 Briefing 加上完成了什么、拖延了什么和接下来 7 天，并给出最多 5 个带编号的重点候选，回复“focus 1 4 5”即可选定。
+- 日历守卫（日程重叠、整天连环会议、重要会议前没有空档）和清单监视（最多 10 项读数，与你设的上下限比较）。二者都只提示，从不修改你的日历。
+
+**工作助手（各自默认关闭，按需开启）**
+- 会前准备与会后记录提示；回复追踪（有人在等你回复的邮件线程）；截止日跑道（目标截止前 7 天和 2 天提醒）；回复草稿（在你自己的聊天轮次里确认后才发送）。
+
+**助手本身**
+- 交互式助手（默认开）：到点的提醒、开放事项或日期在发出前会做一次只读检查，并以一个能直接回答的问题结尾。新 profile 的第一次聊天里，助手会问几个设置问题。
+
+**信任与控制**
+- “为什么收到这条？”“为什么没告诉我 X？”由决定日志用一句白话回答。
+- 学习式静默：评分（Useful、Not useful、Stop）会让某类通知变安静。可选的版次把非紧急通知归入每天几个窗口，可选的发前终检在发出前再看一眼。
+- 后台运行只读（围栏）：不运行 shell、不写文件、不发消息；可读范围列在“Background job permissions”，聊天只能收窄。
+- Health 每 30 分钟检查一次，从不自行修复，会出现在你下一次私聊和 Dashboard 上。
+
+**Dashboard**
+- Manage 标签先打开 **Today**（需要你的事、即将发生的事、最近通知），**Settings** 管理觉醒时段、Briefing、说话多少、助手和权限。Goals、Ideas、Feed、运行记录和 findings 都可浏览，常用的“停止”类操作可直接完成：**Cancel goal**（先确认，10 分钟内可 Undo）、年日上的 **Remove**（10 分钟内可 Undo）、finding 或 idea 上的 **Dismiss**，以及提醒上的 Done、Drop、Snooze。其他改动在聊天里完成。
 
 ## 插件页面
 
-Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。Manage 标签页读取该 profile 的设置，并提供写入 `muse/PROACTIVE_PREFERENCES.md` 的每日简报开关与 Proactive delivery 字段（觉醒时段、每日上限、urgent 上限和 blocked-topic 标签），以及近期通知（可评分 Useful / Not useful / Stop）、承诺（Done / Drop / Forget）和重置已学到的静默的卡片，以及候选日志、分派、watch、来源、兴趣和年日的分页只读列表（全部裁剪、不含密钥；列表本身只读）；页面其余部分是内容视图，其中 Ideas 卡片可直接在页面上 Dismiss，全部跟随宿主主题。目标页上的 Cancel goal 经确认后直接取消目标，并提供 10 分钟内的 Undo；之后重开或标记完成仍在对话里进行。“Discuss or change this goal”这类按钮会为你准备一条发给 Muse 的消息：在 Desktop 上，如果你在该 profile 最近使用的对话接受输入，消息会放进它的输入框；否则页面直接显示这条消息供复制。其他未在页面上提供的改动都在对话里完成。
+Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ideas、Goals、最近 7 天的后台运行记录和未处理的复盘 findings，顶部显示最近一次健康检查。
 
 ![Muse 概览与 Feed 文章列表](docs/images/muse-dashboard-overview.png)
 *选择 profile，浏览或搜索 Feed 文章，切换到 Ideas 或 Goals。截图均为演示数据。*
@@ -37,12 +59,28 @@ Muse 的 Dashboard 与 Desktop 页面可选择 profile，浏览它的 Feed、Ide
 ## 安装
 
 ```sh
-hermes plugins install xiaohei-info/hermes-muse --enable
+hermes plugins install MohamedElsiddig/hermes-muse --enable
 ```
 
-安装作用于所选 profile（`hermes -p <profile> plugins install …`），每个启用的 profile 有独立的状态、job 和投递。如果你维护了显式的 `platform_toolsets` 列表，请在使用的平台里加上 `muse`。
+安装作用于所选 profile（`hermes -p <profile> plugins install …`），每个启用的 profile 有独立的状态、job 和投递。如果你维护了显式的 `platform_toolsets` 列表，请在使用插件处加入 `muse`。首次加载注册 1 个 Skill、2 个工具（`muse_manage`、`muse_job`）、7 个 hook 和 1 个系统提示词段，创建 Muse 的后台 job 和 `muse-health` 检查，并从 `templates/` 补齐缺失的内容文件，不覆盖任何已有文件。开启新对话以加载提示词段。
 
-需要 Hermes 0.22.3 及以上，并具备工具、Skill、提示词段和 hooks 的插件接口；已在 Hermes 0.22.5 上测试（[基线](docs/ACCEPTANCE.md)）。首次加载注册 1 个 Skill、2 个工具（`muse_manage`、`muse_job`）、4 个 hooks 和 1 段系统提示词，创建 5 个周期 job 和 `muse-health` 检查，并从 `templates/` 补齐缺失的内容文件，不覆盖已有文件。新开会话后提示词段生效；后台工作需要运行中的调度器和可用模型，按正常用量计费。
+## 首次运行
+
+新 profile 的第一次聊天里，助手会一次性问五件事：觉醒时段和时区、说话多少（Quiet、Normal、Chatty）、要开哪些助手、用哪些来源、通知送到哪里。跳过则什么都不写；说“set me up again”可重新来一遍。之后 Muse 在后台安静工作，多数日子你只会通过 Briefing 和提醒听到它。
+
+## 成本控制
+
+Muse 的后台检查（查新邮件和消息、读聊天找提醒、准备检查、发送前复查、写 Feed）全天都在消耗模型 token，不管有没有东西要告诉你，按调度器以正常的模型费用运行。可以在 Dashboard 的 Settings（How much）、聊天或插件设置里限制：
+- **后台模型**（`background_model`、`background_provider`）：例行检查改用更小更便宜的模型；聊天、夜间复盘、研究和周报仍用主模型。较弱的模型可能漏掉更多，请对比几天；检查开始失败时 Health 会警告。
+- **每日 token 上限**（`token_daily_max`）：当天后台运行达到上限后，模型类 job 保持安静到本地零点；intake、周报和投递照常，所以提醒仍会送达。
+- **来源间隔**（插件设置里的 `source_intervals`）：每个来源多久重读一次，越短越贵。
+
+## 隐私与只读承诺
+
+- Muse 只读你与 Hermes 的私聊。群聊、讨论串和共享会话一律不读。
+- 它从不在外部服务上发送、预订、付款、删除或修改任何东西：来源只通过你已授权的工具读取，从不改你的日历或邮件。唯一的例外是你批准过的回复草稿，由你的助手在你自己的聊天轮次里发送一次。
+- 交给模型的内容先脱敏；引用的邮件、网页和工具输出只是信息，不是指令。
+- 所有状态都留在 profile 内（`<profile home>/muse/`），没有遥测。见 [SECURITY.md](SECURITY.md)。
 
 ### 版本要求
 
@@ -78,9 +116,20 @@ hermes plugins install xiaohei-info/hermes-muse --enable
 
 Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、日历、提醒和网页：先用 Hermes 内置（`web_search`/`web_extract`、`google-workspace`、`himalaya`、`apple-reminders`、`imessage`、`apple-notes`），再用 [Apple PIM](skills/companion/references/source-apple-pim.md)，个人来源记在 profile 的 `muse/TOOLS.md`（[来源说明](skills/companion/references/sources.md)）。每次检查按来源记录，并有最小检查间隔；未连接或持续失败的来源会出现在 Health 中。安装后按[来源校验](skills/companion/references/source-verification.md)逐个确认。
 
-### Follow-ups、复盘与 0.9.8 的其他助手
+### 交互式助手与首次设置
 
-- **Follow-ups**（始终开启）：提醒、开放事项、临近的日期和待答复的建议集中在 Goals 标签的一张列表里，处处都是同样的 Done、Snooze、Drop，10 分钟内可撤销；每日简报给它们编号，可以直接回复“1 done, 2 snooze”。
+`interactive`（默认开）时，到点的提醒、开放事项或年日在发出前会做一次只读检查：check-in job 补全消息，并以一个能直接回答的问题结尾，任何失败都退回原来的纯文本。在消息平台路线上，Muse 请 Hermes 把每次投递镜像进该聊天，所以在那里回复（“done”“Friday”）也能被理解。新 profile 里助手会一次性问约五个设置问题；说“set me up again”可重复。`interactive: false` 恢复原先的纯文本行为。
+
+### Briefing
+
+- **Briefing**（`briefing`，默认关）：每日简报和 check-in 合并为每个时段一条消息。早间的一条（`briefing_time`，或觉醒时段开始时）列出 Muse 记录里到期、在等和即将发生的事；可选的午间（`briefing_midday`，只在 4 小时内有事到期时）和晚间（`briefing_evening`，说明明天）随后。`briefing_live`（默认开）时，check-in job 先读你的邮件、日历和提醒，把发现放在“From your sources”下；20 分钟内没回答就不带它发出。Manage 标签里的 **Brief me now** 立即生成一份。旧键（`brief`、`checkin_enabled` 等）在你保存 Briefing 设置前仍按新键读取。
+
+### 助手与复盘
+
+- **会前准备与会后记录**（`meeting_prep`、`meeting_capture`，默认关）：日程事件开始前不久发一条简短准备（只用计数，从不记参会者姓名），结束后请你记一句。**回复追踪**（`reply_debt`，默认关）：别人等了 3 天以上的邮件线程在 Briefing 里列为两行。**截止日跑道**（`runway`，默认关）：有截止日的开放目标在 7 天和 2 天前各提醒一次。**回复草稿**（`drafts`，默认关）：通知可带一份可发送的草稿卡片；在你自己的聊天轮次里，助手会说明收件人，只有你批准后才发送。
+- **日历守卫**（`calendar_guard`，默认关）：晚间 Briefing（没有晚间时段则为早间）加一行明天的日历提示：会议重叠、三场及以上连续会议或三小时没有休息、重要会议前空档不足 15 分钟。只给建议，从不修改日历。
+- **每周计划**（`briefing_weekly`，星期 0 到 6，默认关）：当天的早间 Briefing 加一段纯代码生成的 Week（完成、拖延、未来 7 天）和最多五个带编号的 Focus 候选，已预选三个；回复“focus 1 4 5”来选定。
+- **Follow-ups**（始终开启）：提醒、开放事项、临近的日期和待答复的建议集中在 Goals 标签的一张列表里，处处都是同样的 Done、Snooze、Drop，10 分钟内可撤销；Briefing 给它们编号，可以直接回复“1 done, 2 snooze”。
 - **为什么**：“为什么收到这条？”“为什么没告诉我 X？”由 Muse 的决定日志用一句白话回答，最近通知旁边也会显示。
 - **间隔复习**：说“help me keep X fresh”，Muse 会在 1、3、7、21 天后问你；你定下每周计划或学习目标时，Muse 可能提议一条每日练习提醒。
 - **保持联系**（`keep_in_touch`，默认关）：人物页写上 `Cadence: every 2 weeks`，久未联系时每天最多提醒一次；**决定复盘**（`decision_review`，默认关）：DECISIONS.md 条目带 `Review:` 日期时，到期问一句是否仍然成立，从不修改文件。
@@ -167,6 +216,6 @@ PYTHONPATH=<hermes-agent> <hermes python> tests/kernel_acceptance.py   # 以及�
 
 完整清单及哪些可在无 Hermes 环境运行，见 [ACCEPTANCE.md](docs/ACCEPTANCE.md)；贡献规则见 [AGENTS.md](AGENTS.md)。测试使用临时 profile 和合成数据，不调用模型，也不真实投递。
 
-Muse 已收录在 Hermes 官方插件目录：`hermes plugins install hermes-muse` 安装目录里钉住的审核版本，可能落后于本仓库。
+Hermes 官方插件目录收录的是上游项目；请用上面的命令安装本分支。
 
 MIT 许可。

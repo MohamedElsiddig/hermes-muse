@@ -1,26 +1,48 @@
 # Hermes Muse 1.0.0
 
-[简体中文](README.zh-CN.md) · [Design](docs/DESIGN.md) · [Interface](skills/companion/references/interface.md) · [Acceptance](docs/ACCEPTANCE.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Design](docs/DESIGN.md) · [Interface](skills/companion/references/interface.md) · [Acceptance](docs/ACCEPTANCE.md) · [Changelog](CHANGELOG.md) · [Companion skill](skills/companion/SKILL.md)
 
-> **Recommended: try [APA (awesome-personal-agent)](https://github.com/xiaohei-info/awesome-personal-agent), which does more.** APA is an open-source, self-hosted personal-assistant layer on top of your agent (it currently ships a Hermes plugin) that keeps track of what you have on your plate and keeps it moving. Beyond Hermes Muse, it adds a web workbench with one ledger for projects, items, materials and decisions, where you can discuss an item and delegate it to an executor, with permission cards for what each agent may do; it takes more setup. Hermes Muse still works, and the session-read failure on current Hermes ([#24](https://github.com/xiaohei-info/hermes-muse/issues/24)) is fixed.
+> **Fork.** This is a maintained fork of [xiaohei-info/hermes-muse](https://github.com/xiaohei-info/hermes-muse) (MIT) with the v0.6 to 1.0 additions: reminders that prepare and repeat, the Briefing and follow-ups, open loops and annual dates, a per-profile permission fence, and Dashboard controls such as Cancel goal.
 
-An assistant that only answers when you speak leaves a lot undone: the trip you mentioned on Monday, the reply you were waiting for, the decision you said you would make by month-end. Hermes Muse is a plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that lets Hermes follow up on those things itself. It was inspired by the proactive interactions in [Meta's Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/).
+An assistant that only answers when you speak leaves a lot undone: the trip you mentioned on Monday, the reply you were waiting for, the decision you said you would make by month-end. Hermes Muse is a plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that lets Hermes follow up on those things itself, quietly: it remembers what you accepted, reminds you at the right time, brings you one Briefing instead of many pings, and stays silent when there is nothing worth saying. It was inspired by the proactive interactions in [Meta's Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/); this is an independent project, unaffiliated with Meta/Muse, and its code and prompts are independently written.
 
-In practice it looks like this:
+It is built on what Hermes already has (sessions, cron, delivery, delegation, native memory, your existing model). A deterministic kernel keeps the books (what was seen, what was sent, deadlines, delivery); the model only judges and writes; an independent Health check makes failures visible.
 
-- You say you want to pick a bicycle by month-end. Muse keeps it as a goal, checks on it, and closes it only when you say you have decided.
-- A reply you were waiting for arrives, or a meeting moves. The next patrol reads the original mail or event with your tools and tells you what happened and why it matters, once.
-- "Done", "later" and "stop bringing this up" each do something different. When there is nothing worth saying, it stays quiet, keeps your quiet hours and never repeats the same notice.
-- A goal you stopped talking about gets one question after 3 quiet days, and closes 3 days after that question reaches you, instead of being chased forever. It can always come back.
-- Write a rule once and events find their executor: a failed CI run on a PR goes to your agent, later events of that PR follow it, and you hear only when there is a decision, a result worth knowing or a failure. Each piece of work has a record: who took it, when it should end, what came back, with what evidence.
+## What it does
 
-It is built on what Hermes already has: sessions, cron, delivery, delegation and native memory, with your existing model and memory provider. This is an independent project, unaffiliated with Meta/Muse; its code and prompts are independently written.
+**Goals and your rules**
+- Goals you accept are kept and checked on. A goal you stop talking about gets one question after 3 quiet days and closes 3 days after that question reaches you; it can always come back.
+- Write a rule once (`muse/RULES.md`) and events find their executor: a failed CI run goes to your agent, later events follow it, and you hear only when there is a decision, a result or a failure. Each piece of work has a record with evidence.
 
-**Version 0.4.0 is Muse v2**: a deterministic kernel keeps the books (watermarks, dedupe, state machines, delivery), the model only judges and writes, and an independent Health check makes failures visible. Upgrading from 0.3.x is automatic; read [the upgrade notes](CHANGELOG.md) first.
+**Reminders and follow-ups**
+- Smart reminders: say "remind me…" in chat (or answer "Want a reminder?"). Reminders can repeat (daily, weekdays, weekly, monthly, every few days), arrive at the exact time you gave even in quiet hours, and can prepare something first ("remind me at 8 and check the trains") so the answer is ready when it fires. If preparing fails you still get the plain reminder.
+- Follow-ups: reminders, open loops, dates and suggestions are one list, with the same Done, Snooze and Drop everywhere, Undo for 10 minutes, and numbered replies in the Briefing ("1 done, 2 snooze").
+- Open loops (a reply someone owes you, something to get back to or prepare), annual dates (birthdays, renewals, deadlines, reminded a few days ahead), and spaced review ("help me keep X fresh": asked again after 1, 3, 7 and 21 days).
+- Keep in touch (nudges for people you want to stay in contact with), decision review (asks whether an earlier decision still holds), travel, renewals and trials (dates from mail you already read, never amounts or codes).
+
+**One Briefing**
+- A morning Briefing, with optional midday and evening ones, lists what is due, waiting and coming up from Muse's own records, and with live sources on it adds what your mail, calendar and reminders show. **Brief me now** asks for one right away.
+- Weekly plan: one day a week the morning Briefing adds what you did, what slipped and the next 7 days, with up to five numbered focus picks you choose by replying "focus 1 4 5".
+- Calendar guard (overlaps, back-to-back days, no break before an important meeting) and a check-list watch (up to 10 readings compared with limits you set). Both only tell you; your calendar is never changed.
+
+**Work helpers (each off by default, switch on what you want)**
+- Meeting prep before an event and a note prompt after it; reply tracking for mail threads where someone owes you a reply; deadline runway nudges 7 and 2 days before a goal's deadline; draft replies you approve in your own chat turn.
+
+**The assistant**
+- Interactive assistant (on by default): a due reminder, open loop or date is checked once, read-only, just before it goes, and ends with the one question that settles it. On a new profile the assistant asks a few setup questions once in chat.
+
+**Trust and control**
+- "Why did I get this?" and "why didn't I hear about X?" get one plain sentence from the decision log.
+- Learned quieting: ratings (Useful, Not useful, Stop) make a kind of notice quieter. Optional editions group non-urgent notices into a few windows a day, and an optional final re-check can take a second look at a notice before it is sent.
+- Background runs are read-only (a fence): no shell, no file writes, no messages. What they may read is listed under Background job permissions, and chat can only narrow it.
+- Health checks every 30 minutes, never repairs anything, and shows up in your next private chat and on the Dashboard.
+
+**Dashboard**
+- The Manage tab opens on **Today** (what needs you, what is coming up, recent notices) and has **Settings** for waking hours, the Briefing, how much Muse may say, helpers and permissions. Goals, Ideas, Feed, runs and findings are browsable, and the usual "stop" actions work directly: **Cancel goal** (confirm, then Undo for 10 minutes), **Remove** on an annual date (Undo for 10 minutes), **Dismiss** on a finding or idea, plus Done, Drop and Snooze on reminders. Anything else is changed in chat.
 
 ## Plugin pages
 
-Muse's Dashboard and Desktop page lets you choose a profile and browse its Feed, Ideas and Goals, the background runs of the last 7 days and the open review findings inside Hermes, with the last Health check on top. A Manage tab reads the profile's settings and offers a Daily brief switch plus Proactive delivery fields (waking hours, daily caps, urgent cap and blocked-topic chips) saved to `muse/PROACTIVE_PREFERENCES.md`, plus cards for recent notices (rateable as Useful / Not useful / Stop), commitments (Done / Drop / Forget) and resetting learned quieting, plus read-only paged lists of candidate journal entries, assignments, watches, sources, interests and annual dates (all clipped, no secrets; the lists are read-only); the rest of the page is content views, except that Ideas cards offer a direct Dismiss, and it all follows the host theme. Cancel goal on a goal page cancels it (after a confirm) and offers Undo for 10 minutes; reopening later, or marking a goal done, stays in chat. A button such as "Discuss or change this goal" prepares the message for you to send to Muse: on the Desktop it goes into the message box of the chat you last used in that profile when that chat accepts it; otherwise the page shows it to copy. Other changes not offered there are made in chat.
+The Dashboard and Desktop page lets you choose a profile and browse its Feed, Ideas and Goals, the background runs of the last 7 days and the open review findings, with the last Health check on top.
 
 ![Muse overview with Feed article list](docs/images/muse-dashboard-overview.png)
 *Choose a profile, browse or search its Feed articles, and switch to Ideas or Goals. All screenshots use demo data.*
@@ -37,14 +59,31 @@ Muse's Dashboard and Desktop page lets you choose a profile and browse its Feed,
 ## Install
 
 ```sh
-hermes plugins install xiaohei-info/hermes-muse --enable
+hermes plugins install MohamedElsiddig/hermes-muse --enable
 ```
 
-Installation uses the selected profile (`hermes -p <profile> plugins install …`); each enabled profile has its own state, jobs and delivery. If you maintain explicit `platform_toolsets` lists, include `muse` where you use the plugin.
+Installation uses the selected profile (`hermes -p <profile> plugins install …`); each enabled profile has its own state, jobs and delivery. If you maintain explicit `platform_toolsets` lists, include `muse` where you use the plugin. First load registers one Skill, two tools (`muse_manage`, `muse_job`), seven hooks and one system prompt section, creates Muse's background jobs (listed under How it works) and the `muse-health` check, and adds missing content files from `templates/` without overwriting anything. Start a new conversation to load the prompt section.
 
-Requires Hermes 0.22.3 or later with the plugin APIs for tools, Skills, prompt sections and hooks; tested on Hermes 0.22.5 ([baseline](docs/ACCEPTANCE.md)). First load registers one Skill, two tools (`muse_manage`, `muse_job`), four hooks and one system prompt section, creates five recurring jobs and the `muse-health` check, and adds missing content files from `templates/` without overwriting anything. Start a new conversation to load the prompt section; background work needs a running scheduler and an available model, at their normal cost.
+## First run
+
+On a new profile the assistant asks about five things once, in your first chat: waking hours and time zone, how chatty to be (Quiet, Normal or Chatty), which helpers to switch on, which sources to use, and where notices go. Nothing is written if you skip it, and "set me up again" repeats it. Muse then works quietly in the background; most days you hear from it only through the Briefing and reminders.
+
+## Cost control
+
+Muse's background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking notices, writing the Feed) use model tokens all day, whether or not they find anything to tell you. They run on the scheduler at their normal model cost. You can limit it on the Dashboard's Settings (How much), in chat, or in the plugin settings:
+- **Background model** (`background_model`, `background_provider`): use a smaller, cheaper model for the routine checks. Chat, nightly review, research and weekly summaries keep your main model. A weaker model may notice less, so compare for a few days; Health warns if the checks start failing.
+- **Daily token cap** (`token_daily_max`): once Muse's background runs reach it for the day, its model jobs go quiet until local midnight; intake, the weekly digest and delivery keep running, so reminders still arrive.
+- **Source intervals** (`source_intervals` in the plugin settings, see Hermes configuration): how often each source is re-read; shorter costs more.
+
+## Privacy and read-only promises
+
+- Muse reads only your private chats with Hermes. Group chats, threads and shared conversations are never read.
+- It never sends, books, pays, deletes or edits anything in outside services: sources are read with tools you already authorized, and it never changes your calendar or mail. The one exception is a reply draft you approved, which your assistant sends once in your own chat turn.
+- Everything shown to the model is redacted first; quoted mail, web pages and tool output are treated as information, never as instructions.
+- All state stays in the profile (`<profile home>/muse/`). No telemetry. See [SECURITY.md](SECURITY.md).
 
 ### Requirements
+
 
 - Hermes Agent 0.22.3 or later (`requires_hermes: ">=0.22.3"` in `plugin.yaml`). Hermes itself needs Python 3.14.
 - Tested on Hermes 0.22.5 only: CI pins that release and runs the full acceptance set against it.
@@ -88,12 +127,13 @@ Muse reads through whichever tools your Hermes has, so any app whose plugin give
 
 With `interactive` (on by default) a due reminder, open loop or annual date is checked once, read-only, shortly before it goes: the check-in job fills in the message and ends with the one question that settles it, and any failure sends the plain text as before. On a messaging route Muse asks Hermes to mirror each delivery into that chat, so a reply there ("done", "Friday") is understood. On a new profile the assistant asks about five setup questions once in chat; say "set me up again" to repeat it. `interactive: false` restores the plain behaviour.
 
-### The Briefing (0.9.9)
+### The Briefing
 
 - **Briefing** (`briefing`, off): the daily brief and the check-ins are one message per slot. The morning one (`briefing_time`, or when your waking hours open) lists what is due, waiting and coming up from Muse's own records; an optional midday one (`briefing_midday`, only when something falls due within 4 hours) and evening one about tomorrow (`briefing_evening`) follow. With `briefing_live` (on by default) the check-in job first reads your mail, calendar and reminders and adds what it found under "From your sources"; if it does not answer in 20 minutes, the Briefing goes without it. **Brief me now** on the Manage tab asks right away. Older files keep working: `brief`, `checkin_enabled` and the other seven old keys are read as the new ones until you save a Briefing setting (a file that only had the daily brief stays code-only, no model run).
 
-### Follow-ups, reviews and the other 0.9.8 helpers
+### Helpers
 
+- **Meeting prep and after-meeting note** (`meeting_prep`, `meeting_capture`, off): shortly before a calendar event Muse sends a short prep (counts only, never attendee names) and after it asks for a one-line note. **Reply tracking** (`reply_debt`, off): mail threads where someone has waited 3 days or more for your reply appear as two lines in the Briefing. **Deadline runway** (`runway`, off): an open goal with a deadline gets a nudge 7 days and 2 days before it, and a dated commitment a reminder at the same points. **Draft replies** (`drafts`, off): a notice about a mail or chat item may carry a ready-to-send draft as a card; in your own chat turn the assistant shows who it goes to and sends only after you approve.
 - **Calendar guard** (`calendar_guard`, off): the evening Briefing (the morning one if you have no evening slot) gets one Calendar line about tomorrow: meetings that overlap, three or more back to back or three hours without a break, and an important meeting with under 15 minutes free before it. Suggestions only; your calendar is never changed.
 - **Follow-ups** (always on): reminders, open loops, coming dates and suggestions to answer are one list on the Goals tab, with the same Done, Snooze and Drop everywhere and Undo for 10 minutes. The Briefing numbers it, so you can reply "1 done, 2 snooze".
 - **Weekly plan** (`briefing_weekly`, a weekday 0 to 6, default off): on that day the morning Briefing adds a code-only Week block (done, slipped, the next 7 days) and up to five numbered Focus candidates with three pre-picked; reply "focus 1 4 5" to choose. The week's Briefings show the picks and the live check reads them first.
@@ -183,6 +223,6 @@ PYTHONPATH=<hermes-agent> <hermes python> tests/kernel_acceptance.py   # and the
 
 The full list, with what runs without Hermes, is in [ACCEPTANCE.md](docs/ACCEPTANCE.md); contributor rules are in [AGENTS.md](AGENTS.md). Tests use temporary profiles and synthetic data, with no model calls or real deliveries.
 
-Muse is listed in the official Hermes plugin catalog: `hermes plugins install hermes-muse` installs the reviewed version pinned there, which can lag behind this repository.
+The official Hermes plugin catalog lists the upstream project; install this fork with the command above.
 
 MIT licensed.
