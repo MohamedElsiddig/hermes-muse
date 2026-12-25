@@ -1,4 +1,6 @@
 # Unreleased
+
+# 1.0.2 — Mark a goal done on the Dashboard, with evidence and Undo (2026-12-25)
 - Mark done on the Dashboard (feat, D48): the goal page has a Mark done button before Cancel goal. It asks "What shows it's done?" (a link, file, commit or one thing anyone can check), then shows "Goal marked done." with Undo for 10 minutes. New write route `POST /goals/{id}/done` with `{"evidence": 1-500 characters}` calls `goals.done_here`, which is chat's `goals.update(status=done, evidence, by="user")`, so done still always carries evidence (blank evidence is 400, `field=evidence`). Undo reuses `POST /goals/{id}/reopen` and `meta.goal_undo` (now with `to: cancelled|done`): it works only within 10 minutes and while nothing else wrote the goal; otherwise 409 and chat still reopens. No migration.
 
 # 1.0.1 — Cancel goals, remove dates and dismiss findings on the Dashboard; README for the maintained fork (2026-12-25)
