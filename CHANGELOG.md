@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.7 — Planner tab opens on the Calendar, subscription currency and switches in Settings (2026-12-25)
+
 - Planner tab (feat, UI): the top tab "Goals" is now **Planner** on the Dashboard and Desktop (its sub-tabs are unchanged: Calendar, Follow-ups, Goals, Commitments, Open loops, Dates). It has no count badge any more, since it holds several lists and each sub-tab shows its own count. The internal tab id and every route stay the same.
 - Planner opens on Calendar (feat, UI): the first open of the tab lands on the Calendar sub-tab instead of Goals; the last sub-tab you picked is kept while the page stays open.
 - Subscription currency in Settings (feat, UI): Manage → Settings → How much has a Subscription currency select (the add-subscription form's list plus your current value), saved with that group's Save through `PUT /preferences`. "Used when a subscription has no currency. Totals are never converted."
