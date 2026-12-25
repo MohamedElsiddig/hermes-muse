@@ -16,7 +16,7 @@ def part_calendar_guard(base):
         clock = [T0]
         (base / f"w{n[0]}").mkdir()
         home = make_home(base / f"w{n[0]}", {"start_hour": 7, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None,
-                                             "urgent_per_day": 5, "calendar_guard": True, **(prefs or {})})
+                                             "urgent_per_day": 5, "calendar_guard": True, "subscription_discovery": False, **(prefs or {})})  # on by default since 1.0.5
         return Kernel(home, adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0]), clock
 
     def see(k, events, source="calendar:work"):
@@ -39,7 +39,7 @@ def part_calendar_guard(base):
         return k, guard(k)
 
     # -- the switch: nothing is asked for, kept or said while it is off ---------------------------------------------------------
-    off = Kernel(make_home(base / "off", {}), adapter=FakeHost(lambda: T0), clock=lambda: T0)
+    off = Kernel(make_home(base / "off", {"subscription_discovery": False}), adapter=FakeHost(lambda: T0), clock=lambda: T0)
     on = world()[0]
     check("F6 default off: `calendar_guard` is a preference (default false, Dashboard-editable, in the chat schema) and the patrol context lists `event` only with it on",
           DEFAULT_PREFERENCES["calendar_guard"] is False and "calendar_guard" in surface.PREFERENCES_UI

@@ -78,7 +78,7 @@ def part_v07_scaffold(base):
           and after["values"]["drafts"] is True and after["values"]["meeting_prep"] is False and after["values"]["start_hour"] == 9, after["values"])
 
     # -- the patrol packet: switches off give the v0.6.1 shape ----------------------------------
-    k = Kernel(make_home(base / "off", {}), adapter=host, clock=lambda: T0)
+    k = Kernel(make_home(base / "off", {"subscription_discovery": False}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5
     packet = k.build_packet("patrol", T0)
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
             "blocked_topics", "recent_outcomes"}
@@ -94,7 +94,7 @@ def part_v07_scaffold(base):
           len(res["items"]) == 3 and all(set(i) == {"kind", "source_id", "title", "upstream_id", "url", "ts", "ref"} for i in stored), [sorted(i) for i in stored])
 
     def with_prefs(name, **prefs):
-        kk = Kernel(make_home(base / name, prefs), adapter=host, clock=lambda: T0)
+        kk = Kernel(make_home(base / name, {"subscription_discovery": False, **prefs}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5
         return kk, kk.build_packet("patrol", T0)
 
     for name, prefs, expected in (("c_prep", {"meeting_prep": True}, ["event"]), ("c_cap", {"meeting_capture": True}, ["event"]),
@@ -962,7 +962,7 @@ def part_v07_meetings(base):
     from hermes_muse.kernel import preferences as kernel_preferences
     from hermes_muse.kernel.store import keys as store_keys
 
-    off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, "min_gap_minutes": 0}
+    off = {"ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None, "min_gap_minutes": 0, "subscription_discovery": False}  # discovery is on by default since 1.0.5
     clock = [T0]
     start, end = T0 + 3 * H, T0 + 4 * H  # the prep window is 11:45 to 12:40, the note goes from 14:00 to 17:00
 

@@ -95,12 +95,12 @@ def part_v098_scaffold(base):
     # -- capture entry and tick steps ---------------------------------------------------------------
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
             "blocked_topics", "recent_outcomes"}
-    off = Kernel(make_home(base / "off", {}), adapter=host, clock=lambda: T0)
+    off = Kernel(make_home(base / "off", {"subscription_discovery": False}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5
     packet = off.build_packet("patrol", T0)
     check("v098 every switch off: the patrol context is exactly the v0.6.1 key set with no `capture`", set(packet["context"]) == v061 and "capture" not in packet["context"], sorted(packet["context"]))
     for name, prefs, expected in (("travel", {"travel": True}, ["dated"]), ("renewals", {"renewals": True}, ["dated"]), ("both", {"renewals": True, "meeting_prep": True}, ["event", "dated"]),
                                   ("touch", {"keep_in_touch": True, "decision_review": True}, None)):
-        kk = Kernel(make_home(base / ("c_" + name), prefs), adapter=host, clock=lambda: T0)
+        kk = Kernel(make_home(base / ("c_" + name), {"subscription_discovery": False, **prefs}), adapter=host, clock=lambda: T0)
         pk = kk.build_packet("patrol", T0)
         check(f"v098 context.capture for {sorted(prefs)}: {expected}", pk["context"].get("capture") == expected and set(pk["context"]) - v061 <= ({"capture"} if expected else set()), pk["context"].get("capture"))
     on = Kernel(make_home(base / "on", {"travel": True}), adapter=host, clock=lambda: T0)
