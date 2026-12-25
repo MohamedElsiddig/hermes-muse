@@ -1338,7 +1338,8 @@ function museCalShort(iso, today) {
 function museSubForm(row, prefill, currency) {
   return row ? {name: row.name, amount: row.amount, currency: row.currency, count: String(row.interval_count), unit: row.interval_unit, next: row.next || '',
     heads: String(row.heads_up_days), category: row.category || '', payment: row.payment_label || '', color: row.color || ''}
-    : {name: (prefill && prefill.name) || '', amount: '', currency: currency || 'USD', count: '1', unit: 'month', next: (prefill && prefill.next_date) || '',
+    : {name: (prefill && prefill.name) || '', amount: (prefill && prefill.amount) || '', currency: (prefill && prefill.currency) || currency || 'USD',
+      count: prefill && prefill.interval_count ? String(prefill.interval_count) : '1', unit: (prefill && prefill.interval_unit) || 'month', next: (prefill && prefill.next_date) || '',
       heads: '7', category: '', payment: '', color: ''};
 }
 function museSubBody(form, base) {
@@ -1464,6 +1465,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const calToken = React.useRef(0), calMoveToken = React.useRef(0), calBusy = React.useRef(false), calDom = React.useRef({}), calRefs = React.useRef({}), calRoll = React.useRef(null), calSwipe = React.useRef(null);
     const [calUi, setCalUi] = React.useState(() => ({filter: museCalFilter(), sort: 'date', menu: false}));
     const [calSheet, setCalSheet] = React.useState(null);
+    const [trackNext, setTrackNext] = React.useState(null);
     const [calSubs, setCalSubs] = React.useState(null);
     const [calLogos, setCalLogos] = React.useState(null);
     const [calAct, setCalAct] = React.useState({pending: false, error: '', results: {}, confirm: ''});
@@ -2770,6 +2772,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             if (canWrite && result.undo_until > now) rowKids.push(h('div', {key:'undo', className:'muse-item-actions'},
               button('Undo', () => actFollowup(item, 'undo'), pending, 'secondary', {'aria-label':'Undo: ' + name})));
           } else if (canWrite && Array.isArray(item.verbs) && item.verbs.length) rowKids.push(h('div', {key:'actions', className:'muse-item-actions'},
+            ...(item.track ? [button('Track as subscription', () => { setTrackNext(item.track); setGoalsView('calendar'); }, pending, 'primary', {key: 'track', 'aria-label': 'Track as subscription: ' + name})] : []),
             ...item.verbs.filter(v => v === 'done' || v === 'snooze' || v === 'drop').map(v => {
               const label = museFollowupLabel(item.kind, v);
               return button(label, () => actFollowup(item, v), pending, 'secondary', {key: v, 'aria-label': label + ': ' + name});
@@ -2825,6 +2828,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const calOpen = s => { if (cal && cal.stage) return; setCalAct(p => ({...p, error: '', confirm: ''})); setCalSheet(s); };
     const calSubsLive = () => calSubs && calSubs.identity === manageIdentity ? calSubs : null;
     const openSub = (id, back, prefill) => { if (id && !(calSubsLive() && calSubsLive().status === 'ready')) loadSubs(); calOpen({kind: 'form', id: id || '', prefill, back: back || null, form: null}); };
+    // A Follow-ups row found in mail: its Track button moves to the Calendar and opens the same form once the month is loaded.
+    React.useEffect(() => {
+      if (trackNext && goalsView === 'calendar' && calLive() && calLive().status === 'ready') { setTrackNext(null); openSub('', null, trackNext); }
+    }, [trackNext, goalsView, cal]);
     const openItem = (i, back) => {
       if (i.kind === 'subscription') return openSub(i.ref, back);
       const r = calAct.results[i.ref];  // a result without a live Undo is only for the sheet that made it
@@ -2953,7 +2960,9 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             h('span', {className: 'muse-cal-ic', 'aria-hidden': 'true'}, calTile(p.name, p.slug)), p.name)),
           h('button', {type: 'button', style: {paddingLeft: 12}, onClick: () => setCalSheet(x => x && {...x, form: {...(x.form || base), name: '', category: ''}})}, 'Custom')));
       const currencies = [...new Set([f.currency, mine, 'USD', 'EUR', 'GBP', 'AED'].filter(Boolean))];
-      return [s.prefill && h('p', {key: 'mail', className: 'muse-cal-note', style: {margin: '0 0 4px'}}, 'Found in email: only the name and date are filled in. Type the amount, cycle and currency to track it.'),
+      return [s.prefill && h('p', {key: 'mail', className: 'muse-cal-note', style: {margin: '0 0 4px'}}, s.prefill.interval_unit
+          ? 'Found in email: check the name, cycle and date' + (s.prefill.amount ? ' and the price, which is only what the mail showed' : ', and type the amount') + ', then save.'
+          : 'Found in email: only the name and date are filled in. Type the amount, cycle and currency to track it.'),
         h('form', {key: 'form', className: 'muse-cal-form', onSubmit: e => { e.preventDefault(); save(); }}, picks,
           field('muse-sub-name', 'Name', input('muse-sub-name', 'name', {required: true, maxLength: 80}), true),
           h('div', {key: 'amount', className: 'muse-field'}, h('label', {className: 'muse-for', htmlFor: 'muse-sub-amount'}, 'Amount'),
