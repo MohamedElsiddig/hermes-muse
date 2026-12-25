@@ -1,6 +1,7 @@
 # Unreleased
 
 - Calendar sheets (fix): the Calendar sheets are centered on desktop under the Hermes Dashboard's CSS reset (the dialog sets its own `margin:auto`, `inset:0` and `position:fixed` instead of relying on the browser default the reset removes); the phone bottom sheet is unchanged.
+- Calendar form (fix): in the Add/Edit subscription form, Next renewal no longer runs into Remind me (days before) on Hermes Desktop (WebKit): each field's own grid column and its inputs and selects can shrink to their column (`minmax(0,1fr)`, `min-width:0`), so WebKit's wide intrinsic date-input width cannot push past it.
 
 # 1.0.5 — Subscriptions found in email: one "Want me to track it?" ask with the price from the mail for you to confirm (2026-12-25)
 

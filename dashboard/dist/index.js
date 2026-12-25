@@ -534,9 +534,10 @@ button.muse-cal-cell:hover{background:var(--muse-hover)}
 .muse-cal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}
 .muse-cal-note{margin:12px 0 0;color:var(--muse-muted);font-size:.8rem}
 .muse-cal-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 12px;margin-top:8px}
-.muse-cal-form .muse-field{margin:0;max-width:none}
+.muse-cal-form .muse-field{margin:0;max-width:none;grid-template-columns:minmax(0,1fr);min-width:0}
 .muse-cal-form .full{grid-column:1/-1}
-.muse-cal-form .muse-input,.muse-cal-form .muse-select{width:100%}
+/* WebKit gives date inputs a wide intrinsic min-width; min-width:0 lets them shrink to their column */
+.muse-cal-form .muse-input,.muse-cal-form .muse-select{width:100%;min-width:0;box-sizing:border-box}
 .muse-cal-pair{display:grid;grid-template-columns:minmax(0,1fr) 6.5rem;gap:8px}
 .muse-cal-sw{display:flex;flex-wrap:wrap;gap:6px}
 .muse-cal-sw label{position:relative;display:block;width:30px;height:30px;border-radius:9px;background:var(--c);cursor:pointer}
