@@ -1,4 +1,5 @@
 # Unreleased
+- Cancel goal on the Dashboard (feat, D47): the goal page has a real Cancel goal button with an inline confirm ("Muse stops checking it, withdraws its unsent questions and stops its watches") and, after it, "Goal cancelled." with Undo for 10 minutes. New write routes `POST /goals/{id}/cancel` and `POST /goals/{id}/reopen` call `goals.cancel_here`/`goals.reopen_here`, which are chat's `goals.update(by="user")`, so every side effect is the chat cancel's. Reopen works only within 10 minutes of a Dashboard cancel and while nothing else wrote the goal (`meta.goal_undo`); otherwise 409 and chat still reopens at any time. Done stays chat-only. No migration.
 
 # 1.0.0 — Daily token cap in Settings, How much Save aligned (2026-12-25)
 - Daily token cap in Settings (feat): `token_daily_max` is now Dashboard-editable (`PREFERENCES_UI`); the How much card shows it as Daily token cap after Background model and provider, with No limit / Up to and a stepper in millions of tokens (1 M steps; decimals such as 0.5 allowed; the stored value stays raw tokens). Chat can still set it. No migration.

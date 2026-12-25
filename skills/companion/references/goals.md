@@ -31,7 +31,7 @@ Completion: check the actual result first, explain it to the user, then call `go
 `evidence` is a link, commit, file path or one observation someone could check; code refuses done without it. When the
 user says it is done, what they saw is the observation, so one call still closes it. A goal a rule made closes by code
 once its executor shows evidence.
-Cancel when the user drops the work. `waiting_user` marks a goal that waits on the user. `owner` records a native
+Cancel when the user drops the work (in chat with `goal_update(status=cancelled)`, or on the Dashboard goal page: Cancel goal, a confirm, and Undo for 10 minutes; after that, or if anything else touched the goal, reopen it in chat). `waiting_user` marks a goal that waits on the user. `owner` records a native
 delegation handle now working on it. An owner's finished result still needs your review before the goal is done.
 Every update moves the next check to tomorrow. Nightly reviews due goals and records an assessment;
 `done_suggested` there needs evidence and reaches the user as a question; when they agree, close the goal with that

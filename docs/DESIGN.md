@@ -157,7 +157,7 @@ must resolve to a private user producer, and without a row only an explicit non-
 (never env alone). It fails closed as `other`. One deliberate divergence from `caller()`: a stored private user
 row allows the literal transport `local` for local gateway sessions.
 
-- `user` (the private main session) may use all 18 `muse_manage` actions; only it changes goal status or settings. A
+- `user` (the private main session) may use all 18 `muse_manage` actions; only it changes goal status or settings (the Dashboard's Cancel goal and its 10-minute Undo are the one exception, D47: the host token is the user's authority). A
   rule in `muse/RULES.md` is the user's own authority: a matching event may make a goal, and that goal closes by code when
   its assignment comes back done with evidence. Done always needs evidence, checked by code.
 - `cron` may use `muse_job` read/observe/submit against its own packet, and from `muse_manage` only `read`,
@@ -1381,7 +1381,7 @@ The Dashboard and Desktop page's `/api/plugins/hermes-muse/` router has read rou
 `/ideas`, `/goals`, `/runs`, `/findings`, `/why`, `/health`, `/profiles`, `/settings`, `/notices`, `/commitments`,
 `/candidates`, `/assignments`, `/watches`, `/sources`, `/interests`, `/annual-dates`)
 and write routes (`PUT /preferences`, `POST /notices/{id}/feedback`, `POST /commitments/{id}/close`,
-`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
+`POST /commitments/{id}/update`, `POST /commitments/{id}/forget`, `POST /goals/{id}/cancel`, `POST /goals/{id}/reopen`, `POST /ideas/{id}/dismiss`, `POST /learning/reset`, `POST /checkin`, `POST /ops/scan`,
 `POST /ops/topics/allow`). Reads pick a profile with
 `selected_profile` and keep the views read-only (`Store(...)`,
 `readonly=True`). `GET /settings` returns `{profile, capabilities: {writes}, preferences, next_brief}` where next_brief is the next
@@ -1483,6 +1483,16 @@ only this occurrence of a series; a repeat re-anchors it at the due time). Shape
 are 400 with the field, a finished commitment 409, missing, forgotten or non-commitment ids 404. The Commitments card shows
 the repeat in words and a 120-character prepare line, and its Edit disclosure sends only the fields the user changed (a
 resent due time would re-arm the reminder); there is no create here. `POST /commitments/{id}/forget` takes an empty body and calls kernel `records.forget` (scrub, one tombstone, idempotent);
+`POST /goals/{id}/cancel` and `POST /goals/{id}/reopen` (decision D47) take an empty body or `{}` and call kernel
+`goals.cancel_here` and `goals.reopen_here`, which are chat's `goal_update(status=cancelled|active)` (`goals.update` by the
+user): GOAL.md stays the source, the mirror follows, and the unsent questions, assignments and watches of the goal are
+closed by the same code and tick as for a chat cancel. The host token is the user's authority here, as for the commitment
+routes; this is the one goal status change allowed outside the main session, and `done` (which needs evidence) stays
+in chat. Cancel on a cancelled goal returns `unchanged`, on a done goal 409, an unknown goal 404; it returns `undo_until`
+(now + 600 s, `goals.UNDO`, the follow-ups Undo window). Reopen succeeds only within that window of a Dashboard cancel and
+while nothing else has written the goal (the mark is `meta.goal_undo`, with the GOAL.md revision); otherwise 409 "reopen
+it in chat", which still works at any time. The goal page shows Cancel goal, an inline confirm, then "Goal cancelled." with
+Undo.
 `POST /ideas/{id}/dismiss` takes an empty body and calls kernel `records.feedback` with `stop` (404 missing or
 non-idea, active or expired moves to `stopped`, already `stopped` returns `unchanged`, other states 409, re-reads
 after a dismiss race); `POST /learning/reset` takes an empty body and calls kernel `records.reset_learning`; `POST /checkin` takes an empty body and calls kernel `checkins.request` (Check In Now: 409 with
