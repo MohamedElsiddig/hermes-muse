@@ -1838,6 +1838,38 @@ def main(base):
     unauth = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": False})
     check("subs csv import: without the host token it is 401", unauth.status_code == 401, unauth.status_code)
 
+    # -- 1.0.3 more: size boundary, preview without a database, formula cells, forgotten rows, profile isolation ----------------
+    header = "name,amount,interval_count,interval_unit,next_date\n"
+
+    base_body = json.dumps({"csv": header, "confirm": False}).encode()
+    exact = base_body + b" " * (32768 - len(base_body))  # trailing spaces after the JSON object are legal whitespace
+    over = exact + b" "
+    home_b, kb = seed_home(base, "profile-subs-b", now)
+    kb.store.meta("touch")
+    api._subscriptions.add(ks, {"name": "=SUM(1)", "amount": "2.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-15", "notes": "-x"}, source="chat", now=now)
+    gone = api._subscriptions.add(ks, {"name": "Forgotten", "amount": "3.00", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-15"}, source="chat", now=now)[0]
+    records_mod = __import__(api._package + ".kernel.records", fromlist=["forget"])
+    records_mod.forget(ks, ks.store.get(gone["id"]), now=now)
+    json_header = {"content-type": "application/json"}
+    with patched(home=lambda selected_profile=None: {"b": home_b}.get(selected_profile, home_s), write_home=lambda: home_s, authorize=lambda request: None, _kernel_for=lambda h: ks if h == home_s else kb):
+        at_limit = client.post("/subscriptions/import", content=exact, headers=json_header)
+        past_limit = client.post("/subscriptions/import", content=over, headers=json_header)
+        mine = client.get("/subscriptions/export.csv")
+        theirs = client.get("/subscriptions/export.csv", params={"selected_profile": "b"})
+        again = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": True})
+    mine_rows = mine.text.replace("\r", "").splitlines()
+    check("subs csv more: a body of exactly 32768 bytes is read (200), one byte more is 413",
+          len(exact) == 32768 and at_limit.status_code == 200 and len(over) == 32769 and past_limit.status_code == 413, [len(exact), at_limit.status_code, past_limit.status_code])
+    check("subs csv more: the export guards formula cells with an apostrophe, leaves out a forgotten row, and importing the same file again adds nothing",
+          "'=SUM(1)" in mine.text and "'-x" in mine.text and "Forgotten" not in mine.text and len(mine_rows) == 3
+          and again.status_code == 200 and again.json()["counts"]["existing"] == 1 and len(ks.store.query("subscription")) == 3, mine_rows)
+    check("subs csv more: another profile's export holds only its header, and nothing imported or exported here reached its Store",
+          theirs.status_code == 200 and len(theirs.text.replace("\r", "").splitlines()) == 1 and not kb.store.query("subscription"), theirs.text)
+    home_pre = make_home(base, "profile-subs-nodb2", {"start_hour": 0, "end_hour": 24})
+    with patched(write_home=lambda: home_pre, authorize=lambda request: None):
+        nodb_preview = client.post("/subscriptions/import", json={"csv": csv_in, "confirm": False})
+    check("subs csv more: a preview without state-v2.db is 404 and creates no database", nodb_preview.status_code == 404 and not (home_pre / "muse" / "state-v2.db").exists(), nodb_preview.status_code)
+
     # -- T10b: profile isolation A/B -------------------------------------------------------
     home_ia, kia = seed_home(base, "profile-t10b-iso-a", now)
     home_ib, kib = seed_home(base, "profile-t10b-iso-b", now)

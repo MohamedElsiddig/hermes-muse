@@ -1984,6 +1984,53 @@ def part_v09_prefs(base):
     check("v09 the Dashboard check accepts both", changes == {"interactive": False, "fence_hq": True}, changes)
 
 
+def part_subscriptions_quotes(base):
+    """1.0.3: where subscription_create may take its quote from (this turn, or the message offered within 10 minutes), the price
+    formats it reads, and what is refused on a forgotten or cancelled row; synthetic data only."""
+    from hermes_muse.kernel import companion
+    clock = [T0]
+    host = Host(lambda: clock[0])
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: clock[0])
+    ui = s.Surface(k)
+    earlier = host.add("chat", "user", "I pay $9.99 a month for Hulu, renews 2026-11-20", T0 - 100)
+    turn = {"ref": "chat:9", "text": "ok go ahead", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+
+    def call(action, data):
+        return ui.handle("muse_manage", {"action": action, "data": data}, MAIN_CALL)
+
+    hulu = {"name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-20", "quote": "I pay $9.99 a month for Hulu"}
+    refused = call("subscription_create", hulu)
+    check("subs quotes: words from an earlier message that was not offered are refused (data.quote), nothing is written",
+          not refused["ok"] and refused["code"] == "invalid_argument" and refused["field"] == "data.quote" and not k.store.query("subscription"), refused)
+    k.store.set_meta(companion.SUB_OFFERS, {earlier: {"at": T0 - 60}})
+    made = call("subscription_create", hulu)
+    check("subs quotes: the same words are accepted once that message was offered a subscription within 10 minutes", made["ok"] and made["result"]["result"] == "created", made)
+    clock[0] = T0 + 700
+    stale = call("subscription_create", {**hulu, "name": "Hulu Live", "amount": "9.99"})
+    check("subs quotes: 10 minutes after the offer the earlier message no longer counts", not stale["ok"] and stale["field"] == "data.quote" and len(k.store.query("subscription")) == 1, stale)
+    clock[0] = T0
+    turn["text"] = "Spotify costs 12,99 EUR per month and Tidal is $1,299.50 a year, 0 for the trial"
+    euro = call("subscription_create", {"name": "Spotify", "amount": "12.99", "currency": "EUR", "interval_count": 1, "interval_unit": "month", "next_date": "2026-11-21",
+                                         "quote": "Spotify costs 12,99 EUR per month"})
+    big = call("subscription_create", {"name": "Tidal", "amount": "1299.50", "interval_count": 1, "interval_unit": "year", "next_date": "2026-11-22", "quote": "Tidal is $1,299.50 a year"})
+    wrong = call("subscription_create", {"name": "Tidal2", "amount": "129.95", "interval_count": 1, "interval_unit": "year", "next_date": "2026-11-22", "quote": "Tidal is $1,299.50 a year"})
+    check("subs quotes: a decimal comma and thousands commas in the user's words match the stored amount, and a different number is data.amount",
+          euro["ok"] and euro["result"]["price"] == "EUR 12.99" and big["ok"] and big["result"]["price"] == "USD 1299.50" and wrong["field"] == "data.amount", [euro, big, wrong])
+    sid = made["result"]["id"]
+    call("subscription_update", {"id": sid, "state": "cancelled"})
+    paused = call("subscription_update", {"id": sid, "state": "paused"})
+    cur = call("subscription_update", {"id": sid, "currency": "AED"})
+    check("subs quotes: a cancelled row cannot be paused (invalid_argument) and a new currency without an amount names data.amount; a failed update changes nothing",
+          paused["code"] == "invalid_argument" and cur["code"] == "invalid_argument" and cur["field"] == "data.amount" and k.store.get(sid)["state"] == "cancelled"
+          and k.store.get(sid)["payload"]["currency"] == "USD", [paused, cur])
+    call("forget", {"kind": "subscription", "id": sid})
+    gone = [call("subscription_update", {"id": sid, "notes": "x"}), call("subscription_update", {"id": sid, "state": "active"}), call("read", {"kind": "subscription", "id": sid})]
+    check("subs quotes: a forgotten subscription cannot be edited or reactivated (not_found) and is not listed",
+          all(not r["ok"] for r in gone[:2]) and [r["code"] for r in gone[:2]] == ["not_found", "not_found"]
+          and sid not in [i["id"] for i in call("read", {"kind": "subscription"})["result"]["items"]], gone)
+
+
 def part_subscriptions_chat(base):
     """1.0.3 on the model surface: subscription_create/update are the user's own turn only, the quote must be their words and hold
     the price, errors name their field, reads and forgets are the user's, and the summary the model repeats is the kernel's."""
@@ -2085,6 +2132,7 @@ def main():
         part_v081_schema()
         part_v09_prefs(Path(tmp) / "g")
         part_subscriptions_chat(Path(tmp) / "h")
+        part_subscriptions_quotes(Path(tmp) / "i")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 
