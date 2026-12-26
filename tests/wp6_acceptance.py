@@ -1303,6 +1303,114 @@ def part_subscription_offer(base):
         os.environ.update(saved)
 
 
+def part_goal_done(base):
+    """1.0.9 on the real HostAdapter and hooks: the in-turn "Mark it as done?" line comes once per goal and stretch of activity
+    when the chat sounds finished and one open goal shares words; never beside a live question, in the wrong turns or gates."""
+    from hermes_state import SessionDB
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, goals, notifier
+
+    home = base / "goal-done"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    now = time.time()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat", ), ("group-s", "telegram", "group", "Group")])
+
+    def say(session, text):
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                       (session, "user", text, now, f"uid-{session}-{time.time_ns()}"))
+
+    def prefs(**changes):
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"start_hour": 9, "end_hour": 22, **changes}) + " -->\n# Preferences\n", encoding="utf-8")
+
+    prefs()
+    k = Kernel(home, adapter=HostAdapter(home), clock=lambda: now)
+    hk = Hooks(k, clock=lambda: now)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+
+    def ctx(message, history=(), session="owner"):
+        say(session, message)
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    def goal(title, **kw):
+        slug = goals.create(k, title=title, criteria="synthetic criteria", now=now, by=kw.pop("by", "user"), session_id="owner", **kw)["goal_id"]
+        k.tick()
+        return slug
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        scripts = goal("Move the synthetic scripts")
+        first = ctx("the synthetic scripts are moved, done")
+        again = ctx("done with the synthetic scripts, really")
+        marks = k.store.meta("goal_done_offers")
+        check("goal check: a finished-sounding message that shares words with one open goal gets the line once, Not yet first, naming the goal",
+              "[Muse goal check]" in first and scripts in first and '["Not yet","Yes, it\'s done"]' in first and "goal_update" in first
+              and "[Muse goal check]" not in again, first[-500:])
+        check("goal check: meta holds only the slug and numbers", list(marks) == [scripts] and all(
+            isinstance(v["at"], float) and isinstance(v["activity"], float) for v in marks.values()), marks)
+        now += 60
+        goals.update(k, scripts, {"progress_note": "Synthetic progress."}, by="user", now=now)
+        again2 = ctx("the synthetic scripts: it works now")
+        check("goal check: new activity on the goal lets it ask again", "[Muse goal check]" in again2, again2[-200:])
+        goals.update(k, scripts, {"status": "done", "evidence": "synthetic output"}, by="user", now=now)
+
+        gadget = goal("Calibrate the synthetic gadget")
+        by_reply = ctx("ok thanks", [{"role": "assistant", "content": "I've calibrated the synthetic gadget and it works now."}])
+        check("goal check: the assistant's own reported result in its last reply is enough", "[Muse goal check]" in by_reply and gadget in by_reply, by_reply[-300:])
+        goals.update(k, gadget, {"status": "cancelled"}, by="user", now=now)
+
+        cases = {}
+        widget = goal("Assemble the synthetic widget")
+        cases["group"] = ctx("the synthetic widget is done", session="group-s")
+        k.adapter.caller = lambda session_id="", **kwargs: "automation"
+        cases["automation"] = ctx("the synthetic widget is done")
+        del k.adapter.caller
+        row = {"role": "user", "display_kind": "internal_notification",
+               "content": '[Cronjob "muse-deliver" output \u2014 scheduled job, not the user.]\n\nThe widget report'}
+        cases["delivery"] = ctx("the synthetic widget is done", [row, {"role": "assistant", "content": "Heads up."}])
+        prefs(proactive=False)
+        cases["proactive off"] = ctx("the synthetic widget is done")
+        prefs(blocked_topics=[goals.DONE_TOPIC])
+        cases["blocked"] = ctx("the synthetic widget is done")
+        prefs()
+        cases["no finished words"] = ctx("tell me about the synthetic widget")
+        check("goal check: group, automation, a delivery answer, proactive off, a blocked goal-done topic and plain talk give no line and no mark",
+              all("[Muse goal check]" not in v for v in cases.values()) and widget not in (k.store.meta("goal_done_offers") or {}), list(cases))
+        goals.assess(k, widget, "done_suggested", evidence="synthetic output", text="Close the synthetic widget goal?", now=now)
+        asked = ctx("the synthetic widget is done")
+        check("goal check: a goal with a live completion question is not asked about", "[Muse goal check]" not in asked, asked[-200:])
+        goals.update(k, widget, {"status": "cancelled"}, by="user", now=now)
+
+        rule = goal("Review the synthetic pull request", by="rule", rule="r1", thread="t1")
+        ruled = ctx("the synthetic pull request review is done")
+        goals.update(k, rule, {"status": "cancelled"}, by="user", now=now)
+        goal("Repair the synthetic kettle lid")
+        goal("Descale the synthetic kettle")
+        two = ctx("the synthetic kettle is fixed")
+        (home / "muse" / "memory" / "people").mkdir(parents=True)
+        (home / "muse" / "memory" / "people" / "marcus.md").write_text("# Marcus Webb\nSensitive: yes\n", encoding="utf-8")
+        goal("Send the synthetic invoice to Marcus Webb")
+        hidden = ctx("the synthetic invoice to Marcus is done")
+        check("goal check: a rule's goal, two equally matched goals and a title naming a Sensitive person give no line",
+              "[Muse goal check]" not in ruled + two + hidden, [ruled[-100:], two[-100:], hidden[-100:]])
+
+        goal("Archive the synthetic photos")
+        both = ctx("I need to renew the synthetic photos license next week, the archive is done")
+        check("goal check: it yields to the reminder offer in the same turn (one clarify per turn)",
+              "[Muse reminder offer]" in both and "[Muse goal check]" not in both, both[-300:])
+    finally:
+        os.environ.update(saved)
+
+
 def part_v08_offer(base):
     """v0.8 WP-A on the real HostAdapter: the in-turn "Want a reminder?" line is asked once per live message, only for a
     user turn that sounds like something to remember, with Not now first; the hook marks the message and nothing else."""
@@ -1828,6 +1936,7 @@ def main():
         part_v07_buttons(base)
         part_v08_offer(base)
         part_subscription_offer(base)
+        part_goal_done(base)
         part_setup(base)
         part_command(base)
         part_hooks(home, ids)
