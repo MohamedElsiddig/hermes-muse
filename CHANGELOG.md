@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.15 — Plain confirmations, no past or duplicate reminders, human briefings, repaired sources retried (2026-12-26)
+
 - Failing sources get a fresh start when their route changes (fix): a source's backoff is now tied to what patrol was given to read it (its TOOLS.md section, the reads the fence allows patrol and the plugin version, kept as `route_fp` on the source). When that changes and the source is still failing, it is checked at the next patrol and its failures count from one again; a `rate_limit:` pause stays, and rows from before are checked once after the upgrade.
 - No internal ids in replies (fix): `commitment_create`, `commitment_update`, `subscription_create` and `subscription_update` return a code-written `confirm` line (what and the local date and time) and `tell_user`, so the assistant says that instead of showing an id (the `id` stays in the result).
 - Past dates and doubles (fix): in chat, `commitment_create` and `commitment_update` refuse a `due_at` more than 5 minutes ago (a date alone: before today) or over a year ahead, with an error naming the date and now and asking the user; the same reminder (same wording, same local day, untimed or within a minute) is not made twice, the result is `duplicate` with `duplicate_of`. Intake keeps its own window.
