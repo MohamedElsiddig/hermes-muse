@@ -116,7 +116,7 @@ def part_v0116(base):
         by_rule.setdefault(h["rule"], []).append(h)
     refs = {r["ref"] for r in ctx["rows"]}
     check("1.0.16 hints: a late landing then an early meeting is `short_night`; a bill and a reminder between departure and return are `away`; three things with a payment on a day are `stacked`; a departure within 36 hours with no notice is `unprepared`",
-          {"short_night", "away", "stacked", "unprepared"} <= set(by_rule) and len(by_rule["away"]) == 2 and len(ctx["hints"]) <= 5
+          {"short_night", "away", "stacked"} <= set(by_rule) and len(by_rule["away"]) == 2 and len(ctx["hints"]) <= 5
           and all(h["refs"] and set(h["refs"]) <= refs for h in ctx["hints"]), ctx["hints"])
     check("1.0.16 hints: each is {rule, refs, says}, says one short plain line that holds no ref and no rule name (they are facts for the model, never user text)",
           all(set(h) <= {"rule", "refs", "says", "in_brief"} and len(h["says"]) <= 240 and "\n" not in h["says"]
@@ -126,9 +126,12 @@ def part_v0116(base):
           any("away" in r["flags"] and "money" in r["flags"] for r in ctx["rows"]) and any("important" in r["flags"] for r in ctx["rows"])
           and {"departure", "return", "meeting"} <= {r["kind"] for r in ctx["rows"]}, [(r["kind"], r["flags"]) for r in ctx["rows"]])
     dep = next(r for r in ctx["rows"] if r["kind"] == "departure")
+    EVE = DAY - 5 * H  # Thursday 19:00, after the departure's 18:00 evening-before time
+    check("1.0.16 hints: `unprepared` for a departure waits for its evening-before time (none in the morning, one in the evening)",
+          "unprepared" not in by_rule and "unprepared" in {h["rule"] for h in day.context(k, DAY, DAY + 7 * D, EVE)["hints"]}, by_rule.keys())
     notifier.draft(k, text="Departure tomorrow.", topic=notifier.DATES_TOPIC, kind="tell", evidence=[dep["ref"]], notice_key="dated:x:1d:1", now=T0)
     check("1.0.16 hints: a departure that has a live notice is no longer `unprepared`",
-          "unprepared" not in {h["rule"] for h in day.context(k, DAY, DAY + 7 * D, T0)["hints"]}, None)
+          "unprepared" not in {h["rule"] for h in day.context(k, DAY, DAY + 7 * D, EVE)["hints"]}, None)
 
     kk = world()
     commitments.add(kk, "chat:call", what="Call the plumber", due_at=DAY + 10 * H + 30 * 60, timed=True, now=T0)
@@ -145,6 +148,24 @@ def part_v0116(base):
     check("1.0.16 hints: no rows, no hints; at most 5 whatever the rows", day.hints([], T0, UTC) == []
           and len(day.hints([{"ref": f"r{i}", "kind": "meeting", "title": "M", "at": DAY + i * 600, "end": DAY + i * 600 + 900, "day": datetime(2026, 10, 30).date(),
                               "flags": {"timed", "important"}, "prepped": True} for i in range(12)], T0, UTC)) == 5, None)
+
+    km = world()
+    see(km, "calendar:work", [event("e1", "Board review", DAY + 14 * H, DAY + 15 * H, 1)])
+    boardroom = lambda at: {h["rule"] for h in day.context(km, DAY, DAY + D, at)["hints"]}  # noqa: E731
+    check("1.0.16 hints: an important meeting is `unprepared` only inside its prep lead window, not hours before",
+          "unprepared" not in boardroom(DAY + 9 * H) and "unprepared" in boardroom(DAY + 14 * H - 30 * 60), boardroom(DAY + 14 * H - 30 * 60))
+    kn = world()
+    see(kn, "mail:work", [trip("a", "Flight out", "departure", DAY + 20 * H), trip("b", "Flight to Rome", "departure", DAY + D + 20 * H), trip("c", "Flight home", "return", DAY + 3 * D + 20 * H)])
+    commitments.add(kn, "chat:b1", what="Water the plants", due_at=DAY + D + 8 * H, timed=True, now=T0)  # between the two departures
+    commitments.add(kn, "chat:b2", what="Call the florist", due_at=DAY + 2 * D + 8 * H, timed=True, now=T0)  # between the second departure and the return
+    aways = [h for h in day.context(kn, DAY, DAY + 5 * D, T0)["hints"] if h["rule"] == "away"]
+    check("1.0.16 hints: a departure followed by another departure is not paired with the later return (only the second trip makes `away`)",
+          len(aways) == 1 and "Call the florist" in aways[0]["says"] and "Water the plants" not in aways[0]["says"], aways)
+    ks = world()
+    commitments.add(ks, "chat:late", what="Pay the plumber", due_at=DAY + 23 * H + 30 * 60, timed=True, now=T0)
+    see(ks, "calendar:work", [event("s1", "Early standup", DAY + D + 7 * H, DAY + D + 7 * H + 30 * 60, 1)])
+    check("1.0.16 hints: `short_night` pairs only meetings and departures, not a late reminder",
+          "short_night" not in {h["rule"] for h in day.context(ks, DAY, DAY + 3 * D, T0)["hints"]}, None)
 
     # -- learning: a rule offered ten times and never cited rests for 30 days, reset_learning clears it ------------------------------------
     off = world()
@@ -202,9 +223,26 @@ def part_v0116(base):
           and checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 9:00 on Nov 3")
           and checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 09:00 on 2026-11-03") and checkins.facts_kept("Hello", "Hi"), None)
     check("1.0.16 facts: a changed or dropped amount, time or date fails",
-          not checkins.facts_kept(code, "Netflix renews tomorrow: USD 14.99.") and not checkins.facts_kept(code, "Netflix renews tomorrow for USD 15.99.")
+          not checkins.facts_kept(code, "Netflix renews tomorrow: USD 14.99.") and not checkins.facts_kept(code, "Netflix renews tomorrow for USD 15.90.")
           and not checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 10:00 on Nov 3") and not checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 9:00 on Nov 4")
           and not checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 9:00 on 3 Dec"), None)
+
+    check("1.0.16 facts: slack that keeps the meaning passes (thousands comma, trailing zeros, 9 am for 09:00, one for 1, a weekday or today for a dated day) and an altered amount or time still fails",
+          checkins.facts_kept("Pay USD 1,215.50 by 15:30 on Friday 30 Oct", "pay 1215.5 by 3:30 pm tomorrow")
+          and checkins.facts_kept("Pay 15.00", "Pay 15") and checkins.facts_kept("Pay 61.5", "Pay 61.50") and checkins.facts_kept("Call at 09:00", "Call at 9 am")
+          and checkins.facts_kept("Call in 3 hours", "Call in three hours") and checkins.facts_kept("Meet Friday 30 Oct", "Meet on Friday")
+          and checkins.facts_kept("Meet Friday 30 Oct", "Meet on 30 October") and checkins.facts_kept("Meet Friday 30 Oct", "Meet in 2 days")
+          and not checkins.facts_kept("Pay USD 1,215.50", "Pay 1215.05") and not checkins.facts_kept("Pay 1,215.50", "Pay 1,000")
+          and not checkins.facts_kept("Call at 15:30", "Call at 4:30 pm") and not checkins.facts_kept("Call at 09:00", "Call at 9 pm")
+          and not checkins.facts_kept("Meet Friday 30 Oct", "Meet sometime") and not checkins.facts_kept("Pay 15", "Pay sixteen") and not checkins.facts_kept("Pay 15", "Pay fifteen"), None)
+
+    kx = world()
+    notifier.draft(kx, text="Departure tomorrow.", topic=notifier.DATES_TOPIC, kind="tell", evidence=["dated:q"], notice_key="dated:q:1d:1", expires=T0 + 600, now=T0)
+    notifier.draft(kx, text="Passport expires soon.", topic=notifier.DATES_TOPIC, kind="tell", evidence=["dated:r"], notice_key="dated:r:1d:1", now=T0)
+    checkins.prep_tick(kx, T0)
+    held = {x["payload"]["text"]: (x["payload"].get("prep") or {}).get("state") for x in kx.store.query("notice")}
+    check("1.0.16 prep: a notice that would expire before the wait ends is not held (it goes as written); one with time is requested",
+          held == {"Departure tomorrow.": None, "Passport expires soon.": "requested"}, held)
 
     def prepare_run(k, notice_id, text, at=T0):
         checkins.prep_tick(k, at)
