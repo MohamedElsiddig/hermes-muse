@@ -86,6 +86,13 @@ def part_v0119(base):
     # -- the line: from `sent`, 6 turns, 18 hours ---------------------------------------------------------------------------------------------
     room = companion.BUDGET
     check("1.0.19 line: nothing before the plan notice is sent", companion.plan_line(k, "chat", clock[0], room) is None, None)
+    locks = []
+    real = k.store.atomic
+    k.store.atomic = lambda *a, **kw: locks.append(1) or real(*a, **kw)
+    unsent = companion.plan_line(k, "chat", clock[0] + 30, room)
+    check("1.0.19 line: with the plan not yet sent, or no plan, or a dead window, no write lock is taken (the checks read only)",
+          unsent is None and not locks and companion.plan_line(world()[0], "chat", clock[0], room) is None and not locks, locks)
+    k.store.atomic = real
     sent(k, note, clock[0])
     first = companion.plan_line(k, "chat", clock[0] + 60, room)
     meta = k.store.meta("week_focus")
@@ -93,10 +100,15 @@ def part_v0119(base):
           "the picked starred, the focus action, at most 3 questions, one recap",
           first and len(first) <= companion.PLAN_MAX and first.startswith("[Muse week plan]") and "clarify" in first and '"Not now"' in first
           and "never typed as text" in first and "at most 3 questions" in first and "kind=focus" in first and "Recap once" in first
-          and '1* "Call the synthetic bank"' in first and "2* " in first and "3* " in first and meta["cands"][0].split(":", 1)[1] in first
+          and "id its number" in first and '1* "Call the synthetic bank"' in first and '4 "Reply from Pat"' in first and '4 "Reply from Pat" ' not in first and "2* " in first and "3* " in first and meta["cands"][0].split(":", 1)[1] in first
           and meta["chat"]["turns"] == 1 and meta["chat"]["session"] == "chat", first)
     turns = [companion.plan_line(k, "chat", clock[0] + 120 + i, room) for i in range(7)]
+    check("1.0.19 line: the turn that shows it records when (the anchor's 10 minutes start there)", k.store.meta("week_focus")["chat"]["last"] == clock[0] + 124 and companion.plan_anchor(k, "chat", clock[0] + 600), k.store.meta("week_focus"))
     check("1.0.19 line: six turns in all, then it stops", all(turns[:5]) and turns[5] is None and k.store.meta("week_focus")["chat"]["turns"] == 6, [bool(t) for t in turns])
+    last = k.store.meta("week_focus")["chat"]["last"]
+    check("1.0.19 anchor: a bare yes counts within 10 minutes of the last line turn and not at 11 minutes or at hour 10, nor in another conversation",
+          companion.plan_anchor(k, "chat", last + 590) and not companion.plan_anchor(k, "chat", last + 601) and not companion.plan_anchor(k, "chat", last + 10 * H)
+          and not companion.plan_anchor(k, "other", last + 60), last)
     check("1.0.19 line: a line that does not fit the room is not shown and not counted",
           companion.plan_line(k, "chat", clock[0] + 130, 100) is None and k.store.meta("week_focus")["chat"]["turns"] == 6, None)
 
@@ -126,6 +138,10 @@ def part_v0119(base):
     dropped = brief.pick(k, cands[1], "stop", clock[0])
     check("1.0.19 focus: stop takes a pick off, by full id or bare id; the same again is unchanged",
           dropped["result"] == "recorded" and "Late synthetic goal" not in dropped["focus"] and brief.pick(k, ref_of(1), "stop", clock[0])["result"] == "unchanged", dropped)
+    byno = brief.pick(k, "2", "useful", clock[0])
+    check("1.0.19 focus: the list's number works as the id (as `focus 1 4 5` does); a number past the list is refused",
+          byno["result"] == "recorded" and cands[1] in k.store.meta("week_focus")["refs"] and not _ok(lambda: brief.pick(k, "9", "useful", clock[0])), byno)
+    brief.pick(k, "2", "stop", clock[0])
     back = brief.pick(k, ref_of(1), "useful", clock[0])
     check("1.0.19 focus: useful puts it back (at most 3), and `focus 1 4 5` still works on the same plan",
           back["result"] == "recorded" and len(k.store.meta("week_focus")["refs"]) == 3 and "Focus set" in (brief.set_focus(k, [1, 2], clock[0]) or ""), back)

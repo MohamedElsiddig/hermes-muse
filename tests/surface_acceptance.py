@@ -2000,6 +2000,8 @@ def part_v0119_plan(base):
     goal = handle("goal_create", {"title": "Plan the synthetic birthday", "criteria": "booked"})
     check("1.0.19 e2e: goal_create works on a clarify choice (it never needed a quote)", goal["ok"] and goal["result"].get("goal_id"), goal)
     cands = k.store.meta("week_focus")["cands"]
+    by_number = handle("feedback", {"kind": "focus", "id": "2", "value": "stop"})
+    check("1.0.19 e2e: feedback kind=focus takes the number from the line's list", by_number["ok"] and cands[1] not in k.store.meta("week_focus")["refs"], by_number)
     stop = handle("feedback", {"kind": "focus", "id": cands[0].split(":", 1)[1], "value": "stop"})
     check("1.0.19 e2e: feedback kind=focus (a bare id from the line) takes a candidate off the focus; a non-candidate is refused with a teaching error",
           stop["ok"] and cands[0] not in k.store.meta("week_focus")["refs"] and not handle("feedback", {"kind": "focus", "id": "nope", "value": "useful"})["ok"], stop)
@@ -2011,7 +2013,10 @@ def part_v0119_plan(base):
           and k.store.meta("week_focus")["chat"]["turns"] == 6, k.store.meta("week_focus"))
     later = handle("commitment_create", {**gift, "what": "Seventh thing", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=8)).strftime("%Y-%m-%dT09:00:00")})
     check("1.0.19 e2e: the label still works on the 6th turn's window", later["ok"], later)
-    clock[0] += 18 * 3600
+    clock[0] += 3600
+    hour = handle("commitment_create", {**gift, "what": "An hour later", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=9)).strftime("%Y-%m-%dT09:00:00")})
+    check("1.0.19 e2e: a clarify label an hour after the last line turn is refused (a bare yes never needed an anchor)", not hour["ok"], hour)
+    clock[0] += 17 * 3600
     gone = handle("commitment_create", {**gift, "what": "Too late", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=9)).strftime("%Y-%m-%dT09:00:00")})
     check("1.0.19 e2e: 18 hours after it was sent the anchor is gone (a choice label is not the user's words again)", not gone["ok"], gone)
 
@@ -2247,6 +2252,7 @@ def main():
         part_v08_create(Path(tmp) / "f")
         part_v0117_offers(Path(tmp) / "f117")
         part_v0119_plan(Path(tmp) / "f119")
+        part_v0119_refs(Path(tmp) / "f119r")
         part_v081_schema()
         part_v09_prefs(Path(tmp) / "g")
         part_subscriptions_chat(Path(tmp) / "h")
@@ -2455,6 +2461,27 @@ def part_v0117_offers(base):
     check("1.0.17 buttons: the offers line yields when the reply buttons already hold this turn's clarify", taken == [], taken)
 
 
+def part_v0119_refs(base):
+    """S1: a Briefing's offer and the week plan chat anchor to the same notice; their signal refs differ by origin, so the plan's first reminder is not
+    mistaken for the Briefing's first (it would come back as `existing`)."""
+    from datetime import datetime, timedelta, timezone
+    from hermes_muse.kernel import commitments, companion, notifier
+    clock = [T0]
+    host = Host(lambda: clock[0])
+    base.mkdir()
+    k = Kernel(make_home(base, {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None}), adapter=host, clock=lambda: clock[0])
+    ui = s.Surface(k)
+    host.sessions.live_turn = lambda session_id: {"ref": "chat:70", "text": "ok", "machinery": False}
+    note = notifier.draft(k, text="Week.", topic=notifier.BRIEF_TOPIC, kind="tell", evidence=["briefing:x"], extra={"offers": True}, now=T0)
+    k.store.set_meta("briefing_offers", {note["id"]: {"at": T0, "session": "chat", "used": 0}})
+    k.store.set_meta("week_focus", {"week": "x", "cands": ["a"], "refs": [], "at": T0, "chat": {"notice": note["id"], "at": T0, "turns": 1, "session": "chat", "last": T0}})
+    day = lambda n: (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=n)).strftime("%Y-%m-%dT09:00:00")
+    made = [ui.handle("muse_manage", {"action": "commitment_create", "data": {"what": f"Thing {n}", "quote": "Yes", "due_at": day(n), "kind": "reminder"}}, MAIN_CALL) for n in range(1, 5)]
+    rows = [k.store.get(m["result"]["id"]) for m in made if m["ok"]]
+    check("1.0.19 refs: three offers of the Briefing, then the plan chat's first, are four distinct reminders (refs name their origin)",
+          len(rows) == 4 and [r["payload"]["origin"] for r in rows] == ["briefing"] * 3 + ["week_plan"] and all(m["result"]["result"] == "created" for m in made)
+          and rows[3]["payload"]["signal_ref"].split(":")[-1].startswith("weekplan-"), made)
+
+
 if __name__ == "__main__":
     main()
-
