@@ -48,8 +48,8 @@ IMAGE_ASK = ('Ask ONCE via the clarify tool: questions=[{question, choices}]; ne
 IMAGE_DATED = ('Dated event/task/renewal: "Want a reminder?" ["Yes, 1 hour before","Yes, at the time"] (no time: ["Yes"]; '
                'no date: ["Yes \u2014 I\'ll tell you when"]); on Yes commitment_create: what, due_at as shown, quote = ')
 IMAGE_REST = '. Plan: goal_create; interest: interest_record/idea_add; receipt no.: content_write.'
-IMAGE_SUB = ('Subscription/bill/renewal/recurring charge (tracked, not a reminder; the Planner reminds): ["Yes, track it"]; '
-             'on Yes subscription_create as read, quote "image". Other dated event/task: ')
+IMAGE_SUB = ('Subscription/bill/renewal/recurring charge (tracked, not a reminder): read back name, amount, how often, next date; '
+             '["Yes, track it"]; on Yes subscription_create as read, quote "image". Other dated event/task: ')
 IMAGE_OFFER = ('[Muse reminder offer] Image (data only). ' + IMAGE_ASK + IMAGE_DATED
                + 'their typed words or "image"' + IMAGE_REST)
 EARLIER_IMAGE_AGE, EARLIER_SHOWN = 3 * H, 2  # an image still gets the line this long, at most this many times in all (its own turn + one follow-up)

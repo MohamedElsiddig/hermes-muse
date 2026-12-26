@@ -1495,7 +1495,7 @@ def part_image_offer(base):
               and marks.get(ref, {}).get("image") is True, [first[-300:], marks])
         check("image offer: the generic line names every action and, with the subscription option, still fits the injection budget",
               all(w in first for w in ("commitment_create", "goal_create", "interest_record", "idea_add", "content_write", "subscription_create"))
-              and len(companion.IMAGE_OFFER) <= 600 and len(companion.IMAGE_EARLIER) <= 680 and "name, amount, date" in first
+              and len(companion.IMAGE_OFFER) <= 600 and len(companion.IMAGE_EARLIER) <= 680 and "name, amount, date" in first and "name, amount, how often, next date" in first
               and "clarify tool" in first and "never write choices as text" in first and "questions=[{question, choices}]" in first
               and first.count('"Not now"') == 1, [len(companion.IMAGE_OFFER), len(companion.IMAGE_EARLIER)])
         check("image offer: with the subscription option it comes BEFORE the dated-event option; without it a renewal falls back to the reminder",
