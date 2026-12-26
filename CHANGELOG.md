@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.13 — No fake midnights, reminder titles name the thing (2026-12-26)
+
 - Midnight is not a time (fix): a reminder due at exactly 00:00 local, as read from a date-only screenshot ("Due on 27.12.2026"), is now saved as that date at 09:00 and not timed, so it no longer fires at midnight through quiet hours; it stays 00:00 only when the user's own words say midnight, "12 am" or "00:00". Chat and mail-intake share the rule. Known limit: a real "12:00 AM" read from a photo and confirmed with a plain Yes becomes 09:00; say "midnight" to keep it.
 - Subjects, not sentences (fix): `commitment_create` and `commitment_update` refuse a `what` that starts with a request phrase ("remind me tomorrow at 1 PM to ..."); intake never refuses it and instead strips the phrase and an immediate "to" from the title; the assistant is told to write a short subject in its own words and keep the user's words in `quote`.
 
