@@ -3268,6 +3268,39 @@ test('the card styles are added to the document once, however many cards are dra
   }
 });
 
+test('notice card with offers: labels as buttons, a press posts the label, the confirmation lines show, and the card fills its width on a narrow card', async () => {
+  const calls = [];
+  let state = {status: 'sent', text: 'Evening check-in', note: null,
+    actions: [{label: 'Move to 7:45 AM', body: {choice: 'Move to 7:45 AM'}}, {label: 'Remind me tomorrow 6 PM', body: {choice: 'Remind me tomorrow 6 PM'}}, {label: 'Not now', body: {choice: 'Not now'}}]};
+  const request = async (path, scope, options) => {
+    calls.push([path, options?.method, options?.body]);
+    if (!options) return state;
+    state = {...state, note: 'Reminder set for tomorrow 6 PM.\nMoved to tomorrow 7:45 AM.', actions: []};
+    return {result: 'recorded'};
+  };
+  const page = card(request);
+  let tree = await page.settle();
+  assert.deepEqual(buttons(tree).map(text), ['Move to 7:45 AM', 'Remind me tomorrow 6 PM', 'Not now']);
+  await click(tree, 'Remind me tomorrow 6 PM');
+  page.rerender();
+  tree = await page.settle();
+  assert.deepEqual(calls[1], ['/notices/notice-abc/answer', 'POST', {choice: 'Remind me tomorrow 6 PM'}]);
+  assert.equal(buttons(tree).length, 0);
+  assert.ok(nodes(tree).some(n => n.tag === 'p' && text(n) === 'Reminder set for tomorrow 6 PM.\nMoved to tomorrow 7:45 AM.'));
+  page.unmount();
+  const added = [];
+  globalThis.document = {getElementById: id => added.find(e => e.id === id) || null, createElement: () => ({}), head: {appendChild: e => added.push(e)}};
+  try {
+    const again = card(async () => ({status: 'sent', text: 'T', actions: []}));
+    await again.settle();
+    assert.ok(added[0].textContent.includes('container-type:inline-size'));
+    assert.ok(added[0].textContent.includes('@container (max-width:360px){.muse-notice-card .muse-btn{flex:1 1 auto}}'));
+    again.unmount();
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confirmed Forget POST to /loops', async () => {
   const calls = [];
   let row = {id: 'loop-1', state: 'open', kind: 'waiting_on', what: 'draft contract', counterparty: 'Bob', due_at: null};

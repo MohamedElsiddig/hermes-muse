@@ -175,6 +175,29 @@ def cards_part(base):
             api._host.require_token = old_require
         check("K13-T22 the answer route needs the host token",
               denied == 401 and k.store.get(keys.notice_of_card(two))["payload"].get("answer") is None, denied)
+        # -- 1.0.21: a Briefing's offers are card buttons; the same route answers them
+        offers = __import__(api._package + ".kernel.offers", fromlist=["labeled"])
+        soon = time.time() + 3 * 3600
+        items = offers.labeled([{"do": "remind", "args": {"what": "Water the plants", "due_at": soon, "timed": True}}], time.time(), k.tz())
+
+        def offered(n, chat):
+            e = api._notifier.draft(k, text=f"Offer card {n}", upstream_id=f"gmail:message:offer{n}", now=time.time(), extra={"offer_items": items})
+            if e["state"] == "drafted":
+                common.patch(k.store, e["id"], "scheduled", reason="test", now=time.time())
+            common.patch(k.store, e["id"], "sending", reason="test", payload={"ui_chat": chat}, now=time.time())
+            common.patch(k.store, e["id"], "sent", reason="test", payload={"sent_at": time.time()}, now=time.time())
+            return keys.card_id(e["id"])
+
+        mine, theirs = offered(1, "bot"), offered(2, "room")
+        shown = client.get(f"/notices/{mine}").json()
+        label = items[0]["label"]
+        first, replay = client.post(f"/notices/{mine}/answer?profile=cards", json={"choice": label}), client.post(f"/notices/{mine}/answer?profile=cards", json={"choice": label})
+        refused = client.post(f"/notices/{theirs}/answer?profile=cards", json={"choice": label})
+        made = [e for e in k.store.query("commitment") if e["payload"].get("origin") == "offer"]
+        check("1.0.21 an offer is a card button: GET lists the labels and Not now, POST makes one reminder (replay unchanged), a group card is 403",
+              [a["label"] for a in shown["actions"]][:2] == [label, "Not now"] and (first.status_code, first.json()["result"], replay.json()["result"]) == (200, "recorded", "unchanged")
+              and len(made) == 1 and refused.status_code == 403 and client.get(f"/notices/{theirs}").json()["actions"] == []
+              and client.get(f"/notices/{mine}").json()["note"].startswith("Reminder set for"), (shown, first.text, refused.text))
     # -- v0.7 F14: a draft card's buttons are Don't send and Undo; Send and Edit are chat-only
     deck = __import__(api._package + ".kernel.deck", fromlist=["check_draft"])
     cands = __import__(api._package + ".kernel.candidates", fromlist=["decisions_of"])
