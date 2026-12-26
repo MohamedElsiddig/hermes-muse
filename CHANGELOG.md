@@ -1,5 +1,8 @@
 # Unreleased
 
+- System prompt cap (chore): the companion prompt section may now be 5000 characters (was 4000).
+- Reminder offer for images (feat): when you send a screenshot or photo, or follow up within 3 hours of one that may show an appointment, the assistant asks once "Want a reminder?" (Not now / Yes, 1 hour before / Yes, at the time; a date alone: Not now / Yes). The reminder keeps no quote when you typed no words. The assistant's own guidance also tells it to offer a reminder once whenever its reply surfaces an uncovered future appointment, event or deadline (image, mail, pasted text, tool).
+
 # 1.0.9 — Smarter goal completion: no goals for finished work, an in-chat "Mark as done?" (2026-12-26)
 
 - No goals for work already done (feat): when Muse turns a message into a goal overnight, it now also sees the reply that followed. If the reply shows the job was finished, Muse records "done in chat" and creates no goal; a request that failed, is waiting on someone or was put off still becomes a goal.
