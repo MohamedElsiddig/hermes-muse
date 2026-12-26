@@ -340,12 +340,24 @@ def reminded_lately(p, now):
     return type(reminded) in (int, float) and now - D <= reminded <= now and not (type(due) in (int, float) and due > now and due - reminded <= NOTICE_LEAD)
 
 
-BARE_YES = {"yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please", "do it", "go ahead"}
+CHOICES = {"yes at the time", "yes 1 hour before", "yes track it", "yes ill tell you when", "change time",
+           "not now", "change details"}  # the offers' own choice labels, folded
+BARE_YES = {"yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please", "do it", "go ahead"} | CHOICES
+
+
+def fold(text):
+    return " ".join(re.sub(r"[^\w\s]", " ", str(text or "").replace("\u2019", "'").replace("'", "")).casefold().split())
 
 
 def bare(quote):
-    """Whether a quote is only an affirmative ("Yes."): it says nothing about the reminder, so no row keeps it."""
-    return " ".join(re.sub(r"[^\w\s]", " ", str(quote or "")).casefold().split()) in BARE_YES
+    """Whether a quote is only an affirmative or a choice label ("Yes."): it says nothing about the reminder, so no row keeps it."""
+    return fold(quote) in BARE_YES
+
+
+def answer_like(what):
+    """Whether a `what`/`name` is the user's answer to an offer ("Yes at the time"), not the thing itself."""
+    f = fold(what)
+    return f in BARE_YES or f == "no" or f.startswith(("yes ", "not now"))
 
 
 def _notice_text(what, quote):

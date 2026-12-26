@@ -569,6 +569,8 @@ class Surface:
         raise bad(f"data.{field}", "must be the user's own words from their current message")
 
     def muse_manage_commitment_create(self, d, call):
+        if commitments.answer_like(d["what"]):
+            raise bad("data.what", "must name the thing to remember (e.g. 'Dentist appointment'), not the user's answer")
         turn = self.own_turn(call, d["quote"], "quote", anchor=True)
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
@@ -585,6 +587,8 @@ class Surface:
 
     def muse_manage_subscription_create(self, d, call):
         now = self.now()
+        if commitments.answer_like(d.get("name")):
+            raise bad("data.name", "must name the subscription (e.g. 'Streaming service'), not the user's answer")
         self.own_amount(call, d, bare=True)
         e, result = subscriptions.add(self.k, {f: v for f, v in d.items() if f != "quote"}, source="chat", now=now)
         return {"result": result, "id": e["id"], "state": e["state"], **self.subscription_view(e, now)}
