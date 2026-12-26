@@ -290,51 +290,57 @@ def briefing_used(k, notice_id, origin="briefing"):
 PLAN_FOR, PLAN_TURNS, PLAN_USES, PLAN_IGNORED, PLAN_MAX = 18 * H, 6, 6, 3, 700
 PLAN = ("[Muse week plan] They just read their week plan; help them settle it here. Ask at most 3 questions in all, each ONE native clarify call "
         '(at most 4 choices, first "Not now", never typed as text). Change things only on a picked choice or a clear yes: reminders (commitment_create/update), '
-        "goals (goal_create), focus (feedback kind=focus, useful or stop, at most 3 picked). Candidates (ids for tools, never spoken; * is picked): {rows}. "
+        "goals (goal_create), focus (feedback kind=focus, id its number, useful or stop, at most 3 picked). Candidates (ids are for tools, never spoken; * is picked): {rows}. "
         "Recap once at the end; if they moved on, ignore this.")
 
 
 def plan_line(k, session_id, now, room):
     """The week plan line for this own turn, or None (no plan sent, over 18 h, 6 turns taken, three ignored plans in a row after the first
-    turn, nothing offerable, or no `room` left of the turn's budget); counts the turn only when it is returned."""
+    turn, nothing offerable, or no `room` left of the turn's budget); counts the turn only when it is returned. The checks read without a
+    write lock; only a returned line takes the transaction, to write the count."""
     if not session_id:
+        return None
+    meta = k.store.meta(brief.FOCUS) or {}
+    chat, week = meta.get("chat"), meta.get("week")
+    if not meta.get("cands"):
+        return None
+    if chat is None:
+        note = one(k.store, "notice", keys.briefing_notice_key(meta["week"], "morning"))
+        if not note or note["state"] != "sent":
+            return None
+        chat = {"notice": note["id"], "at": note["payload"].get("sent_at") or note["state_since"], "turns": 0}
+    if not 0 <= now - chat["at"] < PLAN_FOR or chat["turns"] >= PLAN_TURNS or chat["turns"] and meta.get("ignored", 0) >= PLAN_IGNORED:
+        return None
+    try:
+        if not preferences(k.home)["proactive"]:
+            return None
+    except ValueError:  # invalid preferences: no line, the rest of the turn is unchanged
+        return None
+    offerable = claims.offerable(k)
+    rows = []
+    for n, ref in enumerate(meta["cands"], 1):
+        found = brief.live_focus(k, ref)
+        if found and offerable({"payload": {"subject": found[1]}}):
+            rows.append(f'{n}{"*" if ref in meta["refs"] else ""} "{clip(found[1], 32)}"' + ("" if ref.startswith("open_loop:") else f' {ref.split(":", 1)[-1]}'))
+    while rows and len(text := PLAN.format(rows="; ".join(rows))) > min(PLAN_MAX, room):
+        rows.pop()
+    if not rows:
         return None
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no count, so no line
         meta = k.store.meta(brief.FOCUS) or {}
-        chat = meta.get("chat")
-        if not meta.get("cands"):
+        if meta.get("week") != week or (meta.get("chat") or chat)["turns"] != chat["turns"]:  # another turn or plan got there first
             return None
-        if chat is None:
-            note = one(k.store, "notice", keys.briefing_notice_key(meta["week"], "morning"))
-            if not note or note["state"] != "sent":
-                return None
-            chat = {"notice": note["id"], "at": note["payload"].get("sent_at") or note["state_since"], "turns": 0}
-        if not 0 <= now - chat["at"] < PLAN_FOR or chat["turns"] >= PLAN_TURNS or chat["turns"] and meta.get("ignored", 0) >= PLAN_IGNORED:
-            return None
-        try:
-            if not preferences(k.home)["proactive"]:
-                return None
-        except ValueError:  # invalid preferences: no line, the rest of the turn is unchanged
-            return None
-        offerable = claims.offerable(k)
-        rows = []
-        for n, ref in enumerate(meta["cands"], 1):
-            found = brief.live_focus(k, ref)
-            if found and offerable({"payload": {"subject": found[1]}}):
-                rows.append(f'{n}{"*" if ref in meta["refs"] else ""} "{clip(found[1], 32)}" {ref.split(":", 1)[-1]}')
-        while rows and len(text := PLAN.format(rows="; ".join(rows))) > min(PLAN_MAX, room):
-            rows.pop()
-        if not rows:
-            return None
-        k.store.set_meta(brief.FOCUS, {**meta, "chat": {**chat, "turns": chat["turns"] + 1, "session": session_id}})
+        k.store.set_meta(brief.FOCUS, {**meta, "chat": {**chat, "turns": chat["turns"] + 1, "session": session_id, "last": now}})
     return text
 
 
 def plan_anchor(k, session_id, now):
-    """{notice, n, origin} of the week plan chat this conversation is in while its line runs (the same 18 hours and 6 turns, at most PLAN_USES
-    reminders taken), else None: a bare yes or the clarify choice label then accepts a reminder, as for a Briefing's offers."""
+    """{notice, n, origin} of the week plan chat this conversation is in while its line runs (the same 18 hours and 6 turns), else None; the
+    last turn that showed the line must be within OFFER_REPLY (a bare yes an hour later is not an answer), and at most PLAN_USES reminders
+    are taken: a bare yes or the clarify choice label then accepts a reminder, as for a Briefing's offers."""
     chat = (k.store.meta(brief.FOCUS) or {}).get("chat")
-    if chat and chat.get("session") == session_id and 0 <= now - chat["at"] < PLAN_FOR and chat["turns"] <= PLAN_TURNS and chat.get("used", 0) < PLAN_USES:
+    if (chat and chat.get("session") == session_id and 0 <= now - chat["at"] < PLAN_FOR and chat["turns"] <= PLAN_TURNS
+            and now - chat.get("last", 0) <= OFFER_REPLY and chat.get("used", 0) < PLAN_USES):
         return {"notice": chat["notice"], "n": chat.get("used", 0) + 1, "origin": "week_plan"}
     return None
 

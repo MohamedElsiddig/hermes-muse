@@ -259,7 +259,7 @@ def plan_rows(k, now, tz, weekday):
 
 
 def pick(k, ref, value, now):
-    """feedback(kind=focus): `useful` adds, `stop` removes one of the current plan's candidates (an entity id, with or without its kind prefix)
+    """feedback(kind=focus): `useful` adds, `stop` removes one of the current plan's candidates (its number in the plan's list, or an entity id with or without its kind prefix)
     in the Focus picks (at most PICKS). Applied by code in the user's own turn."""
     if value not in ("useful", "stop"):
         raise ValueError("value must be useful (focus on it) or stop (take it off the focus) for kind=focus")
@@ -267,7 +267,8 @@ def pick(k, ref, value, now):
         meta = k.store.meta(FOCUS) or {}
         if not meta.get("cands") or now >= meta.get("at", 0) + WEEK:
             raise ValueError("there is no week plan to change; the focus is set from the week plan")
-        found = next((c for c in meta["cands"] if ref in (c, c.split(":", 1)[-1])), None)
+        found = (meta["cands"][int(ref) - 1] if ref.isdigit() and 0 < int(ref) <= len(meta["cands"])
+                 else next((c for c in meta["cands"] if ref in (c, c.split(":", 1)[-1])), None))  # the list's number, as "focus 1 4 5", or an id
         if not found or not live_focus(k, found):
             raise ValueError("kind=focus takes one of this week's focus candidates (its id from the week plan line)")
         refs = [r for r in meta["refs"] if r != found]

@@ -564,7 +564,7 @@ class Surface:
         before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
         brief = anchor and not before and companion.briefing_anchor(self.k, call.get("session_id"), self.now())
         if brief and not intake.own_words(turn["text"], said):  # accepting an offer of a delivered Briefing: a bare yes or the choice label picked; no quote is kept
-            return {**turn, "ref": f"briefing-{brief['notice'].split(':')[-1]}-{brief['n']}", "quote": None, "briefing": brief["notice"], "origin": brief["origin"]}
+            return {**turn, "ref": f"{brief['origin'].replace('_', '')}-{brief['notice'].split(':')[-1]}-{brief['n']}", "quote": None, "briefing": brief["notice"], "origin": brief["origin"]}
         if anchor and commitments.bare(said):  # a bare "Yes" is no quote: the row anchors to the offered message, else to this turn
             return {**(before or turn), "quote": None}
         if intake.own_words(turn["text"], said):
