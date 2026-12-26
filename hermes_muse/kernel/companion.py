@@ -13,7 +13,7 @@ import re
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, attachments, redact
-from . import brief, claims, commitments, followups, goals, loops, notifier, people, preferences as preference_file, recheck, subscriptions
+from . import brief, claims, commitments, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, subscriptions
 from .common import D, H, PACE, clip, one, preferences
 from .store import keys
 
@@ -250,11 +250,22 @@ BRIEFING_OFFERS = ("[Muse briefing offers] Only if their message reacts to the B
 BRIEFING_ANCHORS, BRIEFING_USES = "briefing_offers", 3  # meta: {notice id: {at, session, used}}; at most one reminder per finding
 
 
-def offers_line(k, session_id, message, history, now):
+STRUCTURED = ('Its offers, by notice id (ids are for tools, never spoken): {id}: {labels}. Use exactly these as the choices (with "Not now" first); '
+              "record a pick with feedback kind=notice id=<that id> value=answered choice=<the label>, which makes the reminder (never also commitment_create); "
+              'record "Not now" with that choice only when they decline all of them.')
+
+
+def offers_line(k, session_id, message, history, now, room=BUDGET):
     """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None. It also marks the
-    conversation (meta `briefing_offers`, ids and times only) so a bare yes or a clarify choice label can accept an offer for OFFER_REPLY."""
-    found = [e for e in shown(k, message, history, now) if e["payload"].get("offers")]
+    conversation (meta `briefing_offers`, ids and times only) so a bare yes or a clarify choice label can accept an offer for OFFER_REPLY.
+    A notice with structured offers (1.0.21) lists its labels, and says nothing once the card (or chat) settled them all."""
+    found = [e for e in shown(k, message, history, now) if e["payload"].get("offers")
+             and (not e["payload"].get("offer_items") or offers.live(e["payload"], now))]
     if not found or not session_id:
+        return None
+    labels = [i["label"] for i in offers.live(found[0]["payload"], now)]
+    line = BRIEFING_OFFERS + (" " + STRUCTURED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels)) if labels else "")
+    if len(line) >= room:
         return None
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no line
         seen = {n: v for n, v in (k.store.meta(BRIEFING_ANCHORS) or {}).items() if now - v["at"] < OFFER_TTL}
@@ -262,7 +273,7 @@ def offers_line(k, session_id, message, history, now):
             return None
         seen[found[0]["id"]] = {"at": now, "session": session_id, "used": 0}
         k.store.set_meta(BRIEFING_ANCHORS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
-    return BRIEFING_OFFERS
+    return line
 
 
 def briefing_anchor(k, session_id, now):
@@ -355,7 +366,7 @@ def lines(k, message, history, now, taken, session_id=None):
     free = not out and "[Muse reply buttons]" not in taken  # the reply buttons already own this turn's clarify
     if free and (plan := plan_line(k, session_id, now, BUDGET - len(taken) - 1)):
         out.append(plan)  # the plan chat has the turn's clarify: a Briefing's offers are settled in it
-    elif free and len(taken) + len(BRIEFING_OFFERS) < BUDGET and (offer := offers_line(k, session_id, message, history, now)):
+    elif free and (offer := offers_line(k, session_id, message, history, now, BUDGET - len(taken))):
         out.append(offer)
     rows = relevant(k, message, now, taken)
     while rows:

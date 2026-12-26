@@ -4083,6 +4083,8 @@ const MUSE_CARD_CSS = `
 .muse-root.muse-notice-card{max-width:68ch;margin:0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card);--muse-ctl:44px}
 .muse-notice-card p{margin:0 0 8px;white-space:pre-wrap}
 .muse-notice-card .muse-btn{min-width:44px}
+.muse-root.muse-notice-card{container-type:inline-size}
+@container (max-width:360px){.muse-notice-card .muse-btn{flex:1 1 auto}}
 `;
 function museNoticeId(attrs) {
   const id = attrs && attrs.notice_id;

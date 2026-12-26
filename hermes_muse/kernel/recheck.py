@@ -425,7 +425,7 @@ def forget_copies(k, refs, now):
 
 
 BLANK = ("text", "message", "title", "claim", "rationale", "novelty_basis", "decision_needed", "urgent_reason")
-TEXTLESS = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None, "card": None}
+TEXTLESS = {**dict.fromkeys(BLANK, ""), "sources": [], "options": None, "recommendation": None, "edition_edit": None, "card": None, "offer_items": None, "taken": None}
 
 
 def forget_notices(k, notices, now):

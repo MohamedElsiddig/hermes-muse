@@ -8,7 +8,7 @@ import time
 
 from ..content_io import DomainError
 from ..host.sessions import clean
-from . import commitments, deck, notifier, records, suggestions
+from . import commitments, deck, notifier, offers, records, suggestions
 from .store import keys
 
 NOTE_MAX = 2000
@@ -111,13 +111,14 @@ def view(store, adapter, card, *, home, now=None):
     p = e["payload"]
     blocked = _blocked(store, adapter, e)
     answer = p.get("answer") or {}
+    now = time.time() if now is None else now
     return {"id": keys.card_id(e["id"]), "status": e["state"], "kind": p.get("kind"),
             "text": clean(notifier.message([e], home=home)),
             "recommendation": clean(p.get("recommendation")),
             "answer": clean(answer.get("choice") or answer.get("note")),
             "rating": (p.get("feedback") or {}).get("value"),
-            "actions": [] if blocked else clean([*_offered(store, p), *_deck(e, time.time() if now is None else now)]),
-            "note": blocked[1] if blocked else None}
+            "actions": [] if blocked else clean([*offers.buttons(p, now), *_offered(store, p), *_deck(e, now)]),
+            "note": blocked[1] if blocked else offers.note(p, now, adapter.now().tzinfo)}
 
 
 def press(k, card, *, action=None, choice=None, note=None, now):
@@ -203,6 +204,11 @@ def press(k, card, *, action=None, choice=None, note=None, now):
                 raise Refused("This card does not offer that.")
             records.feedback(k, e, action, now=now)
             return done
+        if choice and not note and p.get("offer_items"):  # a Briefing's or pack's offers: make or move the reminder
+            try:
+                return done if offers.take(k, e["id"], choice, now) == "recorded" else unchanged
+            except ValueError as exc:
+                raise Refused(str(exc)) from exc
         given = p.get("answer")
         if given:
             if (given.get("choice"), given.get("note")) == (choice, note):

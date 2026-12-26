@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, packs, recheck, replies, routines, subscriptions, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, offers, packs, recheck, replies, routines, subscriptions, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -35,6 +35,10 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
         note = str(note or "").strip()
         choice = str(choice or "").strip()
         p = e["payload"]
+        if e["kind"] == "notice" and p.get("offer_items") and e["state"] == "sent":  # picks one of the notice's offers
+            if not choice or note:
+                raise ValueError("a notice with offers is answered with choice, one of its labels")
+            return {"result": offers.take(k, e["id"], choice, now), "id": e["id"], "state": "sent"}
         if e["kind"] != "notice" or p.get("kind") != "ask" or e["state"] != "sent":
             raise ValueError("value=answered applies only to a sent question notice (kind=ask, state=sent)")
         if not (choice or note):

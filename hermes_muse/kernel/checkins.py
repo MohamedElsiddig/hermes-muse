@@ -28,7 +28,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, packs, recheck, routes
+from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, offers, packs, recheck, routes
 from .common import D, H, clip, local_day, patch, preferences
 from .store import keys
 
@@ -289,13 +289,14 @@ def refs_of(context):
     return {r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ())}
 
 
-def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cited=(), offers=False, hint_rules=None):  # hint_rules: {rule: the refs of it that were cited}
+def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cited=(), offers=False, hint_rules=None, offer_items=None):  # hint_rules: {rule: the refs of it that were cited}
     """One Briefing notice. `asked` (Brief me now) is urgent, not counted in or cut by urgent_per_day and never held for the
     quiet hours: the user asked for it, so it is delivered now, whatever the hour."""
     day, tail = key.split(":")  # `<local day>:<slot>`, or `now:<requested epoch>`
     made = brief.draft(k, slot, day, text, refs, now, now, key=keys.briefing_notice_key(day, tail, outcome),
                        priority="urgent" if asked else "ordinary", evidence=[f"briefing:{key}", *cited], expires=expires,
-                       extra={"briefing": slot, **({"asked": True} if asked else {}), **({"offers": True} if offers else {}), **({"hint_rules": hint_rules} if hint_rules else {})})
+                       extra={"briefing": slot, **({"asked": True} if asked else {}), **({"offers": True} if offers else {}), **({"hint_rules": hint_rules} if hint_rules else {}),
+                              **({"offer_items": offer_items} if offer_items else {})})
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
@@ -326,7 +327,7 @@ def submit(k, i, r, now):
     packet = k.store.get(i["packet_id"])
     context = (packet["payload"].get("context") or {}) if packet else {}
     refs, known = refs_of(context) | set(context.get("gone", ())), json.dumps(context, ensure_ascii=False)
-    findings = r.get("findings") or []
+    findings, dropped = r.get("findings") or [], []
     sources = [s for s in (model_line(s, known, 100) for s in (r.get("sources") or ())) if s][:MAX_SOURCES]
     if verdict == "send":
         if not 1 <= len(findings) <= MAX_FINDINGS:
@@ -347,6 +348,9 @@ def submit(k, i, r, now):
         # what was forgotten (or is gone) while the model worked is not told; with nothing left it is a quiet answer
         findings = [f for f in findings if not f.get("ref") or live(k, f["ref"])]
         verdict = verdict if findings else "nothing"
+        for f in findings:  # an offer that cannot be kept drops itself, never the finding
+            f["offer"], why = offers.check(k, f["offer"], refs, now) if f.get("offer") else (None, None)
+            dropped += [why] if why else []
     elif findings:
         raise ValueError("findings belong to verdict send")
     prefs = preferences(k.home)
@@ -369,12 +373,13 @@ def submit(k, i, r, now):
                 else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)))
             cites = [f["ref"] for f in findings if f.get("ref")]
             rules = {h["rule"]: sorted(set(h["refs"]) & set(cites)) for h in context.get("hints") or () if set(h["refs"]) & set(cites)}
+            found_offers = offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz()) if verdict == "send" else []
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
-                        offers=bool(findings and slot in DAY_SLOTS), hint_rules=rules)
+                        offers=bool(findings and slot in DAY_SLOTS or found_offers), hint_rules=rules, offer_items=found_offers)
             if out["result"] == "drafted" and rules:
                 daymod.cited(k, context["hints"], cites, now)
         close(k, key, now, notice=out.get("notice"))
-    return out
+    return {**out, **({"offer": "dropped", "why": dropped} if dropped else {})}
 
 
 def status(store, now):
@@ -672,6 +677,7 @@ def prepared(k, i, r, now):
     if verdict == "nothing" and r.get("text") is not None:
         raise ValueError("text belongs to verdict send")
     from . import deck
+    offer, dropped = (offers.check(k, r["offer"], (), now, moves=False) if r.get("offer") else (None, None))
     blocked = commitments._clean(r.get("blocked"), commitments.BLOCKED_MAX, [0]) or None
     with k.store.atomic():
         e = k.store.get(i["notice"])
@@ -687,6 +693,8 @@ def prepared(k, i, r, now):
         elif deck.DONE_CLAIM.search(text):
             _fallback(k, e, "claim", now, blocked)
             out = {"result": "fallback", "why": "claim"}
+        elif offer is not None and not prep.get("pack"):
+            raise ValueError("an offer belongs to a trip or bill pack, not to this reminder")
         elif not facts_kept(notifier.text_of(e["payload"]), text) or prep.get("pack") and plumbing(text, [i.get("subject", ""), i["notice"]], None):
             # shortcut: an id in a pack's text is filed under `facts`, not a reason of its own
             _fallback(k, e, "facts", now, blocked)
@@ -695,8 +703,10 @@ def prepared(k, i, r, now):
             pack = prep.get("pack")
             patch(k.store, e["id"], reason="prep:done", now=now, payload={
                 "text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"},
-                **({"pack": pack["kind"]} if pack and pack["kind"] in packs.KINDS else {}), **({"offers": True} if pack and text.rstrip().endswith("?") else {})})
-            out = {"result": "prepared"}
+                **({"pack": pack["kind"]} if pack and pack["kind"] in packs.KINDS else {}),
+                **({"offers": True} if pack and (offer or text.rstrip().endswith("?")) else {}),
+                **({"offer_items": offers.labeled([offer], now, k.tz())} if offer else {})})
+            out = {"result": "prepared", **({"offer": "dropped", "why": [dropped]} if dropped else {})}
     job = k.adapter.cron.job(notifier.DELIVER)  # the wait is the run, not the 10-minute delivery cycle
     if job:
         k.adapter.cron.wake(job["id"])

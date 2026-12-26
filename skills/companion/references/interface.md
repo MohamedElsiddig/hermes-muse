@@ -159,7 +159,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3).
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question, or picks one of a notice's offers by choice (its exact label), which makes or moves that reminder; Not now settles the rest; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3).
 
 | field | | type |
 |---|---|---|
@@ -516,10 +516,11 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 |---|---|---|
 | `slot_ref` | required | string — a ref from this packet |
 | `verdict` | required | send / nothing |
-| `findings` |  | array; of {text*, category*, ref} — send: what needs the user, most important first |
+| `findings` |  | array; of {text*, category*, ref, offer} — send: what needs the user, most important first |
 | `sources` |  | array — the live sources you read, by name as you report them; empty when none |
 | `text` |  | string; ≤1500 chars — reminder: the prepared answer |
 | `blocked` |  | string; ≤200 chars — reminder: what you could not read |
+| `offer` |  | object — reminder with a trip or bill pack: the one reminder its closing question offers (remind only) |
 | `prepared` |  | object — reminder with output file or draft: the work as a file that goes with the reminder |
 
 ## Content kinds

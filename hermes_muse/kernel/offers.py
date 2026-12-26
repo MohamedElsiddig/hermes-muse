@@ -1,0 +1,168 @@
+"""Buttons on what Muse sends (1.0.21): a notice may carry up to 3 offers, each one a reminder to make or to move.
+
+The model gives an offer only as {action, ref?, what?, due}; code checks it, makes the label ("Remind me tonight 8 PM",
+"Move to 7:45 AM") and stores `offer_items` on the notice, then one more item, "Not now", last. The user answers by a card
+button or in chat (`feedback value=answered choice=<label>`); both come to `take`, which acts through the existing writers
+(commitments.add / commitments.update) and records `taken` in the same transaction. Offers only create or move reminders:
+never done, drop, send, book or pay. Nothing here reads or writes a file.
+"""
+from datetime import datetime
+
+from ..content_io import DomainError
+from . import claims, commitments
+from .common import patch
+
+ACTIONS = ("remind", "move")
+MAX_OFFERS = 3  # a card holds 4 buttons, Not now being one
+NOT_NOW = "Not now"
+SUBJECT_MAX, LABEL_MAX, WHAT_MAX = 14, 40, 120
+NONE = {"label": NOT_NOW, "do": "none", "args": {}}
+
+
+def clock(at):
+    """12-hour time: 8 PM, 7:45 AM, 12 PM (noon), 12 AM (midnight)."""
+    return f"{at.hour % 12 or 12}{f':{at.minute:02d}' if at.minute else ''} {'AM' if at.hour < 12 else 'PM'}"
+
+
+def when(due, now, tz, *, plain=False):
+    """"tonight 8 PM", "tomorrow 5 AM", "Wed 6 PM", "Mon 4 Jan 6 PM"; `plain` leaves out "today"/"tonight" ("8 PM")."""
+    at, here = datetime.fromtimestamp(due, tz), datetime.fromtimestamp(now, tz)
+    days = (at.date() - here.date()).days
+    day = ("" if plain else "tonight" if at.hour >= 18 else "today") if days <= 0 else "tomorrow" if days == 1 \
+        else f"{at:%a}" if days < 7 else f"{at:%a} {at.day} {at:%b}"
+    return f"{day} {clock(at)}".strip()
+
+
+def _subject(what):
+    words = " ".join(str(what or "").split())
+    words = words if len(words) <= SUBJECT_MAX else words[:SUBJECT_MAX].rsplit(" ", 1)[0] or words[:SUBJECT_MAX]
+    return words[:1].upper() + words[1:]
+
+
+def _label(i, now, tz, named):
+    a = i["args"]
+    same_day = i["do"] == "move" and datetime.fromtimestamp(a["was"], tz).date() == datetime.fromtimestamp(a["due_at"], tz).date()
+    at = clock(datetime.fromtimestamp(a["due_at"], tz)) if same_day else when(a["due_at"], now, tz)
+    return f"{_subject(a['what'])} · {at}"[:LABEL_MAX] if named else (f"Remind me {at}" if i["do"] == "remind" else f"Move to {at}")[:LABEL_MAX]
+
+
+def labeled(found, now, tz):
+    """`offer_items` for these checked offers (see `check`): labels made, a repeat dropped, at most MAX_OFFERS, then Not now.
+    Two offers that would read alike get the subject in front ("Pack · tonight 8 PM"), so every label is its own."""
+    plain = [_label(i, now, tz, False) for i in found]
+    out = {}
+    for i, label in zip(found, plain):
+        label = _label(i, now, tz, plain.count(label) > 1)
+        out.setdefault(label, {**i, "label": label})
+    return [*list(out.values())[:MAX_OFFERS], NONE] if out else []
+
+
+def check(k, offer, refs, now, *, moves=True):
+    """(offer item without its label, None) for one model offer, or (None, why) when it is dropped and the text stays.
+    A malformed offer raises ValueError, which teaches the model what to send. `refs` are the packet's context refs."""
+    if not isinstance(offer, dict) or offer.get("action") not in ACTIONS or (offer["action"] == "move" and not moves):
+        raise ValueError(f"offer.action must be {' or '.join(ACTIONS if moves else ACTIONS[:1])}: Muse offers only to set or move a reminder")
+    tz, action, iso = k.tz(), offer["action"], offer.get("due")
+    try:
+        at = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"offer.due {iso!r} is not an ISO 8601 local time, for example 2026-12-27T18:00") from None
+    due, timed = commitments.settle((at if at.tzinfo else at.replace(tzinfo=tz)).timestamp(), str(iso), tz, "", commitments.learned_hour(k) or 9)
+    try:
+        commitments.check_due(due, timed, now, tz)
+    except ValueError as exc:
+        raise ValueError(f"offer.due: {exc}") from None
+    if due <= now:
+        raise ValueError("offer.due must be a time still ahead: a button for a time that has passed cannot be pressed")
+    if action == "move":
+        ref = str(offer.get("ref") or "")
+        if not ref.startswith("commitment:") or ref not in refs:
+            raise ValueError("a move offer needs offer.ref, the commitment ref of this packet it moves")
+        e = k.store.get(ref.split(":", 1)[1])
+        if not e or e["kind"] != "commitment" or e["state"] != "open" or e["payload"].get("forgotten") or e["payload"].get("due_at") is None:
+            return None, "gone"
+        what, extra = e["payload"]["what"], {"commitment": e["id"], "was": e["payload"]["due_at"]}
+    else:
+        what = commitments.text(offer.get("what"), "offer.what", WHAT_MAX, required=True)
+        if commitments.request_like(what) or commitments.answer_like(what):
+            raise ValueError("offer.what is a short subject in your own words (e.g. 'Pay the electricity bill'), not the user's request or answer")
+        extra = {}
+        if commitments.similar(k, what, due, timed, tz):
+            return None, "twin"
+    if claims.sensitive(what) or not claims.offerable(k)({"payload": {"subject": what}}):
+        return None, "sensitive"
+    return {"do": action, "args": {"what": what, "due_at": due, "timed": timed, **extra}}, None
+
+
+def live(p, now):
+    """The offers not yet taken whose time is still ahead (the ones a button can still do)."""
+    done = {t["label"] for t in p.get("taken") or ()}
+    return [i for i in p.get("offer_items") or () if i["do"] != "none" and i["label"] not in done and i["args"]["due_at"] > now]
+
+
+def buttons(p, now):
+    """The card's buttons for this notice: each live offer, then Not now; none once nothing is left to answer."""
+    items = live(p, now)
+    return [{"label": i["label"], "body": {"choice": i["label"]}} for i in [*items, *([NONE] if items else [])]]
+
+
+def note(p, now, tz):
+    """The card's lines in words, or None for a notice without offers: what each answer did, then the offers that came too late."""
+    items = {i["label"]: i for i in p.get("offer_items") or ()}
+    if not items:
+        return None
+    said = {"set": "Reminder set for {}.", "moved": "Moved to {}.", "twin": "You already have this reminder."}
+    out = []
+    for t in p.get("taken") or ():
+        a = items.get(t["label"], {"args": None})["args"]
+        if t["result"] == "none":
+            continue
+        if t["result"] == "skipped":
+            out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True)}." if items[t["label"]]["do"] == "remind"
+                       else "Okay, leaving that reminder where it is.")
+        else:
+            out.append(said[t["result"]].format(when(a["due_at"], t["at"], tz, plain=True)))
+    done = {t["label"] for t in p.get("taken") or ()}
+    out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz))} reminder." for l, i in items.items()
+            if i["do"] != "none" and l not in done and i["args"]["due_at"] <= now]
+    return "\n".join(out) or None
+
+
+def take(k, notice_id, label, now):
+    """Answer the offer `label` of a sent notice: "recorded", or "unchanged" when it was taken before. Not now settles every live
+    offer. The reminder is made or moved in the same transaction as `taken`; a refused one (too late, the reminder is closed)
+    raises ValueError and writes nothing."""
+    with k.store.atomic():
+        e = k.store.get(notice_id)
+        p = e["payload"]
+        items = {i["label"]: i for i in p.get("offer_items") or ()}
+        if label not in items:
+            raise DomainError("invalid_argument", f"choice must be one of this notice's offers: {', '.join(items)}", field="choice")
+        taken = p.get("taken") or []
+        if any(t["label"] == label for t in taken):
+            return "unchanged"
+        item, new = items[label], []
+        if item["do"] == "none":
+            new = [{"label": i["label"], "at": now, "result": "skipped"} for i in live(p, now)]
+            if not new:
+                return "unchanged"
+            new.append({"label": label, "at": now, "result": "none"})
+        else:
+            a = item["args"]
+            if a["due_at"] <= now:
+                raise ValueError(f"The {clock(datetime.fromtimestamp(a['due_at'], k.tz()))} reminder time has passed.")
+            if item["do"] == "remind":
+                twin = commitments.similar(k, a["what"], a["due_at"], a["timed"], k.tz())
+                if not twin:
+                    commitments.add(k, f"offer:{notice_id}:{list(items).index(label)}", kind="reminder", what=a["what"], due_at=a["due_at"],
+                                    timed=a["timed"], origin="offer", now=now)
+                result = "twin" if twin else "set"
+            else:
+                c = k.store.get(a["commitment"])
+                if not c or c["state"] != "open" or c["payload"].get("forgotten"):
+                    raise ValueError("That reminder is already closed.")
+                commitments.update(k, c["id"], due_at=a["due_at"], timed=a["timed"], now=now)
+                result = "moved"
+            new = [{"label": label, "at": now, "result": result}]
+        patch(k.store, notice_id, reason="offer:taken", payload={"taken": [*taken, *new]}, now=now)
+        return "recorded"

@@ -16,7 +16,7 @@ from datetime import datetime
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, day, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, day, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, offers, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
 from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -65,6 +65,9 @@ def enum(*values):
 
 
 S, REF = {"type": "string"}, {"type": "string", "description": "a ref from this packet"}
+OFFER = obj(["action", "due"], action=enum(*offers.ACTIONS), due={"type": "string", "maxLength": 40, "description": "ISO 8601 local time to remind at or move to; code makes the label from it"},
+            ref={"type": "string", "maxLength": 200, "description": "move: the commitment ref of this packet to move"},
+            what={"type": "string", "maxLength": offers.WHAT_MAX, "description": "remind: a short subject in your own words, not a sentence"})
 ASSIGNED = ("dispatch", "forwarded")  # patrol verdicts on an observed item that a rule sends to an executor
 PREPARED = {**obj(["kind", "title", "body", "decision_needed"], kind=enum(*artifacts.KINDS),
                 title={"type": "string", "maxLength": artifacts.TITLE_MAX},
@@ -218,11 +221,13 @@ SCHEMAS = {  # design 2.6: one result shape per item kind group
     "checkin": obj(["slot_ref", "verdict"], slot_ref=REF, verdict=enum("send", "nothing"),
                    findings={"type": "array", "maxItems": checkins.MAX_FINDINGS, "description": "send: what needs the user, most important first",
                              "items": obj(["text", "category"], text={"type": "string", "maxLength": 300}, category=enum(*checkins.CATEGORIES),
-                                          ref={"type": "string", "maxLength": 200, "description": "a context ref this finding is about"})},
+                                          ref={"type": "string", "maxLength": 200, "description": "a context ref this finding is about"},
+                                          offer={**OFFER, "description": "the one reminder this finding offers; code makes the button"})},
                    sources={"type": "array", "maxItems": checkins.MAX_SOURCES, "items": {"type": "string", "maxLength": 100},
                             "description": "the live sources you read, by name as you report them; empty when none"},
                    text={"type": "string", "maxLength": commitments.PREP_TEXT, "description": "reminder: the prepared answer"},
                    blocked={"type": "string", "maxLength": commitments.BLOCKED_MAX, "description": "reminder: what you could not read"},
+                   offer={**OFFER, "description": "reminder with a trip or bill pack: the one reminder its closing question offers (remind only)"},
                    prepared={**PREPARED, "description": "reminder with output file or draft: the work as a file that goes with the reminder"}),
 }
 KIND_SCHEMA = {"intake": "intake", "observed": "patrol", "notice": "patrol", "lookback": "patrol", "detector": "patrol", "meeting": "patrol", "goal": "goals", "signal": "goals",
