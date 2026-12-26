@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.12 — Offer buttons, subscriptions before reminders, no answers saved as titles (2026-12-26)
+
 - Image offer wording (fix): the assistant is told to call the `clarify` tool (`questions=[{question, choices}]`) and never write the choices as text; the subscription/bill/renewal option now comes before the dated-event option (a renewal is tracked, not reminded; without the subscription option it falls back to a reminder); a dated item with no date asks for it with ["Not now","Yes — I'll tell you when"]. The same "call the tool, never list choices as text" sentence is on the reminder, subscription and goal-done offers and in the system prompt.
 - Answers are not subjects (fix): `commitment_create` refuses a `what` that is the user's answer ("Yes at the time", "Not now", a choice label) and `subscription_create` the same for `name`; a quote that is only a choice label ("Yes, at the time", "Change time") counts as a bare affirmative, so no quote is kept and the row anchors to the offered message.
 
