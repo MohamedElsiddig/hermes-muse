@@ -246,6 +246,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
     loose = p.get("priority") != "urgent" and not p.get("supersedes") and not p.get("deadline_fire")
     offer = p.get("kind") == "ask" or p.get("decision_needed")
     found, unread, hidden = [], [], []
+    free = bool(p.get("due_soon"))  # a heads-up for a time: only the user's rating on the topic holds it
     for e in rows:
         if e["id"] == own:
             continue
@@ -254,7 +255,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
         rated = q.get("feedback") or {}
         if same and rated.get("value") in ("not_useful", "stop") and rated["at"] >= max(reset, now - TOPIC_RATED):
             found.append((rated["at"] + TOPIC_RATED, "cooldown_active"))
-        if not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
+        if free or not loose or e["state"] not in ("sending", "sent", "unknown", "closed_unknown"):
             continue
         if same and sent_at(e) > lifted.get(topic, -1):
             if at := (q.get("card") or {}).get("hidden"):
@@ -270,7 +271,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
         found.append((max(hidden) + HIDDEN_AFTER[min(len(hidden), len(HIDDEN_AFTER)) - 1], "cooldown_active"))
     if end := topic_pause(unread, rule):
         found.append((end, "cooldown_active"))
-    if loose and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
+    if loose and not free and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
         end = type_cooldowns(rows, now, reset).get((category(p), p.get("type") or DEFAULT_TYPE))
         if end:
             found.append((end, "cooldown_active"))

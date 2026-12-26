@@ -16,7 +16,7 @@ import json
 from .. import rules
 from ..host.sessions import redact
 from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, subscriptions, suggestions, upkeep
-from .common import D, H, local_day, one, patch, preferences
+from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
 from .store import keys, notice_key, paused
@@ -701,7 +701,9 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
             duplicate = (at is not None and at >= now - SEEN_TTL and not known
                          and annotation.get("do") not in ("dispatch", "forward"))
             # skipped before its time was near: offered once more inside DUE_LEAD (the submit re-stamps the hash)
-            if duplicate and item["ts"] and 0 < item["ts"] - now <= DUE_LEAD and at < item["ts"] - DUE_LEAD:
+            # shortcut: a ts at local midnight is a dated task, not a timed one, and never comes back; upgrade when sources mark date-only
+            if (duplicate and item["ts"] and 0 < item["ts"] - now <= DUE_LEAD and at < item["ts"] - DUE_LEAD
+                    and item["ts"] != local_midnight(item["ts"], k.tz())):
                 duplicate, item["due_soon"] = False, True
             if duplicate:
                 item["duplicate"] = True

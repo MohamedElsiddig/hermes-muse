@@ -75,6 +75,7 @@ OPEN_ASK_AGE = 3 * D   # an unanswered model question blocks other model questio
 TEXT_MAX = 2000
 DELIVER = "deliver"   # cron key of the owned no-agent job that prints claimed notices
 PER_MESSAGE = 5       # notices in one delivered message; the rest go in the next run
+DUE_SOON_DAILY = 3   # heads-ups for a skipped item that pacing and cooldowns let through per local day
 SEPARATOR = "\n\n---\n\n"
 REPLY_HINT = 'Reply in chat to act on a notice ("done", "snooze 1h", "stop") or ask "What can Muse do?".'
 NOTIFIED = 20         # notified events shown to patrol, newest first
@@ -369,7 +370,13 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         if origin or model_text:
             payload.update(candidates.fields(payload, contract, now, origin=origin))
             deadline = expires or now + candidates.expiry(payload)
-            if payload.get("due_soon") and observed_at:  # a heads-up for a time: useless once that time has passed
+            if payload.get("due_soon"):
+                spent = sum(1 for n in k.store.query("notice", since=local_midnight(now, k.tz()))
+                            if n["payload"].get("due_soon") and n["payload"]["generated_at"] >= local_midnight(now, k.tz())
+                            and n["state"] != "withdrawn")
+                if spent >= DUE_SOON_DAILY:  # past the cap it is paced like any model notice
+                    payload["due_soon"], payload["due_soon_late"] = False, True
+            if (payload.get("due_soon") or payload.get("due_soon_late")) and observed_at:  # useless once that time has passed
                 deadline, payload["fixed_expiry"] = min(deadline, observed_at + H), True
             told = None if notice_key else candidates.same_event(payload, [
                 e for e in k.store.query("notice", state=LIVE | set(SPENT), since=now - 7 * D) if e["natural_key"] != key])
@@ -510,7 +517,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None, exp
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "card", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason"}
+                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "card", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason", "due_soon", "due_soon_late"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -740,7 +747,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 continue  # the recheck job answers, or recheck.timeouts decides
             if not pacing.code(p) and priority != "urgent" and paced >= prefs["bundle_max"]:
                 continue  # the next run gates it again; awaited work fills a bundle but is never held by the pacing below
-            if not pacing.exempt(p):
+            if not pacing.exempt(p) or p.get("due_soon"):  # a heads-up still answers to the user's rating of its topic
                 wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened,
