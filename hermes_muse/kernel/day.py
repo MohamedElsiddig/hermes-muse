@@ -8,13 +8,15 @@ pages cannot be read every row is. Refs are the ids `checkins.scrub` and `checki
 `hints` are facts for the model, never user text: each is {rule, refs, says}, `says` one plain line, and the model judges them, words
 what it finds itself and may ignore them. A rule offered 10 times in 30 days and never cited is left out for 30 days (`meta.hint_stats`;
 `reset_learning` clears it). Nothing is stored about the timeline itself.
+
+`ponder_view` (1.0.17) is the same timeline for the ponder run, minus what a Briefing already said.
 """
 import json
 from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
 from . import calendar_view, claims, dated, goals, meetings, notifier
-from .common import D, H
+from .common import D, H, patch
 
 ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
 LATE_HOUR, SHORT_GAP, SOON, DEADLINE, IDLE, TRIP = 21, 10 * H, 36 * H, 2, 7, 30 * D
@@ -175,6 +177,21 @@ def context(k, start, end, now):
     return {"rows": [_public(r, tz) for r in kept], "hints": out}
 
 
+def ponder_view(k, now):
+    """{day, hints} for the ponder run (Store only, no model run of its own): the next 36 hours, minus what a Briefing of the last 24 h already
+    said: rows and hints on a ref its findings cited or its numbered follow-ups listed, and, while one is out, the hints its Calendar line covers."""
+    said, told = set(), False
+    for e in k.store.query("notice", since=now - D):
+        p = e["payload"]
+        if p.get("topic") == notifier.BRIEF_TOPIC and e["state"] in notifier.LIVE:
+            told = True
+            said |= {x for x in (*(p.get("evidence") or ()), *(p.get("followups") or ())) if not x.startswith("briefing:")}
+    found = context(k, now, now + 36 * H, now)
+    rows = [r for r in found["rows"] if r["ref"] not in said]
+    out = [h for h in found["hints"] if not said & set(h["refs"]) and not (told and h.get("in_brief"))]
+    return {name: v for name, v in (("day", rows), ("hints", out)) if v}
+
+
 def offered(k, found, now):
     """A packet carried these hints (call inside its transaction): a rule offered STAT_OFFERED times in 30 days and never cited rests 30 days."""
     with k.store.atomic():
@@ -188,6 +205,22 @@ def offered(k, found, now):
                 s = {"since": now, "offered": 0, "cited": 0, "off_until": now + STAT_PAUSE}
             stats[rule] = s
         k.store.set_meta(STATS, stats)
+
+
+def acted(k, ref, now):
+    """The user changed or finished `ref` (a commitment): count it once, for the hints that cited it in a Briefing delivered in the last 24 h.
+    shortcut: only a commitment that already existed can be tied to a finding; a new one made on an offer cannot, so it is not counted."""
+    with k.store.atomic():
+        for e in k.store.query("notice", state="sent", since=now - D):
+            p = e["payload"]
+            todo = [r for r, refs in (p.get("hint_rules") or {}).items() if ref in refs and r not in (p.get("hint_acted") or ())]
+            if todo and (p.get("sent_at") or e["state_since"]) >= now - D:
+                patch(k.store, e["id"], reason="hint_acted", now=now, payload={"hint_acted": [*(p.get("hint_acted") or ()), *todo]})
+                stats = dict(k.store.meta(STATS, {}) or {})
+                for rule in todo:
+                    s = stats.get(rule) or {"since": now, "offered": 0, "cited": 0}
+                    stats[rule] = {**s, "acted": s.get("acted", 0) + 1}
+                k.store.set_meta(STATS, stats)
 
 
 def cited(k, found, refs, now):

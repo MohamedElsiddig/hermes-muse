@@ -227,7 +227,15 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
                       deadline=_deadline(new_due, created, series, payload.get("occurrence", p.get("occurrence")), k.tz()), now=now)
         if moved and changed and due_clean is not UNSET:
             withdraw_notices(k, entity_id, "commitment:updated", now)
+        if moved:
+            _acted(k, entity_id, now)
         return moved
+
+
+def _acted(k, entity_id, now):
+    """The user acted on this commitment: a Briefing finding that cited it was acted on (day.acted)."""
+    from . import day  # day imports the calendar, which imports this module
+    day.acted(k, f"commitment:{entity_id}", now)
 
 
 def extras_update(k, p, due, prepare, repeat, every_days, output):
@@ -320,10 +328,13 @@ def close(k, entity_id, state, now):
         if state == "done" and repeat and e["payload"]["occurrence"] > now:
             return e  # an occurrence that is not due yet stays: a second tap or a replay must not skip a reminder
         if state == "done" and repeat and not last_step(repeat):  # the last spaced review closes the series like a plain Done
-            return advance(k, e, now, "commitment:done", now, remembered=repeat["every"] == "spaced")
+            moved = advance(k, e, now, "commitment:done", now, remembered=repeat["every"] == "spaced")
+            _acted(k, entity_id, now)
+            return moved
         moved = patch(k.store, entity_id, state, expect=("open",), reason=f"commitment:{state}", now=now)
         if moved:
             withdraw_notices(k, entity_id, f"commitment:{state}", now)
+            _acted(k, entity_id, now)
         return moved
 
 

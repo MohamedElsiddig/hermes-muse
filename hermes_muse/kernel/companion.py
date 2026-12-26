@@ -241,6 +241,18 @@ def numbered(k, message, now):
     return followups.reply(k, newest["payload"]["followups"], pairs, now, wait=recheck.HOOK_WAIT)
 
 
+BRIEFING_OFFERS = ("[Muse briefing offers] The Briefing the user just read ended in offers. If their message accepts or asks for one, do it "
+                   "(muse_manage commitment_create or commitment_update; their message anchors it). If they only reacted, put the offers to them "
+                   'now with ONE native clarify call: questions=[{question, choices}], one question per offer, at most 4 choices each, first "Not now" '
+                   "(never write choices as text; one plain question if clarify is unavailable); change something only on a choice picked. "
+                   "Speak as to a person, never an id.")
+
+
+def offers_line(k, message, history, now):
+    """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None."""
+    return BRIEFING_OFFERS if any(e["payload"].get("offers") for e in shown(k, message, history, now)) else None
+
+
 def lines(k, message, history, now, taken):
     """The companion's lines for one turn, within what `taken` (the other lines) leaves of BUDGET."""
     if not isinstance(message, str) or not message.strip():
@@ -248,6 +260,8 @@ def lines(k, message, history, now, taken):
     taken = "\n".join(taken)
     reply = reply_line(k, message, history, now)
     out = [reply] if reply and len(taken) + len(reply) < BUDGET else []
+    if not out and (offer := offers_line(k, message, history, now)) and len(taken) + len(offer) < BUDGET:
+        out.append(offer)
     rows = relevant(k, message, now, taken)
     while rows:
         block = "[Muse companion] Open items this message touches: " + "; ".join(

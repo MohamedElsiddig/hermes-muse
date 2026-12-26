@@ -28,14 +28,15 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import brief, candidates, claims, commitments, notifier, recheck, routes
-from .common import D, H, local_day, patch, preferences
+from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, recheck, routes
+from .common import D, H, clip, local_day, patch, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
 JOB = "daily-checkin"
 NOW, TOPIC, rows = "checkin_now", notifier.BRIEF_TOPIC, brief.rows  # the one Brief me now request; slot rows live in meta `checkins`
 CATEGORIES = ("overdue", "prepared", "goal", "connection")
+DAY_SLOTS, RECENT, RECENT_MESSAGES = ("morning", "evening"), 6 * H, 5  # the Briefings that connect the day (1.0.17); how far back the user's own messages go
 NEEDS_REF = ("overdue", "prepared")  # what forget must be able to reach
 MISSED_AFTER, KEEP, TRIES = 185 * 60, 3 * D, 2
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
@@ -167,10 +168,34 @@ def items(k, n, now, offered):
     offerable = claims.offerable(k)
     found = {**gather(k, now), **({"focus": f} if (f := [r for r in brief.focus_rows(k, now) if offerable({"payload": {"subject": r["title"]}})]) else {})}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
+    connect = connected(k, slot, now) if slot in DAY_SLOTS else {}
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
-               **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10, **routes.checkin_context(k),
+               **found, **connect, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10, **routes.checkin_context(k),
                **({"tomorrow": tomorrow, "weather_context": bool(prefs.get("weather_context"))} if tomorrow else {})}
-    return [{"kind": "checkin", "ref": "c1", "slot": slot, "key": key, "title": heading}], context
+    return [{"kind": "checkin", "ref": "c1", "slot": slot, "key": key, "title": heading,
+             **({"hint_rules": [h["rule"] for h in connect["hints"]]} if connect.get("hints") else {})}], context
+
+
+def recent(k, now):
+    """The user's own last messages (6 h, at most 5, redacted; the patrol's list) so a chat counts as a source of the day. All of them
+    or none: one that names a Sensitive person, or any message while the pages cannot be read, drops them all (the rule of `_tail`)."""
+    rows = [{"at": routes.stamp(k, t["at"], "seconds"), "text": clip(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - RECENT) or ()
+            if not intake.forgotten(k.store, keys.signal_key(t["session_id"], t["ref"]))][-RECENT_MESSAGES:]
+    return rows if all(commitments._cleared(k, {"what": m["text"]}) for m in rows) else []
+
+
+def connected(k, slot, now):
+    """What a morning or evening Briefing may connect (1.0.17): `day` (the veiled timeline: now to +36 h, or tomorrow 00:00 to the day after
+    at 12:00), `hints` (sense checks that point, never words) and `recent_user_messages`. Empty parts are left out, so with nothing
+    to connect the packet is what it always was."""
+    tz = k.tz()
+    if slot == "evening":
+        tomorrow = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
+        start, end = (local_boundary(datetime.combine(tomorrow, time(h)) + timedelta(days=d), tz).timestamp() for h, d in ((0, 0), (12, 1)))
+    else:
+        start, end = now, now + 36 * H
+    found = daymod.context(k, start, end, now)
+    return {name: v for name, v in (("day", found["rows"]), ("hints", found["hints"]), ("recent_user_messages", recent(k, now))) if v}
 
 
 def offered(k, packet_items, now):
@@ -186,6 +211,8 @@ def offered(k, packet_items, now):
                 continue
             state = dict(rows(k))
             row = state.get(i["key"]) or {"slot": i["slot"], "start": now, "tries": 0}
+            if i.get("hint_rules") and not row["tries"]:  # the first offer of the slot; a second try is the same hints
+                daymod.offered(k, [{"rule": r} for r in i["hint_rules"]], now)
             k.store.set_meta(brief.META, {**state, i["key"]: {**row, "tries": row["tries"] + 1, "offered_at": now}})
 
 
@@ -222,7 +249,7 @@ def scrub(k, refs, now):
                                                          for i in e["payload"].get("items") or ()):
             patch(k.store, e["id"], reason="forget", now=now, payload={"items": clipped_items(e["payload"])})
         named = [h for h in context.get("hints", ()) if refs & set(h.get("refs", ()))]
-        if e["payload"].get("job") == "checkin" and (named or any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ()))):
+        if e["payload"].get("job") in ("checkin", "ponder") and (named or any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ()))):
             kept = {n: [r for r in context[n] if r.get("ref") not in refs] if n in CONTEXT_LISTS else context[n] for n in context}
             if named:  # a hint's line carries titles: one that cites a forgotten ref goes whole
                 kept["hints"] = [h for h in context["hints"] if h not in named]
@@ -248,13 +275,13 @@ def refs_of(context):
     return {r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ())}
 
 
-def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cited=()):
+def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cited=(), offers=False, hint_rules=None):  # hint_rules: {rule: the refs of it that were cited}
     """One Briefing notice. `asked` (Brief me now) is urgent, not counted in or cut by urgent_per_day and never held for the
     quiet hours: the user asked for it, so it is delivered now, whatever the hour."""
     day, tail = key.split(":")  # `<local day>:<slot>`, or `now:<requested epoch>`
     made = brief.draft(k, slot, day, text, refs, now, now, key=keys.briefing_notice_key(day, tail, outcome),
                        priority="urgent" if asked else "ordinary", evidence=[f"briefing:{key}", *cited], expires=expires,
-                       extra={"briefing": slot, **({"asked": True} if asked else {})})
+                       extra={"briefing": slot, **({"asked": True} if asked else {}), **({"offers": True} if offers else {}), **({"hint_rules": hint_rules} if hint_rules else {})})
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
@@ -267,6 +294,12 @@ def live_lines(k, findings, sources, now):
 def tail_lines(k, sources, now):
     done = routes.friendly(k, sources)
     return [*routes.gaps(k, now), *([f"Checked: {', '.join(done)}."] if done else [])]
+
+
+def plumbing(text, refs, found):
+    """What no user text may hold: a context ref that is an id (`commitment:…`, a hex id) or the name of a hint rule that is not a plain word."""
+    bare = {x for x in refs if ":" in x or re.fullmatch(r"[0-9a-f-]{12,}", x)} | {h["rule"] for h in found or () if "_" in h["rule"]} | {"in_brief"}
+    return sorted(x for x in bare if x in str(text))
 
 
 def submit(k, i, r, now):
@@ -291,6 +324,9 @@ def submit(k, i, r, now):
                 raise ValueError(f"finding ref {f['ref']!r} is not a context ref of this packet")
             if f["category"] in NEEDS_REF and not f.get("ref"):
                 raise ValueError(f"a {f['category']} finding needs the `ref` of the context entry it is about")
+        for f in findings:
+            if ids := plumbing(f["text"], refs, context.get("hints")):
+                raise ValueError(f"a finding is said in plain words, as to a person: it names {ids[0]!r}, which is an internal id or rule name")
         findings = [{**f, "text": model_line(f["text"], known, 300)} for f in findings]
         if not all(f["text"] for f in findings):
             raise ValueError("a finding has no text left after links and attachments were removed")
@@ -317,8 +353,12 @@ def submit(k, i, r, now):
             quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
             text = "\n".join([quiet, *tail_lines(k, sources, now)]) if asked and not (lines or found) \
                 else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)))
-            out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None,
-                        cited=[f["ref"] for f in findings if f.get("ref")])
+            cites = [f["ref"] for f in findings if f.get("ref")]
+            rules = {h["rule"]: sorted(set(h["refs"]) & set(cites)) for h in context.get("hints") or () if set(h["refs"]) & set(cites)}
+            out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
+                        offers=bool(findings and slot in DAY_SLOTS), hint_rules=rules)
+            if out["result"] == "drafted" and rules:
+                daymod.cited(k, context["hints"], cites, now)
         close(k, key, now, notice=out.get("notice"))
     return out
 

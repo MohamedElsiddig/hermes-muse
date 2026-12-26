@@ -16,7 +16,7 @@ from datetime import datetime
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, day, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
 from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -451,7 +451,7 @@ def ponder_items(k, n, now, offered):
         "signals": [{"at": routes.stamp(k, e["payload"].get("created")), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
                      "excerpt": shorten(intake.item(e)["excerpt"], 300)} for e in signals],
-        "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now),
+        "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now), **(day.ponder_view(k, now) if open_goals else {}),
     }
 
 
@@ -539,6 +539,9 @@ def clip(job, payload):
         return {"context": checkins.clipped(payload), "items": checkins.clipped_items(payload)}
     if job == "patrol":  # the TOOLS.md text it carried goes; the rows, `fence_refuses` and the error stay for Health
         return {"items": lookback.clipped(payload["items"]), **({"context": routes.clipped(payload["context"])} if payload.get("context") else {})}
+    if job == "ponder":  # the day's rows and hints carry titles
+        context = payload.get("context") or {}
+        return {"context": {n: v for n, v in context.items() if n not in ("day", "hints")}} if {"day", "hints"} & set(context) else {}
     if job == "nightly":  # a proposal keeps no reply text
         return {"items": [{k: v for k, v in i.items() if k != "turn"} for i in payload["items"]]}
     return {}
