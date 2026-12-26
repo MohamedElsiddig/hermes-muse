@@ -1,7 +1,7 @@
 # Unreleased
 
 - System prompt cap (chore): the companion prompt section may now be 5000 characters (was 4000).
-- Reminder offer for images (feat): when you send a screenshot or photo, or follow up within 3 hours of one that may show an appointment, the assistant asks once "Want a reminder?" (Not now / Yes, 1 hour before / Yes, at the time; a date alone: Not now / Yes). The reminder keeps no quote when you typed no words. The assistant's own guidance also tells it to offer a reminder once whenever its reply surfaces an uncovered future appointment, event or deadline (image, mail, pasted text, tool).
+- Reminder offer for images (feat): when you send a screenshot or photo, or follow up within 3 hours of one that may show an appointment, the assistant asks once "Want a reminder?" (Not now / Yes, 1 hour before / Yes, at the time; a date alone: Not now / Yes). The reminder keeps no quote when you typed no words, and a bare "Yes" is never saved as what you wrote; an image is offered at most twice (its own message and one follow-up). The assistant's own guidance also tells it to offer a reminder once whenever its reply surfaces an uncovered future appointment, event or deadline (image, mail, pasted text, tool).
 
 # 1.0.9 — Smarter goal completion: no goals for finished work, an in-chat "Mark as done?" (2026-12-26)
 
