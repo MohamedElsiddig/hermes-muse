@@ -1667,10 +1667,17 @@ def part_image_offer(base):
         label = create("i23", "Yes, at the time")
         label_row = k.store.get(label["result"]["id"])
         answer_what = create("i23", "Yes at the time", what="Yes at the time")
+        upd_what = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": label_row["id"], "what": "Yes at the time"}},
+                             {"kind": "user", "session_id": "i23"})
+        upd_name = ui.handle("muse_manage", {"action": "subscription_update", "data": {"id": label_row["id"], "name": "Not now"}},
+                             {"kind": "user", "session_id": "i23"})
+        check("answer guards: updates refuse an answer as what/name too",
+              "data.what" in json.dumps(upd_what) and "data.name" in json.dumps(upd_name), [upd_what, upd_name])
         check("answer guards: a choice label as quote is stored with no quote, a choice label or an answer as what is refused, a real subject is not",
               label["ok"] and label_row and label_row["payload"]["quote"] is None and not answer_what["ok"] and "data.what" in json.dumps(answer_what)
               and all(commitments.answer_like(w) for w in ("Yes at the time", "yes", "Not now", "Change time", "Yes \u2014 I'll tell you when"))
-              and not any(commitments.answer_like(w) for w in ("Dentist appointment", "No-show fee", "Yesterday review"))
+              and not any(commitments.answer_like(w) for w in ("Dentist appointment", "No-show fee", "Yesterday review", "Not nowhere"))
+              and commitments.answer_like("Yes Bank statement")  # the documented shortcut: a real item starting with "Yes " is refused
               and all(commitments.bare(q) for q in ("yes at the time", "Yes, 1 hour before", "Change time")) and not commitments.bare("dentist at 3"),
               [label, answer_what])
         prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
