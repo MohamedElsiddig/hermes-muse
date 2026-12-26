@@ -1441,7 +1441,7 @@ def part_image_offer(base):
     from hermes_muse import surface as surface_mod
     from hermes_muse.hooks import Hooks
     from hermes_muse.host import HostAdapter
-    from hermes_muse.kernel import Kernel, companion, intake, notifier
+    from hermes_muse.kernel import Kernel, commitments, companion, intake, notifier
 
     home = base / "image-offer"
     (home / "muse").mkdir(parents=True)
@@ -1526,25 +1526,26 @@ def part_image_offer(base):
               and (k.store.meta("reminder_offers") or {}) == marks_before, None)
         # an image sent earlier in this chat (the model could not read it then)
         now += 700
-        ref7 = None
         say("i7", cap)
+        ctx("i7", cap)  # the image turn itself: shown once (the model could not read it)
         ref7 = adapter.sessions.live_turn("i7")["ref"]
-        k.store.set_meta("reminder_offers", {})
         followups = []
-        for n in range(4):
+        for n in range(3):
             now += 700
             followups.append(send("i7", f"I changed the model to another one {n}"))
         seen7 = (k.store.meta("reminder_offers") or {}).get(ref7, {})
-        check("image offer: an earlier-image follow-up gets the 'earlier in this chat' line, at most 3 times in all, marked on the image message",
-              [companion.IMAGE_EARLIER in f for f in followups] == [True, True, True, False] and seen7.get("shown") == 3
-              and all("[Muse reminder offer]" not in f for f in followups[3:]), [seen7, [f[-120:] for f in followups]])
+        check("image offer: an earlier-image follow-up gets the 'earlier in this chat' line, at most 2 times in all (its own turn and one follow-up), marked on the image message",
+              [companion.IMAGE_EARLIER in f for f in followups] == [True, False, False] and seen7.get("shown") == 2
+              and all("[Muse reminder offer]" not in f for f in followups[1:]), [seen7, [f[-120:] for f in followups]])
         now += 700
         say("i8", cap)
-        k.store.set_meta("reminder_offers", {})
+        ctx("i8", cap)
         for n in range(6):
             say("i8", f"later words {n}")
+        now += 700
         fourth = ctx("i8", "later words 5")
         say("i9", cap)
+        ctx("i9", cap)
         now += 3 * 3600 + 60
         stale = send("i9", "I changed the model to another one")
         say("i10", cap)
@@ -1586,6 +1587,34 @@ def part_image_offer(base):
         late = create("i14", "image")
         check("image create: after 700 s the image relaxation is gone; subscription_create and commitment_update(repeat) never get it",
               not late["ok"] and not sub["ok"] and not upd["ok"], [late, sub, upd])
+        # an ordinary turn does no session or host read at all
+        calls = []
+        real_live, real_recent = adapter.sessions.live_turn, adapter.sessions.recent_image
+        adapter.sessions.live_turn = lambda *a, **kw: calls.append("live") or real_live(*a, **kw)
+        adapter.sessions.recent_image = lambda *a, **kw: calls.append("recent") or real_recent(*a, **kw)
+        try:
+            ordinary = companion.reminder_offer(k, "i16", "thanks, that is great", [], now)
+            hinted = companion.reminder_offer(k, "i16", "pay rent on Friday", [], now)
+        finally:
+            adapter.sessions.live_turn, adapter.sessions.recent_image = real_live, real_recent
+        check("image offer: an ordinary turn (no time hint, no image, no image mark) reads nothing; a time hint still does",
+              ordinary is None and calls == ["live"] and hinted is None, calls)
+        # a bare "Yes" is never kept as the quote
+        now += 700
+        say("i15", "dentist on Thursday at 3pm")
+        ctx("i15", "dentist on Thursday at 3pm")
+        say("i15", "Yes")
+        yes = create("i15", "Yes.")
+        offered_ref = next(r for r in (k.store.meta("reminder_offers") or {}) if r.startswith("i15:"))
+        yes_row = next((c for c in k.store.query("commitment") if c["payload"]["signal_ref"] == offered_ref), None)
+        say("i16", "Yes")
+        lone = create("i16", "yes please")
+        lone_row = next((c for c in k.store.query("commitment") if c["payload"]["signal_ref"] == adapter.sessions.live_turn("i16")["ref"]), None)
+        check("bare yes: a quote that is only an affirmative anchors to the offered message with no quote; with no offer it keeps this turn and no quote; a real phrase is unchanged",
+              yes["ok"] and yes_row and yes_row["payload"]["quote"] is None and lone["ok"] and lone_row and lone_row["payload"]["quote"] is None
+              and typed_row["payload"]["quote"] == "dentist on Thursday"
+              and "You wrote" not in commitments._notice_text("Dentist", "Yes") and "You wrote" in commitments._notice_text("Dentist", "dentist on Thursday"),
+              [yes, lone])
         prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
         check("image offer: system.md carries the any-source reminder sentence, stays within 5000 characters",
               "surfaces a future appointment, event or deadline" in prompt and len(prompt) <= 5000,
