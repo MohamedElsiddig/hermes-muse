@@ -124,11 +124,11 @@ def part_v0117(base):
     body = text
     history = [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output — not the user.]\n\n{body}'},
                {"role": "assistant", "content": "Two things for tomorrow."}]
-    line = companion.offers_line(k, "ok thanks", history, clock[0] + 20 * 60)
+    line = companion.offers_line(k, "chat", "ok thanks", history, clock[0] + 20 * 60)
     check("1.0.17 buttons: the next own turn gets a line that tells the model to put the offers with the native clarify tool, never as typed choices",
           line and "clarify" in line and "never write choices as text" in line and "yes or no" not in line.casefold(), line)
     check("1.0.17 buttons: a turn that does not follow a delivery, or follows one without offers, gets none",
-          companion.offers_line(k, "ok thanks", [], clock[0]) is None, None)
+          companion.offers_line(k, "chat", "ok thanks", [], clock[0]) is None, None)
     prompt = (ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8")
     check("1.0.17 buttons: the Briefing prompt asks for offers a button can settle, never to send, book or pay, and stays within 15 lines",
           "a button can settle" in prompt and "never offer to send, book or pay" in prompt and len(prompt.splitlines()) <= 15, len(prompt.splitlines()))
@@ -136,7 +136,9 @@ def part_v0117(base):
     # -- unchanged: a quiet day, midday, and the veil --------------------------------------------------------------------------------------------------
     kq, hq, cq = world()
     pq, iq = packet(kq, cq)
-    check("1.0.17 regression: with an empty day and no messages the evening packet holds none of the new keys",
+    hq.add("chat", "user", "Something I said tonight", EVENING - H)
+    pq, iq = packet(kq, cq)
+    check("1.0.17 regression: with an empty day the evening packet holds none of the new keys, even when the user spoke (messages only help connect something)",
           not ({"day", "hints", "recent_user_messages"} & set(pq.get("context") or {})) and (iq is None or "hint_rules" not in iq), pq.get("context"))
     km, hm, cm = world({"briefing_midday": "13:00"})
     seed(km)
@@ -155,6 +157,22 @@ def part_v0117(base):
     hv.rows.clear()
     hv.add("chat", "user", "Pack the blue suitcase", EVENING - H)
     check("1.0.17 veil: without one they are kept", [m["text"] for m in checkins.recent(kv, EVENING)] == ["Pack the blue suitcase"], None)
+
+    # -- forget a message: it leaves a morning packet's recent messages ---------------------------------------------------------------------------------
+    from hermes_muse.kernel import intake
+    kf, hf, cf = world({"briefing_time": "09:00", "briefing_evening": None})
+    seed(kf)
+    kf.store.set_meta("intake_since", EVENING - D)
+    hf.add("chat", "user", "I land late tomorrow night and I have the standup right after", DAY + 8 * H)
+    intake.capture(kf, DAY + 9 * H)
+    cf[0] = DAY + 9 * H + 2 * 60
+    kf.tick()
+    morning = kf.build_packet("checkin")
+    kept = (morning.get("context") or {}).get("recent_user_messages")
+    check("1.0.17 forget setup: the morning packet carries the message", morning["items"] and morning["items"][0]["slot"] == "morning" and kept, morning["items"])
+    records.forget(kf, kf.store.query("signal")[0], now=cf[0])
+    after = kf.store.get(morning["id"])["payload"]["context"]
+    check("1.0.17 forget: a forgotten message leaves the issued morning packet's recent messages", not after.get("recent_user_messages"), after.get("recent_user_messages"))
 
     # -- ponder: the day, minus what the Briefing said ---------------------------------------------------------------------------------------------
     kp, hp, cp = world()

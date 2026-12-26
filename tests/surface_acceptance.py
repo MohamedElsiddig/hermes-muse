@@ -2176,6 +2176,7 @@ def main():
         part_v07_meetings(Path(tmp) / "d")
         part_v07_drafts(Path(tmp) / "e")
         part_v08_create(Path(tmp) / "f")
+        part_v0117_offers(Path(tmp) / "f117")
         part_v081_schema()
         part_v09_prefs(Path(tmp) / "g")
         part_subscriptions_chat(Path(tmp) / "h")
@@ -2328,6 +2329,60 @@ def part_subscription_discovery_chat(base):
           made["ok"] and made["result"]["price"] == "USD 15.00" and k.store.get(mid)["state"] == "accepted" and k.store.get(mid)["payload"]["subscription_id"] == made["result"]["id"]
           and not pend(), made)
     check("discovery chat: bare-number helper edge cases", subs.bare_number("15", "15") and not subs.bare_number("15 and 16", "15") and not subs.bare_number("15", "150") and not subs.amount_in("15", "15"), None)
+
+
+def part_v0117_offers(base):
+    """1.0.17: accepting an offer of a delivered Briefing works end to end (a reply, a clarify choice label, commitment_create with no quote kept,
+    origin briefing, the time the model offered) and only then; without a Briefing a choice label is not the user's words, as before."""
+    from datetime import datetime, timedelta, timezone
+    from hermes_muse.kernel import companion, notifier
+    UTC = timezone.utc
+    clock = [T0]
+    host = Host(lambda: clock[0])
+    base.mkdir()
+    k = Kernel(make_home(base, {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None}), adapter=host, clock=lambda: clock[0])
+    ui = s.Surface(k)
+    typed = {"ref": "chat:50", "text": "ok thanks", "machinery": False}
+    host.sessions.live_turn = lambda session_id: typed
+
+    def call(data):
+        return ui.handle("muse_manage", {"action": "commitment_create", "data": data}, MAIN_CALL)
+
+    tomorrow = (datetime.fromtimestamp(T0, UTC) + timedelta(days=1)).strftime("%Y-%m-%d")
+    body = {"what": "Leave for the standup", "quote": "Remind me at 8", "due_at": f"{tomorrow}T08:00:00", "kind": "reminder"}
+    refused = call(body)
+    check("1.0.17 accept: with no Briefing a clarify choice label is not the user's words and is refused, as before",
+          not refused["ok"] and refused["code"] == "invalid_argument" and not k.store.query("commitment"), refused)
+    note = notifier.draft(k, text="Evening check-in:\n- The standup is at 08:30 tomorrow. Want a reminder to leave at 08:00?", topic=notifier.BRIEF_TOPIC, kind="tell",
+                          evidence=["briefing:x"], extra={"offers": True}, now=T0)
+    for e in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-1", T0):
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, T0)
+    clock[0] = T0 + 60
+    history = [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output — not the user.]\n\n{k.store.get(note["id"])["payload"]["text"]}'},
+               {"role": "assistant", "content": "One thing for tomorrow."}]
+    line = companion.lines(k, "ok thanks", history, clock[0], [], "chat")
+    check("1.0.17 accept: the user's reply to a delivered Briefing with offers gets the clarify line, once", len(line) == 1 and "Not now" in line[0]
+          and companion.lines(k, "ok thanks", history, clock[0] + 5, [], "chat") == [], line)
+    made = call(body)
+    row = k.store.get(made["result"]["id"]) if made["ok"] else None
+    due = datetime.fromisoformat(f"{tomorrow}T08:00:00").replace(tzinfo=k.tz()).timestamp()
+    check("1.0.17 accept: the clarify choice label accepts it: created, no quote kept, origin briefing, the offered local time, a clean title",
+          made["ok"] and made["result"]["result"] == "created" and row["payload"]["quote"] is None and row["payload"]["origin"] == "briefing"
+          and row["payload"]["due_at"] == due and row["payload"]["what"] == "Leave for the standup" and "Remind me at 8" not in json.dumps(row["payload"]), made)
+    second = call({**body, "what": "Pack the bag", "quote": "Yes", "due_at": f"{tomorrow}T07:30:00"})
+    check("1.0.17 accept: a second offer of the same Briefing is its own reminder (a bare yes works too)",
+          second["ok"] and second["result"]["result"] == "created" and second["result"]["id"] != made["result"]["id"], second)
+    moved = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": made["result"]["id"], "due_at": f"{tomorrow}T07:45:00"}}, MAIN_CALL)
+    check("1.0.17 accept: moving one is a commitment_update on the same reply", moved["ok"] and k.store.get(made["result"]["id"])["payload"]["due_at"] == due - 15 * 60, moved)
+    call({**body, "what": "Third thing", "due_at": f"{tomorrow}T09:00:00"})
+    fourth = call({**body, "what": "Fourth thing", "due_at": f"{tomorrow}T10:00:00"})
+    check("1.0.17 accept: at most three offers per Briefing, then it is the user's own words or nothing", not fourth["ok"], fourth)
+    clock[0] = T0 + 60 + companion.OFFER_REPLY + 60
+    host.sessions.live_turn = lambda session_id: {"ref": "chat:51", "text": "later", "machinery": False}
+    late = call({**body, "what": "Late one"})
+    check("1.0.17 accept: the window is 10 minutes", not late["ok"], late)
+    taken = companion.lines(k, "ok thanks", history, clock[0], ["[Muse reply buttons] The user is answering a Muse delivery."], "chat")
+    check("1.0.17 buttons: the offers line yields when the reply buttons already hold this turn's clarify", taken == [], taken)
 
 
 if __name__ == "__main__":
