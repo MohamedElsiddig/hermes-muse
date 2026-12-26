@@ -2216,6 +2216,12 @@ def part_subscription_discovery(base):
           and not ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": "yes"}}, MAIN_CALL)["ok"]
           and ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": False}}, MAIN_CALL)["ok"]
           and ui.handle("muse_manage", {"action": "preferences", "data": {"subscription_discovery": True}}, MAIN_CALL)["ok"], None)
+    check("routines surface: routines is a boolean preference, on by default, editable from the Dashboard and in chat; a non-boolean is refused; the learned hour shows in status",
+          props["routines"]["type"] == "boolean" and "routines" in s.PREFERENCES_UI and DEFAULT_PREFERENCES["routines"] is True
+          and not ui.handle("muse_manage", {"action": "preferences", "data": {"routines": "yes"}}, MAIN_CALL)["ok"]
+          and ui.handle("muse_manage", {"action": "preferences", "data": {"routines": False}}, MAIN_CALL)["ok"]
+          and ui.handle("muse_manage", {"action": "preferences", "data": {"routines": True}}, MAIN_CALL)["ok"]
+          and ui.handle("muse_manage", {"action": "read", "data": {"kind": "status"}}, MAIN_CALL)["result"]["reminder_hour"] is None, None)
     item = s.JOB_ACTIONS["observe"][2]["properties"]["items"]["items"]["properties"]
     check("discovery surface: the observe item schema carries `subscription` (name, interval_count, interval_unit required) and the reference lists it",
           item["subscription"]["required"] == ["name", "interval_count", "interval_unit"]

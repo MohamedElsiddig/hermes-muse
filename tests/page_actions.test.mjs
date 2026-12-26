@@ -3789,6 +3789,33 @@ test('Subscriptions switches: both save right away; Spot subscriptions in email 
   page.unmount();
 });
 
+// 1.0.20: Learn your routines is one switch, on by default, saved right away.
+test('Learn your routines switch saves right away and shows its description', async () => {
+  const data = (values, revision) => {
+    const d = featureData({routines: true, ...values}, ['brief', ...FEATURES, 'routines'], revision);
+    d.preferences.fields.routines = {type: 'boolean'};
+    return d;
+  };
+  const puts = [];
+  let current = data({}, 'r1');
+  const request = async (path, scope, options) => {
+    if (path === '/settings') return current;
+    if (path === '/preferences') { puts.push(options.body); const {expected_revision, ...rest} = options.body; current = data({...current.preferences.values, ...rest}, 'r2'); return {preferences: current.preferences}; }
+    return api()(path);
+  };
+  const page = mount(request, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  tree = await page.settle();
+  const sw = featureSwitches(tree).find(i => i.props.id === 'muse-feature-routines');
+  assert.equal(sw.props.checked, true, 'on by default');
+  assert.match(text(nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(sw))), /^Learn your routines.*repeat a reminder/);
+  sw.props.onChange({target: {checked: false}});
+  tree = await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', routines: false}]);
+  page.unmount();
+});
+
 test('Proactive features card lists only the switches the server lets the page write, and none without writes', async () => {
   for (const [writes, expected] of [[['brief', 'runway'], ['muse-feature-runway']], [['brief'], []], [['start_hour'], []]]) {
     const request = async path => path === '/settings' ? featureData({}, writes) : api()(path);
