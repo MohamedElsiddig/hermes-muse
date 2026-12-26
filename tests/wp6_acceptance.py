@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from contextlib import closing
 from types import SimpleNamespace
@@ -1480,7 +1480,7 @@ def part_image_offer(base):
 
     def create(session, quote, **extra):
         return ui.handle("muse_manage", {"action": "commitment_create", "data": {
-            "what": "Dentist", "quote": quote, "due_at": "2026-12-25", "kind": "reminder", **extra}}, {"kind": "user", "session_id": session})
+            "what": "Dentist", "quote": quote, "due_at": (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d"), "kind": "reminder", **extra}}, {"kind": "user", "session_id": session})
 
     saved = {name: os.environ.pop(name) for name in list(os.environ)
              if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
@@ -1583,7 +1583,7 @@ def part_image_offer(base):
         now += 700
         say("i13", "dentist on Thursday\n@image:/data/p.jpg")
         ctx("i13", "dentist on Thursday\n@image:/data/p.jpg")
-        typed = create("i13", "dentist on Thursday")
+        typed = create("i13", "dentist on Thursday", what="Dentist visit")
         say("i14", cap)
         ctx("i14", cap)
         by_path, by_caption = create("i14", "@image:/data/2026-01-05/upload_x.jpg"), create("i14", "What do you see in this image?")
@@ -1649,11 +1649,11 @@ def part_image_offer(base):
         say("i15", "dentist on Thursday at 3pm")
         ctx("i15", "dentist on Thursday at 3pm")
         say("i15", "Yes")
-        yes = create("i15", "Yes.")
+        yes = create("i15", "Yes.", what="Dentist, Thursday 3pm")
         offered_ref = next(r for r in (k.store.meta("reminder_offers") or {}) if r.startswith("i15:"))
         yes_row = next((c for c in k.store.query("commitment") if c["payload"]["signal_ref"] == offered_ref), None)
         say("i16", "Yes")
-        lone = create("i16", "yes please")
+        lone = create("i16", "yes please", what="Dentist, second visit")
         lone_row = next((c for c in k.store.query("commitment") if c["payload"]["signal_ref"] == adapter.sessions.live_turn("i16")["ref"]), None)
         check("bare yes: a quote that is only an affirmative anchors to the offered message with no quote; with no offer it keeps this turn and no quote; a real phrase is unchanged",
               yes["ok"] and yes_row and yes_row["payload"]["quote"] is None and lone["ok"] and lone_row and lone_row["payload"]["quote"] is None
@@ -1664,7 +1664,7 @@ def part_image_offer(base):
         say("i23", "dentist on Thursday at 3pm")
         ctx("i23", "dentist on Thursday at 3pm")
         say("i23", "Yes at the time")
-        label = create("i23", "Yes, at the time")
+        label = create("i23", "Yes, at the time", what="Dentist, third visit")
         label_row = k.store.get(label["result"]["id"])
         answer_what = create("i23", "Yes at the time", what="Yes at the time")
         upd_what = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": label_row["id"], "what": "Yes at the time"}},
@@ -1681,12 +1681,14 @@ def part_image_offer(base):
               and all(commitments.bare(q) for q in ("yes at the time", "Yes, 1 hour before", "Change time")) and not commitments.bare("dentist at 3"),
               [label, answer_what])
         rows = {}
-        for sid, said, due_at in (("i24", "pay the bill due 27.12.2026", "2026-12-27T00:00"), ("i25", "remind me at midnight to stretch", "2026-12-27T00:00"),
-                                  ("i26", "pay the bill at 1 PM", "2026-12-27T13:00")):
+        day = (datetime.now() + timedelta(days=40)).strftime("%Y-%m-%d")  # ahead of the real clock the surface checks against
+        for sid, said, due_at, what in (("i24", "pay the bill due 27.12.2026", f"{day}T00:00", "Pay the bill"),
+                                        ("i25", "remind me at midnight to stretch", f"{day}T00:00", "Stretch"),
+                                        ("i26", "pay the bill at 1 PM", f"{day}T13:00", "Pay the bill at one")):
             now += 700
             say(sid, said)
             ctx(sid, said)
-            made = create(sid, said, what="Pay the bill", due_at=due_at)
+            made = create(sid, said, what=what, due_at=due_at)
             rows[sid] = made["ok"] and k.store.get(made["result"]["id"])["payload"]
         hour = lambda p: datetime.fromtimestamp(p["due_at"], k.tz()).hour
         check("midnight due: no time words gives 09:00 untimed; 'midnight' in the user's words stays 00:00 timed; 13:00 is unchanged",
@@ -1809,7 +1811,7 @@ def part_v08_offer(base):
               "[Muse reminder offer]" in first_offer and "[Muse reminder offer]" not in reply, reply[-200:])
         ui = surface_mod.Surface(k)
         made = ui.handle("muse_manage", {"action": "commitment_create", "data": {
-            "what": "Renew the license", "quote": "renew the license by Friday", "due_at": "2026-12-25T17:00:00", "kind": "reminder"}},
+            "what": "Renew the license", "quote": "renew the license by Friday", "due_at": (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%dT17:00:00"), "kind": "reminder"}},
             {"kind": "user", "session_id": "owner"})
         k.tick()
         sigs = {e["natural_key"]: e["id"] for e in k.store.query("signal")}
