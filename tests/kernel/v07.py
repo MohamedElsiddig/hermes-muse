@@ -1178,7 +1178,7 @@ def part_v07_meetings(base):
     q = n["payload"]
     done = k.store.query("meeting", natural_key=store_keys.meeting_key("calendar:work", "e1"))[0]
     check("F2 one code-written note for the ended important meeting: text, topic, key, kind tell, ordinary, expires end + 12h, row done",
-          handled == 1 and len(made) == 1 and q["text"] == "\u201cBoard sync\u201d has ended. Any action items or follow-ups from it? Tell me and I'll keep track; no reply needed."
+          handled == 1 and len(made) == 1 and q["text"] == "How did \u201cBoard sync\u201d go? Anything I should keep track of?"
           and q["topic"] == "meeting" and q["kind"] == "tell" and q["priority"] == "ordinary" and q["evidence"] == [done["id"]]
           and n["natural_key"] == store_keys.meeting_notice_key(done["id"], "capture") and n["deadline"] == end + 12 * H
           and not q.get("model_text") and done["state"] == "done" and done["payload"]["capture_notice"] == n["id"], [handled, q])
