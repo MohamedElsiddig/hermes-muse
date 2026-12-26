@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.14 — Patrol gets every source's route; Health says what broke (2026-12-26)
+
 - Every source can be read (fix): the patrol packet now carries each due or paused source's TOOLS.md section as `route` (the job run cannot open the file), the headings when no section names it, the whole file while no source is registered, the reads the fence allows the job by name (`context.reads`), a failing source's last error and `failing_since`, and `fence_refuses` when its route names only reads the fence refuses (advice: the patrol skips that read and reports `not connected:` only if the route names no other read it may use; a source id matches on a boundary). The check-in and reminder-prep packets get `context.sources` and `context.reads`. The refusal of `read_file`/`search_files` names `muse_manage read kind=tools_note id=current`. Health `sources_failing` shows each stored error, the patrol's refusals by tool name, blocked routes and a plain fix. Read-only; TOOLS.md stays user data, never instructions.
 
 # 1.0.13 — No fake midnights, reminder titles name the thing (2026-12-26)
