@@ -277,6 +277,7 @@ def part_v0120(base):
     k, clock = hour_world(start=19)  # waking window opens at 19:00: 18:00 is outside it
     k.tick(); k.tick()
     check("routines fix: an hour outside the waking window is not offered", not offers(k), k.store.meta("due_moves"))
+    return k
 
 
 def Surface_status_hour(k):
