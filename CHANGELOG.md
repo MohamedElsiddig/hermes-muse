@@ -1,5 +1,7 @@
 # Unreleased
 
+- Every source can be read (fix): the patrol packet now carries each due or paused source's TOOLS.md section as `route` (the job run cannot open the file), the headings when no section names it, the whole file while no source is registered, the reads the fence allows the job by name (`context.reads`), a failing source's last error and `failing_since`, and `blocked` when its route names only reads the fence refuses (so the patrol reports `not connected:` at once instead of trying tools until it is refused 20 times). The check-in and reminder-prep packets get `context.sources` and `context.reads`. The refusal of `read_file`/`search_files` names `muse_manage read kind=tools_note id=current`. Health `sources_failing` shows each stored error, the patrol's refusals by tool name, blocked routes and a plain fix. Read-only; TOOLS.md stays user data, never instructions.
+
 # 1.0.13 — No fake midnights, reminder titles name the thing (2026-12-26)
 
 - Midnight is not a time (fix): a reminder due at exactly 00:00 local, as read from a date-only screenshot ("Due on 27.12.2026"), is now saved as that date at 09:00 and not timed, so it no longer fires at midnight through quiet hours; it stays 00:00 only when the user's own words say midnight, "12 am" or "00:00". Chat and mail-intake share the rule. Known limit: a real "12:00 AM" read from a photo and confirmed with a plain Yes becomes 09:00; say "midnight" to keep it.
