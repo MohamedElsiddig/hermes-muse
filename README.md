@@ -124,7 +124,7 @@ Muse reads through whichever tools your Hermes has, so any app whose plugin give
 
 ### Interactive assistant and first-run setup
 
-With `interactive` (on by default) a due reminder, open loop or annual date is checked once, read-only, shortly before it goes: the check-in job fills in the message and ends with the one question that settles it, and any failure sends the plain text as before. On a messaging route Muse asks Hermes to mirror each delivery into that chat, so a reply there ("done", "Friday") is understood. On a new profile the assistant asks about five setup questions once in chat; say "set me up again" to repeat it. `interactive: false` restores the plain behaviour.
+With `interactive` (on by default) a due reminder, open loop or annual date is checked once, read-only, shortly before it goes: the check-in job fills in the message and ends with the one question that settles it, and any failure sends the plain text as before. Bills (renewal reminders) and suggestions are worded the same way; if the reworded text changes a time, date or amount of the plain one, the plain text goes out. Questions come with buttons (a card, or a tap in chat); only a plain-text messaging route adds "Reply yes or no." as a last line. On a messaging route Muse asks Hermes to mirror each delivery into that chat, so a reply there ("done", "Friday") is understood. On a new profile the assistant asks about five setup questions once in chat; say "set me up again" to repeat it. `interactive: false` restores the plain behaviour.
 
 ### The Briefing
 

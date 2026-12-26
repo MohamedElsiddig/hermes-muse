@@ -1,5 +1,10 @@
 # Unreleased
 
+- Day context and hints (feat, foundation for 1.0.17): `calendar_view.span` is the merge the Dashboard month always did, over any window of local dates (`month` is unchanged byte for byte; a test holds a hash of two months), and can add meetings, trips and open-loop checks. `day.context` gives a job run at most 30 rows and 4000 characters of redacted titles with the check-ins' privacy filter (no open loops), and `day.hints` adds up to 5 deterministic sense checks (`short_night`, `away`, `overlap`, `tight`, `stacked`, `unprepared`, `deadline_near`) that only point the model at things and are never shown to the user; a rule offered 10 times in 30 days and never cited rests for 30 days. Not in any packet yet.
+- Facts guard (feat): a reworded prepared reminder replaces the plain one only if it keeps every time, date and amount of it; otherwise the plain text goes out (`prep_fallback:facts`, shown in Health). Renewal reminders (`muse-subscriptions`) and suggestion questions (`muse-commitment-suggestion`) are now prepared like the other reminders.
+- Buttons first (fix): suggestion questions no longer end with "Reply yes or no."; cards and chats answer with buttons (`clarify`), and only a plain-text platform route gets `Reply yes or no.` as a last line. The date in a reminder suggestion reads "on Tue 3 Nov at 14:30"; a price question from mail reads "Is that the right price?".
+- Answers count (fix): once you answer a question on a topic, notices of that topic that went unread before your answer no longer count towards pausing it.
+
 # 1.0.15 — Plain confirmations, no past or duplicate reminders, human briefings, repaired sources retried (2026-12-26)
 
 - Failing sources get a fresh start when their route changes (fix): a source's backoff is now tied to what patrol was given to read it (its TOOLS.md section, the reads the fence allows patrol and the plugin version, kept as `route_fp` on the source). When that changes and the source is still failing, it is checked at the next patrol and its failures count from one again; a `rate_limit:` pause stays, and rows from before are checked once after the upgrade.

@@ -19,7 +19,7 @@
   With `interactive` on, reminders, loops and dates are checked before they go; a failed check sends the plain text.
 - **Soft intention or project**: a hedged intention ("I should…", "maybe…") or a venture/business/product the user
   runs or is building is not a commitment or goal yet. Muse stores it as a suggestion and asks once; record the
-  user's yes or no with `feedback(kind=suggestion)`.
+  user's yes or no with `feedback(kind=suggestion)`. Ask it with `clarify` (Yes / No), never as a typed "reply yes or no".
 - **Interest**: something the user cares about for now (Feed and patrol use it). It lasts 14 days, or until
   `expires`. Only a new mention from the user renews it; an article Muse wrote does not.
 - **Idea**: a suggestion for later. It authorizes nothing until the user accepts it.
