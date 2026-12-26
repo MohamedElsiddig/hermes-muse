@@ -2267,6 +2267,7 @@ def main():
         part_subscription_discovery_chat(Path(tmp) / "k")
         part_v0115_chat(Path(tmp) / "l")
         part_v0123_anchor(Path(tmp) / "m")
+        part_v0123_files(Path(tmp) / "n")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
 
@@ -2294,8 +2295,38 @@ def part_v0123_anchor(base):
 
     plain = accept(pack("meeting:plain"), "chat:1", "Leave for the meeting")
     secret = accept(pack("meeting:secret", private=True, sensitive=True), "chat:2", "Leave for the visit")
-    check("1.0.23 anchor: the reminder accepted on a sensitive private pack is private; on an ordinary pack it is not",
-          secret.get("private") is True and "private" not in plain and plain["origin"] == secret["origin"] == "briefing", [plain, secret])
+    check("1.0.23 anchor: the reminder accepted on a sensitive private pack is private and worded by code; on an ordinary pack it is not",
+          secret.get("private") is True and secret["what"] == "Reminder for your appointment" and plain["what"] == "Leave for the meeting" and "private" not in plain and plain["origin"] == secret["origin"] == "briefing", [plain, secret])
+
+
+def part_v0123_files(base):
+    """1.0.23 on the model surface: the prepared file of a private notice is the user's alone (read by id refused, not listed for a job run), an ordinary
+    notice's file still reads, and the user reads both."""
+    from hermes_muse.kernel import artifacts, notifier
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    prepared = {"kind": "brief", "title": "Visit notes", "body": "Bring your ID and insurance card.", "decision_needed": "Anything else to bring?"}
+
+    def make(key, **extra):
+        e = artifacts.draft(k, key, prepared, text="Your 3 PM: leave by 2.", priority="ordinary", title="t", topic=notifier.MEETING_TOPIC, evidence=["x"], notice_key=key,
+                            extra={"meeting": "prep", **extra}, now=T0)
+        return k.store.get(e["id"])["payload"]["artifact"]["path"].rsplit("/", 1)[-1][:-3]
+
+    secret, plain = make("meeting:s", private=True, sensitive=True), make("meeting:p")
+
+    def read(caller, **d):
+        return ui.handle("muse_manage", {"action": "read", "data": {"kind": "artifact", **d}}, caller)
+
+    jobs = {"cron": CRON_CALL, "child": {**MAIN_CALL, "kind": "child"}, "automation": {**MAIN_CALL, "kind": "automation"}}
+    refused = {n: read(c, id=secret) for n, c in jobs.items()}
+    listed = {n: read(c)["result"]["names"] for n, c in jobs.items()}
+    check("1.0.23 files: a job run cannot read a private notice's prepared file by id, and the listing leaves it out; an ordinary file is unchanged",
+          all(not r["ok"] for r in refused.values()) and all(f"{secret}.md" not in v and f"{plain}.md" in v for v in listed.values())
+          and "insurance" in read(CRON_CALL, id=plain)["result"]["body"], [refused, listed])
+    mine = read(MAIN_CALL, id=secret)
+    check("1.0.23 files: the user reads it, and lists both", mine["ok"] and "insurance" in mine["result"]["body"]
+          and {f"{secret}.md", f"{plain}.md"} <= set(read(MAIN_CALL)["result"]["names"]), mine)
 
 
 def part_v0115_chat(base):

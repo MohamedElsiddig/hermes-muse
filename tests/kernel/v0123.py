@@ -267,6 +267,27 @@ def part_v0123(base):
           and rows(k)[0]["payload"]["title"] == "" and rows(k)[0]["payload"].get("forgotten") is True and one(k.store, "tombstone", rows(k)[0]["natural_key"]) is not None,
           [held, after.get("text"), path.exists(), packs_after])
 
+    # -- W2: a private reminder is in no job input and no text that may go to a shared route -------------------------------------------------------------------
+    from hermes_muse.kernel import brief, checkins, followups, people
+    k, host = world()
+    secret = commitments.add(k, "chat:pv", kind="reminder", what="Leave for your 3 PM appointment", due_at=start - H, timed=True, extra={"private": True}, now=clock[0])
+    other = commitments.add(k, "chat:ov", kind="reminder", what="Call the bank", due_at=start - H, timed=True, now=clock[0])
+    clock[0] = start - H + 60
+    whole = json.dumps([commitments.open_list(k), checkins.gather(k, clock[0]), calendar_view.span(
+        k, datetime(2026, 10, 29).date(), datetime(2026, 10, 30).date(), clock[0]), followups.items(k, clock[0]), packs.related(k, "Leave for your appointment", clock[0]),
+        [e["payload"]["what"] for e in brief._plan(k, clock[0], datetime(2026, 10, 29).date())[1]]], default=str)
+    check("1.0.23 private reminders: open_list, the check-in context, the calendar view, follow-ups, related and the Briefing plan leave a private reminder out and keep an ordinary one",
+          "appointment" not in whole and "Call the bank" in whole, whole[:400])
+    check("1.0.23 private reminders: the nightly maintenance and people ranking inputs leave it out",
+          not any("appointment" in str(x) for x in people.evidence(k, clock[0])) and commitments.shared(other) and not commitments.shared(secret), None)
+
+    # W3: a work event with a health-ish word that is neither in person nor important gets no heads-up
+    k, host = world()
+    see(k, [event("e1", "Diagnostics review", start, mins=20, recurring=True)])
+    clock[0] = start - H
+    k.tick()
+    check("1.0.23 heads-up: a recurring internal 'Diagnostics review' that is not in person gets none", not notes(k, sensitive=True), None)
+
     # -- regression: an ordinary appointment is exactly as in 1.0.22 ---------------------------------------------------------------------------------------------
     k, host = world()
     see(k, [event("e1", "Notary on Elm Street", start, in_person=True)])
