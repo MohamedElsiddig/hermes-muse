@@ -1,5 +1,8 @@
 # Unreleased
 
+- No goals for work already done (feat): when Muse turns a message into a goal overnight, it now also sees the reply that followed. If the reply shows the job was finished, Muse records "done in chat" and creates no goal; a request that failed, is waiting on someone or was put off still becomes a goal.
+- Offer to close a finished goal (feat): when your message, or the assistant's last reply, shows an open goal is finished, the assistant asks once, "Mark '<goal>' as done?" (Not yet / Yes, it's done). Yes closes it with what showed it; Not yet or no answer changes nothing, and it asks again only after the goal has new activity. It is skipped in group chats, background runs and replies to a delivery, with Proactive off, with the topic `goal-done` blocked, and for goals that name a Sensitive person.
+
 # 1.0.8 — Heads-up before a skipped task or event is due (2026-12-26)
 
 - Heads-up before a skipped item is due (feat): a task or event patrol skipped earlier comes back once, about 2 hours before its time, so you get a heads-up near the time. Up to 3 such heads-ups a day are not held by pacing or by the topic's earlier messages; rating the topic Not useful or Stop still stops them, and date-only tasks (no time of day) are not re-offered.

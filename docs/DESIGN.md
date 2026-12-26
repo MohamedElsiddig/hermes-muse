@@ -788,7 +788,10 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    carry `superseded_by`. Code also mines at most 3 workflow opportunities from the last 30 days (recurring findings
    of one fingerprint, noisy skipped or duplicate candidates, failed assignments) as appended items after review
    candidates; the model records or dismisses each one, and a suggestion never changes files, rules or config by
-   itself. Goal proposals (disposed in the last 7 days) are
+   itself. Goal proposals (disposed in the last 7 days) carry the tail (1500 characters) of the assistant reply that followed
+   the message (the same host read the review items use; left out when the read fails or the reply is sensitive), so the model
+   declines work already done in chat ("done in chat: …") and still creates a goal for work that failed, waits or was put off;
+   the reply text is clipped once the packet is answered or expired. They are
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
@@ -1056,6 +1059,15 @@ open-commitments line alone no longer blocks it, and beside an offer that line s
 intake then drops only a hedge (`suggest`) for an offered message (`commitment: skipped`, `offered_in_turn`); an explicit `add`
 is kept, and returns the chat-made row when there is one, so nothing is lost or doubled. Shortcut: an offered message the agent
 never asked about is not captured later.
+
+Goal check (1.0.9): `Hooks.goal_done_hint` calls `companion.goal_done_offer`, which adds one `[Muse goal check]` line to the user's live
+turn when the message or the assistant's last reply sounds finished (`companion.FINISHED`, English wording only) and shares meaningful
+words with exactly one open goal (two words, or one when the goal was born in this conversation; goals a rule made are skipped). The
+model asks once with native clarify "Mark “<title>” as done?" (Not yet, Yes, it's done); on Yes it calls the existing `goal_update
+status=done` with evidence from the conversation, and Not yet or a cancel writes nothing, so a goal still changes only in the user's own
+turn. Gates: `proactive` on, `goal-done` not blocked, not an answer to a delivery or an injected turn, the title not sensitive, no live
+question about the goal, room in the companion budget, and no reminder or subscription offer in the same turn. Each goal is asked once per
+stretch of activity (meta `goal_done_offers`: slug, time and activity time only; 14 days, 200 entries).
 
 Exact-time reminders (v0.9.3): a timed commitment without `prepare` is drafted `commitments.NOTICE_LEAD` (15 minutes) before it is due,
 with `not_before = due_at` in the payload; `notifier.schedule` gates from `max(now, not_before)`, so it stays held until the due time

@@ -253,7 +253,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - 对到期目标给出 assessment 和 progress_note；`done_suggested` 不关闭目标，但必须带 `evidence` 和 `text`，由 `goals.assess` 转成一条决定型通知（键 `goal:<id>:done:<activity_at>`，同一段活动只问一次），用户确认后由主对话带证据关闭；
    - 复盘候选由代码按规则在 72h 窗口内挑选（`review.window` 分页读完整个窗口），从最老的开始，全部进入当晚队列，不设每晚上限。模型的判断中，`agent_gap` 生成 Finding，`friction` 生成带 `tag=friction` 的 Finding（只是建议，不自动改规则或 skill），`latent_need` 生成 Idea；指纹（verdict、tag、首条 `rule:…`）相同的开放 Finding 只留最新一条，旧的由 tick 步骤 `findings`（`review.sweep`）置为 `dismissed` 并用 `superseded_by` 链接；
    - 工作流机会（`kernel/opportunities.py`，详见 DESIGN.md §M48）：只读最近 30 天的 Store 行，不读会话或来源；只是建议：不自动改 skill/rule/偏好/AGENTS.md/DECISIONS.md/配置，不自动建目标或分派，也不发 Notice；键永久唯一；
-   - signal 提案由模型 `create` 或 `decline`（两者都算已处理，不计入 stall）；批次的 run 以 ok/degraded 结束时，代码只给已处理的提案写 `proposed_at`（`packets.close`），之后不再提出，未答的下个周期再提；
+   - signal 提案由模型 `create` 或 `decline`（两者都算已处理，不计入 stall）；批次的 run 以 ok/degraded 结束时，代码只给已处理的提案写 `proposed_at`（`packets.close`），之后不再提出，未答的下个周期再提；**提案带回复（v1.0.9）**：每个提案条目另带 `turn`（`packets.proposal_turn`：经 `sessions.read(turn=True)`（与复盘条目同一次宿主读）取该消息之后的助手回复，脱敏，只留末尾 `TURN_TAIL`（1500）字符；宿主读失败、或回复含 `claims.SENSITIVE` 词或提到 `Sensitive`/读不了页面的人物时不带此字段，模型照旧只凭请求判断）；`prompts/jobs/nightly.md` 要求：回复显示工作已在对话里做完时 `decline` 并写 reason “done in chat: …”，失败、在等别人或推迟的仍 `create`；`packets.clip("nightly")` 在提交或过期后去掉各条目的 `turn`（其余条目文本不变）；
    - 维护（K13-T9，`kernel/maintenance.py`，详见 DESIGN.md §M49）：输入没变就没有条目、不唤醒模型；代码只写 `dreams/alignment/derived/<area>.md`（`claims` 区只写主张），从不写人物/群组页、原生记忆、目标、偏好、规则、DECISIONS.md、skill 或 AGENTS.md；`goals` 区的询问由代码拼文本、走完整门控、整晚最多新起草一条；任何 forget 删除派生文件；
    - 人物排名（`kernel/people.py`，详见 DESIGN.md §M50）：确定性，不推断关系、不落盘；`Sensitive:` 或读不了的页面及提到它们的行不进排名、`context.people` 和维护；排名只决定注意顺序；
    - 回看与敏感页面（K13-W2）：`lookback.turn` 读到的整轮对话提到任一 `Sensitive:`/读不了页面的名字时整轮不提供给 patrol（引用检查仍读原文）；页面目录列不出时同样不提供。patrol `context.recent_user_messages` 照旧不过滤。
@@ -277,6 +277,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
 9. **主会话 hooks**（`hooks.Hooks`，只对 `user` 调用方生效）：
    - `pre_llm_call`（`hooks.pre_turn`，详见 DESIGN.md §M52）：只对用户实时私聊轮次注入，最多 3 项加只读提示行，不缓存；待确认建议、到期承诺和年日行由助手用原生 `clarify` 问一次再按固定映射记录；从不直接建承诺或目标，不向用户提内部 id，不依赖 `/muse`；被动通知仍为纯文本；
    - **对话中陪伴**（K13-T27，决定 D19，`kernel/companion.py`，详见 DESIGN.md §M53）：只对 `user`；群聊、共享会话、thread、automation、子代理和 job run 什么都没有；`proactive: false` 时整块关闭（明确的评分回复仍记录）；只有回答一次 Muse 投递、且该投递恰好一条未评分通知时，代码才记评分；任何异常只丢掉 companion 行。
+   - **目标完成确认**（v1.0.9，`companion.goal_done_offer`，经 `Hooks.goal_done_hint`）：用户的实时消息或助手在本会话的上一条回复听起来已完成（`companion.FINISHED`，只支持英文，nightly 的提案判断不受此限）、且与**恰好一个**开放目标共用有意义的词（至少 2 个，目标就诞生于本会话时 1 个；规则建的目标不算，其执行者负责关闭）时，`pre_llm_call` 追加一行 `[Muse goal check]`，由模型用原生 clarify 问一次“Mark “<title>” as done?”（选项 Not yet / Yes, it's done）；Yes 时调既有的 `goal_update status=done` 并带引自对话的 `evidence`，Not yet 或取消什么都不写，目标状态仍只在用户本人的轮次里带证据改变。门控：`proactive` 为 true、`goal-done` 不在 `blocked_topics`、不是对 Muse 投递的回复、不是宿主注入的轮次、标题没有敏感词且没有提到 `Sensitive`/读不了页面的人物、该目标没有在途或 7 天内送达的询问、放得进 `BUDGET`；同一轮提醒提议或订阅提议已出现时不加（每轮一个 clarify）。每个目标每段活动（`goals.activity`）只问一次：`meta.goal_done_offers[<slug>]={at, activity}`（只有 ID 和时间，14 天、最多 200 条，忙时不写即不问）。指令在行里，`prompts/system.md` 不变。
    - `post_tool_call` 把原生 memory 写入的 failed/staged 结果交给 `receipts.record`：`host.sessions.memory_result` 区分待批（staged，含 `pending_id` 和审批命令）、容量已满（capacity）、参数错误（invalid）、配置关闭（disabled）和其他；`receipts.explain` 说清原因和下一步，staged 要说明怎么批准、整理后是否仍有效（add 有空间就能批准；patch/remove 钉在匹配时的条目上，条目变了就被拒绝）；
    - 例外：`pre_tool_call` 和 `post_tool_call` 对 Muse 自己的 intake run（hook 的 `task_id` 以 `cron:<memory-upkeep 的 job id>:` 开头，`host.sessions.run_of`；不读会话行）执行流程 1 的记忆整理守卫和记录；
    - `post_llm_call` 在后台运行一次 tick；用户静默 5 分钟后，满足 `intake.quiet_wake` 时唤醒 `memory-upkeep`，每天最多 3 次；
@@ -384,6 +385,7 @@ Hermes 宿主
 | `muse/installed.json` | 最后一次完成的安装的指纹 | `install` 写；`cutover rollback` 删 |
 | `muse/backup/cron-prompts-0.3.json` | 首次刷新前的 0.3.x job prompt，供回滚恢复 | `install.backup_prompts`，只写一次 |
 | `muse/install.json` | 0.3.x 写的安装记录；v2 只在迁移 watch 时读取 | 只读 |
+| `meta.goal_done_offers`（`state-v2.db` 内） | 每个目标最近一次“标记完成？”提问 `{slug: {at, activity}}`，只有 ID 和时间 | `kernel/companion.py`（goal_done_offer） |
 | `meta.setup`、`meta.attach_set`（`state-v2.db` 内） | 首次设置的状态 `{state, at, session, revision}`；Muse 是否设过 `muse-deliver` 的 `attach_to_session` | `kernel/companion.py`（setup_line）、`kernel/notifier.py`（sync_attach） |
 | `meta.background_model`（`state-v2.db` 内） | 后台模型的记录 `{model, provider, set:{job id:[model, provider]}, hand:[job id], cleared:[job id], failed:[cron key], since, jobs}`：Muse 设过哪些 job、哪些被用户手设而跳过、哪些宿主未接受 | `kernel/bgmodel.py`；Health 只读 |
 | `muse/health.json` | 健康报告，原子替换写入 | 只有 Health 写 |
