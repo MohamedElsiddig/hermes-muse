@@ -5,7 +5,7 @@ a declined one is `cancelled`, a forgotten one is never kept again). Between 75 
 meeting the patrol is offered it as a `meeting` item (at most twice) and answers `send`, with a prepared file, or `skip`;
 the notice is paced like a scheduled check-in. When it has ended, the `meetings` tick step sends one question written by code
 with three buttons (All good, Need a follow-up, Not now: `offers.after`). Only counts are kept about the
-attendees, never names; a title that is Sensitive, or names a hidden person, is neither kept nor offered.
+attendees, never names; a title that names a hidden person is neither kept nor offered, and a title that is Sensitive is kept only for the exception below.
 
 One exception (1.0.23, owner decision OD-B): the user's own in-person appointment whose title is only word-Sensitive (a health
 visit) keeps its row, flagged `sensitive`, and is the one thing a job run may see by title: its patrol pack item (`_own`). Its
@@ -303,7 +303,7 @@ def heads_up(k, now):
     except ValueError:  # invalid preferences hold every notice anyway
         return 0
     rows = [e for e in k.store.query("meeting", state="upcoming") if e["payload"].get("sensitive") and e["payload"]["prep_notice"] is None
-            and e["payload"]["prep_offers"] == 0 and e["payload"]["start"] - LEAD <= now <= e["payload"]["start"] - LAST]
+            and e["payload"]["prep_offers"] == 0 and (e["payload"].get("in_person") or important(e["payload"])) and e["payload"]["start"] - LEAD <= now <= e["payload"]["start"] - LAST]
     own, tz, n = _own(k, False) if rows else None, k.tz(), 0
     for candidate in rows:
         with k.store.atomic():

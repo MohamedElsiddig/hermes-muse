@@ -80,7 +80,7 @@ def _reminder_items(k, first, after, now, tz):
     for e in k.store.query("commitment", state="open"):
         p = e["payload"]
         at = p.get("due_at")
-        if p.get("forgotten") or type(at) not in (int, float):
+        if p.get("forgotten") or p.get("private") or type(at) not in (int, float):
             continue
         repeat, series = p.get("repeat"), []
         while len(series) < STEPS and datetime.fromtimestamp(at, tz).date() < after:

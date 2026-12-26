@@ -127,7 +127,7 @@ def _tally(heading, titles):
 
 def _recent(k, kind, state, now):
     return [_label(e["payload"].get("what") or e["payload"].get("title") or "(untitled)")
-            for e in k.store.query(kind, state=state, since=now - WEEK) if not e["payload"].get("forgotten")]
+            for e in k.store.query(kind, state=state, since=now - WEEK) if not e["payload"].get("forgotten") and not e["payload"].get("private")]
 
 
 def _ahead(k, now, tz, today):
@@ -159,7 +159,8 @@ def _plan(k, now, today):
     """(meta, overdue) of today's plan: the candidates are written once per plan day however many Briefings are built at once.
     `ignored` counts the plan days in a row whose Briefing went out and was never answered in the chat (the plan line then shows once)."""
     overdue = sorted((e for e in k.store.query("commitment", state="open")
-                      if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now and not e["payload"].get("forgotten")),
+                      if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now and not e["payload"].get("forgotten")
+                      and not e["payload"].get("private")),
                      key=lambda e: (e["payload"]["due_at"], e["id"]))
     with k.store.atomic():
         meta = k.store.meta(FOCUS) or {}

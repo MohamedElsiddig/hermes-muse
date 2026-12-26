@@ -162,7 +162,7 @@ def evidence(k, now):
                      key=lambda e: (e["payload"]["created"], e["id"]), reverse=True)[:SIGNALS]
     out = [(f"signal:{e['id']}", "mention", redact(e["payload"]["excerpt"])) for e in signals]
     out += [(f"loop:{e['id']}", "loop", redact(e["payload"].get("what") or ""))
-            for e in k.store.query("commitment", state="open")]
+            for e in k.store.query("commitment", state="open") if not e["payload"].get("private")]
     today = datetime.fromtimestamp(now, k.tz()).date()
     for e in k.store.query("annual_date", state="active"):
         p = e["payload"]

@@ -146,7 +146,7 @@ def goal_rows(k, now, found, seen):
         return [], set()
     ok = claims.offerable(k)
     inputs, atoms = entries((
-        ("commitments", texts(secret, [str(e["payload"].get("what") or "") for e in k.store.query("commitment", state="open")], 800)),
+        ("commitments", texts(secret, [str(e["payload"].get("what") or "") for e in k.store.query("commitment", state="open") if not e["payload"].get("private")], 800)),
         ("claims", texts(secret, [" ".join(e["payload"][f] for f in claims.LIMITS)
                                   for e in k.store.query("claim", state="active")
                                   if e["payload"]["source_type"] == "user_stated" and ok(e)], 800))))

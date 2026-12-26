@@ -89,7 +89,7 @@ def gather(k, now):
         return not view(e)["payload"].get("hidden")
 
     out = {}
-    commits = [e for e in k.store.query("commitment", state="open") if e["payload"].get("due_at")
+    commits = [e for e in k.store.query("commitment", state="open") if e["payload"].get("due_at") and commitments.shared(e)
                and f"commitment:{e['id']}" not in seen and clear(e["payload"].get("what") or "")]
     out["overdue"] = [{"ref": f"commitment:{e['id']}", "what": line(e["payload"].get("what")), "due_at": e["payload"]["due_at"]}
                       for e in commits if e["payload"]["due_at"] <= now]

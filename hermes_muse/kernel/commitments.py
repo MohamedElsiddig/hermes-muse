@@ -702,7 +702,7 @@ def _notify(k, e, text, flag, now, *, prepared=None, extra=None):
     key = keys.commitment_notice_key(e["id"], p["due_at"])
     args = dict(text=text, priority="ordinary", title="Reminder", notice_key=key, topic=notifier.COMMITMENT_TOPIC, kind="tell",
                 evidence=[f"commitment:{e['id']}"], now=now,
-                extra={**({"on_time": True} if p.get("timed") else {}), "prepared": flag, **(extra or {})})
+                extra={**({"on_time": True} if p.get("timed") else {}), **({"private": True} if p.get("private") else {}), "prepared": flag, **(extra or {})})
     if prepared is None:
         return notifier.draft(k, **args)
     from . import artifacts
@@ -868,9 +868,15 @@ def expire(k, now):
     return moved
 
 
+def shared(e):
+    """Whether a job run, or a text that may go to a shared route, may name this commitment: not a private one (1.0.23, a reminder made from a
+    sensitive appointment). The one predicate every such reader uses."""
+    return not e["payload"].get("private")
+
+
 def open_list(k):
     """Open commitments for the intake packet context: id, what and due_at as profile-local ISO 8601 (or None)."""
-    rows = sorted(k.store.query("commitment", state="open"),
+    rows = sorted((e for e in k.store.query("commitment", state="open") if shared(e)),
                   key=lambda e: (e["payload"].get("due_at") is None, e["payload"].get("due_at") or 0, e["id"]))
     tz = k.tz()
     return [{"id": e["id"], "what": (e["payload"].get("what") or "")[:WHAT_MAX],

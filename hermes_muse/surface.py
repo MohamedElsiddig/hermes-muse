@@ -595,9 +595,10 @@ class Surface:
                     "what": twin["payload"].get("what"), "confirm": commitments.confirm(twin["payload"], self.k.tz(), self.now()),
                     "note": "an open reminder already covers this, so nothing new was created; tell the user it is already set "
                             "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
-        e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
-                            timed=timed, extra={**commitments.extras(d, due, self.k.tz()),
-                                                **({"private": True} if (self.k.store.get(turn.get("briefing") or "") or {}).get("payload", {}).get("sensitive") else {})},
+        private = bool((self.k.store.get(turn.get("briefing") or "") or {}).get("payload", {}).get("sensitive"))  # code-derived from the anchoring notice
+        e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what="Reminder for your appointment" if private else d["what"],
+                            quote=turn.get("quote", d["quote"]), due_at=due,
+                            timed=timed, extra={**commitments.extras(d, due, self.k.tz()), **({"private": True} if private else {})},
                             origin=turn.get("origin", "chat"), now=self.now())
         if turn.get("briefing") and not before:
             companion.briefing_used(self.k, turn["briefing"], turn["origin"])
@@ -832,11 +833,18 @@ class Surface:
             raise KeyError(f"unknown {kind} {entity_id!r}; list them with read(kind={kind})")
         return e
 
+    def private_files(self):
+        """Paths of the prepared files of private notices (never for a job run)."""
+        return {(e["payload"].get("artifact") or {}).get("path") for e in self.k.store.query("notice", contains='"artifact"') if e["payload"].get("private")}
+
     def read_content(self, kind, d, user=True):
         if not d.get("id") and kind in ("note", "dream", "goal_file", "artifact"):
             base = {"note": "memory", "dream": "dreams", "goal_file": goals.ROOT, "artifact": "artifacts"}[kind]
-            return {"kind": kind, "names": self.files.names(base)[-(d.get("limit", 25)):]}
+            hidden = {p.rsplit("/", 1)[-1] for p in self.private_files()} if kind == "artifact" and not user else set()
+            return {"kind": kind, "names": [n for n in self.files.names(base) if n not in hidden and f"{n}.md" not in hidden][-(d.get("limit", 25)):]}
         rel = content_path(kind, d.get("id") or "current")
+        if kind == "artifact" and not user and rel in self.private_files():  # a private notice's file is for the user alone
+            raise PermissionError("this file belongs to a private notice; a job run cannot read it")
         if kind == "artifact" and not user and any(  # a draft's body and recipients are for the user alone
                 "draft" in ((e["payload"].get("card")) or {}) and (e["payload"].get("artifact") or {}).get("path") == rel
                 for e in self.k.store.query("notice", contains=rel)):

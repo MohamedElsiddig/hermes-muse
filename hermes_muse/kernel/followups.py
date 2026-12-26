@@ -114,7 +114,7 @@ def _commitment_items(k, now):
     rows = []
     for e in k.store.query("commitment", state="open"):
         p, due = e["payload"], e["payload"].get("due_at")
-        if p.get("forgotten") or (due is not None and due > now + WINDOW) or (due is None and p.get("created", now) < now - commitments.UNDATED):
+        if p.get("forgotten") or p.get("private") or (due is not None and due > now + WINDOW) or (due is None and p.get("created", now) < now - commitments.UNDATED):
             continue
         rows.append(_row(e, p.get("what"), due))
     return rows
