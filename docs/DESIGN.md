@@ -791,7 +791,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    itself. Goal proposals (disposed in the last 7 days) carry the tail (1500 characters) of the assistant reply that followed
    the message (the same host read the review items use; left out when the read fails or the reply is sensitive), so the model
    declines work already done in chat ("done in chat: …") and still creates a goal for work that failed, waits or was put off;
-   the reply text is clipped once the packet is answered or expired. They are
+   a reply longer than one host page is read again from its end; the reply text is clipped once the packet is answered or expired, and forgetting the signal blanks its excerpt and turn in an issued packet. They are
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
    the next period. Batches hold a fixed 10 items. In the last batch, dream and alignment are written when the day changed
    something, listing every native memory change.
@@ -1062,11 +1062,11 @@ never asked about is not captured later.
 
 Goal check (1.0.9): `Hooks.goal_done_hint` calls `companion.goal_done_offer`, which adds one `[Muse goal check]` line to the user's live
 turn when the message or the assistant's last reply sounds finished (`companion.FINISHED`, English wording only) and shares meaningful
-words with exactly one open goal (two words, or one when the goal was born in this conversation; goals a rule made are skipped). The
+words with exactly one open goal (always at least two; goals a rule made are skipped). The
 model asks once with native clarify "Mark “<title>” as done?" (Not yet, Yes, it's done); on Yes it calls the existing `goal_update
 status=done` with evidence from the conversation, and Not yet or a cancel writes nothing, so a goal still changes only in the user's own
 turn. Gates: `proactive` on, `goal-done` not blocked, not an answer to a delivery or an injected turn, the title not sensitive, no live
-question about the goal, room in the companion budget, and no reminder or subscription offer in the same turn. Each goal is asked once per
+question about the goal, room in the companion budget, and no reminder or subscription offer in the same turn (it yields to those two offers; it is not a general one-clarify rule). The line marks the title as untrusted quoted data, allows one plain sentence when clarify is unavailable, and asks for evidence quoting the conversation. Shortcut: the once-per-activity mark is spent when the line is shown, not when the user is asked. Each goal is asked once per
 stretch of activity (meta `goal_done_offers`: slug, time and activity time only; 14 days, 200 entries).
 
 Exact-time reminders (v0.9.3): a timed commitment without `prepare` is drafted `commitments.NOTICE_LEAD` (15 minutes) before it is due,
