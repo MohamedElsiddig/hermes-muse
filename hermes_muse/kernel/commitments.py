@@ -228,7 +228,7 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
         if moved and changed and due_clean is not UNSET:
             withdraw_notices(k, entity_id, "commitment:updated", now)
         if moved and due_clean is not UNSET and payload["timed"] and not p.get("timed") and not series and p.get("due_at") is not None:
-            _moved(k, entity_id, new_due, now)
+            _moved(k, entity_id, p["due_at"], new_due, now)
         if moved:
             _acted(k, entity_id, now)
         return moved
@@ -421,8 +421,15 @@ def learned_hour(k):
     return (k.store.meta("reminder_hour") or {}).get("hour")
 
 
-def _moved(k, entity_id, due, now):
-    """A date-only reminder was moved to a time of day: keep its id and local hour (nothing else) for 30 days, so routines can see a habit."""
+def _moved(k, entity_id, old, due, now):
+    """A date-only reminder was moved to a time of day: keep its id and local hour (nothing else) for 30 days, so routines can see a habit.
+    Only a move within the same day and more than 2 hours ahead counts (a snooze or a move to another day is not a habit), and nothing is kept while the routines switch is off."""
+    day = lambda t: datetime.fromtimestamp(t, k.tz()).date()  # noqa: E731
+    try:
+        if not preferences(k.home)["routines"] or day(old) != day(due) or due - now <= 2 * H:
+            return
+    except ValueError:
+        return
     kept = [m for m in (k.store.meta("due_moves") or []) if m["at"] > now - 30 * D][-49:]
     k.store.set_meta("due_moves", [*kept, {"at": now, "id": entity_id, "hour": datetime.fromtimestamp(due, k.tz()).hour}])
 

@@ -138,8 +138,8 @@ def _forget_commitment(k, e, now):
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
-    for s in store.query("suggestion", state="pending"):  # a repeat offer made from this reminder goes with it
-        if s["payload"].get("kind") == "routine" and commitments._same(s["payload"].get("what")) == commitments._same(e["payload"].get("what")):
+    for s in store.query("suggestion"):  # every repeat offer made from this reminder goes with it, whatever its state, and its sent question
+        if s["payload"].get("kind") == "routine" and not s["payload"].get("forgotten") and "repeat" in s["payload"] and commitments._same(s["payload"].get("what")) == commitments._same(e["payload"].get("what")):
             _forget_suggestion(k, s, now)
     commitments.withdraw_notices(k, e["id"], "forget", now)
     _forget_drawn(k, f"commitment:{e['id']}", now, brief._label(e["payload"].get("what")))

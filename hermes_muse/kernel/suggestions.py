@@ -258,6 +258,12 @@ def accept(k, id, *, now, mark=None):
                 withdraw_notices(k, id, "suggestion:accepted", now)
                 return moved
             if p.get("kind") == "routine":
+                twin = routines.duplicate(k, p)
+                if twin:  # the reminder became a series some other way meanwhile: no second one
+                    moved = patch(k.store, id, "dismissed", expect=("pending",), reason="suggestion:duplicate_commitment",
+                                  payload={"outcome": "dismissed", "reason": "duplicate_commitment", "duplicate_of": twin["id"], **extra}, now=now)
+                    withdraw_notices(k, id, "suggestion:duplicate_commitment", now)
+                    return moved
                 moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
                               payload={"outcome": "accepted", **routines.accept(k, e, now), **extra}, now=now)
                 withdraw_notices(k, id, "suggestion:accepted", now)

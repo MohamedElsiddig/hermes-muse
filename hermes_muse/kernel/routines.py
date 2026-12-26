@@ -19,6 +19,7 @@ D = 86400
 MIN = 3
 WINDOW, RECENT, MOVES = 90 * D, 45 * D, 30 * D
 CAP, PAUSE = 7 * D, 30 * D
+SPAN = 14  # days a habit must stretch over (or be finished MIN times)
 SPREAD = 0.2
 DEFAULT_HOUR = 9  # what a date-only reminder gets until a learned hour is accepted
 
@@ -48,8 +49,8 @@ def repeats(k, now):
     ok, tz, groups = claims.offerable(k), k.tz(), defaultdict(list)
     for e in k.store.query("commitment"):
         p = e["payload"]
-        if p.get("what") and not p.get("forgotten") and p.get("due_at") is not None and p["due_at"] >= now - WINDOW:
-            groups[commitments._same(p["what"])].append(p)
+        if e["state"] != "dropped" and p.get("what") and not p.get("forgotten") and p.get("due_at") is not None and p["due_at"] >= now - WINDOW:
+            groups[commitments._same(p["what"])].append({**p, "_state": e["state"]})  # a dropped reminder was not wanted: it is no habit
     found = []
     for rows in groups.values():
         rows.sort(key=lambda p: p["due_at"])
@@ -59,26 +60,32 @@ def repeats(k, now):
             continue
         if claims.sensitive(what) or not ok(claims.loop_view({"what": what})):
             continue  # a sensitive or hidden-person reminder is never offered (None while the pages cannot be read: no too)
-        repeat = rhythm(days[-6:])
+        window = days[-6:]
+        if (window[-1] - window[0]).days < SPAN and sum(p["_state"] == "done" for p in rows) < MIN:
+            continue  # a few days in a row of re-setting is not a routine, unless the user finished it each time
+        repeat = rhythm(window)
         if repeat:
             last = datetime.fromtimestamp(rows[-1]["due_at"], tz)
             day = repeat.pop("day", None)
             if day:
                 last = last.replace(day=min(day, monthrange(last.year, last.month)[1]))
             found.append({"what": what, "repeat": repeat, "due_at": last.timestamp(), "timed": bool(rows[-1].get("timed")),
-                          "times": len(days), "day": last.day, "weekday": last.weekday()})
+                          "times": len(window), "day": last.day, "weekday": last.weekday()})
     return sorted(found, key=lambda f: (-f["times"], f["what"]))
 
 
-def hour_habit(k, now):
-    """The local hour (not the default) date-only reminders were moved to 3+ times in 30 days within an hour of each other, or None."""
+def hour_habit(k, now, prefs):
+    """The local hour (not the default) date-only reminders were moved to 3+ times in 30 days within an hour of each other and that falls
+    inside the waking window, or None."""
     hours = [m["hour"] for m in (k.store.meta("due_moves") or []) if m["at"] > now - MOVES]
     near = max(range(24), key=lambda h: (sum(abs(x - h) <= 1 for x in hours), -h))
     close = [x for x in hours if abs(x - near) <= 1]
     if len(close) < MIN:
         return None
     hour = Counter(close).most_common(1)[0][0]
-    return None if hour == DEFAULT_HOUR or hour == commitments.learned_hour(k) else hour
+    start, end = prefs["start_hour"], prefs["end_hour"]
+    awake = start <= hour < end if start <= end else hour >= start or hour < end
+    return None if hour == DEFAULT_HOUR or hour == commitments.learned_hour(k) or not awake else hour
 
 
 def _offer(k, pattern_text, fields, now):
@@ -106,8 +113,14 @@ def tick(k, now):
     for f in repeats(k, now):
         if _offer(k, pattern(f["what"], f["repeat"]), {"what": f["what"], "repeat": f["repeat"], **{x: f[x] for x in ("due_at", "timed", "times", "day", "weekday")}}, now):
             return 1
-    hour = hour_habit(k, now)
-    return 1 if hour is not None and _offer(k, f"hour|{hour}", {"hour": hour}, now) else 0
+    hour = hour_habit(k, now, prefs)
+    if hour is None:
+        return 0
+    same = [e for e in k.store.query("suggestion") if e["payload"].get("kind") == "routine" and e["payload"].get("hour") == hour]
+    if any(e["state"] != "accepted" for e in same):
+        return 0  # asked before and not accepted (no, pending, expired, forgotten): never again
+    # an accepted hour that was reset (learned_hour is unset) may be offered again, under a new key
+    return 1 if _offer(k, f"hour|{hour}" + (f"|{len(same)}" if same else ""), {"hour": hour}, now) else 0
 
 
 def dismissed(k, now):
@@ -122,6 +135,12 @@ def reset(store):
     """Reset learning: forget the learned hour, the moves it came from and any pause (answers already given stay)."""
     for name in ("reminder_hour", "due_moves", "routines"):
         store.set_meta(name, None)
+
+
+def duplicate(k, p):
+    """The open reminder of the same name that is already a series, if a repeat offer would only make a second one."""
+    return next((c for c in k.store.query("commitment", state="open") if "repeat" in p and c["payload"].get("repeat")
+                 and commitments._same(c["payload"].get("what")) == commitments._same(p["what"])), None)
 
 
 def accept(k, e, now):
