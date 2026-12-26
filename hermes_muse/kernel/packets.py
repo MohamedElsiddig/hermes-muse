@@ -391,6 +391,9 @@ def proposal_turn(k, pointer, ok):
     sensitive or names a person on a Sensitive page): the same host read the review items use."""
     page = k.adapter.sessions.read(pointer, 0, READ_MAX, turn=True) if pointer else {}
     reply = (page.get("text") or "").partition("\n\nassistant: ")[2] if page.get("available") else ""
+    if reply and page.get("more"):  # a long turn: its end is on a later page, which starts mid-reply
+        page = k.adapter.sessions.read(pointer, max(0, page["total"] - 2 * TURN_TAIL), READ_MAX, turn=True)
+        reply = (page.get("text") or "") if page.get("available") else ""
     if not reply or claims.sensitive(reply) or ok({"payload": {"subject": reply, "private": None}}) is not True:
         return ""
     return reply[-TURN_TAIL:]
