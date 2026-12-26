@@ -227,7 +227,7 @@ def _refusal_fix(tool, reason):
 
 def source_causes(store, failing, now):
     """Per failing source its stored error and hours failing, then what the patrol was refused in the last day by tool name,
-    its route the fence would refuse (`blocked`, set when the patrol packet was built), and the plain fixes."""
+    its route the fence would refuse (`fence_refuses`, set when the patrol packet was built), and the plain fixes."""
     detail = [f"{s['natural_key']}: {redact(str(s['payload'].get('error') or 'no error stored'))[:120]}"
               f" (failing {max(0, int((now - (s['payload'].get('failing_since') or s['payload'].get('last_checked') or now)) // H))}h)"
               for s in failing]
@@ -237,8 +237,8 @@ def source_causes(store, failing, now):
         count[(r["tool"], r["reason"])] += r["count"]
     top = count.most_common(5)
     packets_ = [p for p in store.query("packet", since=now - 6 * H) if p["payload"].get("job") == "patrol"][:1]  # newest first
-    block = {r["source_id"]: r["blocked"] for p in packets_ for n in ("sources_due", "sources_paused")
-             for r in (p["payload"].get("context") or {}).get(n, ()) if r.get("blocked")}
+    block = {r["source_id"]: r["fence_refuses"] for p in packets_ for n in ("sources_due", "sources_paused")
+             for r in (p["payload"].get("context") or {}).get(n, ()) if r.get("fence_refuses")}
     names = {s["natural_key"] for s in failing}
     notes = [f"{i}: {redact(b)}" for i, b in block.items() if i in names]
     fixes = sorted({f for (t, why), _ in top if (f := _refusal_fix(t, why))})
@@ -246,7 +246,7 @@ def source_causes(store, failing, now):
     if top:
         text += ". Patrol refused in 24h: " + ", ".join(f"{t} x{c}" for (t, _), c in top)
     if notes:
-        text += ". Route not allowed: " + "; ".join(notes)
+        text += ". Route the fence refuses: " + "; ".join(notes)
     return text, fixes
 
 

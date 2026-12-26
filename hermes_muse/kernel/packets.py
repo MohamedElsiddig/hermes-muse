@@ -509,7 +509,7 @@ def clip(job, payload):
         return {"items": recheck.clipped(payload)}
     if job == "checkin":
         return {"context": checkins.clipped(payload), "items": checkins.clipped_items(payload)}
-    if job == "patrol":  # the TOOLS.md text it carried goes; the rows, `blocked` and the error stay for Health
+    if job == "patrol":  # the TOOLS.md text it carried goes; the rows, `fence_refuses` and the error stay for Health
         return {"items": lookback.clipped(payload["items"]), **({"context": routes.clipped(payload["context"])} if payload.get("context") else {})}
     if job == "nightly":  # a proposal keeps no reply text
         return {"items": [{k: v for k, v in i.items() if k != "turn"} for i in payload["items"]]}
