@@ -76,6 +76,8 @@ from kernel.v0115 import part_v0115  # noqa: E402
 PARTS = (*PARTS, ("v0115", part_v0115))
 from kernel.v0116 import part_v0116  # noqa: E402
 PARTS = (*PARTS, ("v0116", part_v0116))
+from kernel.v0117 import part_v0117  # noqa: E402
+PARTS = (*PARTS, ("v0117", part_v0117))
 
 
 def main(only=()):

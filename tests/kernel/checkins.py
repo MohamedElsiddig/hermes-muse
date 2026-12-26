@@ -242,10 +242,10 @@ def part_checkins(base):
     pk, item = packet(k)
     ctx = pk["context"]
     check("K13-T26 a goal or commitment another notice already names is not a check-in finding; what is free still is",
-          [g["ref"] for g in ctx.get("goals", ())] == [other] and not ctx.get("overdue") and f"commitment:{c['id']}" not in json.dumps(ctx)
-          and slug not in json.dumps(ctx), ctx)
-    check("K13-T26 the check-in never reads conversations: no transcript, look-back or open-loop data",
-          not {"transcript_tail", "lookback", "recent_user_messages", "open_loops"} & set(ctx) and '"excerpt":' not in json.dumps(pk), sorted(ctx))
+          [g["ref"] for g in ctx.get("goals", ())] == [other] and not ctx.get("overdue") and slug not in json.dumps(ctx)
+          and f"commitment:{c['id']}" not in json.dumps({n: v for n, v in ctx.items() if n not in ("day", "hints")}), ctx)  # 1.0.17: the day is its own list
+    check("K13-T26 the check-in reads no transcript and no look-back or open-loop data (1.0.17: only the user's own recent messages, none in this world)",
+          not {"transcript_tail", "lookback", "open_loops"} & set(ctx) and '"excerpt":' not in json.dumps(pk), sorted(ctx))
     k, clock, host = world("brief", brief=True)
     goals.create(k, title="Brief goal", criteria="c", now=day - D + 7 * H, by="user", session_id="s4", extra={"deadline": day + 6 * H})
     at(k, clock, 7, 30)
