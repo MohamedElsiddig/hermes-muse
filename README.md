@@ -22,6 +22,7 @@ It is built on what Hermes already has (sessions, cron, delivery, delegation, na
 
 **One Briefing**
 - A morning Briefing, with optional midday and evening ones, lists what is due, waiting and coming up from Muse's own records, and with live sources on it adds what your mail, calendar and reminders show. **Brief me now** asks for one right away.
+- Connecting the dots: the morning and evening Briefings also look at the next day and a half (bills, reminders, trips and meetings Muse knows, plus what you told it in chat) and point out what collides, such as a late landing before an early meeting or a bill falling due while you are away. Each finding is one sentence in your language that ends in an offer you can accept with a tap (a reminder, moving one); Muse never offers to send, book or pay. The ponder runs use the same view but do not repeat what the Briefing already said.
 - Weekly plan: one day a week the morning Briefing adds what you did, what slipped and the next 7 days, with up to five numbered focus picks you choose by replying "focus 1 4 5".
 - Calendar guard (overlaps, back-to-back days, no break before an important meeting) and a check-list watch (up to 10 readings compared with limits you set). Both only tell you; your calendar is never changed.
 

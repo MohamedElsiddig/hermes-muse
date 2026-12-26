@@ -23,6 +23,8 @@ annual dates and suggestions, a Renewals line for subscriptions renewing in the 
 hours and `blocked_topics` still apply. The Follow-ups line lets the user answer "1 done" or "2 snooze"
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
 
+The morning and evening Briefings connect the coming day and a half (the bills, reminders, trips and meetings Muse knows, what the user said in chat) in the live part: the delivered Briefing may end findings in offers; see [proactivity](proactivity.md). When the user answers one, act on a yes and otherwise ask with `clarify` buttons.
+
 With `briefing_live` on (the default for a new Briefing; a user who only had the daily brief stays code-only) the
 `daily-checkin` job reads the user's live sources first and its findings follow the opener, then one line of what could not be checked ("Couldn't check: Mail (not connected)", written by code from the failing sources) and what it reported reading ("Checked: Home, Tasks"). Name sources the way the user does (their TOOLS.md headings), never `mail:work`. If it does
 not answer in 20 minutes, or the job is off, the Store's part goes alone. Nothing needs the user: nothing is sent, unless
