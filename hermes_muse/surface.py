@@ -181,7 +181,7 @@ MAIN = {  # action: (kind, summary, data schema)
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
                               repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
-    "subscription_create": ("write", "Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.",
+    "subscription_create": ("write", "Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price; after an image offer for an image they sent, quote may be exactly 'image', the price and dates then being what you read and they confirmed): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.",
                              obj(["name", "amount", "interval_count", "interval_unit", "next_date", "quote"], quote=QUOTE, **SUBSCRIPTION)),
     "subscription_update": ("write", "Change a subscription for the user: any of the create fields, or state alone (active, paused or cancelled; active moves a passed renewal date forward). Forget it with forget. Same rules as subscription_create.",
                             obj(["id"], id=ID, state=enum(*subscriptions.STATES), quote={**QUOTE, "description": "needed with amount: " + QUOTE["description"]}, **SUBSCRIPTION)),
@@ -607,6 +607,8 @@ class Surface:
         just the number, and only as the answer to a mail suggestion that is waiting for its price, in the profile's own currency."""
         if not d.get("quote"):
             raise bad("data.quote", "is required: the user's own words that state the price")
+        if bare and self.own_turn(call, d["quote"], "quote", anchor=True).get("quote") is None and d["quote"].strip().casefold() == "image":
+            return  # the image they sent and confirmed in the offer: the price is what the model read and repeated, no quote kept
         self.own_turn(call, d["quote"], "quote")
         if not subscriptions.amount_in(d["quote"], d.get("amount")) and not (
                 bare and subscriptions.bare_number(d["quote"], d.get("amount")) and suggestions.awaiting_price(self.k, d.get("name"), d.get("currency"))):
