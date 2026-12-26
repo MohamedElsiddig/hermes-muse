@@ -115,10 +115,31 @@ def part_v0122(base):
     check("1.0.22 chat answer: the reminder is made once and its id comes back for the rename; a repeat is unchanged without one",
           got["result"] == "recorded" and rid == made(k)[0]["id"]
           and records.feedback(k, k.store.get(nid), "answered", choice="Need a follow-up", now=clock[0])["result"] == "unchanged" and len(made(k)) == 1, got)
+    check("1.0.22 anchor: an after-question is never offered as a Briefing anchor, but the line still shows only once",
+          companion.briefing_anchor(k, "bot", clock[0] + 70) is None and companion.offers_line(k, "bot", "hm", history, clock[0] + 80) is None, None)
     commitments.update(k, rid, what="Send Acme the revised quote", now=clock[0])
     r = k.store.get(rid)["payload"]
     check("1.0.22 rename: the model names the follow-up with no quote; the day and the date-only time stay", r["what"] == "Send Acme the revised quote"
           and r["due_at"] == TOMORROW + 9 * H and r["timed"] is False, r)
+
+    # -- a twin is not a new reminder: no `reminder` id comes back for it ------------------------------------------------------------------------------------------
+    k, home = world()
+    see(k, [event("e1", "Q3 planning with Acme", start)])
+    clock[0] = end + 60
+    commitments.add(k, "chat:twin", kind="reminder", what='Follow up on "Q3 planning with Acme"', due_at=TOMORROW + 9 * H, now=clock[0])
+    k.tick()
+    nid = sent(k, asks(k)[0])
+    got = records.feedback(k, k.store.get(nid), "answered", choice="Need a follow-up", now=clock[0])
+    check("1.0.22 twin: a reminder you already have is not made again and no reminder id is returned for renaming", got["result"] == "recorded" and "reminder" not in got and not made(k), got)
+
+    # -- important meetings come first under the daily cap -----------------------------------------------------------------------------------------------------
+    k, home = world()
+    see(k, [event("a", "Standup", start, mins=20, attendees=3, external=0, in_person=True), event("b", "Lunch", start + 600, mins=20, attendees=1, external=0, in_person=True),
+            event("c", "Board review", start + 1200, mins=20)])
+    clock[0] = end + 60
+    k.tick()
+    check("1.0.22 cap order: the important meeting is asked before the in-person ones when only two fit a day",
+          any("Board review" in a["payload"]["text"] for a in asks(k)) and len(asks(k)) == 2, [a["payload"]["text"] for a in asks(k)])
 
     # -- the learned hour, All good and Not now ---------------------------------------------------------------------------------------------------------------
     k, home = world(hour=8)
@@ -239,4 +260,21 @@ def part_v0122(base):
     check("1.0.22 forget: the question's words and buttons are gone, the follow-up reminder is forgotten with them, the card shows nothing",
           q["offer_items"] is None and q["text"] == "" and rem["payload"]["forgotten"] is True and "Quarterly" not in blob
           and view(k, home, nid)["actions"] == [] and view(k, home, nid).get("forgotten") is True, [q.get("text"), rem["payload"]])
+    # -- forget keeps a follow-up you renamed, and goes with one that still names the event --------------------------------------------------------------------
+    k, home = world()
+    see(k, [event("e1", "Quarterly numbers with Ana", start), event("e2", "Hiring sync", start + 2 * H)])
+    clock[0] = end + 2 * H + 60
+    k.tick()
+    for a in asks(k):
+        press(k, sent(k, a), choice="Need a follow-up")
+    rows = {m["payload"]["title"]: m for m in k.store.query("meeting")}
+    rem = {r["payload"]["what"]: r["id"] for r in made(k)}
+    commitments.update(k, rem['Follow up on "Hiring sync"'], what="Send the offer letter", now=clock[0])
+    records.forget(k, rows["Quarterly numbers with Ana"], now=clock[0])
+    records.forget(k, rows["Hiring sync"], now=clock[0])
+    after = {r["id"]: r["payload"] for r in made(k)}
+    from hermes_muse.surface import REMAINS
+    check("1.0.22 forget: a follow-up that still names the event goes with it; a renamed one stays, and the reply says so",
+          after[rem['Follow up on "Quarterly numbers with Ana"']]["forgotten"] is True and after[rem['Follow up on "Hiring sync"']]["what"] == "Send the offer letter"
+          and not after[rem['Follow up on "Hiring sync"']].get("forgotten") and "renamed" in REMAINS, after)
     return k
