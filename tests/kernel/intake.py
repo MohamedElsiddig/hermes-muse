@@ -1141,3 +1141,4 @@ def part_proposal_turn(base):
           props and all("turn" in p for p in props) and all("turn" not in i for i in stored)
           and all(k.store.query("signal", natural_key=p["ref"])[0]["payload"].get("proposed_at") for p in props),
           {"props": [(p["ref"], "turn" in p) for p in props], "turns": ["turn" in i for i in stored]})
+    return k
