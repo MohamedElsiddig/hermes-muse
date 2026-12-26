@@ -1680,6 +1680,29 @@ def part_image_offer(base):
               and commitments.answer_like("Yes Bank statement")  # the documented shortcut: a real item starting with "Yes " is refused
               and all(commitments.bare(q) for q in ("yes at the time", "Yes, 1 hour before", "Change time")) and not commitments.bare("dentist at 3"),
               [label, answer_what])
+        rows = {}
+        for sid, said, due_at in (("i24", "pay the bill due 27.12.2026", "2026-12-27T00:00"), ("i25", "remind me at midnight to stretch", "2026-12-27T00:00"),
+                                  ("i26", "pay the bill at 1 PM", "2026-12-27T13:00")):
+            now += 700
+            say(sid, said)
+            ctx(sid, said)
+            made = create(sid, said, what="Pay the bill", due_at=due_at)
+            rows[sid] = made["ok"] and k.store.get(made["result"]["id"])["payload"]
+        hour = lambda p: datetime.fromtimestamp(p["due_at"], k.tz()).hour
+        check("midnight due: no time words gives 09:00 untimed; 'midnight' in the user's words stays 00:00 timed; 13:00 is unchanged",
+              rows["i24"] and (hour(rows["i24"]), rows["i24"]["timed"]) == (9, False) and (hour(rows["i25"]), rows["i25"]["timed"]) == (0, True)
+              and (hour(rows["i26"]), rows["i26"]["timed"]) == (13, True), rows)
+        now += 700
+        say("i27", "remind me tomorrow at 1 PM to call the bank and to pay the rent")
+        ctx("i27", "remind me tomorrow at 1 PM to call the bank and to pay the rent")
+        asked = create("i27", "remind me tomorrow at 1 PM to call the bank", what="remind me tomorrow at 1 PM to call the bank")
+        upd_ask = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": label_row["id"], "what": "Please remind me to call"}},
+                            {"kind": "user", "session_id": "i27"})
+        check("request-phrase what: refused on create and update with data.what; real titles, even ones containing 'remind', are accepted",
+              not asked["ok"] and "data.what" in json.dumps(asked) and "data.what" in json.dumps(upd_ask)
+              and all(commitments.request_like(w) for w in ("Remind me to call", "can you remind me", "Don't let me forget the keys", "Set a reminder for rent"))
+              and not any(commitments.request_like(w) for w in ("Reminders app renewal", "Reminder app", "Call the bank; pay the rent", "Remind")),
+              [asked, upd_ask])
         prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
         check("image offer: system.md carries the any-source offer sentence, stays within 5000 characters",
               "holds something Muse can track" in prompt and len(prompt) <= 5000,

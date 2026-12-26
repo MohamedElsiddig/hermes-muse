@@ -162,6 +162,7 @@ class Host(FakeHost):
         self.cron = SimpleNamespace(pause=self.pause, outcome=lambda job_id, execution_id=None: None,
                                     jobs=lambda: dict(self.jobs), ensure=self.ensure, wake=lambda job_id: True,
                                     job=lambda key: None)
+        self.sessions.live_turn = lambda session_id: None
 
     def pause(self, job_id, reason):
         self.paused.append(job_id)
@@ -638,6 +639,12 @@ def dynamic(base):
           and k1_c["payload"]["quote"] == "include the FINAL slide" and k1_c["deadline"] == k1_due + 7 * D,
           {"out": k1_sub, "payload": k1_c and k1_c["payload"]})
     cid = k1_c["id"] if k1_c else ""
+    from hermes_muse.kernel import intake as k1_intake
+    k1_sig = k1.store.query("signal", natural_key=k1_item["ref"])[0]
+    k1_titles = [k1_intake._prepare(k1, k1_sig, {"action": "add", "what": w}, None, T0)[1]["what"]
+                 for w in ("remind me to call the bank", "Please remind me", "Dentist appointment")]
+    check("intake never refuses a request-style what: the phrase and an immediate 'to' are stripped, an empty rest keeps the original",
+          k1_titles == ["Call the bank", "Please remind me", "Dentist appointment"], k1_titles)
     k1_list = k1_call("muse_manage", "read", {"kind": "commitment"})
     k1_query = k1_call("muse_manage", "read", {"kind": "commitment", "query": "SYNTHETIC DECK"})
     k1_byid = k1_call("muse_manage", "read", {"kind": "commitment", "id": cid})
