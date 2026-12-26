@@ -287,6 +287,44 @@ def part_v0121(base):
           "error" in out and "offer.action" in out["error"] and "offer_items" not in k.store.get(bill["id"])["payload"]
           and k.store.get(bill["id"])["payload"]["text"] != text, out)
 
+    # -- words follow the clock; a moved reminder is not moved again; an offer that passed while the run worked drops alone ------------------------------------
+    k, host, clock, home = world()
+    late_night = DAY - 10 * 60  # 23:50 on the 29th
+    made = notifier.draft(k, text="Offers", now=late_night, upstream_id="gmail:message:w1",
+                          extra={"offer_items": offers.labeled([item("remind", "Pay the bill", DAY + 18 * H), item("remind", "Pack", DAY + 20 * H)], late_night, tz)})
+    patch(k.store, made["id"], "scheduled", reason="test", now=late_night)
+    patch(k.store, made["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=late_night)
+    patch(k.store, made["id"], "sent", reason="test", now=late_night)
+    stored = [i["label"] for i in k.store.get(made["id"])["payload"]["offer_items"]]
+    seen = view(k, home, made["id"], DAY + 10 * 60)
+    check("1.0.21 words follow the clock: delivered at 23:50 as tomorrow, read at 00:10 it says tonight; a press still sends the stored label",
+          stored[:2] == ["Remind me tomorrow 6 PM", "Remind me tomorrow 8 PM"] and labels(seen)[:2] == ["Remind me tonight 6 PM", "Remind me tonight 8 PM"]
+          and [a["body"]["choice"] for a in seen["actions"][:2]] == stored[:2], (stored, labels(seen)))
+    clock[0] = DAY + 10 * 60
+    check("1.0.21 words follow the clock: the stored label still presses", press(k, made["id"], DAY + 10 * 60, choice=stored[0]) == "recorded", None)
+    gym = commitments.add(k, "chat:gym2", kind="reminder", what="Gym session", due_at=DAY + 7 * H, timed=True, now=EVENING - D)
+    mv, _ = offers.check(k, {"action": "move", "ref": f"commitment:{gym['id']}", "due": "2026-10-30T07:45"}, {f"commitment:{gym['id']}"}, EVENING)
+    made = notifier.draft(k, text="Move", now=EVENING, upstream_id="gmail:message:s1", extra={"offer_items": offers.labeled([mv], EVENING, tz)})
+    patch(k.store, made["id"], "scheduled", reason="test", now=EVENING)
+    patch(k.store, made["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=EVENING)
+    patch(k.store, made["id"], "sent", reason="test", now=EVENING)
+    commitments.update(k, gym["id"], due_at=DAY + 9 * H, timed=True, now=EVENING + 60)  # the user moved it themselves
+    before = k.store.get(gym["id"])["version"]
+    out = press(k, made["id"], EVENING + 120, choice="Move to 7:45 AM")
+    check("1.0.21 a reminder that changed since the offer is not moved again: a human refusal and no write",
+          out == "Refused: That reminder has already changed." and k.store.get(gym["id"])["version"] == before
+          and not k.store.get(made["id"])["payload"].get("taken"), out)
+    just_now, why = offers.check(k, {"action": "remind", "what": "Stretch", "due": f"{datetime.fromtimestamp(EVENING - 60, tz):%Y-%m-%dT%H:%M}"}, set(), EVENING)
+    k, host, clock, home = world()
+    clock[0] = EVENING + 2 * 60
+    k.tick()
+    pk = k.build_packet("checkin")
+    out = k.submit(pk["id"], [{"slot_ref": pk["items"][0]["ref"], "verdict": "send", "sources": [], "findings": [
+        {"text": "Want a reminder in a minute?", "category": "connection", "offer": {"action": "remind", "what": "Stretch", "due": f"{datetime.fromtimestamp(EVENING - 60, tz):%Y-%m-%dT%H:%M}"}}]}])[0]
+    check("1.0.21 an offer whose time passed while the run worked drops alone: the Briefing is drafted without it and the result says why",
+          just_now is None and why == "passed" and out["result"] == "drafted" and out.get("offer") == "dropped" and out["why"] == ["passed"]
+          and "offer_items" not in k.store.get(out["notice"])["payload"], (why, out))
+
     # -- schema, forget, no regression ---------------------------------------------------------------------------------------------------------------------------------
     props = packets.SCHEMAS["checkin"]["properties"]
     check("1.0.21 schema: the checkin schema gets one optional `offer` (finding and reminder), remind or move; the schema count and Not now are code's",

@@ -3194,6 +3194,13 @@ test('notice card shows text as text, presses once while busy, and reports a ref
   refused.unmount();
 });
 
+test('a card without offers keeps the plain actions row', async () => {
+  const page = card(async () => ({status: 'sent', text: 'T', actions: [{label: 'Done', body: {action: 'done'}}]}));
+  const tree = await page.settle();
+  assert.ok(nodes(tree).some(n => n.props.className === 'muse-idea-actions') && !nodes(tree).some(n => String(n.props.className).includes('muse-offers')));
+  page.unmount();
+});
+
 test('notice card that cannot load keeps its text, says why and offers a retry; a bad id asks for nothing', async () => {
   const page = card(async () => { throw Object.assign(new Error('x'), {detail: 'no such notice'}); },
     {notice_id: 'notice-abc', text: '<b>Pay rent</b>'});
@@ -3270,7 +3277,7 @@ test('the card styles are added to the document once, however many cards are dra
 
 test('notice card with offers: labels as buttons, a press posts the label, the confirmation lines show, and the card fills its width on a narrow card', async () => {
   const calls = [];
-  let state = {status: 'sent', text: 'Evening check-in', note: null,
+  let state = {status: 'sent', text: 'Evening check-in', note: null, offers: true,
     actions: [{label: 'Move to 7:45 AM', body: {choice: 'Move to 7:45 AM'}}, {label: 'Remind me tomorrow 6 PM', body: {choice: 'Remind me tomorrow 6 PM'}}, {label: 'Not now', body: {choice: 'Not now'}}]};
   const request = async (path, scope, options) => {
     calls.push([path, options?.method, options?.body]);
@@ -3281,6 +3288,7 @@ test('notice card with offers: labels as buttons, a press posts the label, the c
   const page = card(request);
   let tree = await page.settle();
   assert.deepEqual(buttons(tree).map(text), ['Move to 7:45 AM', 'Remind me tomorrow 6 PM', 'Not now']);
+  assert.equal(nodes(tree).find(n => n.props.className === 'muse-idea-actions muse-offers').tag, 'div');
   await click(tree, 'Remind me tomorrow 6 PM');
   page.rerender();
   tree = await page.settle();
@@ -3293,8 +3301,8 @@ test('notice card with offers: labels as buttons, a press posts the label, the c
   try {
     const again = card(async () => ({status: 'sent', text: 'T', actions: []}));
     await again.settle();
-    assert.ok(added[0].textContent.includes('container-type:inline-size'));
-    assert.ok(added[0].textContent.includes('@container (max-width:360px){.muse-notice-card .muse-btn{flex:1 1 auto}}'));
+    assert.ok(!added[0].textContent.includes('container-type'));
+    assert.ok(added[0].textContent.includes('@media (max-width:360px){.muse-notice-card .muse-offers .muse-btn{flex:1 1 auto}}'));
     again.unmount();
   } finally {
     delete globalThis.document;
