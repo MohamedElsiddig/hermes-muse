@@ -38,7 +38,9 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
         if e["kind"] == "notice" and p.get("offer_items") and e["state"] == "sent":  # picks one of the notice's offers
             if not choice or note:
                 raise ValueError("a notice with offers is answered with choice, one of its labels")
-            return {"result": offers.take(k, e["id"], choice, now), "id": e["id"], "state": "sent"}
+            result = offers.take(k, e["id"], choice, now)
+            made = next((t["commitment"] for t in k.store.get(e["id"])["payload"].get("taken") or () if t["label"] == choice and t.get("commitment")), None)
+            return {"result": result, "id": e["id"], "state": "sent", **({"reminder": made} if made and p.get("after") else {})}
         if e["kind"] != "notice" or p.get("kind") != "ask" or e["state"] != "sent":
             raise ValueError("value=answered applies only to a sent question notice (kind=ask, state=sent)")
         if not (choice or note):
@@ -128,6 +130,11 @@ def _forget_drawn(k, ref, now, said=""):
         return (ref in (p.get("evidence") or ()) or p.get("interest_id") == ref
                 or bool(said) and p.get("topic") == notifier.BRIEF_TOPIC and said in notifier.text_of(p))
     notices = [n for n in k.store.query("notice") if drawn(n["payload"])]
+    for n in notices:  # the follow-up reminder an after-event question made names the event
+        for t in n["payload"].get("taken") or ():
+            c = n["payload"].get("after") and t.get("commitment") and k.store.get(t["commitment"])
+            if c and not c["payload"].get("forgotten"):
+                _forget_commitment(k, c, now)
     recheck.forget_notices(k, notices, now)
     checkins.scrub(k, {ref, *(n["id"] for n in notices)}, now)
 

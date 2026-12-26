@@ -24,6 +24,9 @@ LEADS = {"trial_ends": ((2, None), (0, None)), "renews": ((7, None), (1, None)),
          "departure": ((1, 18),), "hotel_check_in": ((0, None),), "return": ((0, None),), "check_in_opens": ()}
 TIMED = {"departure": -3 * H, "check_in_opens": 0}  # exact-time reminders: seconds from `at`; drafted from then until GRACE later
 GRACE, AHEAD, WITHIN, TITLE_MAX = H, 400 * D, 14 * D, 120
+AFTER_FROM, AFTER_UNTIL = 6 * H, 48 * H  # 1.0.22: the question after a trip is asked from 6 h to 48 h after the return (`at`)
+AFTER = "Welcome back! Anything to sort out from \u201c{}\u201d: expenses, a thank-you, photos to send?"
+KEEP = {"return": AFTER_UNTIL + D}  # a return row stays until its question can no longer be asked
 SAYS = {"trial_ends": "Trial ends", "renews": "Renews", "expires": "Expires", "departure": "Departure", "hotel_check_in": "Hotel check-in", "return": "Return"}
 ENDING = {"trial_ends": "Keep it or cancel it, your call; I can't change subscriptions.", "renews": "Keep it or cancel it, your call; I can't change subscriptions.",
           "expires": "Renew it if you want to; that part's yours.", "departure": "Worth a quick check of your times; I can't change bookings."}
@@ -75,12 +78,12 @@ def observed(k, item, now):
     row = one(k.store, "dated", key)
     if row is None:
         return k.store.create("dated", key, {"source_id": item["source_id"], "upstream_id": item["upstream_id"], "type": d["type"], **p},
-                              deadline=d["at"] + D, now=now, reason="dated:seen")
+                              deadline=d["at"] + KEEP.get(d["type"], D), now=now, reason="dated:seen")
     if row["state"] != "upcoming" or all(row["payload"].get(f) == v for f, v in p.items()):
         return row  # shortcut: an ended row is not revived by a later mail; a new booking of the same item needs a new upstream id
     if row["payload"]["at"] != p["at"]:
         withdraw_notices(k, row["id"], "dated_moved", now)
-    return patch(k.store, row["id"], reason="dated:moved", payload=p, deadline=d["at"] + D, now=now)
+    return patch(k.store, row["id"], reason="dated:moved", payload=p, deadline=d["at"] + KEEP.get(d["type"], D), now=now)
 
 
 def withdraw_notices(k, entity_id, reason, now):
@@ -153,7 +156,8 @@ def _settle(k, now):
 
 
 def tick(k, now):
-    """Tick step: settle handled rows, then one code reminder per due lead of each upcoming row. Invalid preferences raise before any notice."""
+    """Tick step: settle handled rows, then one code reminder per due lead of each upcoming row, and the question after a trip (with its buttons,
+    `meetings.ask_after`) for a return that is 6 to 48 hours behind. Invalid preferences raise before any notice."""
     if not k.store.query("dated", state="upcoming", limit=1):
         return 0
     handled, tz = _settle(k, now), k.tz()
@@ -166,6 +170,14 @@ def tick(k, now):
                 notifier.draft(k, text=text, priority="ordinary", title=row["payload"]["title"], notice_key=key, topic=notifier.DATES_TOPIC,
                                kind="tell", evidence=[row["id"]], expires=expires, extra=extra, now=now)
                 handled += 1
+        p = row["payload"]
+        if p["type"] == "return" and p["at"] + AFTER_FROM <= now < p["at"] + AFTER_UNTIL:
+            key = keys.dated_notice_key(row["id"], "after")
+            with k.store.atomic():
+                if k.store.get(row["id"])["state"] == "upcoming" and one(k.store, "notice", key) is None and meetings.after_open(k, now):
+                    meetings.ask_after(k, AFTER.format(p["title"]), "After the trip", p["title"], key, row["id"], p["at"] + AFTER_UNTIL,
+                                       notifier.DATES_TOPIC, now)
+                    handled += 1
     return handled
 
 

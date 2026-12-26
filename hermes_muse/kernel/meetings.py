@@ -3,15 +3,15 @@
 `packets.observe` hands every kept calendar `event` to `observed`, which keeps one row per event (a reschedule patches it,
 a declined one is `cancelled`, a forgotten one is never kept again). Between 75 and 20 minutes before an important
 meeting the patrol is offered it as a `meeting` item (at most twice) and answers `send`, with a prepared file, or `skip`;
-the notice is paced like a scheduled check-in. When it has ended, the `meetings` tick step sends one note written by code
-asking for follow-ups; the user's answer is an ordinary message that intake handles. Only counts are kept about the
+the notice is paced like a scheduled check-in. When it has ended, the `meetings` tick step sends one question written by code
+with three buttons (All good, Need a follow-up, Not now: `offers.after`). Only counts are kept about the
 attendees, never names; a title that is Sensitive, or names a hidden person, is neither kept nor offered.
 """
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
-from . import artifacts, candidates, claims, commitments, loops, notifier, packs
-from .common import D, H, one, one_line, patch, preferences
+from . import artifacts, candidates, claims, commitments, loops, notifier, offers, packs
+from .common import D, H, local_day, one, one_line, patch, preferences
 from .store import keys
 
 LEAD, LAST = 75 * 60, 20 * 60      # a prep is offered from 75 to 20 minutes before the start
@@ -22,7 +22,9 @@ OFFERS, PER_PACKET = 2, 3          # times a prep is offered; items per patrol p
 CAPTURE_WINDOW, KEEP = 3 * H, 12 * H  # the note goes within 3h of the end; a row lives until 12h after it
 OVERLAP, BACK_TO_BACK, BREAK, PREP_GAP = 5 * 60, 10 * 60, 3 * H, 15 * 60  # F6: overlap, "back to back" gap, longest stretch, time to prepare
 PREP_KINDS = ("brief", "plan", "finding")
-NOTE = "\u201c{}\u201d has ended. Any action items or follow-ups from it? Tell me and I'll keep track; no reply needed."
+AFTER_DAILY, AFTER_PAUSE, AFTER_SAMPLE = 2, 14 * D, 5  # 1.0.22: after-questions a local day; pause when the last 5 got no follow-up and 3 no answer
+TEXTS = {"meeting": "How did \u201c{}\u201d go? Anything I should keep track of?",
+         "appointment": "Hope \u201c{}\u201d went well. Anything to follow up, like booking the next visit?"}
 
 
 def _words(p):
@@ -237,9 +239,30 @@ def submit(k, i, r, origin, now):
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
+def after_open(k, now):
+    """Whether another after-event question may be drafted now (1.0.22, meetings and trips): at most AFTER_DAILY a local day, and none
+    for AFTER_PAUSE once the last AFTER_SAMPLE answered or not got no "Need a follow-up" and three of them no answer at all.
+    Read from the notices themselves (payload `after` is the local day it was drafted, `taken` the answers), so there is nothing to reset."""
+    rows = sorted((e for e in k.store.query("notice", since=now - 2 * AFTER_PAUSE, contains='"after"') if e["payload"].get("after")),
+                  key=lambda e: e["payload"].get("sent_at") or e["state_since"])
+    if sum(1 for e in rows if e["payload"]["after"] == local_day(now, k.tz())) >= AFTER_DAILY:
+        return False
+    sent = [e for e in rows if e["state"] == "sent" and (e["payload"].get("sent_at") or 0) <= now - D][-AFTER_SAMPLE:]
+    asked = lambda e: any(t["result"] in ("set", "twin") for t in e["payload"].get("taken") or ())  # noqa: E731
+    ignored = sum(1 for e in sent if not e["payload"].get("taken"))
+    return not (len(sent) == AFTER_SAMPLE and not any(asked(e) for e in sent) and ignored >= 3
+                and now < sent[-1]["payload"]["sent_at"] + AFTER_PAUSE)
+
+
+def ask_after(k, text, title, about, key, evidence, expires, topic, now, **extra):
+    """Draft one after-event question with its three buttons (All good, Need a follow-up, Not now); the first answer settles the rest."""
+    return notifier.draft(k, text=text, priority="ordinary", title=title, topic=topic, kind="tell", evidence=[evidence], expires=expires,
+                          notice_key=key, extra={**extra, "after": local_day(now, k.tz()), "offers": True, "offer_items": offers.after(about)}, now=now)
+
+
 def tick(k, now):
-    """Tick step: one note written by code for each ended important (or prepped) meeting, then the row is done. Invalid
-    preferences raise before any row moves. A row that never qualifies is moved to done by Store.tick, 12h after its end."""
+    """Tick step: one question written by code (with buttons) for each ended important, prepped or in-person meeting, then the row is
+    done. Invalid preferences raise before any row moves. A row that never qualifies is moved to done by Store.tick, 12h after its end."""
     ended = [e for e in k.store.query("meeting", state="upcoming") if e["payload"]["end"] <= now]
     if not ended:
         return 0
@@ -249,14 +272,14 @@ def tick(k, now):
             e = k.store.get(candidate["id"])
             p = e["payload"]
             if (e["state"] != "upcoming" or not prefs["meeting_capture"] or p["response"] == "declined" or now >= p["end"] + CAPTURE_WINDOW
-                    or not (important(p) or p["prep_notice"] not in (None, "skipped"))):
+                    or not (important(p) or p.get("in_person") or p["prep_notice"] not in (None, "skipped"))):
                 continue
             visible = visible or _visible(k)
-            if not visible(p):
+            if not visible(p) or not after_open(k, now):
                 continue
-            made = notifier.draft(k, text=NOTE.format(p["title"]), priority="ordinary", title="After the meeting",
-                                  topic=notifier.MEETING_TOPIC, kind="tell", evidence=[e["id"]], expires=p["end"] + KEEP,
-                                  notice_key=keys.meeting_notice_key(e["id"], "capture"), extra={"meeting": "capture"}, now=now)
+            kind = "appointment" if p.get("in_person") and p["external"] == 0 and p["attendees"] <= 1 else "meeting"
+            made = ask_after(k, TEXTS[kind].format(p["title"]), "After the meeting", p["title"], keys.meeting_notice_key(e["id"], "capture"), e["id"], p["end"] + KEEP,
+                             notifier.MEETING_TOPIC, now, meeting="capture")
             patch(k.store, e["id"], "done", expect=("upcoming",), reason="meeting:capture", payload={"capture_notice": made["id"]}, now=now)
             handled += 1
     return handled

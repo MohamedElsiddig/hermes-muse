@@ -6,8 +6,9 @@ button or in chat (`feedback value=answered choice=<label>`); both come to `take
 (commitments.add / commitments.update) and records `taken` in the same transaction. Offers only create or move reminders:
 never done, drop, send, book or pay. Nothing here reads or writes a file.
 """
-from datetime import datetime
+from datetime import datetime, time
 
+from ..calendar import local_boundary
 from ..content_io import DomainError
 from . import claims, commitments
 from .common import patch
@@ -17,6 +18,20 @@ MAX_OFFERS = 3  # a card holds 4 buttons, Not now being one
 NOT_NOW = "Not now"
 SUBJECT_MAX, LABEL_MAX, WHAT_MAX = 14, 40, 120
 NONE = {"label": NOT_NOW, "do": "none", "args": {}}
+ALL_GOOD = {"label": "All good", "do": "none", "args": {}}
+FOLLOW_UP = "Need a follow-up"
+
+
+def after(title):
+    """The three buttons of an after-event question (1.0.22). The follow-up reminder is date-only and its day is worked out when it is
+    taken (tomorrow, at the learned hour or 09:00), so `fixed` keeps the label and leaves `due_at` out of the item."""
+    return [ALL_GOOD, {"label": FOLLOW_UP, "do": "remind", "fixed": True, "args": {"what": f'Follow up on "{" ".join(str(title).split())[:WHAT_MAX - 20]}"'}}, NONE]
+
+
+def tomorrow(k, now):
+    """Tomorrow at the hour a date-only reminder comes at (learned, else 09:00), as an epoch."""
+    day = datetime.fromtimestamp(now, k.tz()).date().toordinal() + 1
+    return local_boundary(datetime.combine(datetime.fromordinal(day), time(commitments.learned_hour(k) or 9)), k.tz()).timestamp()
 
 
 def clock(at):
@@ -97,15 +112,15 @@ def check(k, offer, refs, now, *, moves=True):
 def live(p, now):
     """The offers not yet taken whose time is still ahead (the ones a button can still do)."""
     done = {t["label"] for t in p.get("taken") or ()}
-    return [i for i in p.get("offer_items") or () if i["do"] != "none" and i["label"] not in done and i["args"]["due_at"] > now]
+    return [i for i in p.get("offer_items") or () if i["do"] != "none" and i["label"] not in done and (i.get("fixed") or i["args"]["due_at"] > now)]
 
 
 def buttons(p, now, tz):
     """The card's buttons for this notice: each live offer, then Not now; none once nothing is left to answer. The words are worked out
     again for now ("tomorrow 6 PM" written last night reads "tonight 6 PM" today); the stored label is what a press sends."""
     items = live(p, now)
-    return [{"label": _label(i, now, tz, " · " in i["label"]) if i["do"] != "none" else i["label"], "body": {"choice": i["label"]}}
-            for i in [*items, *([NONE] if items else [])]]
+    return [{"label": i["label"] if i["do"] == "none" or i.get("fixed") else _label(i, now, tz, " · " in i["label"]), "body": {"choice": i["label"]}}
+            for i in p.get("offer_items") or () if items and (i["do"] == "none" or i in items)]
 
 
 def note(p, now, tz):
@@ -117,16 +132,16 @@ def note(p, now, tz):
     out = []
     for t in p.get("taken") or ():
         a = items.get(t["label"], {"args": None})["args"]
-        if t["result"] == "none":
+        if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
         if t["result"] == "skipped":
             out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True)}." if items[t["label"]]["do"] == "remind"
                        else "Okay, leaving that reminder where it is.")
         else:
-            out.append(said[t["result"]].format(when(a["due_at"], t["at"], tz, plain=True)))
+            out.append(said[t["result"]].format(when(t.get("due_at") or a["due_at"], t["at"], tz, plain=True)))
     done = {t["label"] for t in p.get("taken") or ()}
     out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz))} reminder." for l, i in items.items()
-            if i["do"] != "none" and l not in done and i["args"]["due_at"] <= now]
+            if i["do"] != "none" and l not in done and not i.get("fixed") and i["args"]["due_at"] <= now]
     return "\n".join(out) or None
 
 
@@ -150,14 +165,13 @@ def take(k, notice_id, label, now):
                 return "unchanged"
             new.append({"label": label, "at": now, "result": "none"})
         else:
-            a = item["args"]
+            a = {**item["args"], "due_at": tomorrow(k, now), "timed": False} if item.get("fixed") else item["args"]
             if a["due_at"] <= now:
                 raise ValueError(f"The {clock(datetime.fromtimestamp(a['due_at'], k.tz()))} reminder time has passed.")
             if item["do"] == "remind":
                 twin = commitments.similar(k, a["what"], a["due_at"], a["timed"], k.tz())
-                if not twin:
-                    commitments.add(k, f"offer:{notice_id}:{list(items).index(label)}", kind="reminder", what=a["what"], due_at=a["due_at"],
-                                    timed=a["timed"], origin="offer", now=now)
+                made = twin or commitments.add(k, f"offer:{notice_id}:{list(items).index(label)}", kind="reminder", what=a["what"], due_at=a["due_at"],
+                                               timed=a["timed"], origin="offer", now=now)
                 result = "twin" if twin else "set"
             else:
                 c = k.store.get(a["commitment"])
@@ -167,6 +181,6 @@ def take(k, notice_id, label, now):
                     raise ValueError("That reminder has already changed.")
                 commitments.update(k, c["id"], due_at=a["due_at"], timed=a["timed"], now=now)
                 result = "moved"
-            new = [{"label": label, "at": now, "result": result}]
+            new = [{"label": label, "at": now, "result": result, **({"due_at": a["due_at"], "commitment": made["id"]} if item["do"] == "remind" else {})}]
         patch(k.store, notice_id, reason="offer:taken", payload={"taken": [*taken, *new]}, now=now)
         return "recorded"
