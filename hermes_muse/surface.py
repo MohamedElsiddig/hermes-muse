@@ -177,7 +177,7 @@ MAIN = {  # action: (kind, summary, data schema)
                               prepare=text(commitments.PREPARE_MAX), repeat=enum(*commitments.REPEATS, "none"),
                               every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS),
                               quote=text(commitments.QUOTE_MAX, "with repeat: the user's own words from their current message"))),
-    "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message; the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
+    "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
                               repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
@@ -549,7 +549,7 @@ class Surface:
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
                                 session_id=(call or {}).get("session_id"))
 
-    def own_turn(self, call, quote, field):
+    def own_turn(self, call, quote, field, image_ok=False):
         """Refuse unless `quote` is the user's own words in their live message (never pasted or injected text)."""
         turn = self.k.adapter.sessions.live_turn(call.get("session_id"))
         if turn and turn.get("status") == HOST_ERROR:
@@ -562,16 +562,18 @@ class Surface:
         before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
         if before and intake.own_words(before["text"], said):
             return before
+        if image_ok and said.casefold() == "image" and before and before.get("image"):  # no typed words: the row keeps no quote
+            return {**before, "quote": None}
         raise bad(f"data.{field}", "must be the user's own words from their current message")
 
     def muse_manage_commitment_create(self, d, call):
-        turn = self.own_turn(call, d["quote"], "quote")
+        turn = self.own_turn(call, d["quote"], "quote", image_ok=True)
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         due = self.time(d["due_at"]) if "due_at" in d else None
         ref = keys.signal_key(call["session_id"], turn["ref"])
         before = any(c["payload"].get("signal_ref") == ref for c in self.k.store.query("commitment"))
-        e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=d["quote"], due_at=due,
+        e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
                             timed=commitments.has_time(d.get("due_at")), extra=commitments.extras(d, due, self.k.tz()),
                             origin="chat", now=self.now())
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),

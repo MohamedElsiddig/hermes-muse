@@ -230,6 +230,36 @@ def memory_result(text: str, tool: str = "memory") -> dict | None:
     return {"state": "failed", "reason": reason, **({"usage": value["usage"]} if isinstance(value.get("usage"), str) else {})}
 
 
+# Hermes' image forms (read-only checked): stored `@image:<path>`, flattened `[screenshot…]`, TUI `[Image attached…]`, the text-mode
+# note, and content parts of these types; plus the default captions Hermes adds when the user typed none.
+IMAGE_LINE = re.compile(r"^\s*(?:@image:\S.*|\[screenshot(?: [^\]]*)?\]|\[Image attached(?: at)?:[^\]]*\]|"
+                        r"\[The user (?:sent|attached) an image\b[^\]]*\])\s*$", re.I)
+IMAGE_PARTS = ("image", "image_url", "input_image")
+DEFAULT_CAPTIONS = ("What do you see in this image?", "What's in this attachment?")
+# shortcut: a text-mode note's description lines are not stripped; they never reach a stored row, the only place own words are checked
+
+
+def attachments(content):
+    """(text, image) of a str or part-list message: the user's typed text without image lines and a bare default caption,
+    and whether an image line or part was there. Pure; never raises."""
+    try:
+        image, lines = False, []
+        for part in content if isinstance(content, list) else [content]:
+            if isinstance(part, dict):
+                if part.get("type") in IMAGE_PARTS:
+                    image = True
+                elif isinstance(part.get("text"), str):
+                    lines += part["text"].splitlines()
+            elif isinstance(part, str):
+                lines += part.splitlines()
+        kept = [line for line in lines if not IMAGE_LINE.match(line)]
+        image = image or len(kept) < len(lines)
+        text = "\n".join(kept).strip()
+        return ("" if image and text in DEFAULT_CAPTIONS else text), image
+    except Exception:  # noqa: BLE001 - an odd shape is just "no image"
+        return "", False
+
+
 def redact(text: str) -> str:
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
@@ -679,11 +709,29 @@ class Sessions(Part):
 
     @tolerant(lambda: {"status": HOST_ERROR})
     def live_turn(self, session_id):
-        """{ref, text, machinery} of the latest live user row (ref as intake's signal id), None when there is none, and
-        {status: host_error} when unreadable: a write that needs the row must tell the two apart."""
+        """{ref, text, image, machinery} of the latest live user row (ref as intake's signal id; `text` is what the user typed,
+        without image lines, `image` whether the row carries one), None when there is none, and {status: host_error} when
+        unreadable: a write that needs the row must tell the two apart."""
         row = self.latest_turn(session_id)
-        return row and {"ref": f"{session_id}:{row['id']}", "text": row["content"] or "",
-                        "machinery": machinery(row["display_kind"], row["content"])}
+        if not row:
+            return None
+        text, image = attachments(row["content"] or "")
+        return {"ref": f"{session_id}:{row['id']}", "text": text, "image": image,
+                "machinery": machinery(row["display_kind"], row["content"])}
+
+    @tolerant(lambda: None)
+    def recent_image(self, session_id, since, turns=6):
+        """{ref, at} of the newest image-bearing live user row among the session's last `turns` user rows and newer than
+        `since`, else None (also when unreadable: it only decides whether to offer)."""
+        if not session_id or not self.path.exists():
+            return None
+        with reader(self.path) as db:
+            rows = db.execute("SELECT id, display_kind, content, timestamp FROM messages WHERE session_id = ? AND role = 'user' "
+                              "AND active = 1 ORDER BY id DESC LIMIT ?", (str(session_id), turns)).fetchall()
+        for row in rows:
+            if row["timestamp"] > since and not machinery(row["display_kind"], row["content"]) and attachments(row["content"] or "")[1]:
+                return {"ref": f"{session_id}:{row['id']}", "at": row["timestamp"]}
+        return None
 
     @tolerant(lambda: None)
     def job_of(self, session_id):

@@ -42,7 +42,7 @@ def register(ctx, *, plugin_root):
               .replace("{{MUSE_HOME}}", str(adapter.home / "muse")).replace("{{HERMES_HOME}}", str(adapter.home)))
     ctx.register_skill("companion", root / "skills" / "companion" / "SKILL.md",
                        description="Goals, interests, proactive reminders, reflection, Feed and the Muse tool")
-    ctx.register_system_prompt_section("hermes-muse.companion", prompt, position="after_memory", max_chars=4000)
+    ctx.register_system_prompt_section("hermes-muse.companion", prompt, position="after_memory", max_chars=5000)
     surface.register(ctx, kernel)
     command.register(ctx, kernel)
     ctx.register_hook("pre_llm_call", hooks.pre_turn)
