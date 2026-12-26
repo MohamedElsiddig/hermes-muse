@@ -217,7 +217,7 @@ def part_v0116(base):
           all(r["ref"] != f"commitment:{rent['id']}" for r in left["day"]) and "hints" not in left and f"commitment:{rent['id']}" in left["gone"], left)
 
     # -- the facts guard -------------------------------------------------------------------------------------------------------------------
-    code = "Netflix renews tomorrow (Friday 30 Oct): USD 15.99. Cancel or keep it yourself; I never change subscriptions."
+    code = "Netflix renews tomorrow (Friday 30 Oct): USD 15.99. Keep it or cancel it, your call; I can't change subscriptions."
     check("1.0.16 facts: a rewrite that keeps the amount and the day passes (leading zeros and a rewritten date are fine)",
           checkins.facts_kept(code, "Netflix renews tomorrow, 30 Oct, for USD 15.99. Want me to remind you tonight?")
           and checkins.facts_kept("Call at 09:00 on 2026-11-03", "Call at 9:00 on Nov 3")

@@ -129,19 +129,19 @@ def part_v0118(base):
     out = meeting_answer(k, got, item, "Leave early, parking is hard there. Want a reminder?")
     note = k.store.get(out["notice"])["payload"]
     plain = note["text"]
-    check("1.0.18 meeting pack fallback: a pack that lost the start time is replaced by a plain heads-up with the title, the day and the time, no id or label, and the reason is logged",
-          note["text"] == "Heads up: \u201cDr. Ruiz at Elm Street\u201d is today at 15:00." and not LEAK.search(plain) and "pack" not in note and "offers" not in note
+    check("1.0.18 meeting pack fallback: a pack that lost the start time is replaced by a plain line with the title, the day and the time, no id or label, and the reason is logged",
+          note["text"] == "\u201cDr. Ruiz at Elm Street\u201d is today at 15:00." and not LEAK.search(plain) and "pack" not in note and "offers" not in note
           and "prep_fallback:facts" in [d["reason"] for d in candidates_of(k, item["ref"])], [out, note.get("text")])
     k, host = related_world()
     at(T0 + 2 * H + 40 * 60)
     got, item = meeting_item(k)
     out = meeting_answer(k, got, item, f"At 15:00 ({item['ref']}) leave by 14:30. Want a reminder?")
-    check("1.0.18 meeting pack fallback: an id of the packet in the text also sends the plain heads-up", k.store.get(out["notice"])["payload"]["text"].startswith("Heads up:"), out)
+    check("1.0.18 meeting pack fallback: an id of the packet in the text also sends the plain heads-up", k.store.get(out["notice"])["payload"]["text"].startswith("\u201cDr. Ruiz"), out)
     k, host = related_world()
     at(T0 + 2 * H + 40 * 60)
     got, item = meeting_item(k)
     out = meeting_answer(k, got, item, "At 15:00 I've already booked you a cab. Want a reminder?")
-    check("1.0.18 meeting pack fallback: a claim to have done something is refused (read-only) and the plain heads-up goes", k.store.get(out["notice"])["payload"]["text"].startswith("Heads up:"), out)
+    check("1.0.18 meeting pack fallback: a claim to have done something is refused (read-only) and the plain heads-up goes", k.store.get(out["notice"])["payload"]["text"].startswith("\u201cDr. Ruiz"), out)
 
     # a meeting that is not a pack keeps its old text rules: no time needed, no window change
     k, host = world()
@@ -152,14 +152,37 @@ def part_v0118(base):
     check("1.0.18 regression: an important meeting that is not in person is prepped in its 75 to 20 minute window with no pack fields and no time required",
           item and "pack" not in item and out["result"] == "drafted" and k.store.get(out["notice"])["payload"]["text"] == "Agenda: the numbers and hiring.", [item, out])
 
+    # an in-person meeting that came in late is prepped the old way; the cap is a number of slots, not a switch
+    for label, ext, expect in (("important", 1, True), ("not important", 0, False)):
+        k, host = world()
+        see(k, [event("l1", "Dr. Ruiz at Elm Street", T0 + 5 * H, mins=20, in_person=True, external=ext)])
+        at(T0 + 5 * H - 70 * 60)  # added at 80 minutes: the pack lead is over, the old window opens at 75
+        got = meeting_item(k)[1]
+        check(f"1.0.18 late: an in-person meeting ({label}) added 80 min before is " + ("prepped in the old 75 to 20 minute window with no pack fields" if expect else "not offered (no pack window, not important)"),
+              bool(got) is expect and (not got or "pack" not in got), got)
+    k, host = world()
+    see(k, [event("s0", "Dr. Ruiz at Elm Street", T0 + 5 * H, mins=20, in_person=True), event("s1", "Board visit", T0 + 5 * H + 60, mins=20, in_person=True, external=1),
+            event("s2", "Quick visit", T0 + 5 * H + 120, mins=20, in_person=True)])
+    for _ in range(2):
+        packs.count(k, T0)
+    at(T0 + 2 * H + 10 * 60)
+    got, got_item = meeting_item(k)
+    items = {i["title"]: i for i in got["items"] if i["kind"] == "meeting"}
+    check("1.0.18 cap: with one pack left the first meeting gets it (full, max_reads 8); the others get none (an important one waits for its old window, an unimportant one is dropped)",
+          set(items) == {"Dr. Ruiz at Elm Street"} and items["Dr. Ruiz at Elm Street"]["pack"] == "meeting" and items["Dr. Ruiz at Elm Street"]["max_reads"] == 8
+          and got["context"]["pack"]["max_reads"] == 8 and k.store.meta(packs.COUNTS) == {"2026-10-29": 3}, [sorted(items), k.store.meta(packs.COUNTS)])
+    at(T0 + 5 * H + 60 - 70 * 60)
+    later = {i["title"]: i for i in packet(k)["items"] if i["kind"] == "meeting"}
+    check("1.0.18 cap: the important one is then the plain important-meeting prep in its 75 to 20 minute window, still no pack", set(later) == {"Board visit"} and "pack" not in later["Board visit"], later)
+
     # -- PACK_DAILY: three full packs a day, then the lighter path it was --------------------------------------------------------------------------------
     k, host = world()
     see(k, [event(f"p{i}", f"Visit number {i}", T0 + 5 * H + i * 60, mins=20, in_person=True) for i in range(4)])
     at(T0 + 2 * H + 10 * 60)
     first = [i for i in packet(k)["items"] if i["kind"] == "meeting"]
     second = [i for i in packet(k)["items"] if i["kind"] == "meeting"]
-    check("1.0.18 cap: three full packs a day (the packet takes three), and a fourth in-person meeting that is not important gets nothing",
-          len(first) == 3 and all(i["pack"] == "meeting" and i["depth"] == "full" for i in first) and not packs.room(k, clock[0]) and second == [], [len(first), second])
+    check("1.0.18 cap: three full packs a day (the packet takes three), and a fourth in-person meeting that is not important gets none (the three keep their second offer)",
+          len(first) == 3 and all(i["pack"] == "meeting" and i["depth"] == "full" for i in first) and not packs.room(k, clock[0]) and "Visit number 3" not in [i["title"] for i in second], [len(first), [i["title"] for i in second]])
     k, host = world()
     for _ in range(3):
         packs.count(k, T0)
@@ -206,6 +229,10 @@ def part_v0118(base):
     check("1.0.18 trip pack fallback: a pack that lost the 07:00 departure goes as the plain reminder, which reads plainly (no id, enum name or label), and the reason is `facts`",
           out["result"] == "fallback" and out["why"] == "facts" and after["text"] == plain and not LEAK.search(plain) and "pack" not in after
           and "prep_fallback:facts" in [d["reason"] for d in candidates_of(k, notice["id"])], [out, plain])
+    k, host, notice = trip_world()
+    check("1.0.18 trip: the reminder names the departure clock time (a pack must keep it), and a pack that drops it falls back",
+          "at 07:00:" in plain and not checkins.facts_kept(plain, "Your flight to Lisbon is tomorrow, so leave early. Want a reminder?")
+          and checkins.facts_kept(plain, "Tomorrow's flight to Lisbon leaves at 7 am. Want a reminder?"), plain)
     k, host, notice = trip_world()
     got, item, out = run(k, f"Leave by 05:00 for the 07:00 flight ({item_id(k, notice)}). Want a reminder?")
     check("1.0.18 trip pack fallback: an id in the pack text sends the plain reminder too", out["result"] == "fallback" and out["why"] == "facts", out)
@@ -280,6 +307,16 @@ def part_v0118(base):
     see(k, [event("e1", "Dr. Ruiz at Elm Street", T0 + 5 * H, mins=20, in_person=True)])
     at(T0 + 2 * H)
     check("1.0.18 depth: two bad ratings on meeting packs make the next meeting pack a light one (the item says so)", meeting_item(k)[1]["depth"] == "light", k.store.meta(packs.DEPTH))
+
+    # S4: forgetting a meeting also drops what its packet held about the user
+    k, host = related_world()
+    at(T0 + 2 * H)
+    pk = packet(k)
+    row = k.store.query("meeting")[0]
+    with k.store.atomic():
+        meetings.scrub_packets(k, row, clock[0])
+    left = k.store.get(pk["id"])["payload"]["items"]
+    check("1.0.18 forget: scrubbing a meeting drops its related rows and title from an issued patrol packet", left and "related" not in left[0] and left[0]["title"] == "", left)
 
     # -- hints, buttons, forget -----------------------------------------------------------------------------------------------------------------------------------
     k, host = world()

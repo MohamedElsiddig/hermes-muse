@@ -182,7 +182,7 @@ def part_subscriptions(base):
     new = [n for n in reminders(r) if n["natural_key"].endswith(":1")]
     texts = sorted(n["payload"]["text"] for n in new)
     check("subs reminders: the 1-day lead says renews tomorrow, the amount and that Muse never changes anything",
-          len(new) == 2 and texts[0].startswith("Hulu renews tomorrow (Monday 28 Dec): USD 9.00. Cancel or keep it yourself; I never change subscriptions.")
+          len(new) == 2 and texts[0].startswith("Hulu renews tomorrow (Monday 28 Dec): USD 9.00. Keep it or cancel it, your call; I can't change subscriptions.")
           and "Netflix renews tomorrow" in texts[1] and "USD 17.99" in texts[1], texts)
     msg = run_deliver(r, host_r)
     check("subs reminders: same-day renewals are separate notices that muse-deliver joins into one message", "Hulu renews" in msg and "Netflix renews" in msg and msg.count("USD") >= 2, msg)

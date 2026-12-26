@@ -100,8 +100,8 @@ def part_v098_dated(base):
           dated.tick(k5, T0) == 5 and len(notices(k5)) == 5 and all(n["payload"]["topic"] == "muse-dates" for n in notices(k5)), texts(k5))
     t = texts(k5)
     check("v098 dated: the texts say what happens, when, and that Muse never changes anything",
-          any(s.startswith("Trial ends in 2 days (") and s.endswith("Trial A. Cancel or keep it yourself; I never change subscriptions.") for s in t)
-          and any(s.startswith("Renews in 7 days (") and "Plan B." in s for s in t) and any(s.startswith("Expires in 14 days (") and "I never do." in s for s in t)
+          any(s.startswith("Trial ends in 2 days (") and s.endswith("Trial A. Keep it or cancel it, your call; I can't change subscriptions.") for s in t)
+          and any(s.startswith("Renews in 7 days (") and "Plan B." in s for s in t) and any(s.startswith("Expires in 14 days (") and "that part's yours." in s for s in t)
           and any(s.startswith("Hotel check-in today (") for s in t) and any(s.startswith("Return today (") for s in t), t)
     check("v098 dated: the same tick again drafts nothing (one notice per lead)", dated.tick(k5, T0 + 60) == 0 and len(notices(k5)) == 5, None)
     one_n = notices(k5)[0]
