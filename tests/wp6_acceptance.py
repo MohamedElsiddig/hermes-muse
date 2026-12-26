@@ -1228,6 +1228,57 @@ def part_v07_buttons(base):
           {"owner": owner[-300:], "again": again[-100:], "cron": cron, "group": group, "delivery": delivery_turn[-200:]})
 
 
+def part_v0119_plan_hook(base):
+    """1.0.19 on the real HostAdapter and hooks: the week plan line reaches the owner's own turns for 6 turns, never a group, cron or automation turn,
+    and the hook writes only the turn count (ids and counts)."""
+    from hermes_state import SessionDB
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, brief, commitments, notifier
+    from hermes_muse.kernel.store import keys
+
+    home = base / "v0119-plan"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [("owner", "cli", "dm", "Chat"), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
+    k = Kernel(home, adapter=HostAdapter(home))
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+    commitments.add(k, "chat:wp6:plan", what="Call the synthetic bank", due_at=now - 86400, now=now - 3 * 86400)
+    brief.week(k, now, k.tz(), datetime.fromtimestamp(now, timezone.utc).weekday())
+    day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+    notifier.draft(k, text="Daily brief \u2014 synthetic", title="Daily brief", topic=notifier.BRIEF_TOPIC, kind="tell", evidence=[],
+                   notice_key=keys.briefing_notice_key(day, "morning"), now=now)
+    for e in notifier.claim(k, {"id": "v0119-deliver", "deliver": "bot-chat"}, "wp6-v0119", now + 1):
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, now + 2)
+    hk = Hooks(k, clock=lambda: now + 3)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+
+    def ctx(session, message="ok"):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[{"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        cron, group = ctx("cron-s"), ctx("group-s")
+        orig = k.adapter.caller
+        k.adapter.caller = lambda session_id="", **kwargs: "automation"
+        auto = ctx("owner")
+        k.adapter.caller = orig
+        turns = [ctx("owner", f"turn {i}") for i in range(7)]
+    finally:
+        os.environ.update(saved)
+    line = next(l for l in turns[0].splitlines() if l.startswith("[Muse week plan]"))
+    check("1.0.19 hooks (real host): the owner's own turns get the week plan line, 6 times; cron, group and automation turns get none and are not counted",
+          all("[Muse week plan]" in t for t in turns[:6]) and "[Muse week plan]" not in turns[6] and len(line) <= 700
+          and all("[Muse week plan]" not in t for t in (cron, group, auto)) and k.store.meta("week_focus")["chat"]["turns"] == 6,
+          {"cron": cron, "group": group, "auto": auto, "turns": [("[Muse week plan]" in t) for t in turns]})
+
+
 def part_subscription_offer(base):
     """1.0.3 on the real HostAdapter and hooks: the in-turn "Want me to track it?" line comes once for a live message with a price
     and a recurring cue, after the reminder offer when both fit, and its message is the one subscription_create may quote."""
@@ -2235,6 +2286,7 @@ def main():
         part_f4(base)
         part_v07_drafts(base)
         part_v07_buttons(base)
+        part_v0119_plan_hook(base)
         part_v08_offer(base)
         part_image_offer(base)
         part_subscription_offer(base)

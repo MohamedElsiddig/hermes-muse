@@ -1947,6 +1947,75 @@ def part_v07_meetings(base):
           and k.store.query("tombstone", natural_key=k.store.get(mid)["natural_key"]), gone)
 
 
+def part_v0119_plan(base):
+    """1.0.19 end to end: the plan day's morning packet -> the plan Briefing -> the user's own turn gets the week plan line -> a clarify choice label settles
+    a reminder (commitment_update, commitment_create with no quote kept and origin week_plan), a goal (goal_create) and the focus (feedback kind=focus);
+    the line and the anchor end after 6 turns or 18 hours."""
+    from datetime import datetime, timedelta, timezone
+    from hermes_muse.kernel import brief, commitments, companion, goals as goals_kernel, notifier
+    clock = [T0 - 2 * 3600]  # 08:00 of a Thursday
+    host = Host(lambda: clock[0])
+    host.cron.job = lambda key: {"id": "job-checkin", "enabled": True} if key == "daily-checkin" else None
+    host.sessions.transcript_tail = lambda session_id, since, limit=5: []
+    base.mkdir()
+    k = Kernel(make_home(base, {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "daily_max": None, "briefing": True, "briefing_live": True,
+                                "briefing_time": "08:00", "briefing_weekly": datetime.fromtimestamp(T0, timezone.utc).weekday(), "interactive": False}),
+               adapter=host, clock=lambda: clock[0])
+    ui = s.Surface(k)
+    bank = commitments.add(k, "chat:p:1", what="Call the synthetic bank", due_at=T0 - 3 * 86400, now=T0 - 5 * 86400)
+    tax = goals_kernel.create(k, title="Synthetic tax filing", criteria="done", now=T0 - 86400, by="user", session_id="s1")["goal_id"]
+    goals_kernel.update(k, tax, {"deadline": T0 + 4 * 86400}, by="user", now=T0 - 86400)
+    k.tick()
+    pk = k.build_packet("checkin")
+    ctx = pk["context"]
+    week = {r["title"]: r["ref"] for r in ctx["week"]}
+    out = k.submit(pk["id"], [{"slot_ref": pk["items"][0]["ref"], "verdict": "send", "sources": ["mail:work"], "findings": [
+        {"text": "The bank call slipped from last week, and the tax filing is due on Monday.", "category": "overdue", "ref": week["Call the synthetic bank"]}]}])[0]
+    note = k.store.get(out["notice"])
+    for e in notifier.claim(k, {"id": "job-deliver", "deliver": "bot-chat"}, "exec-plan", clock[0] + 60):
+        notifier.apply(k, e, {"status": "sent", "outcome": "delivered"}, clock[0] + 60)
+    clock[0] += 300
+    history = [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output — not the user.]\n\n{k.store.get(note["id"])["payload"]["text"]}'},
+               {"role": "assistant", "content": "Here is your week."}]
+    said = "yes, but nudge me on the report"
+    line = companion.lines(k, said, history, clock[0], [], "chat")
+    check("1.0.19 e2e: the first own turn after the plan Briefing gets the week plan line (clarify with buttons, at most 3 questions), once per turn, 700 characters at most",
+          len(line) == 1 and line[0].startswith("[Muse week plan]") and len(line[0]) <= companion.PLAN_MAX and "never typed as text" in line[0]
+          and k.store.meta("week_focus")["chat"]["turns"] == 1, line)
+    check("1.0.19 e2e: the Briefing text itself holds no id or label", not re.search(r"[0-9a-f]{12,}|commitment:|goal:", k.store.get(note["id"])["payload"]["text"]), k.store.get(note["id"])["payload"]["text"])
+    typed = {"ref": "chat:60", "text": said, "machinery": False}
+    host.sessions.live_turn = lambda session_id: typed
+    handle = lambda action, data, who=MAIN_CALL: ui.handle("muse_manage", {"action": action, "data": data}, who)
+    tuesday = (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%dT18:00:00")
+    moved = handle("commitment_update", {"id": bank["id"], "due_at": tuesday})
+    check("1.0.19 e2e: moving the slipped reminder is a commitment_update on the same turn", moved["ok"] and moved["result"]["result"] == "updated", moved)
+    gift = {"what": "Birthday gift for Anna", "quote": "Thu 09:00", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT09:00:00"), "kind": "reminder"}
+    made = handle("commitment_create", gift)
+    row = k.store.get(made["result"]["id"]) if made["ok"] else None
+    check("1.0.19 e2e: a clarify choice label settles a new reminder: created, no quote kept, origin week_plan, the time the model offered",
+          made["ok"] and made["result"]["result"] == "created" and row["payload"]["quote"] is None and row["payload"]["origin"] == "week_plan"
+          and "Thu 09:00" not in json.dumps(row["payload"]) and k.store.meta("week_focus")["chat"]["used"] == 1, made)
+    other = handle("commitment_create", {**gift, "what": "Elsewhere"}, {"kind": "user", "session_id": "other"})
+    check("1.0.19 e2e: another conversation cannot use the plan's anchor", not other["ok"], other)
+    goal = handle("goal_create", {"title": "Plan the synthetic birthday", "criteria": "booked"})
+    check("1.0.19 e2e: goal_create works on a clarify choice (it never needed a quote)", goal["ok"] and goal["result"].get("goal_id"), goal)
+    cands = k.store.meta("week_focus")["cands"]
+    stop = handle("feedback", {"kind": "focus", "id": cands[0].split(":", 1)[1], "value": "stop"})
+    check("1.0.19 e2e: feedback kind=focus (a bare id from the line) takes a candidate off the focus; a non-candidate is refused with a teaching error",
+          stop["ok"] and cands[0] not in k.store.meta("week_focus")["refs"] and not handle("feedback", {"kind": "focus", "id": "nope", "value": "useful"})["ok"], stop)
+    check("1.0.19 e2e: the same in a group or job turn is not possible (user-only writes)",
+          all(not handle("feedback", {"kind": "focus", "id": cands[0], "value": "useful"}, {"kind": kind, "session_id": "chat"})["ok"] for kind in ("cron", "automation", "group", "child", "other")), None)
+    for _ in range(5):
+        companion.lines(k, "and then?", [], clock[0] + 60, [], "chat")
+    check("1.0.19 e2e: after 6 turns the line is gone", companion.lines(k, "and then?", [], clock[0] + 61, [], "chat") == []
+          and k.store.meta("week_focus")["chat"]["turns"] == 6, k.store.meta("week_focus"))
+    later = handle("commitment_create", {**gift, "what": "Seventh thing", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=8)).strftime("%Y-%m-%dT09:00:00")})
+    check("1.0.19 e2e: the label still works on the 6th turn's window", later["ok"], later)
+    clock[0] += 18 * 3600
+    gone = handle("commitment_create", {**gift, "what": "Too late", "due_at": (datetime.fromtimestamp(T0, timezone.utc) + timedelta(days=9)).strftime("%Y-%m-%dT09:00:00")})
+    check("1.0.19 e2e: 18 hours after it was sent the anchor is gone (a choice label is not the user's words again)", not gone["ok"], gone)
+
+
 def part_v081_schema():
     """v0.8.1: a reminder item answers with the check-in schema; text, blocked and prepared are only for it."""
     props = packets.SCHEMAS["checkin"]["properties"]
@@ -2177,6 +2246,7 @@ def main():
         part_v07_drafts(Path(tmp) / "e")
         part_v08_create(Path(tmp) / "f")
         part_v0117_offers(Path(tmp) / "f117")
+        part_v0119_plan(Path(tmp) / "f119")
         part_v081_schema()
         part_v09_prefs(Path(tmp) / "g")
         part_subscriptions_chat(Path(tmp) / "h")
