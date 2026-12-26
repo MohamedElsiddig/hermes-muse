@@ -152,6 +152,11 @@ def part_v0118(base):
     check("1.0.18 regression: an important meeting that is not in person is prepped in its 75 to 20 minute window with no pack fields and no time required",
           item and "pack" not in item and out["result"] == "drafted" and k.store.get(out["notice"])["payload"]["text"] == "Agenda: the numbers and hiring.", [item, out])
 
+    k, host = world()
+    for i in range(60):
+        host.add("chat", "user", f"Message {i:02d} about Dr. Ruiz at Elm Street", T0 - 2 * H + i * 60)
+    check("1.0.18 related: with more than 50 matching messages the five returned are the newest",
+          [r["text"][:10] for r in packs.related(k, "Dr. Ruiz at Elm Street", T0)] == [f"Message {i}" for i in (59, 58, 57, 56, 55)], packs.related(k, "Dr. Ruiz at Elm Street", T0))
     # an in-person meeting that came in late is prepped the old way; the cap is a number of slots, not a switch
     for label, ext, expect in (("important", 1, True), ("not important", 0, False)):
         k, host = world()
