@@ -358,7 +358,7 @@ def answer_like(what):
     """Whether a `what`/`name` is the user's answer to an offer ("Yes at the time"), not the thing itself."""
     # shortcut: a real item starting with "Yes " (e.g. a title) is refused, upgrade = match only choice labels + bare yes/no prefixes followed by a comma or time word
     f = fold(what)
-    return f in BARE_YES or f == "no" or f.startswith(("yes ", "not now"))
+    return f in BARE_YES or f == "no" or f.startswith(("yes ", "not now "))
 
 
 def _notice_text(what, quote):

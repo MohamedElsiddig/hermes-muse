@@ -595,6 +595,8 @@ class Surface:
 
     def muse_manage_subscription_update(self, d, call):
         fields = {f: v for f, v in d.items() if f not in ("id", "state", "quote")}
+        if commitments.answer_like(d.get("name")):
+            raise bad("data.name", "must name the subscription, not the user's answer")
         if "amount" in fields:
             self.own_amount(call, d)
         if not fields and "state" not in d:
@@ -632,6 +634,8 @@ class Surface:
             raise bad("data.state", "give at least one of state, due_at, what, prepare, repeat, every_days or output")
         if "state" in d and ((fields - {"state"}) | {"quote"}) & set(d):
             raise bad("data.state", "state cannot be combined with the other fields")
+        if commitments.answer_like(d.get("what")):
+            raise bad("data.what", "must name the thing to remember, not the user's answer")
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         e = self.entity("commitment", d["id"])
