@@ -227,6 +227,8 @@ def update(k, entity_id, *, kind=None, what=None, quote=UNSET, due_at=UNSET, tim
                       deadline=_deadline(new_due, created, series, payload.get("occurrence", p.get("occurrence")), k.tz()), now=now)
         if moved and changed and due_clean is not UNSET:
             withdraw_notices(k, entity_id, "commitment:updated", now)
+        if moved and due_clean is not UNSET and payload["timed"] and not p.get("timed") and not series and p.get("due_at") is not None:
+            _moved(k, entity_id, new_due, now)
         if moved:
             _acted(k, entity_id, now)
         return moved
@@ -398,14 +400,31 @@ def clean_title(what):
     return rest[:1].upper() + rest[1:] if rest else what
 
 
-def settle(due, iso, tz, said):
+def settle(due, iso, tz, said, hour=None):
     """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless
-    the user's own `said` words name midnight; code-derived, the model never sets `timed`."""
+    the user's own `said` words name midnight; code-derived, the model never sets `timed`. A date with no time takes the
+    learned `hour` (learned_hour, only after the user said yes to it) instead of its default."""
     # shortcut: English midnight words only ("midnight", "12 am", "00:00"), upgrade = more languages when asked
     timed = has_time(iso)
-    if timed and due is not None and datetime.fromtimestamp(due, tz).time() == time(0) and not MIDNIGHT.search(said or ""):
-        return local_boundary(datetime.combine(datetime.fromtimestamp(due, tz).date(), time(9)), tz).timestamp(), False
+    if due is None:
+        return due, timed
+    local = datetime.fromtimestamp(due, tz)
+    if timed and local.time() == time(0) and not MIDNIGHT.search(said or ""):
+        timed, due = False, local_boundary(datetime.combine(local.date(), time(9)), tz).timestamp()
+    if not timed and hour is not None:
+        due = local_boundary(datetime.combine(local.date(), time(hour)), tz).timestamp()
     return due, timed
+
+
+def learned_hour(k):
+    """The hour a date-only reminder comes at once the user said yes to it (meta.reminder_hour), else None."""
+    return (k.store.meta("reminder_hour") or {}).get("hour")
+
+
+def _moved(k, entity_id, due, now):
+    """A date-only reminder was moved to a time of day: keep its id and local hour (nothing else) for 30 days, so routines can see a habit."""
+    kept = [m for m in (k.store.meta("due_moves") or []) if m["at"] > now - 30 * D][-49:]
+    k.store.set_meta("due_moves", [*kept, {"at": now, "id": entity_id, "hour": datetime.fromtimestamp(due, k.tz()).hour}])
 
 
 PAST_GRACE = 5 * 60  # a chat due this far behind now still counts as "now"

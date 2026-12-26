@@ -235,8 +235,9 @@ def opportunity_key(trigger, subject):
 
 
 def suggestion_key(kind, subject):
-    """Suggestion natural key: one per signal (commitment) or per normalized project name (casefold, collapsed spaces)."""
-    if kind not in ("commitment", "project", "subscription"):
+    """Suggestion natural key: one per signal (commitment), per normalized project name (casefold, collapsed spaces) or per routine
+    pattern (`routines.pattern`, the `subject` as given)."""
+    if kind not in ("commitment", "project", "subscription", "routine"):
         raise ValueError(f"unknown suggestion kind {kind!r}")
     value = str(subject) if kind != "project" else " ".join(str(subject).casefold().split())
     return f"suggest:{kind}:" + hashlib.sha256(value.encode()).hexdigest()[:24]

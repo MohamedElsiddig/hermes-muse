@@ -295,7 +295,7 @@ def _prepare(k, signal, raw, allowed, now):
         if quote is not None:
             _check_quote(signal, quote)
         due, timed = commitments.settle(_parse_due(k, raw["due"], now) if "due" in raw else None, raw.get("due"), k.tz(),
-                                        signal["payload"].get("excerpt"))
+                                        signal["payload"].get("excerpt"), commitments.learned_hour(k))
         if kind == "reminder" and due is None:
             raise ValueError(NO_DUE)
         values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": timed,
@@ -334,7 +334,7 @@ def _prepare(k, signal, raw, allowed, now):
         if quote is not commitments.UNSET and quote is not None:
             # a repeat is the user's words in this message, checked below; any other quote is checked against its own message
             _check_quote(signal if raw.get("repeat") not in (None, "none") else one(k.store, "signal", p.get("signal_ref")), quote)
-        due, timed = commitments.settle(_parse_due(k, raw["due"], now), raw["due"], k.tz(), signal["payload"].get("excerpt")) \
+        due, timed = commitments.settle(_parse_due(k, raw["due"], now), raw["due"], k.tz(), signal["payload"].get("excerpt"), commitments.learned_hour(k)) \
             if "due" in raw else (commitments.UNSET, False)
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:

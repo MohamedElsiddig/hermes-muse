@@ -131,6 +131,7 @@ MAIN = {  # action: (kind, summary, data schema)
                         decision_review={**BOOL, "description": "true asks at most once a day whether a decision in DECISIONS.md with a Review: date (or written after this was turned on) still holds"},
                         renewals={**BOOL, "description": "true lets the patrol note trial ends, renewals and expiries from your mail and reminds you before them; Muse never changes a subscription"},
                         subscriptions={**BOOL, "description": "true (default) lets Muse offer to track a subscription you mention, remind you before each one renews (7 days and 1 day by default) and add a Renewals line to the morning Briefing; false silences all of it; Muse never pays, cancels or changes a plan"},
+                        routines={**BOOL, "description": "true (default) lets Muse notice a reminder you keep setting by hand at a regular rhythm, or date-only reminders you keep moving to the same hour, and offer once (at most one offer a week) to make it repeat or to use that hour; two no's pause offers for 30 days; false stops them. Needs proactive. Nothing changes until you say yes"},
                         subscription_discovery={**BOOL, "description": "true (default) lets the patrol spot a new subscription in a charge, receipt or renewal mail and ask once whether to track it, with the price the mail shows for you to confirm; needs subscriptions; false stops it; Muse never pays, cancels, replies or marks mail read"},
                         subscription_currency={"type": "string", "maxLength": 3, "description": "3-letter ISO code (default USD) used when a subscription is added without a currency"},
                         travel={**BOOL, "description": "true lets the patrol note departures, check-ins and returns from your travel mail and reminds you before them"},
@@ -218,7 +219,7 @@ AUTOMATION = {
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "routines", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -584,7 +585,7 @@ class Surface:
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         due, timed = commitments.settle(self.time(d["due_at"]) if "due_at" in d else None, d.get("due_at"), self.k.tz(),
-                                        f"{d['quote']} {turn.get('text') or ''}")
+                                        f"{d['quote']} {turn.get('text') or ''}", commitments.learned_hour(self.k))
         commitments.check_due(due, timed, self.now(), self.k.tz())
         ref = keys.signal_key(call["session_id"], turn["ref"])
         before = any(c["payload"].get("signal_ref") == ref for c in self.k.store.query("commitment"))
@@ -679,7 +680,7 @@ class Surface:
             result = d["state"]
         else:
             turn = self.k.adapter.sessions.live_turn(call.get("session_id")) if "due_at" in d else None
-            due, timed = commitments.settle(self.time(d["due_at"]), d["due_at"], self.k.tz(), f"{d.get('quote') or ''} {(turn or {}).get('text') or ''}") \
+            due, timed = commitments.settle(self.time(d["due_at"]), d["due_at"], self.k.tz(), f"{d.get('quote') or ''} {(turn or {}).get('text') or ''}", commitments.learned_hour(self.k)) \
                 if "due_at" in d else (commitments.UNSET, False)
             if "due_at" in d:
                 commitments.check_due(due, timed, now, self.k.tz())
@@ -852,7 +853,7 @@ class Surface:
                        "signal": ("new", "parked"), "suggestion": ("pending",), "open_loop": ("open", "snoozed")}
         counts = {kind: {s: len(self.k.store.query(kind, state=s)) for s in states} for kind, states in open_states.items()}
         return {"health": health.summary(self.k.home), "open": counts, "learned": notifier.learned_summary(self.k.store, self.now()),
-                **self.shadow_status()}
+                "reminder_hour": commitments.learned_hour(self.k), **self.shadow_status()}
 
     def shadow_status(self):
         try:

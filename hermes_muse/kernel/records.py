@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, packs, recheck, replies, subscriptions, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, packs, recheck, replies, routines, subscriptions, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -114,6 +114,7 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
 def reset_learning(k):
     """Clear what was learned from ratings and ignored notices; idempotent."""
     notifier.reset_learning(k.store, k.clock())
+    routines.reset(k.store)
     return {"result": "reset"}
 
 
@@ -137,6 +138,9 @@ def _forget_commitment(k, e, now):
     if not e["payload"].get("forgotten"):
         patch(store, e["id"], "dropped", expect=("open",), reason="forget", payload=scrub, now=now) or \
             patch(store, e["id"], reason="forget", payload=scrub, now=now)
+    for s in store.query("suggestion", state="pending"):  # a repeat offer made from this reminder goes with it
+        if s["payload"].get("kind") == "routine" and commitments._same(s["payload"].get("what")) == commitments._same(e["payload"].get("what")):
+            _forget_suggestion(k, s, now)
     commitments.withdraw_notices(k, e["id"], "forget", now)
     _forget_drawn(k, f"commitment:{e['id']}", now, brief._label(e["payload"].get("what")))
 

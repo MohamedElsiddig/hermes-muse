@@ -71,6 +71,16 @@ def suggestion_line(row, tz):
                   "user for the new time first if unknown)")
         return f"{'; '.join(head)}. " + _suggestion_instruction(
             sid, "commitment or reminder", '["Not now","Yes","No","Change time"]', change)
+    if kind == "routine":
+        if row.get("hour") is not None:
+            what = f"a reminder with a date but no time would come at {row['hour']:02d}:00 from now on, because the user keeps moving them there"
+        else:
+            every = row["repeat"]["every"]
+            what = (f'the reminder "{one_line(row.get("what"), suggestions.WHAT_MAX)}" would repeat '
+                    f'{"monthly" if every == "month" else "weekly" if every == "week" else "every " + str(row["repeat"]["n"]) + " days"}, '
+                    f"because the user set it by hand {row.get('times')} times")
+        return f"[Muse suggestion {sid}] Routine: {what}. " + _suggestion_instruction(
+            sid, "routine", '["Not now","Yes","No"]', ' ("Not now" or a cancelled clarify -> nothing; "Yes" -> value="useful"; "No" -> value="not_useful")')
     if kind == "subscription" and row.get("source") == "email":
         every, name = suggestions.every(row), one_line(row.get("name"), suggestions.NAME_MAX)
         price = row.get("amount_minor") is not None

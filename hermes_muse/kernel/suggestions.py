@@ -13,16 +13,18 @@ blocked_topics (invalid preferences fail the step first); non-pending suggestion
 withdrawn. `accept` (the user said yes) creates the commitment or goal + research metadata + files/BRIEF.md in
 one transaction (duplicate commitment: dismissed with duplicate_of); `dismiss` (no) is permanent. `from_mail` (1.0.5) adds a subscription
 suggestion found in a charge mail (source email, key per service name, price only proposed); `tracked` closes it when the user adds the subscription.
+`routine` (1.0.20, kernel/routines.py) is a habit the code spotted in the user's own reminders ("make it repeat" with {what, repeat, due_at, timed,
+times, day, weekday}, or "use this hour for reminders with no time" with {hour}); key per pattern, forever; yes makes the series or stores the hour.
 """
 from datetime import date, datetime, timedelta
 
 from ..content_io import DomainError, Files
 from ..locks import file_lock
-from . import commitments, goals, notifier, subscriptions
+from . import commitments, goals, notifier, routines, subscriptions
 from .common import one, one_line, patch, preferences
 from .store import keys
 
-KINDS = ("commitment", "project", "subscription")
+KINDS = ("commitment", "project", "subscription", "routine")
 PENDING_MAX = 3
 WHAT_MAX, QUOTE_MAX = 300, 500
 NAME_MAX, SUMMARY_MAX = 120, 1000
@@ -74,6 +76,11 @@ def _fields(kind, fields):
             raise ValueError("a reminder needs due_at")
         return {"kind": "commitment", "title": what, "what": what, "quote": quote, "due_at": due, "due_kind": due_kind,
                 "timed": fields.get("timed") is True and due is not None}
+    if kind == "routine":  # built by kernel.routines from Store rows: {what, repeat, due_at, timed, times, day, weekday} or {hour}
+        keep = ("what", "repeat", "due_at", "timed", "times", "day", "weekday") if "what" in fields else ("hour",)
+        if set(fields) != set(keep):
+            raise ValueError(f"routine fields must be: {', '.join(keep)}")
+        return {"kind": "routine", **fields, "title": routines.title(fields)}
     if kind == "subscription":  # already validated by subscriptions.check (intake); only the redacted quote is kept here
         extra = sorted(set(fields) - set(SUBSCRIPTION_FIELDS))
         if extra:
@@ -109,6 +116,8 @@ def add(k, kind, signal_ref, *, fields, now):
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     signal_ref = str(signal_ref)
     payload = {**_fields(kind, fields), "signal_ref": signal_ref, "created": now, "notified_at": None}
+    if kind == "routine":
+        payload["signal_ref"] = None  # no message started it: the key is the pattern itself
     key = keys.suggestion_key(kind, payload["name"] if kind == "project" else signal_ref)
     with k.store.atomic():
         store = k.store
@@ -117,7 +126,7 @@ def add(k, kind, signal_ref, *, fields, now):
         existing = one(store, "suggestion", key)
         if existing:
             return existing
-        if one(store, "tombstone", signal_ref) or one(store, "tombstone", "signal:" + signal_ref):
+        if kind != "routine" and (one(store, "tombstone", signal_ref) or one(store, "tombstone", "signal:" + signal_ref)):
             return None
         if kind == "commitment" and any(c["payload"].get("signal_ref") == signal_ref for c in store.query("commitment")):
             return None
@@ -148,6 +157,8 @@ def every(p):
 def reply_of(p):
     """How a plain-text route says the question can be answered (`notifier.REPLIES`): the buttons of a card, and the clarify of a chat, need no
     words; a subscription found in mail without a price needs a typed answer, so it has none."""
+    if p.get("kind") == "routine":
+        return None  # a card has Yes and No, a chat asks with choices: the offer never tells anyone to type a reply
     return None if p.get("source") == "email" and p.get("amount_minor") is None else "yes_price" if p.get("source") == "email" else "yes_no"
 
 
@@ -160,6 +171,8 @@ def notice_text(k, e):
         at = datetime.fromtimestamp(p["due_at"], k.tz()) if p.get("due_at") is not None else None
         when = f" on {at.strftime('%a')} {at.day} {at.strftime('%b')} at {at:%H:%M}" if at else ""  # as a person would say it
         return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}?'[:notifier.TEXT_MAX]
+    if p.get("kind") == "routine":
+        return routines.notice_text(e, k.tz())[:notifier.TEXT_MAX]
     if p.get("source") == "email":
         name, seen = one_line(p.get("name"), NAME_MAX), f"every {every(p)}, next on {subscriptions._short(date.fromisoformat(p['next_date']))}"
         if p.get("amount_minor") is None:
@@ -244,6 +257,11 @@ def accept(k, id, *, now, mark=None):
                               payload={"outcome": "accepted", "commitment_id": c["id"], **extra}, now=now)
                 withdraw_notices(k, id, "suggestion:accepted", now)
                 return moved
+            if p.get("kind") == "routine":
+                moved = patch(k.store, id, "accepted", expect=("pending",), reason="suggestion:accepted",
+                              payload={"outcome": "accepted", **routines.accept(k, e, now), **extra}, now=now)
+                withdraw_notices(k, id, "suggestion:accepted", now)
+                return moved
             if p.get("kind") == "subscription":
                 if p.get("amount_minor") is None:  # only an email suggestion can lack one
                     raise ValueError("this one needs its amount: ask the user how much it costs, then use subscription_create with their own words as the quote")
@@ -308,12 +326,16 @@ def dismiss(k, id, reason, now, *, mark=None):
         moved = patch(k.store, id, "dismissed", expect=("pending",), reason=f"suggestion:{reason}",
                       payload={"outcome": "dismissed", "reason": str(reason)[:100], **BLANK, **dict(mark or {})}, now=now)
         withdraw_notices(k, id, f"suggestion:{reason}", now)
+        if e["payload"].get("kind") == "routine":
+            routines.dismissed(k, now)
         return moved
 
 
 def _asked(prefs, e):
     """Whether the switches let this suggestion be asked about: subscription ones need `subscriptions`, mail-found ones `subscription_discovery` too."""
     p = e["payload"]
+    if p.get("kind") == "routine":
+        return prefs["routines"]
     return p.get("kind") != "subscription" or prefs["subscriptions"] and (p.get("source") != "email" or prefs["subscription_discovery"])
 
 
@@ -381,7 +403,7 @@ def live_pending(k):
     try:
         prefs = preferences(k.home)
     except ValueError:  # invalid preferences hold every notice anyway
-        prefs = {"subscriptions": True, "subscription_discovery": True}
+        prefs = {"subscriptions": True, "subscription_discovery": True, "routines": True}
     out = []
     for e in rows:
         if not _asked(prefs, e):
@@ -395,6 +417,8 @@ def live_pending(k):
             row.update({f: p.get(f) for f in ("what", "quote", "due_at", "due_kind")})
         elif p.get("kind") == "subscription":
             row.update({f: p.get(f) for f in (*SUBSCRIPTION_FIELDS, "source")})
+        elif p.get("kind") == "routine":
+            row.update({f: p.get(f) for f in ("what", "repeat", "due_at", "times", "hour")})
         else:
             row.update({f: p.get(f) for f in ("name", "summary", "questions", "weekday", "hour")})
         out.append(row)
@@ -417,14 +441,17 @@ def due(k, now):
             p = e["payload"]
             if e["state"] != "pending" or p.get("notified_at") is not None:
                 continue
-            topic = {"commitment": notifier.COMMITMENT_SUGGESTION_TOPIC, "subscription": notifier.SUBSCRIPTIONS_TOPIC}.get(p.get("kind"), notifier.RESEARCH_TOPIC)
+            topic = {"commitment": notifier.COMMITMENT_SUGGESTION_TOPIC, "routine": notifier.COMMITMENT_SUGGESTION_TOPIC, "subscription": notifier.SUBSCRIPTIONS_TOPIC}.get(p.get("kind"), notifier.RESEARCH_TOPIC)
             notifier.draft(k, text=notice_text(k, e), priority="ordinary", title=(p.get("title") or "Suggestion")[:TITLE_MAX],
                            notice_key=keys.suggestion_notice_key(e["id"]), topic=topic, kind="tell",
                            evidence=[f"suggestion:{e['id']}"], now=now, extra={"reply": reply_of(p)} if reply_of(p) else None)
             patch(k.store, e["id"], reason="suggestion:notified", payload={"notified_at": now}, now=now)
             handled += 1
+    switched = None  # the routines switch, read once and only when a routine offer is pending
     for e in k.store.query("suggestion"):
-        if e["state"] != "pending":
+        if e["state"] == "pending" and e["payload"].get("kind") == "routine" and switched is None:
+            switched = preferences(k.home)["routines"]
+        if e["state"] != "pending" or e["payload"].get("kind") == "routine" and switched is False:  # off: a routine question not sent yet is taken back
             withdraw_notices(k, e["id"], "suggestion_closed", now)
         if e["state"] == "expired" and (e["payload"].get("amount_minor") is not None or e["payload"].get("currency") is not None):
             patch(k.store, e["id"], reason="suggestion:blank", payload=BLANK, now=now)  # idempotent: only a row that still holds a price

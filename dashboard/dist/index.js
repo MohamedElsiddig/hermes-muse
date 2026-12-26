@@ -1105,7 +1105,8 @@ const MUSE_FEATURES = [
   ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials'],
   ['subscriptions', 'Subscriptions', 'Muse tracks subscriptions you tell it about or approve, and reminds you before renewals.'],
   // the server runs discovery only while subscriptions is on too, so its row is greyed while that is off
-  ['subscription_discovery', 'Spot subscriptions in email', 'A renewal or receipt email becomes one “Want me to track it?” ask with the price for you to confirm.']];
+  ['subscription_discovery', 'Spot subscriptions in email', 'A renewal or receipt email becomes one “Want me to track it?” ask with the price for you to confirm.'],
+  ['routines', 'Learn your routines', 'Offers once to repeat a reminder you keep setting by hand, or to use the hour you keep moving date-only reminders to.']];
 // A server field description ("true nudges you") as a row description ("Nudges you.").
 function museSwitchDesc(schema) {
   const t = schema && typeof schema.description === 'string' ? schema.description.trim().replace(/^true\s+/i, '') : '';
