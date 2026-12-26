@@ -81,7 +81,7 @@ def part_v07_scaffold(base):
     k = Kernel(make_home(base / "off", {"subscription_discovery": False}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5
     packet = k.build_packet("patrol", T0)
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
-            "blocked_topics", "recent_outcomes"}
+            "blocked_topics", "recent_outcomes", "now", "tz"}
     check("v07 every switch off: the patrol packet context is exactly the v0.6.1 key set, with no `capture`",
           set(packet["context"]) == v061 and "capture" not in packet["context"] and packet["items"] == [], sorted(packet["context"]))
     ref_item = {"title": "Plain", "upstream_id": "u1", "ts": T0}
@@ -1320,7 +1320,7 @@ def part_v07_meetings(base):
         kernel_preferences.update(k.home, {name: False}, expected_revision=kernel_preferences.snapshot(k.home)["revision"])
     got = packet(k)
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
-            "blocked_topics", "recent_outcomes", "reads", "routes_note"}  # 1.0.14: a due source brings its reads and note
+            "blocked_topics", "recent_outcomes", "reads", "routes_note", "now", "tz"}  # 1.0.14: a due source brings its reads and note
     stub = SimpleNamespace(items=lambda kk, now: [], around=lambda kk, i: {}, offered=lambda kk, i, now: None, observed=lambda kk, i, now: None)
     with mock.patch.object(packets, "meetings", stub):
         baseline = packets.patrol_items(k, 8, clock[0], set())
@@ -1328,7 +1328,7 @@ def part_v07_meetings(base):
     check("no regression: switches off, patrol_items (items and context) equals the scaffold's, a meeting row notwithstanding",
           json.dumps(now_items, sort_keys=True, default=str) == json.dumps(baseline[0], sort_keys=True, default=str)
           and json.dumps(now_context, sort_keys=True, default=str) == json.dumps(baseline[1], sort_keys=True, default=str)
-          and now_items == [] and set(now_context) == v061 and set(got["context"]) == v061 and got["items"] == [], sorted(got["context"]))
+          and now_items == [] and set(now_context) == v061 - {"now", "tz"} and set(got["context"]) == v061 and got["items"] == [], sorted(got["context"]))
     before = k.store.get(row(k)["id"])["version"]
     clock[0] = end + 60
     report = k.tick()

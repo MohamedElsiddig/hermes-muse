@@ -167,7 +167,7 @@ def part_v099_briefing(base):
     check("v099 a brief and a check-in file give one message: nothing before the live run answers (it has the slot), then the sections and the findings together",
           not quiet_before and not still and item["slot"] == "morning" and len(n) == 1 and n[0]["natural_key"] == "brief:2026-11-05"
           and text.startswith("Daily brief — 2026-11-05\nGoals due: Synthetic goal\n") and "Follow-ups: 1 Call the synthetic office today" in text
-          and text.endswith("From your sources:\n- The synthetic report is ready.\nSources reported: mail:work.")
+          and text.endswith("- The synthetic report is ready.\nChecked: Mail.")
           and n[0]["payload"].get("followups") and n[0]["payload"]["topic"] == "muse-brief", text)
     check("v099 no notice is ever written under the topic `checkin` any more, and that topic stays reserved",
           not [e for e in k.store.query("notice") if e["payload"].get("topic") == "checkin"] and "checkin" in notifier.RESERVED_TOPICS, None)
@@ -180,7 +180,7 @@ def part_v099_briefing(base):
     out = answer(k, pk, item, "nothing")
     n = notes(k)
     check("v099 the run answers `nothing`: the Store's sections go alone, in the same message shape as a brief",
-          out["result"] == "drafted" and len(n) == 1 and "From your sources" not in n[0]["payload"]["text"]
+          out["result"] == "drafted" and len(n) == 1 and "Checked:" not in n[0]["payload"]["text"]
           and n[0]["payload"]["text"].startswith("Daily brief — 2026-11-05\nGoals due: Synthetic goal"), out)
     k, clock, host = world("timeout", {"checkin_enabled": True, "checkin_time": "08:00"})
     fill(k, day + 7 * H)
@@ -192,7 +192,7 @@ def part_v099_briefing(base):
     sent = notes(k)
     late = answer(k, pk, item)
     check("v099 no answer in 20 minutes: the Store's sections go alone once; a late answer changes nothing and nothing is sent twice",
-          not waiting and len(sent) == 1 and "From your sources" not in sent[0]["payload"]["text"] and late["result"] == "existing" and len(notes(k)) == 1, [waiting, late])
+          not waiting and len(sent) == 1 and "Checked:" not in sent[0]["payload"]["text"] and late["result"] == "existing" and len(notes(k)) == 1, [waiting, late])
     for label, setup in (("job_off", lambda h, kk: h.cron_jobs.update({"daily-checkin": {"id": "job-checkin", "enabled": False}})),
                          ("job_missing", lambda h, kk: h.cron_jobs.pop("daily-checkin")),
                          ("no_live", None)):
@@ -224,7 +224,7 @@ def part_v099_briefing(base):
     k3, clock3, host3 = world("empty_clear", {"briefing": True, "briefing_live": False, "briefing_all_clear": True})
     at(k3, clock3, 10)
     check("v099 an empty Briefing (nothing in the Store, live off or `nothing`) sends nothing; briefing_all_clear sends the one short line",
-          not notes(k) and not notes(k2) and len(notes(k3)) == 1 and notes(k3)[0]["payload"]["text"] == "Daily brief — 2026-11-05\nNothing needs you.", [notes(k3)])
+          not notes(k) and not notes(k2) and len(notes(k3)) == 1 and notes(k3)[0]["payload"]["text"] == "Daily brief — 2026-11-05\nNothing needs you today.", [notes(k3)])
 
     # -- slots: set time, midday only when due soon, evening is tomorrow ------------------------------------------------
     k, clock, host = world("slots", {"briefing": True, "briefing_live": False, "briefing_time": "08:00", "briefing_midday": "13:00",
@@ -244,7 +244,7 @@ def part_v099_briefing(base):
     check("v099 a set time holds the morning Briefing until then; midday goes only with a follow-up due within 4 hours; the evening one lists tomorrow; "
           "weekdays skips the Friday night heads-up",
           not early and len(morning) == 1 and len(midday) == 1 and "Midday synthetic errand" in midday[0]["payload"]["text"]
-          and len(evening) == 1 and evening[0]["payload"]["text"].startswith("Heads-up for tomorrow — 2026-11-05\nFollow-ups: 1 Tomorrow's synthetic errand tomorrow")
+          and len(evening) == 1 and evening[0]["payload"]["text"].startswith("Evening check-in:\nFollow-ups: 1 Tomorrow's synthetic errand tomorrow")
           and not friday and midday[0]["natural_key"] == "briefing:2026-11-05:midday", [early, midday, evening, friday])
     k, clock, host = world("midday_none", {"briefing": True, "briefing_live": False, "briefing_midday": "13:00"})
     at(k, clock, 13, 5)
@@ -276,8 +276,8 @@ def part_v099_briefing(base):
     n = notes(k)[0]
     check("v099 Brief me now (same route): one urgent notice at night, the Store's sections and the findings, key briefing:now:<epoch>, not rationed",
           asked["result"] == "requested" and item["slot"] == "now" and n["payload"]["priority"] == "urgent" and n["payload"]["asked"]
-          and n["natural_key"].startswith("briefing:now:") and "Follow-ups:" in n["payload"]["text"] and "From your sources:" in n["payload"]["text"]
-          and n["payload"]["text"].startswith("Briefing\n") and n["payload"]["next_eligible"] <= clock[0]
+          and n["natural_key"].startswith("briefing:now:") and "Follow-ups:" in n["payload"]["text"] and "Checked:" in n["payload"]["text"]
+          and n["payload"]["text"].startswith("Here's your check-in:\n") and n["payload"]["next_eligible"] <= clock[0]
           and notifier.spent_today(k.store, "urgent", clock[0], k.tz()) == 0, n["payload"]["text"])
     k, clock, host = world("now_fail", {"briefing": True})
     clock[0] = day + 12 * H

@@ -94,7 +94,7 @@ def part_v098_scaffold(base):
 
     # -- capture entry and tick steps ---------------------------------------------------------------
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
-            "blocked_topics", "recent_outcomes"}
+            "blocked_topics", "recent_outcomes", "now", "tz"}
     off = Kernel(make_home(base / "off", {"subscription_discovery": False}), adapter=host, clock=lambda: T0)  # on by default since 1.0.5
     packet = off.build_packet("patrol", T0)
     check("v098 every switch off: the patrol context is exactly the v0.6.1 key set with no `capture`", set(packet["context"]) == v061 and "capture" not in packet["context"], sorted(packet["context"]))

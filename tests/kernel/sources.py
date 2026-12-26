@@ -71,7 +71,7 @@ def part_source_backoff(base):
     paused = {s["source_id"]: s for s in context["sources_paused"]}
     check("K13-T10a patrol context names paused sources, their state and when they return",
           paused["mail:throttled"]["rate_limited"] and paused["mail:throttled"]["state"] == "failing"
-          and paused["mail:throttled"]["retry_at"] == T0 + stop and "mail:healthy" not in paused
+          and paused["mail:throttled"]["retry_at"] == routes.stamp(k, T0 + stop) and "mail:healthy" not in paused
           and len(context["sources_paused"]) <= packets.SOURCES_DUE, context["sources_paused"])
     third = fail("mail:throttled", 2, error="Rate_Limit: again")
     check("K13-T10a rate limit keeps the streak and the Health flag",

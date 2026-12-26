@@ -115,7 +115,7 @@ def part_v099_weekly(base):
     note = lv.store.query("notice", natural_key="brief:2026-11-05")
     lv_text = note[0]["payload"]["text"] if note else ""
     check("v099 weekly live: the answered Briefing carries the Week block before the live part, once", len(note) == 1 and "\nNext 7 days: " in lv_text
-          and lv_text.index("Focus (reply") < lv_text.index("From your sources:") and lv_text.count("Focus (reply") == 1, lv_text)
+          and lv_text.index("Focus (reply") < lv_text.index("Checked:") and lv_text.count("Focus (reply") == 1, lv_text)
     lclock[0] = day + 1 * D + 8 * H
     lv.tick()
     nxt = lv.build_packet("checkin")

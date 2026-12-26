@@ -1718,7 +1718,7 @@ def part_research_job(base):
           p1["id"] is not None and p1["type"] == "research"
           and p1["schema"] == {"research": packets.SCHEMAS["research"]}
           and [i["ref"] for i in p1["items"]] == [g_old, g_due1]
-          and p1["context"] == {"today": "2026-10-29", "remaining": 2}
+          and p1["context"] == {"today": "2026-10-29", "remaining": 2, "now": "2026-10-29T10:00+00:00", "tz": "UTC"}
           and p1["budget"]["items"] == 2 and p1["budget"]["lease_until"] == T0 + H
           and again["id"] == p1["id"] and len(kb.store.query("packet")) == 1
           and all(after_build[s]["research"]["tried_at"] == (T0 if s in (g_old, g_due1) else before_build[s]["research"]["tried_at"])
@@ -1745,7 +1745,7 @@ def part_research_job(base):
     pending_after = packets.pending(kb, "research", T0 + 3)
     check("T28b period cap: two research batches of 2 per hour period; the third due goal waits for a later period; empty build returns id None and no packet",
           p2["id"] is not None and [i["ref"] for i in p2["items"]] == [g_none, g_due2]
-          and p2["context"] == {"today": "2026-10-29", "remaining": 0}
+          and p2["context"] == {"today": "2026-10-29", "remaining": 0, "now": "2026-10-29T10:00+00:00", "tz": "UTC"}
           and p2_key == f"research:{int(T0 // H)}:1"
           and tried_after_p2 == {g_old: T0, g_due1: T0, g_none: T0 + 1, g_due2: T0 + 1, g_gap: T0}
           and p3["id"] is None and p3["items"] == [] and p3.get("schema") == {}

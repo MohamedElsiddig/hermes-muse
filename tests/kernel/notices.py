@@ -1204,7 +1204,7 @@ def part_k5(base):
     outcomes = seen(k.build_packet("patrol", T0))["context"]["recent_outcomes"]
     check("K5 patrol context recent_outcomes: last 24h, newest first, exact keys {at, tool, ok, refs}",
           [r["tool"] for r in outcomes] == ["terminal", "web_search"]
-          and [r["at"] for r in outcomes] == [T0 - 100, T0 - 200]
+          and [r["at"] for r in outcomes] == [routes.stamp(k, T0 - 100), routes.stamp(k, T0 - 200)]
           and all(set(r) == {"at", "tool", "ok", "refs"} for r in outcomes)
           and outcomes[0]["ok"] is False and outcomes[1]["ok"] is True, outcomes)
     host2 = FakeHost(lambda: T0)

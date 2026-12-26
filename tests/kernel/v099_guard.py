@@ -115,7 +115,7 @@ def part_calendar_guard(base):
     text = notes[0]["payload"]["text"] if notes else ""
     check("F6 the evening Briefing is made of the Calendar line alone when nothing else is due; it is a plain Briefing notice",
           len(notes) == 1 and notes[0]["natural_key"] == "briefing:2026-10-29:evening"
-          and text == "Heads-up for tomorrow — 2026-10-29\nCalendar: Two meetings overlap at 14:30: \u201cBudget\u201d and \u201cHiring\u201d", text)
+          and text == "Evening check-in:\nCalendar: Two meetings overlap at 14:30: \u201cBudget\u201d and \u201cHiring\u201d", text)
     k, clock = world({"briefing": True, "briefing_live": False, "briefing_evening": "20:00", "calendar_guard": False, "meeting_prep": True})
     see(k, pair)
     clock[0] = T0 + 10 * H

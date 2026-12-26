@@ -68,7 +68,7 @@ def part_routes(base):
           and "tools_note" not in ctx, ctx.get("tools_note_sections"))
     check("1.0.14 A5 a failing source shows its stored error, redacted and short, and since when",
           rows["mail:work"]["last_error"].startswith("not connected:") and "hunter2abc99" not in rows["mail:work"]["last_error"]
-          and rows["mail:work"]["failing_since"] == T0 and "last_error" not in routes.annotate(k, [{"source_id": "x:y"}], "patrol", fence.settings(k.home))[0][0], rows["mail:work"])
+          and rows["mail:work"]["failing_since"] == routes.stamp(k, T0) and "last_error" not in routes.annotate(k, [{"source_id": "x:y"}], "patrol", fence.settings(k.home))[0][0], rows["mail:work"])
     check("1.0.14 A3 the reads the fence allows the patrol are listed by name, with no arguments",
           "google.calendar.list" in ctx["reads"]["commands"] and "himalaya.envelope.list" in ctx["reads"]["commands"]
           and ctx["reads"]["web"] is True and "mobile_location" in ctx["reads"]["tools"] and not any(t.startswith("device_") for t in ctx["reads"]["tools"]), ctx["reads"])

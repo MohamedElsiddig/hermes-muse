@@ -20,7 +20,7 @@ import hermes_muse.host.sessions as host_sessions  # noqa: E402
 from hermes_muse.host.sessions import SECRETS, Sessions, excerpt, memory_result, redact  # noqa: E402
 from hermes_muse.health import invariants  # noqa: E402
 from hermes_muse.host import HostAdapter  # noqa: E402
-from hermes_muse.kernel import Kernel, assignments, goals, intake, notifier, packets, ponder, receipts, records, review, runs, sources, upkeep  # noqa: E402
+from hermes_muse.kernel import Kernel, assignments, goals, intake, notifier, packets, ponder, receipts, records, review, routes, runs, sources, upkeep  # noqa: E402
 from hermes_muse.kernel import common  # noqa: E402
 from hermes_muse.kernel.common import patch, render  # noqa: E402
 

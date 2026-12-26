@@ -23,6 +23,11 @@ from hermes_muse.kernel import Kernel, notifier, packets, records  # noqa: E402
 
 FAILED = []
 MAIN_CALL = {"kind": "user", "session_id": "chat"}
+
+
+def plain(result):
+    """A commitment result without the 1.0.15 plain-words fields, for the tests that pin the rest exactly."""
+    return {f: v for f, v in result.items() if f not in ("confirm", "tell_user")}
 CRON_CALL = {"kind": "cron", "session_id": "cronrun"}
 REMOVED = re.compile(r"\b(notification_(?:add|refresh|review|resolve|prepare|queue|handoff)|source_check|review_complete|"
                      r"run_complete|operations_\w+|finding_record|research_(?:start|status)|content_read|feed_add|feed_list|"
@@ -1320,7 +1325,7 @@ def dynamic(base):
     k10_due_iso2 = datetime.fromtimestamp(T0 + 3 * D, k10.tz()).isoformat()
     k10_due_iso5 = datetime.fromtimestamp(datetime.fromisoformat("2026-11-05T09:00:00+00:00").timestamp(), k10.tz()).isoformat()
     check("T15 update what returns local ISO due_at with offset and keeps the due time",
-          k10_what["ok"] and k10_what["result"] == {"result": "updated", "id": k10_c2_id, "state": "open",
+          k10_what["ok"] and plain(k10_what["result"]) == {"result": "updated", "id": k10_c2_id, "state": "open",
                                                     "due_at": k10_due_iso2, "what": "Plan the synthetic trip"}
           and k10_due_iso2.endswith("+00:00") and k10_c2_after["payload"]["what"] == "Plan the synthetic trip"
           and k10_c2_after["payload"]["due_at"] == T0 + 3 * D,
@@ -1331,7 +1336,7 @@ def dynamic(base):
     k10_n1_after = k10.store.get(n1["id"]) if n1 else None
     check("T15 update due_at moves the time, clears reminded_at, withdraws the unsent reminder and returns local ISO with offset",
           n1 is not None and n1["state"] == "scheduled" and k10_reminded_before == k10_due
-          and k10_move["ok"] and k10_move["result"] == {"result": "updated", "id": k10_c1_id, "state": "open",
+          and k10_move["ok"] and plain(k10_move["result"]) == {"result": "updated", "id": k10_c1_id, "state": "open",
                                                        "due_at": k10_due_iso5, "what": "Send the synthetic report"}
           and k10_move["result"]["due_at"].endswith("+00:00")
           and k10_c1_after["payload"]["due_at"] == datetime.fromisoformat("2026-11-05T09:00:00+00:00").timestamp()
@@ -1358,7 +1363,7 @@ def dynamic(base):
     k10_n3_after = k10.store.get(n3["id"]) if n3 else None
     check("T15 update what alone withdraws the unsent reminder and clears reminded_at",
           n3 is not None and n3["state"] == "scheduled" and k10_edit["ok"]
-          and k10_edit["result"] == {"result": "updated", "id": k10_c3_id, "state": "open",
+          and plain(k10_edit["result"]) == {"result": "updated", "id": k10_c3_id, "state": "open",
                                      "due_at": k10_due_iso, "what": "Call the synthetic plumber now"}
           and k10_c3_after["payload"]["what"] == "Call the synthetic plumber now"
           and k10_c3_after["payload"]["reminded_at"] is None
@@ -1375,7 +1380,7 @@ def dynamic(base):
     k10_replay_row = k10.store.get(k10_c2_id)
     k10_replay_notice_after = k10.store.get(k10_replay_notice["id"])
     check("T15 state done closes the commitment; same-state replay returns unchanged without a write, event or version bump and withdraws no unsent notice",
-          k10_done["ok"] and k10_done["result"] == {"result": "done", "id": k10_c2_id, "state": "done",
+          k10_done["ok"] and plain(k10_done["result"]) == {"result": "done", "id": k10_c2_id, "state": "done",
                                                     "due_at": k10_due_iso2, "what": "Plan the synthetic trip"}
           and k10_done_row["state"] == "done"
           and k10_replay_notice["state"] == "scheduled"
@@ -1455,7 +1460,7 @@ def dynamic(base):
     k10b_after = k10b.store.get(k10b_c["id"])
     k10b_aware_epoch = datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc).timestamp()
     check("T15 profile-local ISO: a naive due_at is read in the profile timezone (+08:00) and an aware due_at is returned as local ISO with offset",
-          k10b_naive["ok"] and k10b_naive["result"] == {"result": "updated", "id": k10b_c["id"], "state": "open",
+          k10b_naive["ok"] and plain(k10b_naive["result"]) == {"result": "updated", "id": k10b_c["id"], "state": "open",
                                                         "due_at": "2026-11-05T09:00:00+08:00", "what": "Offset synthetic check"}
           and k10b_naive_after["payload"]["due_at"] == k10b_naive_epoch
           and k10b_naive_epoch != k10b_aware_epoch
@@ -1890,10 +1895,10 @@ def part_v08_create(base):
     ui2 = s.Surface(k2)
     turn["ref"] = "chat:44"
     mk = ui2.handle("muse_manage", {"action": "commitment_create", "data": {"what": "Daily", "quote": "Remind me every Saturday",
-                                                                              "due_at": "2026-10-30T09:00:00", "repeat": "day"}}, MAIN_CALL)
+                                                                              "due_at": "2026-11-01T09:58:00", "repeat": "day"}}, MAIN_CALL)
     done = ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": mk["result"]["id"], "state": "done"}}, MAIN_CALL)
     check("v08 Done on a series answers next with the new due time and leaves it open; Dropped closes it",
-          done["ok"] and done["result"]["result"] == "next" and done["result"]["state"] == "open" and done["result"]["due_at"].startswith("2026-11-02T09:00")
+          done["ok"] and done["result"]["result"] == "next" and done["result"]["state"] == "open" and done["result"]["due_at"].startswith("2026-11-02T09:58")
           and ui2.handle("muse_manage", {"action": "commitment_update", "data": {"id": mk["result"]["id"], "state": "dropped"}}, MAIN_CALL)["result"]["state"] == "dropped",
           done)
     turn["ref"] = "chat:45"
@@ -2177,8 +2182,66 @@ def main():
         part_subscriptions_quotes(Path(tmp) / "i")
         part_subscription_discovery(Path(tmp) / "j")
         part_subscription_discovery_chat(Path(tmp) / "k")
+        part_v0115_chat(Path(tmp) / "l")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
+
+
+def part_v0115_chat(base):
+    """1.0.15 on the model surface: a plain `confirm` line (what and when, no id) with `tell_user`, a past or far due is refused with the
+    date and now in the error, the same reminder on the same local day returns `duplicate_of`, and an update gets the same checks."""
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    turn = {"ref": "chat:1", "text": "Remind me to call the bank", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+
+    def call(action, data):
+        return ui.handle("muse_manage", {"action": action, "data": data}, MAIN_CALL)
+
+    body = {"what": "Call the bank", "quote": "Remind me to call the bank", "kind": "reminder"}
+    made = call("commitment_create", {**body, "due_at": "2026-10-31T14:30:00"})["result"]
+    check("1.0.15 X2 create returns a plain confirm line without ids and tells the model to say it; the id stays for the model",
+          made["result"] == "created" and made["confirm"] == "Call the bank on Sat 31 Oct at 14:30" and made["id"] not in made["confirm"]
+          and "never show ids" in made["tell_user"] and made["id"], made)
+    turn["ref"] = "chat:2"
+    day_only = call("commitment_create", {**body, "what": "Renew passport", "due_at": "2026-10-30"})["result"]
+    check("1.0.15 X2 a date alone is confirmed as a date, with no time", day_only["confirm"] == "Renew passport on Fri 30 Oct", day_only)
+    turn["ref"] = "chat:3"
+    past = call("commitment_create", {**body, "what": "Book flights", "due_at": "2025-10-29T09:00:00"})
+    check("1.0.15 E1 a due in the past is refused, naming the date and now and asking for the right one, and nothing is written",
+          not past["ok"] and past["code"] == "invalid_argument" and "2025-10-29 09:00" in past["error"] and "2026-10-29 10:00" in past["error"]
+          and "Ask the user" in past["error"] and len(k.store.query("commitment")) == 2, past)
+    soon = call("commitment_create", {**body, "what": "Stretch", "due_at": "2026-10-29T09:57:00"})
+    far = call("commitment_create", {**body, "what": "Far off", "due_at": "2028-01-01T09:00:00"})
+    today = call("commitment_create", {**body, "what": "Water plants", "due_at": "2026-10-29"})
+    check("1.0.15 E1 within five minutes of now is allowed, a date alone for today is allowed, more than a year ahead is refused",
+          soon["ok"] and today["ok"] and not far["ok"] and "looks wrong" in far["error"], [soon.get("error"), today.get("error"), far.get("error")])
+    turn["ref"] = "chat:9"
+    twin = call("commitment_create", {**body, "what": "  call THE bank ", "due_at": "2026-10-31T16:00:00"})["result"]
+    check("1.0.15 E2 the same reminder (normalized what, same local day) from another message is not created twice: duplicate_of and the existing line",
+          twin["result"] == "duplicate" and twin["duplicate_of"] == made["id"] and "Call the bank" in twin["confirm"]
+          and len([c for c in k.store.query("commitment") if c["payload"]["what"].lower() == "call the bank"]) == 1, twin)
+    turn["ref"] = "chat:10"
+    other_day = call("commitment_create", {**body, "due_at": "2026-11-02T09:00:00"})["result"]
+    check("1.0.15 E2 the same words on another day is a different reminder", other_day["result"] == "created", other_day)
+    upd = call("commitment_update", {"id": made["id"], "due_at": "2025-01-01T09:00:00"})
+    ok = call("commitment_update", {"id": made["id"], "due_at": "2026-11-05T08:00:00"})["result"]
+    check("1.0.15 E1/X2 an update to a past time is refused with the same teaching error; a good one returns the confirm line",
+          not upd["ok"] and "Ask the user" in upd["error"] and ok["confirm"] == "Call the bank on Thu 5 Nov at 08:00" and "tell_user" in ok, [upd, ok])
+    sub = call("subscription_create", {"name": "Streaming", "amount": "9.99", "interval_count": 1, "interval_unit": "month",
+                                         "next_date": "2026-11-15", "quote": "Streaming is 9.99 a month"})
+    turn["text"] = "Streaming is 9.99 a month"
+    sub = call("subscription_create", {"name": "Streaming", "amount": "9.99", "interval_count": 1, "interval_unit": "month",
+                                         "next_date": "2026-11-15", "quote": "Streaming is 9.99 a month"})
+    check("1.0.15 X2 a subscription result carries a plain confirm line (name, price, cadence, next date) and tell_user",
+          sub["ok"] and "Streaming" in sub["result"]["confirm"] and "every month" in sub["result"]["confirm"]
+          and "15 Nov" in sub["result"]["confirm"] and "tell_user" in sub["result"], sub)
+    own = call("commitment_create", {**body, "quote": "something never said"})
+    check("1.0.15 D8 an own-words refusal says to copy, not paraphrase", not own["ok"] and "do not paraphrase" in own["error"], own)
+    turn["text"] = "Remind me to call the bank"
+    bad = call("commitment_create", {**body, "due_at": "tomorrow"})
+    check("1.0.15 D7 a malformed time shows an example", not bad["ok"] and "for example 2026-12-27T09:00" in bad["error"], bad)
 
 
 def part_subscription_discovery_chat(base):
