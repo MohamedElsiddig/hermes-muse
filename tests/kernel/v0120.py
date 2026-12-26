@@ -198,6 +198,86 @@ def part_v0120(base):
     intake_due = intake._parse_due(k, "2026-12-03", clock[0])
     check("routines: intake's date-only due goes through the same settle, so the learned hour applies there", commitments.settle(intake_due, "2026-12-03", k.tz(), "", commitments.learned_hour(k))[0] == at(2026, 12, 3, 18), None)
 
+    # -- review fixes: snoozes, dropped rows, span, duplicates, forgetting, reset, waking window ------------------
+    def move(k, clock, name, i, to_day, hour, *, now=None):
+        c = commitments.add(k, f"chat:{name}:{i}", kind="reminder", what=f"{name} {i}", due_at=at(2026, 11, to_day, 9), now=day)
+        commitments.update(k, c["id"], due_at=at(2026, 11, to_day, hour), timed=True, now=now or clock[0])
+
+    k, clock = world()
+    for i in range(3):  # "Snooze 1 hour": the same day, under two hours ahead
+        move(k, clock, "Snz", i, 5, 8)
+    far = commitments.add(k, "chat:far", kind="reminder", what="Far", due_at=at(2026, 11, 12, 9), now=day)
+    commitments.update(k, far["id"], due_at=at(2026, 11, 13, 18), timed=True, now=clock[0])  # another day is no habit either
+    k.tick(); k.tick()
+    check("routines fix: snoozes and moves to another day leave no trace and make no hour offer", not k.store.meta("due_moves") and not offers(k), k.store.meta("due_moves"))
+    k, clock = world({"routines": False})
+    move(k, clock, "Off", 0, 20, 18, now=clock[0])
+    check("routines fix: with the switch off nothing is recorded", not k.store.meta("due_moves"), k.store.meta("due_moves"))
+
+    k, clock = world()
+    gym = [commitments.add(k, f"chat:gym:{i}", kind="reminder", what="Gym", due_at=due, now=due - D) for i, due in enumerate([at(2026, 11, 2), at(2026, 11, 4), at(2026, 11, 6)])]
+    for c in gym:
+        commitments.close(k, c["id"], "dropped", clock[0])
+    rows(k, "Walk", [at(2026, 11, 1), at(2026, 11, 3), at(2026, 11, 5)])
+    check("routines fix: dropped reminders and a few close days that were never finished are no habit", routines.repeats(k, clock[0]) == [], routines.repeats(k, clock[0]))
+    for c in k.store.query("commitment"):
+        if c["payload"]["what"] == "Walk":
+            commitments.close(k, c["id"], "done", clock[0])
+    check("routines fix: the same days finished three times are a habit", [f["what"] for f in routines.repeats(k, clock[0])] == ["Walk"], routines.repeats(k, clock[0]))
+    k, clock = world()
+    rows(k, "Long weekly", [at(2026, 9, d) for d in (7, 14, 21, 28)] + [at(2026, 10, d) for d in (5, 12, 19, 26)] + [at(2026, 11, 2)])
+    check("routines fix: times counts the rhythm window, not every row", routines.repeats(k, clock[0])[0]["times"] == 6, routines.repeats(k, clock[0]))
+
+    k, clock = world()
+    rent(k)
+    k.tick(); k.tick()
+    offer = offers(k, "pending")[0]
+    commitments.add(k, "chat:rent:series", kind="reminder", what="pay  RENT", due_at=at(2026, 12, 1), now=day,
+                    extra=commitments.extras({"repeat": "month"}, at(2026, 12, 1), k.tz()))
+    records.feedback(k, offer, "useful", now=clock[0])
+    again = one(k.store, "suggestion", offer["natural_key"])
+    check("routines fix: yes when the reminder is already a series dismisses the offer as a duplicate, no second series",
+          again["state"] == "dismissed" and again["payload"]["reason"] == "duplicate_commitment"
+          and len([c for c in k.store.query("commitment", state="open") if c["payload"].get("repeat")]) == 1, again["payload"])
+
+    k, clock = world()
+    rent(k)
+    k.tick(); k.tick()
+    offer = offers(k, "pending")[0]
+    records.feedback(k, offer, "useful", now=clock[0])
+    sent_id = f"suggestion:{offer['id']}"
+    source = next(c for c in k.store.query("commitment") if c["payload"]["what"] == "Pay rent" and not c["payload"].get("repeat"))
+    records.forget(k, source, now=clock[0])
+    gone = one(k.store, "suggestion", offer["natural_key"])
+    notes = [n for n in k.store.query("notice") if sent_id in (n["payload"].get("evidence") or ())]
+    check("routines fix: forgetting a reminder blanks its routine offer even after it was accepted, and the question's text",
+          gone["payload"]["forgotten"] and not gone["payload"]["what"] and not gone["payload"]["title"]
+          and notes and all(not notifier.text_of(n["payload"]) for n in notes), [n["payload"].get("text") for n in notes])
+
+    def hour_world(start=6):
+        kk, cl = world({"start_hour": start})
+        for i, h in enumerate((18, 18, 19)):
+            move(kk, cl, "Hr", i, 20 + i, h)
+        return kk, cl
+    k, clock = hour_world()
+    k.tick(); k.tick()
+    offer = offers(k, "pending")[0]
+    records.feedback(k, offer, "useful", now=clock[0])
+    records.reset_learning(k)
+    for i, h in enumerate((18, 18, 19)):
+        move(k, clock, "Hr", 10 + i, 20 + i, h)
+    advance(k, clock, 8)
+    check("routines fix: an hour accepted and then reset can be offered again", len(offers(k, "pending")) == 1 and len(offers(k)) == 2
+          and offers(k, "pending")[0]["natural_key"] != offer["natural_key"], len(offers(k)))
+    records.feedback(k, offers(k, "pending")[0], "not_useful", now=clock[0])
+    for i, h in enumerate((18, 18, 19)):
+        move(k, clock, "Hr", 20 + i, 25 + i, h)
+    advance(k, clock, 8)
+    check("routines fix: a declined hour is still never offered again", len(offers(k)) == 2, len(offers(k)))
+    k, clock = hour_world(start=19)  # waking window opens at 19:00: 18:00 is outside it
+    k.tick(); k.tick()
+    check("routines fix: an hour outside the waking window is not offered", not offers(k), k.store.meta("due_moves"))
+
 
 def Surface_status_hour(k):
     from hermes_muse.surface import Surface
