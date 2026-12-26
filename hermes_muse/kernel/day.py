@@ -10,10 +10,10 @@ what it finds itself and may ignore them. A rule offered 10 times in 30 days and
 `reset_learning` clears it). Nothing is stored about the timeline itself.
 """
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
-from . import calendar_view, claims, goals, meetings, notifier
+from . import calendar_view, claims, dated, goals, meetings, notifier
 from .common import D, H
 
 ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
@@ -60,7 +60,7 @@ def _mark(k, rows, trips, now, tz):
     """Facts only code knows: `away` (between a departure and its return), whether a departure has a notice, idle days of a goal deadline."""
     for d in (t for t in trips if t["travel"] == "departure"):
         back = next((t for t in trips if t["travel"] == "return" and d["at"] < t["at"] <= d["at"] + TRIP), None)
-        if not back:
+        if not back or any(t["travel"] == "departure" and d["at"] < t["at"] < back["at"] for t in trips):  # another departure between: the pairing is unclear
             continue
         for r in rows:
             if r["kind"] not in AWAY_KINDS:
@@ -90,6 +90,14 @@ def _name(r):
     return f'"{r["title"][:50]}"'
 
 
+def _prep_due(r, now, tz):
+    """Whether a prep should already exist: an important meeting inside its prep lead window, a departure once its evening-before notice time (18:00) is past."""
+    if r["kind"] == "meeting":
+        return "important" in r["flags"] and now >= r["at"] - meetings.LEAD
+    evening = datetime.combine(datetime.fromtimestamp(r["at"], tz).date() - timedelta(days=1), time(dated.LEADS["departure"][0][1]), tz)
+    return now >= evening.timestamp()
+
+
 def hints(rows, now, tz, skip=()):
     """Sense checks over internal rows (see `_gather`), at most 5, as [{rule, refs, says}]. They point; they never word a finding."""
     found, timed = [], [r for r in rows if r["at"] is not None]
@@ -101,7 +109,7 @@ def hints(rows, now, tz, skip=()):
     for a in timed:  # something ends late, then a timed item the next morning under 10 hours on
         stop = a["end"] or (a["at"] if a["kind"] == "return" else None)
         if stop and datetime.fromtimestamp(stop, tz).hour >= LATE_HOUR:
-            b = next((b for b in timed if b is not a and stop < b["at"] < stop + SHORT_GAP
+            b = next((b for b in timed if b is not a and b["kind"] in ("meeting", "departure") and stop < b["at"] < stop + SHORT_GAP
                       and datetime.fromtimestamp(b["at"], tz).date() > datetime.fromtimestamp(stop, tz).date()), None)
             if b:
                 add("short_night", [a["ref"], b["ref"]], f"{_name(a)} ends {_clock(stop, tz)} and {_name(b)} is at {_clock(b['at'], tz)} the next day: "
@@ -124,7 +132,7 @@ def hints(rows, now, tz, skip=()):
         if len(rs) >= 3 and any("money" in r["flags"] for r in rs):
             add("stacked", [r["ref"] for r in rs][:6], f"{len(rs)} things on {day.strftime('%a %d %b')}, at least one of them a payment")
     for r in timed:
-        if r["kind"] in ("meeting", "departure") and r["prepped"] is False and now <= r["at"] <= now + SOON and (r["kind"] == "departure" or "important" in r["flags"]):
+        if r["kind"] in ("meeting", "departure") and r["prepped"] is False and now <= r["at"] <= now + SOON and _prep_due(r, now, tz):
             add("unprepared", [r["ref"]], f"{_name(r)} is at {_clock(r['at'], tz)} on {r['day'].strftime('%a %d %b')} and nothing is prepared for it yet")
     today = datetime.fromtimestamp(now, tz).date()
     for r in rows:

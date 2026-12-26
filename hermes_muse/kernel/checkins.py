@@ -45,6 +45,7 @@ CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus", "day")
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC, notifier.SUBSCRIPTIONS_TOPIC, notifier.COMMITMENT_SUGGESTION_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
+PREP_MARGIN = 300  # a notice is prepared only if it outlives the wait by this much
 PREP_NEAR, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 120, 2  # requested this close to eligibility; messages of context
 
 
@@ -484,6 +485,8 @@ def prep_tick(k, now):
             until = _until(k, q, now)
             if until - now < PREP_MIN:  # too late for an exact-time reminder to wait for a run: it goes as written
                 continue
+            if cur["deadline"] is not None and cur["deadline"] < until + PREP_MARGIN:  # the hold must not outlive the notice
+                continue
             job = k.adapter.cron.job(commitments.PREP_JOB)
             if (why := commitments._refusal(k, {"payload": {"what": notifier.text_of(q)}}, job, now, NOTICE_COUNTS, NOTICE_PREP_DAILY)):
                 _fallback(k, cur, why, now)
@@ -533,21 +536,54 @@ def offer_notice(k, i, now):
 NUMBER = re.compile(r"\d+(?:[:.,]\d+)*")
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
+CLOCK12 = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\b\.?", re.I)
+WORDS = {w: str(n) for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+SPOKEN = re.compile(r"\b(" + "|".join(WORDS) + r")\b", re.I)
+DATED = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,? (\d{1,2}) (" + "|".join(MONTHS) + r")[a-z]*\b", re.I)  # "Friday 30 Oct"
+
+
+def _norm(text, spoken=False):
+    """Thousands commas out, 12-hour clock times as 24-hour ones, and (the reworded text only) one..twelve as digits."""
+    text = THOUSANDS.sub("", text)
+    text = CLOCK12.sub(lambda m: f"{int(m[1]) % 12 + 12 * (m[3].lower() == 'p')}:{m[2] or '00'}", text)
+    return SPOKEN.sub(lambda m: WORDS[m[1].lower()], text) if spoken else text
+
+
+def _token(t):
+    if ":" in t:
+        return ":".join(str(int(p)) for p in t.split(":"))
+    whole, _, frac = t.partition(".")
+    frac = frac.replace(".", "").rstrip("0")  # 61.50 is 61.5 and 15.00 is 15
+    return f"{int(whole)}.{frac}" if frac else str(int(whole))
 
 
 def _figures(text):
     """The numbers of a text as normalized tokens ("09:00" is "9:00"); a full ISO date is checked apart."""
-    return {":".join(str(int(p)) for p in re.split(r"[:.,]", t)) for t in NUMBER.findall(ISO.sub(" ", text))}
+    return {_token(t.replace(",", ".")) for t in NUMBER.findall(ISO.sub(" ", text))}
+
+
+def _said_day(m, text):
+    """Whether the reworded text still says the day a code "Friday 30 Oct" named: today, tomorrow or in N days, the weekday, or the day and month."""
+    day, month = int(m[2]), m[3].lower()
+    return bool(re.search(r"\b(today|tonight|tomorrow|in \d+ days?)\b", text, re.I) or re.search(rf"\b{m[1]}[a-z]*\b", text, re.I)
+                or re.search(rf"\b0?{day}(?:st|nd|rd|th)?\b.{{0,8}}\b{month}", text, re.I) or re.search(rf"\b{month}[a-z]*\.? 0?{day}\b", text, re.I))
 
 
 def facts_kept(code, text):
-    """Whether every time, date and amount of the code text is still in the reworded one: numbers as written (a leading zero is the only slack); an ISO date as itself or as its day and month name. The model words it, code keeps it true.
-    shortcut: a number spelled out ("three hours") or an am/pm time counts as lost, so that notice goes out plain; upgrade if that is common."""
+    """Whether the amounts and clock times of the code text are all still in the reworded one, and its dates: an ISO date as itself or as its day
+    and a month name; a "Friday 30 Oct" as that, or as today, tomorrow, in N days or the weekday. The model words it, code keeps it true.
+    Slack: leading zeros, thousands commas, trailing decimal zeros (61.50 is 61.5), 9 am as 09:00, and (in the reworded text) one to twelve spelled out.
+    shortcut: a number above twelve spelled out, or a time in words ("half past nine"), counts as lost, so that notice goes out plain."""
     low = text.casefold()
     for day in ISO.findall(code):
         y, m, d = (int(x) for x in day.split("-"))
         if day not in text and not (re.search(rf"\b{d}(?:st|nd|rd|th)?\b", low) and 1 <= m <= 12 and MONTHS[m - 1] in low):
             return False
+    code, text = _norm(code), _norm(text, spoken=True)
+    for m in DATED.finditer(code):
+        if _said_day(m, text):
+            code = code.replace(m[0], f"{m[1]} {m[3]}")  # the day number is no longer required
     return _figures(code) <= _figures(text)
 
 
