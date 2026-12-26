@@ -23,6 +23,7 @@ from .store import keys, notice_key, paused
 
 EXCERPT_TOTAL = 24000
 READ_MAX, READ_TOTAL = 12000, 24000
+TURN_TAIL = 1500  # reply tail a goal proposal carries
 OBSERVE_MAX = 50
 SOURCES_DUE = 8  # per patrol packet, least recently checked first, so a longer list rotates
 PATROL_SEEN, SEEN_TTL, SEEN_MAX = "patrol_seen", 7 * D, 2000  # observed hashes {hash: at}; pruned on record
@@ -374,10 +375,25 @@ def nightly_items(k, n, now, offered):
                  for e in reversed(k.store.query("signal", state="disposed", since=now - PROPOSE_WITHIN))
                  if e["payload"].get("goal_hint") == "new" and not e["payload"].get("proposed_at")
                  and not goals.read(k.home, goals.slug_for(e["natural_key"]))][:goals.cron_creates_left(k, now)]
+    ok = claims.offerable(k)
+    for i in proposals:  # the reply that followed shows whether the work is already done
+        turn = proposal_turn(k, i["pointer"], ok)
+        if turn:
+            i["turn"] = turn
     slots = max(0, review.REVIEW_PER_NIGHT - sum(1 for r in offered if r.startswith("review:")))
     return maintenance.items(k, now, offered) + due + proposals + review.candidates(k, now, skip=offered, limit=slots) + [
         i for i in opportunities.mine(k, now) if i["ref"] not in offered], {
         "memory_changes": upkeep.unreported(k, now), "review_results": review.unreported(k, now)}
+
+
+def proposal_turn(k, pointer, ok):
+    """The tail of the assistant reply that followed a user message ("" when the host cannot read it, or the text is
+    sensitive or names a person on a Sensitive page): the same host read the review items use."""
+    page = k.adapter.sessions.read(pointer, 0, READ_MAX, turn=True) if pointer else {}
+    reply = (page.get("text") or "").partition("\n\nassistant: ")[2] if page.get("available") else ""
+    if not reply or claims.sensitive(reply) or ok({"payload": {"subject": reply, "private": None}}) is not True:
+        return ""
+    return reply[-TURN_TAIL:]
 
 
 def feed_items(k, n, now, offered):
@@ -492,6 +508,8 @@ def clip(job, payload):
         return {"context": checkins.clipped(payload), "items": checkins.clipped_items(payload)}
     if job == "patrol":
         return {"items": lookback.clipped(payload["items"])}
+    if job == "nightly":  # a proposal keeps no reply text
+        return {"items": [{k: v for k, v in i.items() if k != "turn"} for i in payload["items"]]}
     return {}
 
 
