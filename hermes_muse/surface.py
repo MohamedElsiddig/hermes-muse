@@ -559,6 +559,9 @@ class Surface:
             raise PermissionError("this turn is not the user's own message")
         said = commitments.text(quote, field, commitments.QUOTE_MAX, required=True)
         before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
+        brief = anchor and not before and companion.briefing_anchor(self.k, call.get("session_id"), self.now())
+        if brief and not intake.own_words(turn["text"], said):  # accepting an offer of a delivered Briefing: a bare yes or the choice label picked; no quote is kept
+            return {**turn, "ref": f"briefing-{brief['notice'].split(':')[-1]}-{brief['n']}", "quote": None, "briefing": brief["notice"]}
         if anchor and commitments.bare(said):  # a bare "Yes" is no quote: the row anchors to the offered message, else to this turn
             return {**(before or turn), "quote": None}
         if intake.own_words(turn["text"], said):
@@ -590,7 +593,9 @@ class Surface:
                             "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
         e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
                             timed=timed, extra=commitments.extras(d, due, self.k.tz()),
-                            origin="chat", now=self.now())
+                            origin="briefing" if turn.get("briefing") else "chat", now=self.now())
+        if turn.get("briefing") and not before:
+            companion.briefing_used(self.k, turn["briefing"])
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
                 "repeat": (e["payload"].get("repeat") or {}).get("every"),
                 "confirm": commitments.confirm(e["payload"], self.k.tz(), self.now()), "tell_user": TELL,

@@ -376,7 +376,7 @@ class Hooks:
         lines += offer
         if not offer:  # one clarify per turn: the reminder offer has the message first, then the subscription, then the goal check
             lines += self.subscription_offer_hint(session_id, kwargs, now, lines) or self.goal_done_hint(session_id, kwargs, now, lines)
-        lines += self.companion_hint(kwargs, now, lines)
+        lines += self.companion_hint(kwargs, now, lines, session_id)
         return {"context": "\n".join(lines)} if lines else None
 
     def numbered_hint(self, turn, now):
@@ -451,12 +451,12 @@ class Hooks:
             log.warning("Muse goal check skipped: %s", type(exc).__name__)
             return []
 
-    def companion_hint(self, turn, now, taken):
+    def companion_hint(self, turn, now, taken, session_id=None):
         """Open items this message touches and a plain reply to a heads-up; a failure costs only these lines."""
         try:
             if migrating(self.k.home):
                 return []
-            return companion.lines(self.k, turn.get("user_message"), turn.get("conversation_history"), now, taken)
+            return companion.lines(self.k, turn.get("user_message"), turn.get("conversation_history"), now, taken, session_id)
         except Exception as exc:
             log.warning("Muse companion skipped: %s", type(exc).__name__)
             return []

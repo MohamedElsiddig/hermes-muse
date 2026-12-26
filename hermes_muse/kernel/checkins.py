@@ -17,7 +17,7 @@ the Briefing (code sections and findings), "nothing needs you", or a plain failu
 is one-shot, never retried, ignores `proactive`/`shadow` and the quiet hours (urgent, within `urgent_per_day`).
 
 Whose case it is: detectors, maintenance questions, fade questions and reminders write notices that cite a goal or
-commitment; a midday Briefing leaves out anything such a notice already named in the last 2 days. It never reads conversations
+commitment; a midday Briefing leaves out anything such a notice already named in the last 2 days. It never reads conversations (1.0.17: but for the user's own last messages, given to a morning or evening run only when the day has something to connect)
 (the look-back owns those); open loops (T29) own what was raised in a chat and are not listed here. No external action is ever
 taken.
 """
@@ -195,6 +195,8 @@ def connected(k, slot, now):
     else:
         start, end = now, now + 36 * H
     found = daymod.context(k, start, end, now)
+    if not (found["rows"] or found["hints"]):  # messages only help connect something: an empty day is the packet it always was
+        return {}
     return {name: v for name, v in (("day", found["rows"]), ("hints", found["hints"]), ("recent_user_messages", recent(k, now))) if v}
 
 

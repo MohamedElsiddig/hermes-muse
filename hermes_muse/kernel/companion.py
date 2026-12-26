@@ -241,26 +241,53 @@ def numbered(k, message, now):
     return followups.reply(k, newest["payload"]["followups"], pairs, now, wait=recheck.HOOK_WAIT)
 
 
-BRIEFING_OFFERS = ("[Muse briefing offers] The Briefing the user just read ended in offers. If their message accepts or asks for one, do it "
-                   "(muse_manage commitment_create or commitment_update; their message anchors it). If they only reacted, put the offers to them "
+BRIEFING_OFFERS = ("[Muse briefing offers] Only if their message reacts to the Briefing they just read (not an unrelated question) and it ended in an offer: "
+                   "if the message accepts one, do it (muse_manage commitment_create or commitment_update; the quote may be their reply or the choice label they picked, "
+                   "the time is the one you offered). If they only reacted, put the offers to them "
                    'now with ONE native clarify call: questions=[{question, choices}], one question per offer, at most 4 choices each, first "Not now" '
                    "(never write choices as text; one plain question if clarify is unavailable); change something only on a choice picked. "
                    "Speak as to a person, never an id.")
+BRIEFING_ANCHORS, BRIEFING_USES = "briefing_offers", 3  # meta: {notice id: {at, session, used}}; at most one reminder per finding
 
 
-def offers_line(k, message, history, now):
-    """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None."""
-    return BRIEFING_OFFERS if any(e["payload"].get("offers") for e in shown(k, message, history, now)) else None
+def offers_line(k, session_id, message, history, now):
+    """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None. It also marks the
+    conversation (meta `briefing_offers`, ids and times only) so a bare yes or a clarify choice label can accept an offer for OFFER_REPLY."""
+    found = [e for e in shown(k, message, history, now) if e["payload"].get("offers")]
+    if not found or not session_id:
+        return None
+    with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no line
+        seen = {n: v for n, v in (k.store.meta(BRIEFING_ANCHORS) or {}).items() if now - v["at"] < OFFER_TTL}
+        if found[0]["id"] in seen:
+            return None
+        seen[found[0]["id"]] = {"at": now, "session": session_id, "used": 0}
+        k.store.set_meta(BRIEFING_ANCHORS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
+    return BRIEFING_OFFERS
 
 
-def lines(k, message, history, now, taken):
+def briefing_anchor(k, session_id, now):
+    """{notice, n} of the Briefing whose offers this conversation may still accept (within OFFER_REPLY, fewer than BRIEFING_USES taken), else None."""
+    rows = [(v["at"], n, v["used"]) for n, v in (k.store.meta(BRIEFING_ANCHORS) or {}).items()
+            if v["session"] == session_id and 0 <= now - v["at"] <= OFFER_REPLY and v["used"] < BRIEFING_USES]
+    return {"notice": max(rows)[1], "n": max(rows)[2] + 1} if rows else None
+
+
+def briefing_used(k, notice_id):
+    with k.store.atomic():
+        seen = dict(k.store.meta(BRIEFING_ANCHORS) or {})
+        if notice_id in seen:
+            k.store.set_meta(BRIEFING_ANCHORS, {**seen, notice_id: {**seen[notice_id], "used": seen[notice_id]["used"] + 1}})
+
+
+def lines(k, message, history, now, taken, session_id=None):
     """The companion's lines for one turn, within what `taken` (the other lines) leaves of BUDGET."""
     if not isinstance(message, str) or not message.strip():
         return []
     taken = "\n".join(taken)
     reply = reply_line(k, message, history, now)
     out = [reply] if reply and len(taken) + len(reply) < BUDGET else []
-    if not out and (offer := offers_line(k, message, history, now)) and len(taken) + len(offer) < BUDGET:
+    if (not out and "[Muse reply buttons]" not in taken and len(taken) + len(BRIEFING_OFFERS) < BUDGET
+            and (offer := offers_line(k, session_id, message, history, now))):  # the reply buttons already own this turn's clarify
         out.append(offer)
     rows = relevant(k, message, now, taken)
     while rows:
