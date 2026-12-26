@@ -10,7 +10,7 @@ check is `ok`. Errors in a row double the wait (at most 24h, 6h for `not connect
 """
 import hashlib
 
-from ..host.sessions import classify  # noqa: F401 - one classification for intake, goals and the probe
+from ..host.sessions import classify, redact  # noqa: F401 - one classification for intake, goals and the probe
 from .common import H, patch
 from .store.keys import SOURCE_ID
 
@@ -68,6 +68,12 @@ def next_check(source_id, payload, overrides=None):
     return last + delay * (1 + 0.1 * spread)
 
 
+def failure(payload):
+    """What a failing source's row shows the model so it does not repeat the same approach: the stored error, redacted and short."""
+    error = payload.get("error")
+    return ({"last_error": redact(str(error))[:200], "failing_since": payload.get("failing_since")} if error else {})
+
+
 def paused(store, now, overrides=None):
     """Failing sources still backing off: their evidence is unavailable, not empty. Soonest retry first."""
     out = []
@@ -76,7 +82,7 @@ def paused(store, now, overrides=None):
         if retry and retry > now:
             out.append({"source_id": e["natural_key"], "state": e["state"], "retry_at": retry,
                         "rate_limited": bool(e["payload"].get("rate_limited")),
-                        "last_success": e["payload"].get("last_success")})
+                        "last_success": e["payload"].get("last_success"), **failure(e["payload"])})
     return sorted(out, key=lambda s: (s["retry_at"], s["source_id"]))
 
 
@@ -93,7 +99,7 @@ def due(store, now, overrides=None):
             out.append({"source_id": source_id, "state": e["state"] if e else "new",
                         "last_checked": last or None, "every_minutes": int(every // 60),
                         "rate_limited": bool(e and e["payload"].get("rate_limited")),
-                        "last_success": e["payload"].get("last_success") if e else None})
+                        "last_success": e["payload"].get("last_success") if e else None, **(failure(e["payload"]) if e else {})})
     return sorted(out, key=lambda s: (s["last_checked"] or 0, s["source_id"]))
 
 

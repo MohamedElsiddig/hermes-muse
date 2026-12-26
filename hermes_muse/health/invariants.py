@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 
 from .. import fence_rules, rules
 from ..content_io import Files
+from ..host.sessions import redact
 from ..kernel.store import MACHINES, paused, stale_after
 from ..kernel.store.keys import SOURCE_ID
 
@@ -214,15 +215,54 @@ def goals(store, now):
 SOURCE_DOWN = 30 * H  # past the automatic retry of a single rate limit (24h plus up to 10%)
 
 
+def _refusal_fix(tool, reason):
+    if tool in ("read_file", "search_files"):
+        return "TOOLS.md is read with muse_manage read kind=tools_note id=current: add a `## ` section naming the source id (the patrol packet then carries it)"
+    if tool.startswith("device_"):
+        return "turn on fence_hq in the Dashboard (Background job permissions)"
+    if tool == "terminal" or tool.startswith("mobile_"):
+        return "approve the read in the Dashboard, Background job permissions"
+    return "" if reason == "budget" else "a source can only be read through an approved read (DESIGN, the fence)"
+
+
+def source_causes(store, failing, now):
+    """Per failing source its stored error and hours failing, then what the patrol was refused in the last day by tool name,
+    its route the fence would refuse (`blocked`, set when the patrol packet was built), and the plain fixes."""
+    detail = [f"{s['natural_key']}: {redact(str(s['payload'].get('error') or 'no error stored'))[:120]}"
+              f" (failing {max(0, int((now - (s['payload'].get('failing_since') or s['payload'].get('last_checked') or now)) // H))}h)"
+              for s in failing]
+    rows = [r for r in store.meta("fence_audit") or [] if now - r["at"] < D and r["job"] == "patrol" and r["reason"] != "allowed"]
+    count = Counter()
+    for r in rows:
+        count[(r["tool"], r["reason"])] += r["count"]
+    top = count.most_common(5)
+    packets_ = [p for p in store.query("packet", since=now - 6 * H) if p["payload"].get("job") == "patrol"][:1]  # newest first
+    block = {r["source_id"]: r["blocked"] for p in packets_ for n in ("sources_due", "sources_paused")
+             for r in (p["payload"].get("context") or {}).get(n, ()) if r.get("blocked")}
+    names = {s["natural_key"] for s in failing}
+    notes = [f"{i}: {redact(b)}" for i, b in block.items() if i in names]
+    fixes = sorted({f for (t, why), _ in top if (f := _refusal_fix(t, why))})
+    text = "; ".join(detail)
+    if top:
+        text += ". Patrol refused in 24h: " + ", ".join(f"{t} x{c}" for (t, _), c in top)
+    if notes:
+        text += ". Route not allowed: " + "; ".join(notes)
+    return text, fixes
+
+
 def sources(store, now, disabled=()):
     failing = [s for s in store.query("source", state="failing")
                if (s["payload"].get("health")
                    or now - (s["payload"].get("failing_since") or s["payload"].get("last_checked") or now) >= SOURCE_DOWN)
                and SOURCE_ID.fullmatch(s["natural_key"])
                and s["natural_key"] not in disabled]
-    return item("sources_failing", "medium" if failing else "ok", len(failing), 0,
-                   f"{len(failing)} sources failing 3+ times in a row or for 30h", ids(failing),
-                   "Check the source's tool or credentials")
+    head = f"{len(failing)} sources failing 3+ times in a row or for 30h"
+    fix = "Check the source's tool or credentials"
+    if failing:
+        text, fixes = source_causes(store, failing, now)
+        head += ". " + text
+        fix += ("; " + "; ".join(fixes)) if fixes else ""
+    return item("sources_failing", "medium" if failing else "ok", len(failing), 0, head, ids(failing), fix)
 
 
 def source_coverage(store, now):

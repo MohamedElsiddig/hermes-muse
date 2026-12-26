@@ -15,7 +15,7 @@ import json
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, sources, subscriptions, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
 from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -252,9 +252,9 @@ def patrol_items(k, n, now, offered):
     return due_notices + due + quiet + detectors.items(k, now) + meet, {
         **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
         "rules": assignments.rule_context(k, due),
-        "sources_registered": sum(sources.listed(e["natural_key"]) for e in k.store.query("source")),
-        "sources_due": sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
-        "sources_paused": sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
+        "sources_registered": (registered := sum(sources.listed(e["natural_key"]) for e in k.store.query("source"))),
+        **routes.patrol_context(k, sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
+                                sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE], registered),
         "notified": notifier.recent(k.store, now, claims.veil(k)),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
         "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now), **checks.context(k, now)}
@@ -509,8 +509,8 @@ def clip(job, payload):
         return {"items": recheck.clipped(payload)}
     if job == "checkin":
         return {"context": checkins.clipped(payload), "items": checkins.clipped_items(payload)}
-    if job == "patrol":
-        return {"items": lookback.clipped(payload["items"])}
+    if job == "patrol":  # the TOOLS.md text it carried goes; the rows, `blocked` and the error stay for Health
+        return {"items": lookback.clipped(payload["items"]), **({"context": routes.clipped(payload["context"])} if payload.get("context") else {})}
     if job == "nightly":  # a proposal keeps no reply text
         return {"items": [{k: v for k, v in i.items() if k != "turn"} for i in payload["items"]]}
     return {}

@@ -67,6 +67,10 @@ WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has us
        "blocked_too_often": "this run was refused too often", "fence_failed": "the fence could not check the call",
        "phone_follow_up": "a phone read must pass notify_when_ready=false",
        "tool_args": "this tool needs fixed argument values"}
+FILES = frozenset({"read_file", "search_files"})  # refused too, but Muse's own content has a way in: muse_manage read
+FILES_HOW = (" Muse files are not read with files: TOOLS.md with `muse_manage read kind=tools_note id=current`, other Muse "
+             "content (notes, goal files, rules, AGENTS.md) with `muse_manage read`. How to read a source is in this packet's "
+             "context (`sources_due[].route`, `sources[].route`, `tools_note`).")
 READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
 # One word as bash reads it: bare without any character it would act on, or quoted with nothing it expands.
@@ -244,6 +248,8 @@ def message(tool, reason, home=None, job=None, need=None):
     text = (f"Muse refused {tool if NAME.fullmatch(tool) else 'this tool'}: {WHY[reason]}. A Muse job run is read-only: "
             "no shell, code, file writes, memory, messages, scheduling or connectors. Do not retry or work around it; "
             "report a source you cannot read as an error and submit your results with the Muse tools.")
+    if reason == "not_read_only" and tool in FILES:
+        text += FILES_HOW
     if home is None or reason != "not_read_only":
         return text
     scripts = "<profile home>/skills/productivity/google-workspace/scripts"  # the model gets no local path from us

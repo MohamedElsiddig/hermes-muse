@@ -26,7 +26,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import brief, candidates, claims, commitments, notifier, recheck
+from . import brief, candidates, claims, commitments, notifier, recheck, routes
 from .common import D, H, local_day, patch, preferences
 from .store import keys
 
@@ -146,7 +146,7 @@ def items(k, n, now, offered):
     if (reminder := commitments.prep_item(k, now) or notice_item(k, now)):  # a prepared reminder is the whole packet
         tail = _tail(k, now) if "notice" in reminder else None
         return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 10, "standing_rules": recheck.standing_rules(k),
-                            "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"), **({"tail": tail} if tail else {})}
+                            "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"), **routes.checkin_context(k), **({"tail": tail} if tail else {})}
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
     if want and want["state"] == "requested" and waiting(want, now):
@@ -165,7 +165,7 @@ def items(k, n, now, offered):
     found = {**gather(k, now), **({"focus": f} if (f := [r for r in brief.focus_rows(k, now) if offerable({"payload": {"subject": r["title"]}})]) else {})}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
-               **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10,
+               **found, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10, **routes.checkin_context(k),
                **({"tomorrow": tomorrow, "weather_context": bool(prefs.get("weather_context"))} if tomorrow else {})}
     return [{"kind": "checkin", "ref": "c1", "slot": slot, "key": key, "title": heading}], context
 
