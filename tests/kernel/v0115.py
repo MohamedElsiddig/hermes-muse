@@ -50,6 +50,26 @@ def part_v0115(base):
     check("1.0.15 A7 intake is told the saved claims (subject and predicate, never values), annual dates and subscriptions by name",
           ctx["claims"] == [{"subject": "Home", "predicate": "city"}] and "Lisbon" not in json.dumps(ctx)
           and ctx["annual_dates"] == [{"label": "Alex birthday", "month_day": "03-14", "kind": "birthday"}] and ctx["subscriptions"] == ["Streaming"], ctx)
+    k3 = world()
+    (k3.home / "muse" / "memory" / "people").mkdir(parents=True)
+    (k3.home / "muse" / "memory" / "people" / "secretia.md").write_text("# Secretia\n\nSensitive: yes\n", encoding="utf-8")
+    claims.assert_(k3, {"subject": "Secretia", "predicate": "likes", "value": "tea", "quote": "Secretia likes tea"}, "chat:1", T0, T0)
+    claims.assert_(k3, {"subject": "Garden", "predicate": "plan", "value": "roses", "quote": "I plan roses"}, "chat:2", T0, T0)
+    claims.assert_(k3, {"subject": "Boat", "predicate": "name", "value": "Wave", "quote": "The boat is Wave"}, "chat:3", T0, T0)
+    boat = next(e for e in k3.store.query("claim") if e["payload"]["subject"] == "Boat")
+    patch(k3.store, boat["id"], reason="test:private", payload={"private": True})
+    dates.add(k3, "chat:4", label="Secretia birthday", month=1, day=2, kind="birthday", now=T0)
+    for i in range(24, -1, -1):  # created in reverse: the cap must cut the sorted list, not the creation order
+        dates.add(k3, f"d:{i}", label=f"Date {i:02d}", month=2, day=3, kind="deadline", now=T0)
+    subscriptions.add(k3, {"name": "Secretia box", "amount": "5.00", "currency": "USD", "interval_count": 1, "interval_unit": "month",
+                            "next_date": "2026-11-15"}, source="chat", now=T0)
+    k3.adapter.add("chat", "user", "Something new", T0 - 30)
+    intake.capture(k3, T0)
+    ctx3 = k3.build_packet("intake", T0)["context"]
+    shown = json.dumps(ctx3)
+    check("1.0.15 A7 nothing naming a Sensitive page and no private claim is offered; the annual dates are the first 20 of the sorted list",
+          ctx3["claims"] == [{"subject": "Garden", "predicate": "plan"}] and "Secretia" not in shown and "Boat" not in shown
+          and [d["label"] for d in ctx3["annual_dates"]] == [f"Date {i:02d}" for i in range(20)] and "subscriptions" not in ctx3, ctx3)
     k2 = world()
     k2.adapter.add("chat", "user", "Hello", T0 - 30)
     intake.capture(k2, T0)
@@ -101,27 +121,36 @@ def part_v0115(base):
           sources.next_check("mail:x", {"last_checked": T0, "fail_streak": 0}, None, "fp") == T0 + sources.interval("mail:x"), None)
 
     # -- X3: briefing text in the user's words: names not ids, honest gaps ----------------------------------------------------------------
-    k = world("# Tools\n\n## Work mail (mail:work)\nsource_id: mail:work.\n\n## Home\nsource_id: home:assistant\n")
-    check("1.0.15 X3 friendly names: a TOOLS.md heading (without its `(id)`), else the kind in words, else what the model wrote; deduplicated",
-          routes.friendly(k, ["mail:work", "home:assistant", "tasks:opentodo", "tasks:other", "Gmail", "weird:thing"]) == ["Work mail", "Home", "Tasks", "Gmail", "Weird"],
-          routes.friendly(k, ["mail:work", "home:assistant", "tasks:opentodo", "tasks:other", "Gmail", "weird:thing"]))
-    check("1.0.15 X3 no failing source: no gap line", routes.gaps(k) == [], routes.gaps(k))
+    tools = ("# Tools\n\n## Work mail (mail:work)\nsource_id: mail:work.\n\n## Home\nsource_id: home:assistant\n\n## Calendar\nsource_id: calendar:home\n\n"
+             "## Tasks\nsource_id: tasks:opentodo\n\n## Both\nmail:both and reminders:me live here.\n")
+    k = world(tools)
+    for sid in ("mail:work", "home:assistant", "tasks:opentodo", "mail:both", "reminders:me"):  # registered sources (ok)
+        k.observe(k.build_packet("patrol", T0)["id"], sid, [], now=T0)
+        for e in k.store.query("packet", state="issued"):
+            k.submit(e["id"], [], T0)
+    check("1.0.15 X3 friendly names: the heading of a section that names only this source (without its `(id)`), else the kind in words, else what the model wrote; deduplicated",
+          routes.friendly(k, ["mail:work", "home:assistant", "tasks:opentodo", "mail:both", "reminders:me", "Gmail", "weird:thing"])
+          == ["Work mail", "Home", "Tasks", "Mail", "Reminders", "Gmail", "Weird"],
+          routes.friendly(k, ["mail:work", "home:assistant", "tasks:opentodo", "mail:both", "reminders:me", "Gmail", "weird:thing"]))
+    check("1.0.15 X3 no failing source: no gap line", routes.gaps(k, T0) == [], routes.gaps(k, T0))
     for sid, err in (("mail:work", "not connected: login rejected"), ("calendar:home", "phone offline since monday"), ("tasks:opentodo", "rate_limit: 429"),
-                     ("reminders:me", "timeout")):
+                     ("reminders:me", "timeout"), ("gone:thing", "boom")):
         k.observe(k.build_packet("patrol", T0)["id"], sid, [], now=T0, error=err)
         for e in k.store.query("packet", state="issued"):
             k.submit(e["id"], [], T0)
-    line = routes.gaps(k)
-    check("1.0.15 X3 a failing source row becomes one plain line grouped by reason, with friendly names and no ids or raw errors",
+    line = routes.gaps(k, T0)
+    check("1.0.15 X3 a failing source row becomes one plain line grouped by reason, with friendly names and no ids or raw errors; a source TOOLS.md no longer names is left out",
           len(line) == 1 and line[0].startswith("Couldn't check: ") and "Work mail (not connected)" in line[0] and "Calendar (phone offline)" in line[0]
-          and "Tasks (rate limited)" in line[0] and "Reminders (not responding)" in line[0] and "mail:work" not in line[0] and "login" not in line[0], line)
+          and "Tasks (rate limited)" in line[0] and "Reminders (not responding)" in line[0] and "mail:work" not in line[0] and "login" not in line[0]
+          and "Gone" not in line[0], line)
+    check("1.0.15 X3 a failing row last tried over 7 days ago is not failing right now", routes.gaps(k, T0 + 8 * D) == [], routes.gaps(k, T0 + 8 * D))
     from hermes_muse.kernel import brief, checkins
     check("1.0.15 X3 openers: a natural line per slot, the daily brief keeps its dated heading",
           brief.heading("now", "d") == "Here's your check-in:" and brief.heading("evening", "d") == "Evening check-in:"
           and brief.heading("midday", "d") == "Midday check-in:" and brief.heading("morning", "2026-11-05") == "Daily brief — 2026-11-05", None)
     check("1.0.15 X3 the live part: findings, then the gap line, then `Checked:` in friendly names",
-          checkins.live_lines(k, [{"text": "All quiet."}], ["home:assistant", "tasks:opentodo"])[-1] == "Checked: Home, Tasks."
-          and checkins.live_lines(k, [{"text": "All quiet."}], [])[1].startswith("Couldn't check:") and checkins.live_lines(k, [], ["x:y"]) == [], None)
+          checkins.live_lines(k, [{"text": "All quiet."}], ["home:assistant", "tasks:opentodo"], T0)[-1] == "Checked: Home, Tasks."
+          and checkins.live_lines(k, [{"text": "All quiet."}], [], T0)[1].startswith("Couldn't check:") and checkins.live_lines(k, [], ["x:y"], T0) == [], None)
 
     # -- forgetting still scrubs a patrol's recent message now that it is told by local ISO time ----------------------------------------------
     k = world()

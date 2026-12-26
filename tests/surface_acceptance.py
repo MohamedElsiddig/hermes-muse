@@ -2218,10 +2218,14 @@ def part_v0115_chat(base):
     check("1.0.15 E1 within five minutes of now is allowed, a date alone for today is allowed, more than a year ahead is refused",
           soon["ok"] and today["ok"] and not far["ok"] and "looks wrong" in far["error"], [soon.get("error"), today.get("error"), far.get("error")])
     turn["ref"] = "chat:9"
-    twin = call("commitment_create", {**body, "what": "  call THE bank ", "due_at": "2026-10-31T16:00:00"})["result"]
-    check("1.0.15 E2 the same reminder (normalized what, same local day) from another message is not created twice: duplicate_of and the existing line",
+    twin = call("commitment_create", {**body, "what": "  call THE bank ", "due_at": "2026-10-31T14:30:30"})["result"]
+    check("1.0.15 E2 the same reminder (normalized what, same local day, due within a minute) from another message is not created twice: duplicate_of and the existing line",
           twin["result"] == "duplicate" and twin["duplicate_of"] == made["id"] and "Call the bank" in twin["confirm"]
           and len([c for c in k.store.query("commitment") if c["payload"]["what"].lower() == "call the bank"]) == 1, twin)
+    turn["ref"] = "chat:11"
+    later = call("commitment_create", {**body, "due_at": "2026-10-31T16:00:00"})["result"]
+    check("1.0.15 E2 the same words at a different time the same day is another reminder; the duplicate note says how to move or add",
+          later["result"] == "created" and "different time or wording" in twin["note"] and "commitment_update" in twin["note"], [later, twin["note"]])
     turn["ref"] = "chat:10"
     other_day = call("commitment_create", {**body, "due_at": "2026-11-02T09:00:00"})["result"]
     check("1.0.15 E2 the same words on another day is a different reminder", other_day["result"] == "created", other_day)
@@ -2237,6 +2241,13 @@ def part_v0115_chat(base):
     check("1.0.15 X2 a subscription result carries a plain confirm line (name, price, cadence, next date) and tell_user",
           sub["ok"] and "Streaming" in sub["result"]["confirm"] and "every month" in sub["result"]["confirm"]
           and "15 Nov" in sub["result"]["confirm"] and "tell_user" in sub["result"], sub)
+    paused = call("subscription_update", {"id": sub["result"]["id"], "state": "paused"})
+    turn["ref"] = "chat:12"
+    turn["text"] = "Remind me to call the bank"
+    next_year = call("commitment_create", {**body, "what": "Renew licence", "due_at": "2027-02-03T10:00:00"})
+    check("1.0.15 S4/S5 a subscription that is not active confirms as `<name>: <state>`; a reminder in another year says the year",
+          paused["ok"] and paused["result"]["confirm"] == "Streaming: paused"
+          and next_year["result"]["confirm"] == "Renew licence on Wed 3 Feb 2027 at 10:00", [paused, next_year])
     own = call("commitment_create", {**body, "quote": "something never said"})
     check("1.0.15 D8 an own-words refusal says to copy, not paraphrase", not own["ok"] and "do not paraphrase" in own["error"], own)
     turn["text"] = "Remind me to call the bank"
