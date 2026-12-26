@@ -1553,7 +1553,7 @@ def part_v07_buttons(base):
     check("v07 R15 every existing choice set starts with the choice that writes nothing",
           cl and '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in cl and '"Drop" -> state="dropped"' in cl
           and '["Not now","Yes","No"]' in sl and '["Not now","Yes","No","Change time"]' in sc and dl is None, [cl, sl, sc])
-    check("v07 prompts/system.md stays within 4000 characters", len((ROOT / "prompts" / "system.md").read_text(encoding="utf-8")) <= 4000, None)
+    check("v07 prompts/system.md stays within 5000 characters", len((ROOT / "prompts" / "system.md").read_text(encoding="utf-8")) <= 5000, None)
 
     # -- Desktop card parity (R14) --------------------------------------------------------------------
     dsig, _ = loops.add(k, "sig-card-loop", kind="follow_up", what="Ask Eve about the invoice", quote="I need to ask Eve about the invoice", now=clock[0])

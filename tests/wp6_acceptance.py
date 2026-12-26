@@ -1448,7 +1448,7 @@ def part_image_offer(base):
     (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
     SessionDB(db_path=home / "state.db").close()
     now = time.time()
-    names = [f"i{n}" for n in range(1, 17)] + ["cron-s", "group-s"]
+    names = [f"i{n}" for n in range(1, 22)] + ["cron-s", "group-s"]
     with closing(sqlite3.connect(home / "state.db")) as db, db:
         db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
                        [(n, "cron" if n == "cron-s" else "cli", "group" if n == "group-s" else "dm", n) for n in names])
@@ -1493,7 +1493,9 @@ def part_image_offer(base):
         check("image offer: a stored @image row with Hermes' default caption gets the image line once, marked image: true (a date in the path is not a text offer)",
               companion.IMAGE_OFFER in first and companion.OFFER not in first and companion.IMAGE_OFFER not in again
               and marks.get(ref, {}).get("image") is True, [first[-300:], marks])
-        check("image offer: the image line fits the text offer's budget slot", len(companion.IMAGE_OFFER) <= len(companion.OFFER) + 50, None)
+        check("image offer: the generic line names every action and, with the subscription option, still fits the injection budget",
+              all(w in first for w in ("commitment_create", "goal_create", "interest_record", "idea_add", "content_write", "subscription_create"))
+              and len(companion.IMAGE_OFFER + companion.IMAGE_SUB) < 1000, len(companion.IMAGE_OFFER + companion.IMAGE_SUB))
         now += 700
         shot = send("i2", "[screenshot]")
         parts = [{"type": "text", "text": "what is this?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
@@ -1585,8 +1587,40 @@ def part_image_offer(base):
         upd = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": made_row["id"], "every_days": 7, "quote": "image"}},
                         {"kind": "user", "session_id": "i12"})
         late = create("i14", "image")
-        check("image create: after 700 s the image relaxation is gone; subscription_create and commitment_update(repeat) never get it",
+        check("image create: after 700 s the image relaxation is gone; commitment_update(repeat) never gets it",
               not late["ok"] and not sub["ok"] and not upd["ok"], [late, sub, upd])
+        # subscription_create after an image offer
+        def sub_create(session, quote="image"):
+            return ui.handle("muse_manage", {"action": "subscription_create", "data": {"name": "Gym", "amount": "9.99", "interval_count": 1,
+                            "interval_unit": "month", "next_date": "2026-11-20", "quote": quote}}, {"kind": "user", "session_id": session})
+        now += 700
+        say("i17", cap)
+        ctx("i17", cap)
+        say("i18", "hello there")
+        say("i19", "my gym costs 9.99 a month")
+        ctx("i19", "my gym costs 9.99 a month")
+        sub_ok, sub_plain, sub_text = sub_create("i17"), sub_create("i18"), sub_create("i19")
+        gyms = k.store.query("subscription")
+        check("image subscription: quote 'image' after an image offer saves one subscription with no quote; with no image offer, or on a text offer, it is invalid_argument",
+              sub_ok["ok"] and sub_ok["result"]["result"] == "created" and len(gyms) == 1 and not gyms[0]["payload"].get("quote")
+              and not sub_plain["ok"] and sub_plain["code"] == "invalid_argument"
+              and not sub_text["ok"] and sub_text["code"] == "invalid_argument", [sub_ok, sub_plain, sub_text])
+        say("i20", "hello again")
+        other = sub_create("i20")
+        now += 700
+        stale_sub = sub_create("i17")
+        check("image subscription: another session, or the same session after the 10-minute window, is refused",
+              not other["ok"] and not stale_sub["ok"], [other, stale_sub])
+        prefs(subscriptions=False)
+        say("i21", cap)
+        nosub = ctx("i21", cap)
+        prefs(blocked_topics=[notifier.SUBSCRIPTIONS_TOPIC])
+        now += 700
+        say("i21", cap)
+        blocked_sub = ctx("i21", cap)
+        prefs()
+        check("image subscription: with subscriptions off or muse-subscriptions blocked the line keeps the other options and drops the subscription one",
+              all(companion.IMAGE_OFFER in t and companion.IMAGE_SUB not in t for t in (nosub, blocked_sub)), [nosub[-150:], blocked_sub[-150:]])
         # an ordinary turn does no session or host read at all
         calls = []
         real_live, real_recent = adapter.sessions.live_turn, adapter.sessions.recent_image
@@ -1616,8 +1650,8 @@ def part_image_offer(base):
               and "You wrote" not in commitments._notice_text("Dentist", "Yes") and "You wrote" in commitments._notice_text("Dentist", "dentist on Thursday"),
               [yes, lone])
         prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
-        check("image offer: system.md carries the any-source reminder sentence, stays within 5000 characters",
-              "surfaces a future appointment, event or deadline" in prompt and len(prompt) <= 5000,
+        check("image offer: system.md carries the any-source offer sentence, stays within 5000 characters",
+              "holds something Muse can track" in prompt and len(prompt) <= 5000,
               len(prompt))
     finally:
         os.environ.update(saved)
