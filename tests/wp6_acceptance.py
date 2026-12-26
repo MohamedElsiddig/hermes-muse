@@ -1819,7 +1819,7 @@ def part_v08_offer(base):
         reply_ref = next(r for r in sigs if k.store.get(sigs[r])["payload"]["excerpt"] == "tomorrow at 5")
         from hermes_muse.kernel import intake
         intake.dispose(k, orig_ref, "saved", commitment={"action": "add", "kind": "reminder", "what": "Renew the license (intake)",
-                                                          "quote": "renew the license by Friday", "due": "2026-12-25T17:00:00"}, now=now)
+                                                          "quote": "renew the license by Friday", "due": (datetime.fromtimestamp(now, k.tz()) + timedelta(days=1)).strftime("%Y-%m-%dT17:00:00")}, now=now)  # relative: intake accepts [now-1d, now+1y]
         intake.dispose(k, reply_ref, "saved", now=now)
         rows = [c for c in k.store.query("commitment") if c["payload"]["what"].startswith("Renew the license")]
         check("v08 create with the original quote after the reply passes, makes one row for the offered message, and intake on both messages adds none",
