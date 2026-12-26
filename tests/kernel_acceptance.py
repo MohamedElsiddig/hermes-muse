@@ -74,6 +74,8 @@ from kernel.routes import part_routes  # noqa: E402
 PARTS = (*PARTS, ("routes", part_routes))
 from kernel.v0115 import part_v0115  # noqa: E402
 PARTS = (*PARTS, ("v0115", part_v0115))
+from kernel.v0116 import part_v0116  # noqa: E402
+PARTS = (*PARTS, ("v0116", part_v0116))
 
 
 def main(only=()):

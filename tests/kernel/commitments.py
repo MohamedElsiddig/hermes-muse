@@ -359,8 +359,8 @@ def part_suggestions(base):
     n2 = kf.store.query("notice", natural_key=store_keys.suggestion_notice_key(s_c2["id"]))
     np = kf.store.query("notice", natural_key=store_keys.suggestion_notice_key(s_p1["id"]))
     n1, n2, np = (x[0] if x else None for x in (n1, n2, np))
-    text1 = f'You mentioned: "send the synthetic draft". Want me to remind you about "Send the synthetic draft" on 2026-11-03 14:30? Reply yes or no.'
-    text2 = f'You mentioned: "Archive the synthetic box". Want me to remind you about "Archive the synthetic box"? Reply yes or no.'
+    text1 = f'You mentioned: "send the synthetic draft". Want me to remind you about "Send the synthetic draft" on Tue 3 Nov at 14:30?'
+    text2 = f'You mentioned: "Archive the synthetic box". Want me to remind you about "Archive the synthetic box"?'
     check("K9 tick drafts exactly one ordinary tell notice per pending un-notified suggestion with key/topic/evidence/text and sets notified_at",
           live_before == [] and first_tick.get("suggestions") == 3 and "errors" not in first_tick
           and n1 and n2 and np and all(n["state"] == "scheduled" for n in (n1, n2, np))
@@ -380,7 +380,7 @@ def part_suggestions(base):
           and n2["payload"]["text"] == text2 and " on " not in n2["payload"]["text"]
           and "You mentioned Synthetic Garden: A community garden." in np["payload"]["text"]
           and "weekly research brief every Thursday at 08:00" in np["payload"]["text"]
-          and "Reply yes or no." in np["payload"]["text"]
+          and "Reply" not in np["payload"]["text"] and np["payload"]["reply"] == "yes_no" and n2["payload"]["reply"] == "yes_no"
           and all(kf.store.get(s["id"])["payload"]["notified_at"] == T0 + 10 for s in (s_c1, s_c2, s_p1)),
           {"tick": first_tick.get("suggestions"), "texts": [n and n["payload"]["text"] for n in (n1, n2, np)]})
     fv = {s["id"]: kf.store.get(s["id"])["version"] for s in (s_c1, s_c2, s_p1)}

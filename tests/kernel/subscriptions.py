@@ -426,7 +426,7 @@ def part_subscription_pickup(base):
     notice = [n for n in k.store.query("notice") if n["payload"].get("evidence") == [f"suggestion:{rows[0]['id']}"]]
     check("subs pickup: the tick asks once under the muse-subscriptions topic, in code-made words",
           len(notice) == 1 and notice[0]["payload"]["topic"] == "muse-subscriptions"
-          and notice[0]["payload"]["text"] == "You mentioned Netflix at USD 15.99 per month. Want me to track it and remind you before it renews? Reply yes or no."
+          and notice[0]["payload"]["text"] == "You mentioned Netflix at USD 15.99 per month. Want me to track it and remind you before it renews?"
           and suggestions.live_pending(k)[0]["amount_minor"] == 1599, notice[0]["payload"] if notice else None)
     dup = submit(m4, {"disposition": "saved", "subscription": {**sub, "quote": "Netflix is $15.99 a month"}})
     check("subs pickup: the same subscription mentioned again while one is pending creates no second suggestion", dup["state"] == "disposed" and len(k.store.query("suggestion")) == 1, dup)
@@ -847,7 +847,7 @@ def part_subscription_discovery(base):
     notice = [n for n in k.store.query("notice") if n["payload"].get("evidence") == [f"suggestion:{rows[0]['id']}"]]
     check("discovery: the tick asks once under muse-subscriptions in code-made words with the price and the next date",
           len(notice) == 1 and notice[0]["payload"]["topic"] == "muse-subscriptions"
-          and notice[0]["payload"]["text"] == "Want me to track Netflix? Your mail shows USD 17.99 every month, next on Mon 18 Jan. Reply yes, or tell me the right price.",
+          and notice[0]["payload"]["text"] == "Want me to track Netflix? Your mail shows USD 17.99 every month, next on Mon 18 Jan. Is that the right price?",
           notice[0]["payload"] if notice else None)
     live = suggestions.live_pending(k)
     line = hooks.suggestion_line(live[0], DUBAI) if live else ""
@@ -885,7 +885,7 @@ def part_subscription_discovery(base):
           "amount_minor" not in hulu["payload"] and "needs its amount" in (refused(lambda: records.feedback(k, hulu, "useful", now=clock[0])) or "")
           and hulu["state"] == "pending" and not [s for s in k.store.query("subscription") if s["payload"]["name"] == "Hulu"], hulu["payload"])
     check("discovery: the ask without a price says so",
-          suggestions.notice_text(k, hulu) == "Want me to track Hulu? Your mail shows it renews every month, next on Mon 18 Jan. Reply yes and tell me the amount, or no.", suggestions.notice_text(k, hulu))
+          suggestions.notice_text(k, hulu) == "Want me to track Hulu? Your mail shows it renews every month, next on Mon 18 Jan. Tell me the amount and I'll add it.", suggestions.notice_text(k, hulu))
     added, _ = subs.add(k, {"name": "Hulu", "amount": "9.00", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
     after = k.store.get(hulu["id"])
     check("discovery: adding the subscription from chat (the user's own price) closes the pending suggestion with its id and withdraws the ask",
