@@ -342,7 +342,11 @@ packets hold at most 8 due sources, 8 due notices and 8 due assignments (16 item
 observed item's `[source_id, upstream_id, url, title, ts]`; when the hash was seen in `meta.patrol_seen`
 within 7 days, no live event is known for the item and no rule marks it `dispatch`/`forward`, it is stored on
 the packet with `duplicate: true` and omitted from the returned items. Known events stay visible for
-`about`/`supersede`. Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
+`about`/`supersede`. A duplicate whose `ts` is in the future, within `packets.DUE_LEAD` (2 hours) of now, and
+whose hash was recorded before `ts - DUE_LEAD` is returned once instead, marked `due_soon` (the submit re-stamps
+the hash, so it comes back only once; past or missing `ts` is unchanged). A `send` on it drafts a notice whose
+payload carries a code-derived `due_soon`: it counts as `pacing.awaited` (no daily cap, gap, reserve, typing wait
+or cooldown; no edition window or recheck wait) and its deadline is at most `ts + 1h`. Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
 2000 kept).
 
 Patrol also keeps a candidate journal (kind `candidate`, key `cand:<packet_id>:<ref>`, 30-day TTL): `observe`
@@ -596,7 +600,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    other notice) within `urgent_per_day` and borrows from the next day's cap
    (`meta.pacing_debt`). A hold moves `next_eligible`, so neither Health nor the patrol sees it as stuck.
    Work the user is waiting on (an assignment notice, an `awaited` notice, a question tied to a goal or assignment,
-   `pacing.awaited`) is not held by the daily cap, the 18:00 reserve, the gap or the typing wait and does not spend the
+   a `due_soon` heads-up, `pacing.awaited`) is not held by the daily cap, the 18:00 reserve, the gap or the typing wait and does not spend the
    day's count, but it still fills `bundle_max` and the one question per message.
    Cooldowns and learned offsets are derived on every read from the notices (an ignored notice writes nothing):
    a topic rests 7 days after delivery and 30 after `not_useful`/`stop`; `topic_pause_after` (default 2, 0 off)
@@ -1620,7 +1624,7 @@ in the same commit.
 
 ### M13 流程 2 · 重复预过滤
 
-- **重复预过滤**：`observe` 对每个 observed 条目按 `[source_id, upstream_id, url, title, ts]` 计算 sha256 前 24 位，存在 meta `patrol_seen`（`{hash: at}`，记录时清掉超过 7 天的、只留最新 2000 个）。命中、`notifier.known(...)` 为空且规则标注不是 `do=dispatch`/`forward` 时，条目仍记入 packet 的 `observed`（带 `duplicate: true` 和规则标注）但不返回给模型；已知事件和规则派发/转发仍返回，供 `about`/`supersede`。hash 只在 `packets.submit` 成功处理 patrol 的 observed 条目后记录，`observe` 不记录，失败或未提交的 packet 与出错结果也不记录；
+- **重复预过滤**：`observe` 对每个 observed 条目按 `[source_id, upstream_id, url, title, ts]` 计算 sha256 前 24 位，存在 meta `patrol_seen`（`{hash: at}`，记录时清掉超过 7 天的、只留最新 2000 个）。命中、`notifier.known(...)` 为空且规则标注不是 `do=dispatch`/`forward` 时，条目仍记入 packet 的 `observed`（带 `duplicate: true` 和规则标注）但不返回给模型；临近重提：`ts` 在未来、离现在不超过 `packets.DUE_LEAD`（2h）且哈希记录早于 `ts − DUE_LEAD` 的重复条目返回一次并标 `due_soon`（提交后哈希重记，所以只一次），对它的 `send` 起草的通知为 `pacing.awaited`、deadline 不晚于 `ts + 1h`；已知事件和规则派发/转发仍返回，供 `about`/`supersede`。hash 只在 `packets.submit` 成功处理 patrol 的 observed 条目后记录，`observe` 不记录，失败或未提交的 packet 与出错结果也不记录；
 
 ### M14 流程 2 · 候选日志
 
@@ -1644,7 +1648,7 @@ in the same commit.
 
 ### M19 流程 2 · 节奏
 
-- **节奏**（`kernel/pacing.py`，在 `claim()` 的同一事务里）：只管模型 category。用户在等的工作不被节奏扣住：assignment category、type `awaited`、带 `goal_id`/`assignment_id` 的提问（`pacing.awaited`）不受 `daily_max`、18:00 保留、`min_gap_minutes` 和 10 分钟打字等待约束，也不计入当日花费，但仍占 `bundle_max` 和每消息一条提问。`daily_max`（默认 3，null/0 不限；≥2 且唤醒窗口含 18:00 时，18:00 前留一条；按 `dispatched_at` 计当天）、`min_gap_minutes`（默认 180）、`bundle_max`（默认 3，按 awaited/urgent → prepared → goal/followup → alert → delight/connection 排序）、用户 10 分钟内说过话则推迟 10 分钟（同一条消息里只有非 urgent 通知过了间隔和活跃门，后面的才免查；urgent 不替别人开门）。推迟会改 `next_eligible`，所以不算积压。urgent 在 `urgent_per_day` 内不受节奏限制，超出当日上限时借用次日额度（`meta.pacing_debt`，投递重试不重复借）。同一条消息的通知共用 `bundle_key`。
+- **节奏**（`kernel/pacing.py`，在 `claim()` 的同一事务里）：只管模型 category。用户在等的工作不被节奏扣住：assignment category、type `awaited`、带 `goal_id`/`assignment_id` 的提问、`due_soon` 的通知（`pacing.awaited`）不受 `daily_max`、18:00 保留、`min_gap_minutes` 和 10 分钟打字等待约束，也不计入当日花费，但仍占 `bundle_max` 和每消息一条提问。`daily_max`（默认 3，null/0 不限；≥2 且唤醒窗口含 18:00 时，18:00 前留一条；按 `dispatched_at` 计当天）、`min_gap_minutes`（默认 180）、`bundle_max`（默认 3，按 awaited/urgent → prepared → goal/followup → alert → delight/connection 排序）、用户 10 分钟内说过话则推迟 10 分钟（同一条消息里只有非 urgent 通知过了间隔和活跃门，后面的才免查；urgent 不替别人开门）。推迟会改 `next_eligible`，所以不算积压。urgent 在 `urgent_per_day` 内不受节奏限制，超出当日上限时借用次日额度（`meta.pacing_debt`，投递重试不重复借）。同一条消息的通知共用 `bundle_key`。
 
 ### M20 流程 2 · 冷却与习得偏移
 

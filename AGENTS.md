@@ -196,7 +196,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
    - **规则**（`rules.match`、`assignments.blocker`，详见 DESIGN.md §M11）：执行者启动后收不回来，所以能不能派由代码在 observe 标注时决定：条目没有干净链接（`rules.LINK`）、规则目标未开放、线上最近分派 failed/stalled 或被用户 stop 时不给 `run`/`brief`，改标 `do=tell`；未命中规则的条目不能启动任何东西；用户取消过的事件线之后的条目标为 ignore；**派活只在 patrol**；`kind=ask` 的 `options`/`recommendation` 由 `notifier.check_ask` 校验；
    - **分派检查**（`kernel/assignments.py`，详见 DESIGN.md §M12）：到期的 running 分派进 patrol packet，模型用 `status` 模板查并答 schema `assignment`；`done` 必须带 `conclusion`+`evidence`，只有规则目标由代码置 done；`failed` 不关闭目标、改发询问；连续 3 个 packet 未作答 → `lost`；目标关闭后活跃分派转 `stopped`；
    - 模型先 `observe`，得到 `o1, o2…` 这些 ref（`notified` 给出它已属于的事件），再 `submit` verdict、text、priority、topic，以及可选的 `about`；
-   - **重复预过滤**（`meta.patrol_seen`，详见 DESIGN.md §M13）：`observe` 按条目哈希省略 7 天内见过、未知、且规则标注不是派发/转发的条目；哈希只在 `packets.submit` 成功处理后记录；
+   - **重复预过滤**（`meta.patrol_seen`，详见 DESIGN.md §M13）：`observe` 按条目哈希省略 7 天内见过、未知、且规则标注不是派发/转发的条目；哈希只在 `packets.submit` 成功处理后记录；**临近重提**：`ts` 在未来且离现在不超过 `packets.DUE_LEAD`（2h）、哈希记录时间早于 `ts − DUE_LEAD`（窗口开启前就判过）的重复条目，改为返回一次并标 `due_soon`（提交后哈希按现在重记，所以只一次；过去或没有 `ts` 的条目不变）；对它的 `send` 起草的通知 payload 带代码派生的 `due_soon`（`notifier.decide`），计为 `pacing.awaited`（不受每日上限、间隔、18:00 保留、打字等待和冷却约束，也不等版次窗口、不被终检推迟），deadline 不晚于 `ts + 1h`（`fixed_expiry`）；
    - **候选日志**（`kernel/journal.py`，详见 DESIGN.md §M14）：被省略的重复条目和成功处理的 patrol 条目各记一条 `candidate`，只存标识和短字段，不存正文；30 天后清空文本字段；
    - 同一事件的多个来源（`notifier.alias`/`notifier.known`，详见 DESIGN.md §M15）：是不是同一事件只由模型判断（`about`），`send` 带 `about` 被拒；别名 7 天内不再产生通知；不采用代码推导的线程身份或 topic 归并；
    - `notifier.decide()` → `draft()` 用 notice key 去重 → `schedule()` 由 `gate()` 计算 `next_eligible`。门控规则：
@@ -209,7 +209,7 @@ owned job 由 `install.JOBS` 定义，cron key 沿用 0.3.x 的名字，这样 j
      - 评分降噪（`meta.notice_feedback`，详见 DESIGN.md §M16）：按 notice category 计 30 天评分；代码 category 永不受影响；模型 category 达到阈值先把优先级上限降为 ordinary，再直接撤回（`learned_quiet`）；`useful` 不抬高上限；`reset_learning` 只有主会话能用。
      - **候选契约**（`kernel/candidates.py`，详见 DESIGN.md §M17）：模型写的通知必须过硬门（`no_evidence`、`expired`、`duplicate`、`below_threshold`、`no_decision_value`）；模型的 urgent 必须带 `urgent_reason`；score 只能拦下通知，不能放行；supersede 在改动旧通知之前过同一套硬门。
      - **决定日志**（详见 DESIGN.md §M18）：只记 DESIGN 列出的那些判定，只存 ID、枚举和数字；`why.trace` 列出已记的决定。
-     - **节奏**（`kernel/pacing.py`，在 `claim()` 的同一事务里，详见 DESIGN.md §M19）：只管模型 category；用户在等的工作（`pacing.awaited`）不被节奏扣住；`daily_max`、`min_gap_minutes`、`bundle_max` 和用户正在打字的推迟由代码执行；urgent 在 `urgent_per_day` 内不受节奏限制。
+     - **节奏**（`kernel/pacing.py`，在 `claim()` 的同一事务里，详见 DESIGN.md §M19）：只管模型 category；用户在等的工作（`pacing.awaited`，含 `due_soon` 的通知）不被节奏扣住；`daily_max`、`min_gap_minutes`、`bundle_max` 和用户正在打字的推迟由代码执行；urgent 在 `urgent_per_day` 内不受节奏限制。
      - **冷却与习得偏移**（`kernel/candidates.py`，详见 DESIGN.md §M20）：全部从 notice 行只读推导，忽略一条通知不写任何东西；只管模型写的非 assignment 通知；偏好 `proactive: false`（仅主会话）撤回模型类别通知，代码通知和 assignment 问答照常。
      - **版次窗口**（`kernel/editions.py`，偏好 `editions`，默认 false，仅主会话，详见 DESIGN.md §M21）：关闭时投递完全不变；只有非 urgent、非 `awaited` 的模型主动通知等窗口，代码 topic 和 assignment 问答从不等；每个窗口最多一条消息；持有顺序只在 `notifier.claim`，每一步只把 `next_eligible` 往后推。
      - **Start 卡片**（K13-T28，决定 D20，`kernel/deck.py`，详见 DESIGN.md §M22）：只是建议性的准备类指令，形状和关键词由代码校验；通知正文不得声称已发送、付款或预订；同时最多 3 张；Start 只在用户自己的轮次里做，Dashboard 不能 Start；文本投递只在 `cron.private_route` 为真的路线上带卡片行。

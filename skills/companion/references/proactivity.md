@@ -62,6 +62,9 @@ authorized.
   headline, a repeated inbox item or "I could look into it" is not enough.
 - **Pick one strong item.** An ordinary unsolicited message carries one strong item. The others wait, or are skipped.
   The limits are ceilings, not targets, and an empty patrol is normal.
+- **Skipped is not forgotten.** An item you skipped does not come back, except once when its time is within about two
+  hours: it then carries `due_soon`. Send it unless the user has handled it; that heads-up is not held by pacing and
+  expires an hour after the item's time.
 - **Read the user's situation.** Check `recent_user_messages` first, because the user may already have handled it.
   Silence or an unread mark is not a problem in itself. Never nag about a dismissed topic, and never invent urgency
   because nobody replied.
