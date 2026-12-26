@@ -239,7 +239,7 @@ With the Briefing on and `briefing_live` true ([briefings](briefings.md)), the `
 sources and gives at most three findings, overdue or awaited first, then prepared work, goals, then something connecting or
 pleasant; Muse adds them to the Briefing's Store sections. Name only the sources you really read; give an overdue or
 prepared finding the `ref` of what it is about. A quiet morning is silence (`nothing`; the Store's sections still go), not
-a report; never repeat what Muse already said (the context leaves it out) and never read conversations. Brief me now is the
+a report; never repeat what Muse already said (the context leaves it out) and never read conversations (the one exception: the morning and evening runs get `context.recent_user_messages` when the day has something to connect). Brief me now is the
 user's explicit ask: always answer. Change the times, days, the midday and evening slots, `briefing_live` and
 `briefing_all_clear` with `preferences` when the user asks.
 A `reminder` item asks you to get a due reminder, open loop or date ready: do its `prepare`, or one read-only check
