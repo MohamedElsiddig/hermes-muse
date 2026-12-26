@@ -549,7 +549,7 @@ class Surface:
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
                                 session_id=(call or {}).get("session_id"))
 
-    def own_turn(self, call, quote, field, image_ok=False):
+    def own_turn(self, call, quote, field, anchor=False):
         """Refuse unless `quote` is the user's own words in their live message (never pasted or injected text)."""
         turn = self.k.adapter.sessions.live_turn(call.get("session_id"))
         if turn and turn.get("status") == HOST_ERROR:
@@ -557,17 +557,19 @@ class Surface:
         if not turn or turn["machinery"]:
             raise PermissionError("this turn is not the user's own message")
         said = commitments.text(quote, field, commitments.QUOTE_MAX, required=True)
+        before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
+        if anchor and commitments.bare(said):  # a bare "Yes" is no quote: the row anchors to the offered message, else to this turn
+            return {**(before or turn), "quote": None}
         if intake.own_words(turn["text"], said):
             return turn
-        before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
         if before and intake.own_words(before["text"], said):
             return before
-        if image_ok and said.casefold() == "image" and before and before.get("image"):  # no typed words: the row keeps no quote
+        if anchor and said.casefold() == "image" and before and before.get("image"):  # no typed words: the row keeps no quote
             return {**before, "quote": None}
         raise bad(f"data.{field}", "must be the user's own words from their current message")
 
     def muse_manage_commitment_create(self, d, call):
-        turn = self.own_turn(call, d["quote"], "quote", image_ok=True)
+        turn = self.own_turn(call, d["quote"], "quote", anchor=True)
         if d.get("prepare"):
             self.own_turn(call, d["prepare"], "prepare")
         due = self.time(d["due_at"]) if "due_at" in d else None

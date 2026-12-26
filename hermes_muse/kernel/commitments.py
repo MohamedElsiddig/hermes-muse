@@ -340,9 +340,17 @@ def reminded_lately(p, now):
     return type(reminded) in (int, float) and now - D <= reminded <= now and not (type(due) in (int, float) and due > now and due - reminded <= NOTICE_LEAD)
 
 
+BARE_YES = {"yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please", "do it", "go ahead"}
+
+
+def bare(quote):
+    """Whether a quote is only an affirmative ("Yes."): it says nothing about the reminder, so no row keeps it."""
+    return " ".join(re.sub(r"[^\w\s]", " ", str(quote or "")).casefold().split()) in BARE_YES
+
+
 def _notice_text(what, quote):
     body = f"Reminder: {what}"
-    if quote:
+    if quote and not bare(quote):
         body += f'\nYou wrote: "{quote}"'
     return body[:notifier.TEXT_MAX]
 
