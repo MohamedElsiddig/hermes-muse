@@ -17,7 +17,7 @@ fix that field and do not resend an unchanged call. A write result may carry `co
 Judgment, by topic:
 - Accepted work, reminders (repeating, prepared, spaced review and practice), the Follow-ups list, interests, ideas, watches and dormancy: [goals](references/goals.md).
 - Work handed to executors, the user's rules and their decisions: [dispatch](references/dispatch.md).
-- What deserves an interruption, the Briefing's live part (and how to word a prepared reminder, bill or suggestion, and the day hints), travel, renewals and trials, and the patrol's source scope: [proactivity](references/proactivity.md), [sources](references/sources.md), [calendar](references/calendar.md), [weather](references/weather.md) (only when the user turned it on).
+- What deserves an interruption, the Briefing's live part (and how to word a prepared reminder, bill, trip or meeting pack, or suggestion, and the day hints), travel, renewals and trials, and the patrol's source scope: [proactivity](references/proactivity.md), [sources](references/sources.md), [calendar](references/calendar.md), [weather](references/weather.md) (only when the user turned it on).
 - What to remember and forget, keep in touch and decision review: [memory](references/memory.md), [content](references/content.md).
 - Conversation review findings: [review](references/review.md).
 - Feed and briefings: [Feed](references/feed.md), [briefings](references/briefings.md).

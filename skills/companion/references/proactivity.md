@@ -233,6 +233,10 @@ create, change, log or cancel are refused. Pass `notify_when_ready: false` on ev
 refused); if the phone has not answered yet, collect the result later in the run with `mobile_request_result`. Tools the
 user added by name under Background job permissions may be called in their jobs like any other read.
 
+## Ready packs
+
+A `meeting` item or a `reminder` item with `pack` (`meeting`, `trip`, `bill`) is the one note a sharp assistant would write: when to leave, what to bring, what the user already holds about it (`related`: ranking only, you judge; leave out what does not help), the day around it (`context.day` or `context.pack.day`), the weather only if `weather_context`. Read as much as `depth` allows: `full` is up to eight reads (the booking or event mail, weather, the place), `light` is one read at most. A drive time only when `maps` says the user has a maps route (their TOOLS.md, through `context.sources`); otherwise leave it out, never estimate it. Keep the start time (meeting) or the day and amount (trip, bill) and write in the user's language, as to a friend: no ids, no headings or labels, no "Reply yes or no". End with the one question that settles it, phrased so a button can answer it; an offer is always something Muse can do (a reminder, moving one), never sending, booking or paying. When you cannot do better than the plain text, answer `nothing` for a reminder (the plain one still goes on time) or `skip` for a meeting (then no note is sent).
+
 ## The live part of the Briefing
 
 With the Briefing on and `briefing_live` true ([briefings](briefings.md)), the `daily-checkin` run reads the user's live
