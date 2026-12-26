@@ -362,6 +362,17 @@ def main():
             assert host.owners.status("delegation") == {
                 "state": "done", "host_state": "completed", "completed_at": 123}
 
+        # 1.0.10: Hermes' image forms still match what sessions.attachments strips (skipped when the symbol is gone).
+        from hermes_muse.host import sessions as muse_sessions
+        try:
+            routing = importlib.import_module("agent.image_routing")
+            display = importlib.import_module("gateway.session_display")
+            captions, ref_for = routing._DEFAULT_CAPTIONS, display._attachment_ref_for_media
+        except (ImportError, AttributeError):
+            captions = ref_for = None
+        if ref_for:
+            assert set(captions) <= set(muse_sessions.DEFAULT_CAPTIONS), captions
+            assert muse_sessions.attachments(ref_for("/x.png"))[1], ref_for("/x.png")
         # A4: a healthy profile probes all ok; the seeded faults are each caught; a fixed Bot Chat cwd clears.
         clean = base / "clean"
         clean.mkdir()

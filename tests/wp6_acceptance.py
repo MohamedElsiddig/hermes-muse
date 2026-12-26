@@ -1434,6 +1434,166 @@ def part_goal_done(base):
         os.environ.update(saved)
 
 
+def part_image_offer(base):
+    """1.0.10 on the real HostAdapter: an image message (or one sent a little earlier in the chat) gets the image reminder
+    offer line, marked per image message; commitment_create may store no quote after it, only for the offered image."""
+    from hermes_state import SessionDB
+    from hermes_muse import surface as surface_mod
+    from hermes_muse.hooks import Hooks
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.kernel import Kernel, companion, intake, notifier
+
+    home = base / "image-offer"
+    (home / "muse").mkdir(parents=True)
+    (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
+    SessionDB(db_path=home / "state.db").close()
+    now = time.time()
+    names = [f"i{n}" for n in range(1, 17)] + ["cron-s", "group-s"]
+    with closing(sqlite3.connect(home / "state.db")) as db, db:
+        db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
+                       [(n, "cron" if n == "cron-s" else "cli", "group" if n == "group-s" else "dm", n) for n in names])
+
+    def say(session, text):
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
+            db.execute("INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES (?,?,?,?,?)",
+                       (session, "user", text, now, f"uid-{session}-{time.time_ns()}"))
+
+    def prefs(**changes):
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text(
+            "<!-- hermes-muse " + json.dumps({"start_hour": 9, "end_hour": 22, **changes}) + " -->\n# Preferences\n", encoding="utf-8")
+
+    prefs()
+    adapter = HostAdapter(home)
+    k = Kernel(home, adapter=adapter, clock=lambda: now)
+    hk = Hooks(k, clock=lambda: now)
+    hk.tick_soon = lambda: None
+    hk.quiet_wake = lambda *a: None
+    ui = surface_mod.Surface(k)
+
+    def ctx(session, message, history=()):
+        out = hk.pre_turn(session_id=session, user_message=message, conversation_history=[*history, {"role": "user", "content": message}])
+        return (out or {}).get("context", "")
+
+    def send(session, text, **kw):
+        say(session, text)
+        return ctx(session, text, **kw)
+
+    def create(session, quote, **extra):
+        return ui.handle("muse_manage", {"action": "commitment_create", "data": {
+            "what": "Dentist", "quote": quote, "due_at": "2026-12-25", "kind": "reminder", **extra}}, {"kind": "user", "session_id": session})
+
+    saved = {name: os.environ.pop(name) for name in list(os.environ)
+             if name.startswith("HERMES_SESSION_") or name in ("HERMES_CRON_SESSION", "HERMES_PLATFORM")}
+    try:
+        cap = "What do you see in this image?\n@image:/data/2026-01-05/upload_x.jpg"
+        first = send("i1", cap)
+        marks = k.store.meta("reminder_offers") or {}
+        ref = adapter.sessions.live_turn("i1")["ref"]
+        again = ctx("i1", cap)
+        check("image offer: a stored @image row with Hermes' default caption gets the image line once, marked image: true (a date in the path is not a text offer)",
+              companion.IMAGE_OFFER in first and companion.OFFER not in first and companion.IMAGE_OFFER not in again
+              and marks.get(ref, {}).get("image") is True, [first[-300:], marks])
+        check("image offer: the image line fits the text offer's budget slot", len(companion.IMAGE_OFFER) <= len(companion.OFFER) + 50, None)
+        now += 700
+        shot = send("i2", "[screenshot]")
+        parts = [{"type": "text", "text": "what is this?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
+        say("i3", "what is this?\n@image:/data/x.png")
+        listed = ctx("i3", parts)
+        check("image offer: an image-only [screenshot] row and a part-list hook message with an image_url part each get the line",
+              companion.IMAGE_OFFER in shot and companion.IMAGE_OFFER in listed, [shot[-200:], listed[-200:]])
+        both = send("i4", "dentist on Thursday at 3pm\n@image:/data/x.png")
+        check("image offer: image plus a time-hint text gives one line, the image one",
+              both.count("[Muse reminder offer]") == 1 and companion.IMAGE_OFFER in both, both[-300:])
+        say("i5", "plain words with no hint")
+        mismatch = ctx("i5", [{"type": "image", "image": "x"}, {"type": "text", "text": "plain words with no hint"}])
+        check("image offer: the hook says image but the stored row does not, and no time hint: no line, no mark",
+              "[Muse reminder offer]" not in mismatch and not any(r.startswith("i5:") for r in k.store.meta("reminder_offers") or {}), mismatch[-200:])
+        marks_before = dict(k.store.meta("reminder_offers") or {})
+        say("cron-s", cap)
+        say("group-s", cap)
+        prefs(proactive=False)
+        off = send("i6", cap)
+        prefs(blocked_topics=[notifier.COMMITMENT_TOPIC])
+        blocked = send("i6", cap)
+        (home / "muse" / "PROACTIVE_PREFERENCES.md").write_text("<!-- hermes-muse {broken -->\n", encoding="utf-8")
+        broken = send("i6", cap)
+        prefs()
+        reply_row = {"role": "user", "display_kind": "internal_notification",
+                     "content": '[Cronjob "muse-deliver" output \u2014 scheduled job, not the user.]\n\nThe form is due tomorrow'}
+        answering = send("i6", cap, history=[reply_row, {"role": "assistant", "content": "Heads up."}])
+        check("image offer: proactive off, a blocked muse-commitment, unreadable prefs, a cron turn, a group turn and a reply to a delivery give none",
+              "[Muse reminder offer]" not in off + blocked + broken + answering + ctx("cron-s", cap) + ctx("group-s", cap)
+              and (k.store.meta("reminder_offers") or {}) == marks_before, None)
+        # an image sent earlier in this chat (the model could not read it then)
+        now += 700
+        ref7 = None
+        say("i7", cap)
+        ref7 = adapter.sessions.live_turn("i7")["ref"]
+        k.store.set_meta("reminder_offers", {})
+        followups = []
+        for n in range(4):
+            now += 700
+            followups.append(send("i7", f"I changed the model to another one {n}"))
+        seen7 = (k.store.meta("reminder_offers") or {}).get(ref7, {})
+        check("image offer: an earlier-image follow-up gets the 'earlier in this chat' line, at most 3 times in all, marked on the image message",
+              [companion.IMAGE_EARLIER in f for f in followups] == [True, True, True, False] and seen7.get("shown") == 3
+              and all("[Muse reminder offer]" not in f for f in followups[3:]), [seen7, [f[-120:] for f in followups]])
+        now += 700
+        say("i8", cap)
+        k.store.set_meta("reminder_offers", {})
+        for n in range(6):
+            say("i8", f"later words {n}")
+        fourth = ctx("i8", "later words 5")
+        say("i9", cap)
+        now += 3 * 3600 + 60
+        stale = send("i9", "I changed the model to another one")
+        say("i10", cap)
+        other = send("i11", "I changed the model to another one")
+        check("image offer: an image beyond the last 6 turns, older than 3 hours, or in another session gives no line",
+              "[Muse reminder offer]" not in fourth + stale + other, [fourth[-120:], stale[-120:], other[-120:]])
+        # commitment_create after an image offer
+        now += 700
+        say("i12", cap)
+        ctx("i12", cap)
+        made = create("i12", "image")
+        rows = [c for c in k.store.query("commitment") if c["payload"]["signal_ref"] == adapter.sessions.live_turn("i12")["ref"]]
+        check("image create: quote 'image' after an image offer with no typed words creates one row, quote None, signal_ref the image message",
+              made["ok"] and made["result"]["result"] == "created" and len(rows) == 1 and rows[0]["payload"]["quote"] is None, made)
+        now += 700
+        say("i1", "dentist on Thursday at 3pm")
+        ctx("i1", "dentist on Thursday at 3pm")
+        plain = create("i1", "image")
+        check("image create: the same quote on a non-image offered message is invalid_argument data.quote",
+              not plain["ok"] and plain["code"] == "invalid_argument" and plain.get("field") == "data.quote", plain)
+        made_row = rows[0]
+        now += 700
+        say("i13", "dentist on Thursday\n@image:/data/p.jpg")
+        ctx("i13", "dentist on Thursday\n@image:/data/p.jpg")
+        typed = create("i13", "dentist on Thursday")
+        say("i14", cap)
+        ctx("i14", cap)
+        by_path, by_caption = create("i14", "@image:/data/2026-01-05/upload_x.jpg"), create("i14", "What do you see in this image?")
+        prepared = create("i14", "image", prepare="Check the weather")
+        typed_row = next(c for c in k.store.query("commitment") if c["payload"]["signal_ref"].endswith(adapter.sessions.live_turn("i13")["ref"].split(":")[1]))
+        check("image create: quoting the @image path or the default caption is refused; quoting typed caption words is kept as the quote",
+              typed["ok"] and typed_row["payload"]["quote"] == "dentist on Thursday" and not by_path["ok"] and not by_caption["ok"], [typed, by_path, by_caption])
+        check("image create: prepare not in the user's words is refused", not prepared["ok"] and prepared.get("field") == "data.prepare", prepared)
+        now += 700
+        sub = ui.handle("muse_manage", {"action": "subscription_create", "data": {"name": "Gym", "amount": "9.99", "interval_count": 1,
+                        "interval_unit": "month", "next_date": "2026-11-20", "quote": "image"}}, {"kind": "user", "session_id": "i14"})
+        upd = ui.handle("muse_manage", {"action": "commitment_update", "data": {"id": made_row["id"], "every_days": 7, "quote": "image"}},
+                        {"kind": "user", "session_id": "i12"})
+        late = create("i14", "image")
+        check("image create: after 700 s the image relaxation is gone; subscription_create and commitment_update(repeat) never get it",
+              not late["ok"] and not sub["ok"] and not upd["ok"], [late, sub, upd])
+        prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
+        check("image offer: system.md carries the any-source reminder sentence, stays within 5000 characters",
+              "surfaces a future appointment, event or deadline" in prompt and len(prompt) <= 5000,
+              len(prompt))
+    finally:
+        os.environ.update(saved)
+
+
 def part_v08_offer(base):
     """v0.8 WP-A on the real HostAdapter: the in-turn "Want a reminder?" line is asked once per live message, only for a
     user turn that sounds like something to remember, with Not now first; the hook marks the message and nothing else."""
@@ -1958,6 +2118,7 @@ def main():
         part_v07_drafts(base)
         part_v07_buttons(base)
         part_v08_offer(base)
+        part_image_offer(base)
         part_subscription_offer(base)
         part_goal_done(base)
         part_setup(base)
