@@ -281,13 +281,15 @@ def _prepare(k, signal, raw, allowed, now):
         if "what" not in raw:
             raise ValueError(f"commitment.what is required for {action}")
         what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True)
+        what = commitments.clean_title(what)
         quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else None
         if quote is not None:
             _check_quote(signal, quote)
-        due = _parse_due(k, raw["due"], now) if "due" in raw else None
+        due, timed = commitments.settle(_parse_due(k, raw["due"], now) if "due" in raw else None, raw.get("due"), k.tz(),
+                                        signal["payload"].get("excerpt"))
         if kind == "reminder" and due is None:
             raise ValueError("commitment.due is required for a reminder")
-        values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": commitments.has_time(raw.get("due")),
+        values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": timed,
                   "extra": {}, "prepare_refused": None}
         if any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
             if action == "suggest":
@@ -318,11 +320,13 @@ def _prepare(k, signal, raw, allowed, now):
             if kind not in commitments.KINDS:
                 raise ValueError(f"commitment.kind must be one of {', '.join(commitments.KINDS)}")
         what = commitments.text(raw["what"], "commitment.what", commitments.WHAT_MAX, required=True) if "what" in raw else None
+        what = commitments.clean_title(what) if what else what
         quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else commitments.UNSET
         if quote is not commitments.UNSET and quote is not None:
             # a repeat is the user's words in this message, checked below; any other quote is checked against its own message
             _check_quote(signal if raw.get("repeat") not in (None, "none") else one(k.store, "signal", p.get("signal_ref")), quote)
-        due = _parse_due(k, raw["due"], now) if "due" in raw else commitments.UNSET
+        due, timed = commitments.settle(_parse_due(k, raw["due"], now), raw["due"], k.tz(), signal["payload"].get("excerpt")) \
+            if "due" in raw else (commitments.UNSET, False)
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
             raise ValueError("commitment.due is required for a reminder")
@@ -339,7 +343,7 @@ def _prepare(k, signal, raw, allowed, now):
                 extra = {f: v for f, v in extra.items() if f not in ("prepare", "output")}
                 refused = "quote_not_own_words"
         return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due,
-                          "timed": commitments.has_time(raw.get("due")), "extra": extra, "prepare_refused": refused}
+                          "timed": timed, "extra": extra, "prepare_refused": refused}
     if any(f in raw for f in ("kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)):
         raise ValueError(f"commitment.{action} accepts only action and ref")
     target = "done" if action == "done" else "dropped"

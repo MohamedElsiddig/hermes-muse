@@ -361,6 +361,42 @@ def answer_like(what):
     return f in BARE_YES or f == "no" or f.startswith(("yes ", "not now "))
 
 
+REQUEST_STARTS = ("remind me", "please remind", "can you remind", "could you remind", "reminder to", "dont let me forget",
+                  "set a reminder", "set reminder")
+MIDNIGHT = re.compile(r"midnight|\b12(?::00)?\s*a\.?m\b|(?<![\d:])00:00(?![\d:])", re.I)
+
+
+def request_like(what):
+    """Whether a `what` is the user's request sentence ("remind me tomorrow to ..."), not the thing itself."""
+    # shortcut: English request phrases only, upgrade = a model-side check once other languages need it
+    f = fold(what)
+    return any(f == s or f.startswith(s + " ") for s in REQUEST_STARTS)
+
+
+REQUEST_STRIP = re.compile(r"^(?:please\s+remind(?:\s+me)?|(?:can|could)\s+you\s+remind(?:\s+me)?|remind\s+me|reminder\s+to|"
+                           r"don['\u2019]?t\s+let\s+me\s+forget|set\s+(?:a\s+)?reminder)\s*(?:to\s+)?", re.I)
+
+
+def clean_title(what):
+    """`what` without a leading request phrase and an immediate "to" ("remind me to call the bank" -> "Call the bank"); unchanged
+    when nothing is left. Intake uses it instead of refusing: a refused item would park the user's request."""
+    # shortcut: strips only the phrase and "to", time words stay, upgrade = reword with the model if titles come out odd
+    if not request_like(what):
+        return what
+    rest = REQUEST_STRIP.sub("", what.strip(), count=1).strip()
+    return rest[:1].upper() + rest[1:] if rest else what
+
+
+def settle(due, iso, tz, said):
+    """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless
+    the user's own `said` words name midnight; code-derived, the model never sets `timed`."""
+    # shortcut: English midnight words only ("midnight", "12 am", "00:00"), upgrade = more languages when asked
+    timed = has_time(iso)
+    if timed and due is not None and datetime.fromtimestamp(due, tz).time() == time(0) and not MIDNIGHT.search(said or ""):
+        return local_boundary(datetime.combine(datetime.fromtimestamp(due, tz).date(), time(9)), tz).timestamp(), False
+    return due, timed
+
+
 def _notice_text(what, quote):
     body = f"Reminder: {what}"
     if quote and not bare(quote):
