@@ -170,7 +170,7 @@ The user's reaction to a notice, interest, idea, commitment, annual date, review
 
 ### `commitment_update` (write)
 
-Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat.
+Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat. A past or over-a-year due_at is refused: ask the user. Tell the user the result's `confirm` line, never an id.
 
 | field | | type |
 |---|---|---|
@@ -186,7 +186,7 @@ Change an open commitment for the user: done or dropped, or move its due time or
 
 ### `commitment_create` (write)
 
-Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. what is a short subject in your own words (e.g. 'Call the bank; pay the rent'), never the user's request sentence and never their answer; quote keeps their words. A date with no time is date-only: give the date without a time. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.
+Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. what is a short subject in your own words (e.g. 'Call the bank; pay the rent'), never the user's request sentence and never their answer; quote keeps their words. A date with no time is date-only: give the date without a time. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. due_at in the past or over a year ahead is refused: ask the user. The same reminder on the same day returns result duplicate with duplicate_of instead of a second one. Tell the user the result's `confirm` line, never an id. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.
 
 | field | | type |
 |---|---|---|

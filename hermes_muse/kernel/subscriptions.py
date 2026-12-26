@@ -345,6 +345,10 @@ def _long(day):
     return f"{day.strftime('%A')} {day.day} {day.strftime('%b')} {day.year}"
 
 
+def long_day(iso):
+    return _long(date.fromisoformat(iso))
+
+
 def facts(p, today):
     """What a list shows of one row; code-made text the model repeats."""
     count, unit = p["interval_count"], p["interval_unit"]

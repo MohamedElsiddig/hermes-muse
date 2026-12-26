@@ -12,6 +12,7 @@ read/observe/submit accept only refs that belong to the packet (trust boundary).
 """
 import hashlib
 import json
+from datetime import datetime
 
 from .. import rules
 from ..host.sessions import redact
@@ -233,31 +234,50 @@ TYPE_SCHEMAS = {"intake": ("intake",), "patrol": ("patrol", "assignment"), "nigh
 
 
 # -- builders: (items, context) ----------------------------------------------------------------------
+KNOWN_CLAIMS, KNOWN_DATES = 30, 20  # what intake is told already exists, so it reuses the wording instead of adding a second row
+
+
+def known(k):
+    """What the user already has saved, by name only (claims without values), for intake to reuse: the same
+    subject/predicate, annual date label and subscription name. Nothing naming a Sensitive page, nothing private."""
+    ok = claims.offerable(k)
+    newest = sorted((e for e in k.store.query("claim", state="active") if e["payload"].get("source_type") == "user_stated" and ok(e) is True),
+                    key=lambda e: (-(e["payload"].get("stated_at") or 0), e["id"]))[:KNOWN_CLAIMS]
+    dated = [e for e in k.store.query("annual_date", state="active") if ok({"payload": {"subject": e["payload"].get("label")}}) is True][:KNOWN_DATES]
+    subs = [e for e in subscriptions.active(k) if ok({"payload": {"subject": e["payload"].get("name")}}) is True][:KNOWN_DATES]
+    return {**({"claims": [{"subject": e["payload"]["subject"], "predicate": e["payload"]["predicate"]} for e in newest]} if newest else {}),
+            **({"annual_dates": [{"label": e["payload"]["label"], "month_day": f"{e['payload']['month']:02d}-{e['payload']['day']:02d}",
+                                  "kind": e["payload"]["kind"]} for e in dated]} if dated else {}),
+            **({"subscriptions": [e["payload"]["name"] for e in subs]} if subs else {})}
+
+
 def intake_items(k, n, now, offered):
     """New signals not offered this period, oldest first."""
     rows = sorted((e for e in k.store.query("signal", state="new") if e["natural_key"] not in offered),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
-    return [intake.item(e) for e in rows], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k),
-                                                  "open_loops": loops.open_list(k)}
+    return [{**i, "at": routes.stamp(k, i["at"])} for i in map(intake.item, rows)], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k),
+                                                  "open_loops": loops.open_list(k), **known(k)}
 
 
 def patrol_items(k, n, now, offered):
-    recent = [{"at": t["at"], "text": shorten(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
+    recent = [{"at": routes.stamp(k, t["at"], "seconds"), "text": shorten(t["text"], 500)} for t in k.adapter.sessions.user_turns(now - 6 * H)
               if not intake.forgotten(k.store, keys.signal_key(t["session_id"], t["ref"]))][-5:]
     due = assignments.due(k, now, n)
     due_notices = notifier.due_items(k, now)[:n]
     quiet, around = lookback.items(k, now)
     capture = capture_fields(switches(k))
     meet = meetings.items(k, now)
+    overrides = k.settings().get("source_intervals")
+    fps = routes.fingerprints(k, [e["natural_key"] for e in k.store.query("source") if sources.listed(e["natural_key"])])
     return due_notices + due + quiet + detectors.items(k, now) + meet, {
         **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
         "rules": assignments.rule_context(k, due),
         "sources_registered": (registered := sum(sources.listed(e["natural_key"]) for e in k.store.query("source"))),
-        **routes.patrol_context(k, sources.due(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE],
-                                sources.paused(k.store, now, k.settings().get("source_intervals"))[:SOURCES_DUE], registered),
+        **routes.patrol_context(k, sources.due(k.store, now, overrides, fps)[:SOURCES_DUE],
+                                sources.paused(k.store, now, overrides, fps)[:SOURCES_DUE], registered),
         "notified": notifier.recent(k.store, now, claims.veil(k)),
         "recent_user_messages": recent, "send_limit": n, "blocked_topics": blocked_topics(k),
-        "recent_outcomes": k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10], **people_context(k, now), **checks.context(k, now)}
+        "recent_outcomes": [{**o, "at": routes.stamp(k, o.get("at"))} for o in k.adapter.sessions.recent_outcomes(now - D, limit=10)[:10]], **people_context(k, now), **checks.context(k, now)}
 
 
 def switches(k):
@@ -404,7 +424,13 @@ def feed_items(k, n, now, offered):
     rows = sorted((e for e in k.store.query("interest", state="active")
                    if e["id"] not in offered and (e["payload"].get("checked_at") or 0) <= now - CHECK_GAP),
                   key=lambda e: (e["payload"].get("checked_at") or 0, e["state_since"]))
-    return [{"kind": "interest", "ref": e["id"], "title": e["payload"].get("title"), "rationale": e["payload"].get("rationale")}
+    written = {}  # what each interest already got in the last 30 days, newest first, so "new" means new since then
+    for f in sorted(k.store.query("feed", state="published", since=now - 30 * D), key=lambda f: -(f["payload"].get("created") or 0)):
+        written.setdefault(f["payload"].get("interest_id"), []).append(f)
+    return [{"kind": "interest", "ref": e["id"], "title": e["payload"].get("title"), "rationale": e["payload"].get("rationale"),
+             "last_checked": routes.stamp(k, e["payload"].get("checked_at")),
+             "earlier": [{"title": f["payload"].get("title"), "sources": [str(u)[:200] for u in (f["payload"].get("sources") or ())[:2]]}
+                         for f in written.get(e["id"], ())[:3]]}
             for e in rows], {"blocked_topics": blocked_topics(k), "notice_limit": FEED_NOTICES}
 
 
@@ -420,7 +446,7 @@ def ponder_items(k, n, now, offered):
     return items, {
         "goals": open_goals,
         "notices": notifier.recent(k.store, now, claims.veil(k))[:10],
-        "signals": [{"at": e["payload"].get("created"), "state": e["state"],
+        "signals": [{"at": routes.stamp(k, e["payload"].get("created")), "state": e["state"],
                      "disposition": e["payload"].get("disposition"), "goal_hint": e["payload"].get("goal_hint"),
                      "excerpt": shorten(intake.item(e)["excerpt"], 300)} for e in signals],
         "send_limit": n, "blocked_topics": blocked_topics(k), **people_context(k, now),
@@ -625,6 +651,8 @@ def build(k, job, now):
               "read_chars": READ_MAX, "read_total_per_item": READ_TOTAL, "lease_until": now + spec["lease"]}
     if (empty(items, context) and job != "patrol") or paused(((store.meta(CIRCUIT) or {}).get(job) or {}).get("until", 0), now):
         return {"id": None, "type": spec["type"], "items": [], "schema": {}, "budget": budget}
+    at = datetime.fromtimestamp(now, k.tz())  # every packet says what time it is; a job's own `now` (check-in) wins
+    context = {"now": at.isoformat(timespec="minutes"), "tz": getattr(k.tz(), "key", None) or at.tzname(), **context}
     if job == "intake" and (full := upkeep.full(k, now)):  # counts an ask, so only for a packet being issued
         context = {**context, "memory_full": full}
     size = len(json.dumps({"items": items, "context": context}, ensure_ascii=False, sort_keys=True,
@@ -701,7 +729,8 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
     on = switches(k)
     extras = capture_extras(k, capture_fields(on), items, clean, now, on)  # validated before anything is written
     reading = checks.reading(k, source_id, measure, items, error)
-    state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error, now=now)
+    state = sources.record(k.store, source_id, limitation_code=limitation_code, error=error,
+                           route_fp=routes.fingerprints(k, [source_id]).get(source_id), now=now)
     if reading:
         checks.record(k, reading, now)
     try:

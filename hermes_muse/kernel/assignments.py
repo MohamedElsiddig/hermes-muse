@@ -49,7 +49,7 @@ def end_time(k, value, default, now):
     try:
         at = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
-        raise ValueError(f"expected_end {value!r} is not an ISO 8601 time") from None
+        raise ValueError(f"expected_end {value!r} is not an ISO 8601 time, for example 2026-12-27T09:00 (profile time)") from None
     return min((at if at.tzinfo else at.replace(tzinfo=k.tz())).timestamp(), now + MAX_EXPECT)
 
 

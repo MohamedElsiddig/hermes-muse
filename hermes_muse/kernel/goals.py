@@ -320,7 +320,7 @@ def create(k, *, title, criteria, signal_ref=None, now, by="nightly", session_id
     signal = one(k.store, "signal", signal_ref) if signal_ref else None
     source = (signal or {}).get("payload", {}).get("source")
     if by not in ("user", "rule") and not signal or source and classify(source) != "user":
-        raise PermissionError("a goal needs a user signal as authority")
+        raise PermissionError("a goal needs a user signal as authority: set signal_ref to the `ref` of a `kind: signal` item in this packet")
     title, criteria = str(title or "").strip()[:200], str(criteria or "").strip()[:4000]
     if not title or not criteria:
         raise ValueError("title and criteria are required")

@@ -201,7 +201,7 @@ def defer_time(k, raw, now):
     try:
         at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
     except ValueError:
-        raise ValueError("defer_until must be an ISO 8601 time") from None
+        raise ValueError("defer_until must be an ISO 8601 time, for example 2026-12-27T09:00 (profile time)") from None
     at = (at if at.tzinfo else at.replace(tzinfo=k.tz())).timestamp()
     if not now <= at <= now + 24 * H:
         raise ValueError("defer_until must be within the next 24 hours")
@@ -237,7 +237,7 @@ def revised(p, text):
     """The new text, when it is no longer than the old and adds nothing to open or attach."""
     text, old = redact(notifier.check_text(text)), notifier.text_of(p)
     if len(text) > len(old):
-        raise ValueError("a revision may not be longer than the notice")
+        raise ValueError(f"a revision may not be longer than the notice ({len(text)} > {len(old)} characters): shorten it")
     known = " ".join(str(s) for s in (old, p.get("upstream_id"), *(p.get("sources") or ())))
     if directives(text) - directives(old) or links(text) - links(known):
         raise ValueError("a revision may not add a link or attachment the notice did not have")

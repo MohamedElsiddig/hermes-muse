@@ -13,7 +13,7 @@ import logging
 import re
 
 from ..content_io import Files
-from . import commitments, people
+from . import commitments, people, routes
 from .common import D, clip, one, patch
 from .store import keys
 
@@ -311,7 +311,8 @@ def scrub_packets(k, claim_ids=(), signal_ref=None, said_at=None):
     for packet in k.store.query("packet"):
         items, context = [], packet["payload"].get("context") or {}
         recent = context.get("recent_user_messages") or []
-        kept = [m for m in recent if m["at"] != said_at]
+        gone = {said_at, routes.stamp(k, said_at, "seconds")}  # a message is told by its time: the epoch of older packets, local ISO of newer ones
+        kept = [m for m in recent if m["at"] not in gone]
         for i in packet["payload"]["items"]:
             if i.get("kind") in ("intake", "signal") and i["ref"] == signal_ref:  # a nightly proposal is a signal item
                 i = {**i, "excerpt": "", **({"turn": ""} if "turn" in i else {})}

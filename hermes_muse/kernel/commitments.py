@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import candidates, notifier
-from .common import D, H, local_day, one, patch, preferences
+from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "reminder")
@@ -395,6 +395,38 @@ def settle(due, iso, tz, said):
     if timed and due is not None and datetime.fromtimestamp(due, tz).time() == time(0) and not MIDNIGHT.search(said or ""):
         return local_boundary(datetime.combine(datetime.fromtimestamp(due, tz).date(), time(9)), tz).timestamp(), False
     return due, timed
+
+
+PAST_GRACE = 5 * 60  # a chat due this far behind now still counts as "now"
+
+
+def check_due(due, timed, now, tz):
+    """Refuse a chat due that is in the past (a date alone: before today) or over a year ahead, saying what to do."""
+    if due is None:
+        return
+    here = datetime.fromtimestamp(now, tz)
+    if due < (now - PAST_GRACE if timed else local_midnight(now, tz)) or due > now + 365 * D:
+        raise ValueError(f"due_at {datetime.fromtimestamp(due, tz):%Y-%m-%d %H:%M} looks wrong: now is {here:%Y-%m-%d %H:%M %z}; it must be "
+                         "from now to one year ahead. Ask the user for the right date, or use the next occurrence")
+
+
+def _same(what):
+    return " ".join(str(what or "").casefold().split())
+
+
+def similar(k, what, due_at, tz):
+    """The open commitment that is the same reminder: same normalized `what` and the same local day (both undated counts)."""
+    day = lambda t: None if t is None else datetime.fromtimestamp(t, tz).date()  # noqa: E731
+    return next((e for e in k.store.query("commitment", state="open")
+                 if _same(e["payload"].get("what")) == _same(what) and day(e["payload"].get("due_at")) == day(due_at)), None)
+
+
+def confirm(p, tz):
+    """A plain-words line for the user: what and when, never an id."""
+    at = datetime.fromtimestamp(p["due_at"], tz) if p.get("due_at") is not None else None
+    when = f" on {at:%a} {at.day} {at:%b}" + (f" at {at:%H:%M}" if p.get("timed") else "") if at else ""
+    every = (p.get("repeat") or {}).get("every")
+    return f"{p.get('what')}{when}" + (f", repeating ({every})" if every else "")
 
 
 def _notice_text(what, quote):

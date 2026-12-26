@@ -20,7 +20,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import checks, common, followups, loops, meetings, notifier, replies, subscriptions
+from . import checks, common, followups, loops, meetings, notifier, replies, routes, subscriptions
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -254,8 +254,12 @@ def sections(k, now, tz, slot, refs, since=0, weekday=None):
     return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and since < r["when"] <= now + SOON and r["ref"] not in seen)
 
 
+OPENERS = {"now": "Here's your check-in:", "midday": "Midday check-in:", "evening": "Evening check-in:"}
+NOTHING = "Nothing needs you {}."
+
+
 def heading(slot, day):
-    return "Briefing" if slot == "now" else f"{SLOTS[slot][1]} — {day}"
+    return OPENERS.get(slot) or f"{SLOTS[slot][1]} — {day}"
 
 
 def rows(k):
@@ -372,7 +376,7 @@ def due(k, now):
             key = keys.briefing_notice_key(day, name)
             if one(k.store, "notice", key) is not None:
                 continue
-            e = draft(k, name, day, compose(name, day, lines or ["Nothing needs you."]), refs, now, start)
+            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k)]), refs, now, start)
             if not e.get("existing"):
                 n += 1
                 if rowkey in rows(k):  # a live slot that went out without its run

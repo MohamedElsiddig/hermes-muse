@@ -6,7 +6,10 @@ External sources (`<kind>:<account>`, e.g. `mail:work`) have a minimum check int
 that observe() moves: the same limitation code 5 times in a row becomes `limited` (no longer a gap),
 an error is `failing` and flagged for Health after 3 in a row (Health also reports one failing for 30h), a clean
 check is `ok`. Errors in a row double the wait (at most 24h, 6h for `not connected:`); an error starting
-`rate_limit:` stops that source for 24h. Any successful read resets this.
+`rate_limit:` stops that source for 24h. Any successful read resets this. A backoff was earned under one route story
+(`route_fp`: a hash of the source's TOOLS.md route, the reads the fence allows patrol, and the plugin version, see
+routes.fingerprints); when that changes the source is due at the next patrol and its failures count from zero, so a
+fix does not wait out a pause earned before it. A rate_limit pause stays.
 """
 import hashlib
 
@@ -54,12 +57,15 @@ def interval(source_id, overrides=None):
     return INTERVALS.get(kind, DEFAULT_INTERVAL)
 
 
-def next_check(source_id, payload, overrides=None):
-    """When a source may be checked again; 0 for one never checked. Rows from older versions lack `rate_limited`."""
+def next_check(source_id, payload, overrides=None, fp=None):
+    """When a source may be checked again; 0 for one never checked. Rows from older versions lack `rate_limited`.
+    `fp` is the source's current route fingerprint: a failing source whose backoff was earned under another one is due now."""
     every, last = interval(source_id, overrides), payload.get("last_checked") or 0
     fails = payload.get("fail_streak") or 0
     if not last or not fails:
         return last + every if last else 0
+    if fp and payload.get("route_fp") != fp and not payload.get("rate_limited"):
+        return last
     off = str(payload.get("error") or "").strip().lower().startswith(NOT_CONNECTED)
     backoff = min(every * 2 ** min(fails, 4), NOT_CONNECTED_CAP if off else BACKOFF_CAP)
     # never sooner than the configured interval, even when that is longer than the cap
@@ -74,11 +80,11 @@ def failure(payload):
     return ({"last_error": redact(str(error))[:200], "failing_since": payload.get("failing_since")} if error else {})
 
 
-def paused(store, now, overrides=None):
+def paused(store, now, overrides=None, fps=None):
     """Failing sources still backing off: their evidence is unavailable, not empty. Soonest retry first."""
     out = []
     for e in store.query("source", state="failing"):
-        retry = listed(e["natural_key"]) and next_check(e["natural_key"], e["payload"], overrides)
+        retry = listed(e["natural_key"]) and next_check(e["natural_key"], e["payload"], overrides, (fps or {}).get(e["natural_key"]))
         if retry and retry > now:
             out.append({"source_id": e["natural_key"], "state": e["state"], "retry_at": retry,
                         "rate_limited": bool(e["payload"].get("rate_limited")),
@@ -86,7 +92,7 @@ def paused(store, now, overrides=None):
     return sorted(out, key=lambda s: (s["retry_at"], s["source_id"]))
 
 
-def due(store, now, overrides=None):
+def due(store, now, overrides=None, fps=None):
     """Known (observed or configured) sources whose interval or backoff has passed, least recently checked first."""
     states = {e["natural_key"]: e for e in store.query("source") if listed(e["natural_key"])}
     configured = {str(k) for k in (overrides or {}) if listed(str(k))}
@@ -95,7 +101,7 @@ def due(store, now, overrides=None):
         e = states.get(source_id)
         last = (e["payload"].get("last_checked") if e else None) or 0
         every = interval(source_id, overrides)
-        if next_check(source_id, e["payload"] if e else {}, overrides) <= now:
+        if next_check(source_id, e["payload"] if e else {}, overrides, (fps or {}).get(source_id)) <= now:
             out.append({"source_id": source_id, "state": e["state"] if e else "new",
                         "last_checked": last or None, "every_minutes": int(every // 60),
                         "rate_limited": bool(e and e["payload"].get("rate_limited")),
@@ -103,14 +109,15 @@ def due(store, now, overrides=None):
     return sorted(out, key=lambda s: (s["last_checked"] or 0, s["source_id"]))
 
 
-def record(store, source_id, *, limitation_code=None, error=None, now):
+def record(store, source_id, *, limitation_code=None, error=None, route_fp=None, now):
     """Update one SourceState after a check."""
     source_id = check_id(source_id)
     with store.atomic():
         e = store.create("source", source_id, {}, now=now)
         previous = e["payload"]
         if error:
-            fails = previous.get("fail_streak", 0) + 1
+            moved = route_fp and previous.get("route_fp") != route_fp  # a new route story: this failure is the first under it
+            fails = (0 if moved else previous.get("fail_streak", 0)) + 1
             # start of this failure run; an older failing row only has its last failed check
             since = previous.get("failing_since") or (previous.get("last_checked") if previous.get("fail_streak") else None)
             state, data = "failing", {"fail_streak": fails, "health": fails >= FAILING_ALERT, "error": str(error)[:300],
@@ -127,4 +134,5 @@ def record(store, source_id, *, limitation_code=None, error=None, now):
             state, data = "ok", {"limitation_code": None, "limit_streak": 0, "gap": False, "fail_streak": 0,
                                  "health": False, "error": None, "last_success": now, "rate_limited": False,
                                  "failing_since": None}
-        return patch(store, e["id"], state, reason=f"observe:{state}", payload={**data, "last_checked": now}, now=now)
+        return patch(store, e["id"], state, reason=f"observe:{state}",
+                     payload={**data, "last_checked": now, **({"route_fp": route_fp} if route_fp else {})}, now=now)

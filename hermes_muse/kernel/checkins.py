@@ -5,8 +5,9 @@ the user's live sources with its own tools and answers `send`, up to 3 findings 
 live slot, no Check In Now and no prepared reminder its packet is empty and no model wakes. A slot is offered at most twice and
 waits 20 minutes for its answer; after that, or when the job is off, `brief.due` sends the code sections alone. A slot not
 answered 185 minutes after it started is missed; Health `checkin_missed` says so, nothing is sent late and nothing runs twice.
-`submit` drafts the slot's one notice: the code sections, then `From your sources:` with the findings (cleaned of attachment
-directives and links the packet did not hold) and the sources the model reported (Muse cannot confirm them). It is a code
+`submit` drafts the slot's one notice: an opener line (`brief.OPENERS`), the code sections, then the findings (cleaned of attachment
+directives and links the packet did not hold), `Couldn't check: Mail (not connected).` from the source rows failing right now (code,
+`routes.gaps`) and `Checked: Home, Tasks.` as the model reported it (Muse cannot confirm it), by the user's own names, never source ids. It is a code
 notice (topic muse-brief), so quiet hours, budgets, `blocked_topics` and the other code gates apply; nothing is paced, rated
 into learned quieting or held by the model-notice cooldowns. Nothing is sent when there is nothing to say, unless
 `briefing_all_clear`.
@@ -252,14 +253,15 @@ def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cit
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
-def live_lines(findings, sources):
-    """The live part of the text: what the run found, and what it says it read (Muse has not confirmed that)."""
-    return ["From your sources:", *(f"- {f['text']}" for f in findings), reported(sources)] if findings else []
+def live_lines(k, findings, sources):
+    """The live part of the text: what the run found, then (from the source rows, by code) what could not be checked and (as the
+    run reported it, which Muse has not confirmed) what was. Names are the user's own, never source ids."""
+    return [*(f"- {f['text']}" for f in findings), *tail_lines(k, sources)] if findings else []
 
 
-def reported(sources):
-    """Honest about what is known: the model says which sources it read; Muse has not confirmed it."""
-    return f"Sources reported: {', '.join(sources)}." if sources else "No live source was reported."
+def tail_lines(k, sources):
+    done = routes.friendly(k, sources)
+    return [*routes.gaps(k), *([f"Checked: {', '.join(done)}."] if done else [])]
 
 
 def submit(k, i, r, now):
@@ -305,10 +307,11 @@ def submit(k, i, r, now):
         refs = []  # the Briefing's own sections; Brief me now is the full morning view
         lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
                                None if asked else prefs["briefing_weekly"])
-        found = live_lines(findings, sources) if verdict == "send" else []
+        found = live_lines(k, findings, sources) if verdict == "send" else []
         if lines or found or asked or prefs["briefing_all_clear"]:
-            quiet = "Nothing needs you right now." if asked else f"Nothing needs you. {reported(sources)}"
-            text = quiet if asked and not (lines or found) else brief.compose(slot, day, lines or ([] if found else [quiet]), found)
+            quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
+            text = "\n".join([quiet, *tail_lines(k, sources)]) if asked and not (lines or found) \
+                else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources)))
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None,
                         cited=[f["ref"] for f in findings if f.get("ref")])
         close(k, key, now, notice=out.get("notice"))

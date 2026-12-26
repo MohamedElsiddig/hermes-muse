@@ -72,6 +72,15 @@ def item(e):
             "pointer": pointer.get("ref") or pointer.get("turn_id")}
 
 
+QUOTE_FIX = "copy a contiguous phrase of the user's own words exactly as in the excerpt, not quoted or forwarded text; shorter is fine"
+FIX = {"quote_not_own_words": QUOTE_FIX, "value_too_short": "the value needs at least 3 characters",
+       "value_not_in_quote": "the quote must contain the value: copy the user's phrase that states it"}
+
+
+NO_DUE = ("commitment.due is required for a reminder: if the user gave no date, use action=add without kind=reminder, "
+          "action=suggest, or an open_loop")
+
+
 def _norm(text):
     return " ".join(str(text or "").casefold().split())
 
@@ -79,7 +88,7 @@ def _norm(text):
 def _check_quote(signal, quote, field="commitment.quote"):
     excerpt_text = redact((signal or {}).get("payload", {}).get("excerpt") or "")
     if not quote or _norm(quote) not in _norm(excerpt_text):
-        raise ValueError(f"{field} must be text from the message excerpt")
+        raise ValueError(f"{field} must be text from the message excerpt: " + QUOTE_FIX)
 
 
 def own_words(excerpt, quote):
@@ -154,7 +163,7 @@ def _prepare_loop(k, signal, raw, allowed, now):
               else commitments.text(raw["counterparty"], "open_loop.counterparty", loops.WHO_MAX),
               "due_at": _parse_due(k, raw["due"], now, "open_loop.due") if "due" in raw else None}
     if values["kind"] == "pre_event" and values["due_at"] is None:
-        raise ValueError("open_loop.due is required for a pre_event")
+        raise ValueError("open_loop.due is required for a pre_event: if the user gave no time, use kind follow_up or waiting_on instead")
     if not any(_norm(quote) in _norm(redact(block)) for block in _own_blocks(signal["payload"].get("excerpt") or "")):
         return "quote_not_own_words"
     return action, values
@@ -250,7 +259,7 @@ def _parse_due(k, value, now, field="commitment.due"):
         else:
             raise ValueError("basic or week ISO forms are not accepted")
     except ValueError:
-        raise ValueError(f"commitment.due {value!r} is not an ISO 8601 date or time") from None
+        raise ValueError(f"{field} {value!r} is not an ISO 8601 date or time, for example 2026-12-27T09:00 (profile time) or 2026-12-27") from None
     ts = at.timestamp()
     if not now - D <= ts <= now + 365 * D:
         raise ValueError(f"{field} must be between yesterday and one year from now")
@@ -288,7 +297,7 @@ def _prepare(k, signal, raw, allowed, now):
         due, timed = commitments.settle(_parse_due(k, raw["due"], now) if "due" in raw else None, raw.get("due"), k.tz(),
                                         signal["payload"].get("excerpt"))
         if kind == "reminder" and due is None:
-            raise ValueError("commitment.due is required for a reminder")
+            raise ValueError(NO_DUE)
         values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": timed,
                   "extra": {}, "prepare_refused": None}
         if any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
@@ -329,7 +338,7 @@ def _prepare(k, signal, raw, allowed, now):
             if "due" in raw else (commitments.UNSET, False)
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
-            raise ValueError("commitment.due is required for a reminder")
+            raise ValueError(NO_DUE)
         extra = {f: raw[f] for f in commitments.EXTRA_FIELDS if raw.get(f) is not None}
         refused = None
         if extra.get("repeat") not in (None, "none"):  # as for add: a series needs the user's words
@@ -517,10 +526,12 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
             elif loop_values:
                 owned = loop_values[0] == "add" and (commitment or annual_date or project or subscription)
                 loop_refused = "tracked_elsewhere" if owned else _apply_loop(k, e, *loop_values, now)
-    refused = {"claim_refused": claim_values} if isinstance(claim_values, str) else {}
+    refused = {"claim_refused": claim_values, "claim_fix": FIX[claim_values]} if isinstance(claim_values, str) else {}
     refused.update({f"note_{f}": v for f, v in noted.items()})
     if loop_refused:
         refused["loop_refused"] = loop_refused
+        if loop_refused in FIX:
+            refused["loop_fix"] = FIX[loop_refused]
     if replayed:
         return {**e, **refused}
     if goal_hint and goal_hint != "new":
