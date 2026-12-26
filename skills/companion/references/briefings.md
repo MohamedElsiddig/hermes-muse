@@ -44,7 +44,8 @@ built by code (no model run): what was done and what slipped in the last 7 days,
 meetings), and **Focus**, up to 5 numbered candidates (overdue commitments, goal deadlines within 14 days, waiting goals, open
 loops) with the top 3 starred as picked. If the user answers "focus 1 4 5" (a whole message, 1 to 3 different numbers) Muse
 replaces the picks by code and you confirm in one line; with no reply the starred 3 stand. The following Briefings that week
-show `Focus: <titles>` for picks still open, and the live check reads them first. Change the weekday with `preferences`
+show `Focus: <titles>` for picks still open, and the live check reads them first. On that morning the live run also sees the next 7 days and the focus candidates (`context.week`): give the one to three things that matter most this week, as to a person, and make no offer. After the Briefing is delivered a `[Muse week plan]` line (18 hours, at most 6 of the user's own turns) tells you to settle the week in the chat: at most 3 questions in all, each one native `clarify` call with at most 4 button choices and "Not now" first, never choices typed as text; change something only on a picked choice or a clear yes (`commitment_create`/`commitment_update` for reminders, `goal_create`, `feedback` kind=focus with value useful or stop for the focus, at most 3 picked); end with one short recap in plain words, never an id; if the user has moved on, ignore the line. Example: "When should I nudge you about the report?" [Not now, Mon 09:00, Tue 18:00, Pick a time]; the label picked is their answer. With `briefing_weekly` set the weekly note leaves out what was done for the user.
+Change the weekday with `preferences`
 (`briefing_weekly`); it only appears on a day a morning Briefing is sent. Once, when a focus item is something the user wants
 to practise daily, you may offer a repeating reminder for it ([goals](goals.md#follow-ups)); never repeat the offer.
 

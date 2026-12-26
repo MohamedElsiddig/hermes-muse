@@ -94,4 +94,4 @@ they said>?" On yes, `commitment_create` with `repeat=day` (or `weekdays`), `kin
 day at most; a missed day is skipped, not sent late, and silence is fine. Do not offer it again if they decline.
 
 **Focus.** The weekly plan's Focus list is numbered. When the user answers "focus 1 4 5", Muse records the picks itself;
-do not call a tool for it. To change them later, tell the user to reply with the numbers from the latest weekly Briefing.
+do not call a tool for it. To change them later, tell the user to reply with the numbers from the latest weekly Briefing. In the week plan chat (the `[Muse week plan]` line, [briefings](briefings.md#weekly-plan)) set or drop one with `feedback` kind=focus and value useful or stop.
