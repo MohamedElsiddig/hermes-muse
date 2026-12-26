@@ -273,7 +273,8 @@ def patrol_items(k, n, now, offered):
     fps = routes.fingerprints(k, [e["natural_key"] for e in k.store.query("source") if sources.listed(e["natural_key"])])
     return due_notices + due + quiet + detectors.items(k, now) + meet, {
         **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
-        **({"pack": {"day": day.context(k, now, now + 36 * H, now)["rows"], "weather_context": bool(preferences(k.home).get("weather_context"))}}
+        **({"pack": {"day": day.context(k, now, now + 36 * H, now)["rows"], "weather_context": bool(preferences(k.home).get("weather_context")),
+                  "max_reads": max(i["max_reads"] for i in meet if i.get("pack"))}}
            if any(i.get("pack") for i in meet) else {}),
         "rules": assignments.rule_context(k, due),
         "sources_registered": (registered := sum(sources.listed(e["natural_key"]) for e in k.store.query("source"))),

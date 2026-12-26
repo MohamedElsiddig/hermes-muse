@@ -99,8 +99,8 @@ def _prep_due(r, now, tz):
     eve = lambda hour: datetime.combine(datetime.fromtimestamp(r["at"], tz).date() - timedelta(days=1), time(hour), tz).timestamp()
     if r["kind"] != "meeting":
         return now >= eve(dated.LEADS["departure"][0][1])
-    if "in_person" in r["flags"]:
-        return now >= (eve(meetings.EVENING[0]) if datetime.fromtimestamp(r["at"], tz).hour < meetings.EARLY else r["at"] - meetings.PACK_LEAD)
+    if "in_person" in r["flags"] and now >= (eve(meetings.EVENING[0]) if datetime.fromtimestamp(r["at"], tz).hour < meetings.EARLY else r["at"] - meetings.PACK_LEAD):
+        return True
     return "important" in r["flags"] and now >= r["at"] - meetings.LEAD
 
 

@@ -132,27 +132,31 @@ def items(k, now):
             return []
     except ValueError:  # invalid preferences hold every notice anyway
         return []
-    tz, room = k.tz(), packs.room(k, now)
+    tz = k.tz()
+    old = lambda p: important(p) and p["start"] - LEAD <= now <= p["start"] - LAST
 
     def due(p):
         if p["prep_notice"] is not None or p["prep_offers"] >= OFFERS:
             return False
-        if p.get("in_person") and room:
-            return _pack_window(p, now, tz)
-        return important(p) and p["start"] - LEAD <= now <= p["start"] - LAST
+        return bool(p.get("in_person") and _pack_window(p, now, tz)) or old(p)  # an in-person meeting seen late is prepped the old way
     rows = [e for e in k.store.query("meeting", state="upcoming") if due(e["payload"])]
     if not rows:
         return []
     visible = _visible(k)
     when = lambda t: datetime.fromtimestamp(t, tz).isoformat()
     rows = sorted((e for e in rows if visible(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))[:PER_PACKET]
-    out = []
+    left, out = packs.PACK_DAILY - packs.used(k, now), []  # only this many first-time packs fit today; the rest are the plain important-meeting prep or nothing
     for e in rows:
         p = e["payload"]
         item = {"kind": "meeting", "ref": e["id"], **{f: p[f] for f in ("title", "attendees", "external", "source_id", "upstream_id")},
                 "start": when(p["start"]), "end": when(p["end"])}
-        if p.get("in_person") and room:
-            item.update(pack="meeting", depth=packs.depth(k, "meeting", now), related=packs.related(k, p["title"], now), maps=packs.maps(k))
+        if p.get("in_person") and _pack_window(p, now, tz):
+            if p["prep_offers"] or left > 0:  # a second offer is the same pack, already counted
+                left -= 0 if p["prep_offers"] else 1
+                item.update(pack="meeting", depth=packs.depth(k, "meeting", now), related=packs.related(k, p["title"], now), maps=packs.maps(k),
+                            max_reads=1 if packs.depth(k, "meeting", now) == "light" else 8)
+            elif not old(p):
+                continue
         out.append(item)
     return out
 
@@ -177,7 +181,7 @@ def _plain(p, now, tz):
     """The heads-up code writes when a pack cannot be used: the title, the day and the time."""
     start, today = datetime.fromtimestamp(p["start"], tz), datetime.fromtimestamp(now, tz).date()
     gap = (start.date() - today).days
-    return f"Heads up: \u201c{p['title']}\u201d is {'today' if gap == 0 else 'tomorrow' if gap == 1 else start.strftime('on %A')} at {start.strftime('%H:%M')}."
+    return f"\u201c{p['title']}\u201d is {'today' if gap == 0 else 'tomorrow' if gap == 1 else start.strftime('on %A')} at {start.strftime('%H:%M')}."
 
 
 def _pack_fails(k, p, i, text, now):
@@ -277,7 +281,7 @@ def scrub_packets(k, e, now):
             p = pk["payload"]
             if p.get("job") != "patrol":
                 continue
-            items = [{**i, "title": "", "upstream_id": None} if i["kind"] == "meeting" and i["ref"] == e["id"] else i for i in p["items"]]
+            items = [{**{n: v for n, v in i.items() if n != "related"}, "title": "", "upstream_id": None} if i["kind"] == "meeting" and i["ref"] == e["id"] else i for i in p["items"]]
             observed = [{**i, **gone} if i.get("event") and keys.meeting_key(i["source_id"], i["event"]["id"]) == e["natural_key"] else i
                         for i in p["observed"]]
             if (items, observed) != (p["items"], p["observed"]):

@@ -22,8 +22,12 @@ MAPS = re.compile(r"\b(maps?|traffic|directions|waze|commute|route planner)\b", 
 SKIP = {"with", "from", "meeting", "call", "visit", "appointment", "this", "that", "your", "about", "review", "weekly", "sync"}
 
 
+def used(k, now):
+    return (k.store.meta(COUNTS) or {}).get(local_day(now, k.tz()), 0)
+
+
 def room(k, now):
-    return (k.store.meta(COUNTS) or {}).get(local_day(now, k.tz()), 0) < PACK_DAILY
+    return used(k, now) < PACK_DAILY
 
 
 def count(k, now):
@@ -61,7 +65,7 @@ def related(k, title, now):
     except OSError:
         return []
     mine = _words(title)
-    pool = [("message", t["text"]) for t in k.adapter.sessions.user_turns(now - MESSAGES) or ()]
+    pool = [("message", t["text"]) for t in k.adapter.sessions.user_turns(now - MESSAGES, limit=50) or ()]
     pool += [("reminder", e["payload"].get("what") or "") for e in k.store.query("commitment", state="open")]
     pool += [("loop", i["what"]) for i in loops.open_list(k)]
     pool += [("thread", e["payload"].get("title") or "") for e in replies.rows(k, now)]

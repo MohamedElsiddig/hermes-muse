@@ -25,8 +25,8 @@ LEADS = {"trial_ends": ((2, None), (0, None)), "renews": ((7, None), (1, None)),
 TIMED = {"departure": -3 * H, "check_in_opens": 0}  # exact-time reminders: seconds from `at`; drafted from then until GRACE later
 GRACE, AHEAD, WITHIN, TITLE_MAX = H, 400 * D, 14 * D, 120
 SAYS = {"trial_ends": "Trial ends", "renews": "Renews", "expires": "Expires", "departure": "Departure", "hotel_check_in": "Hotel check-in", "return": "Return"}
-ENDING = {"trial_ends": "Cancel or keep it yourself; I never change subscriptions.", "renews": "Cancel or keep it yourself; I never change subscriptions.",
-          "expires": "Renew it yourself if you want to; I never do.", "departure": "Check your times yourself; I never book or change anything."}
+ENDING = {"trial_ends": "Keep it or cancel it, your call; I can't change subscriptions.", "renews": "Keep it or cancel it, your call; I can't change subscriptions.",
+          "expires": "Renew it if you want to; that part's yours.", "departure": "Worth a quick check of your times; I can't change bookings."}
 # the title keeps no amount and no booking or confirmation code (a mixed upper-case letters-and-digits word of 5-10 characters)
 PRIVATE = re.compile(r"[$€£¥]\s?\d[\d.,]*|\b\d[\d.,]*\s?(?:USD|EUR|GBP)\b|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10}\b")
 
@@ -94,13 +94,15 @@ def _when(day, today):
     return ("today" if gap == 0 else "tomorrow" if gap == 1 else f"in {gap} days") + f" ({day.strftime('%A')} {day.day} {day.strftime('%b')})"
 
 
-def _text(p, day, today, lead):
-    kind, title = p["type"], p["title"]
+def _text(p, day, today, lead, tz):
+    kind, title, at = p["type"], p["title"], datetime.fromtimestamp(p["at"], tz)
     if kind == "check_in_opens":
         return f"Check-in opens now: {title}. I never check in for you."
     if lead is None:  # the exact-time reminder of a departure
         return f"Departure in 3 hours: {title}. {ENDING['departure']}"
-    return f"{SAYS[kind]} {_when(day, today)}: {title}. {ENDING.get(kind, '')}".strip()[:notifier.TEXT_MAX]
+    # shortcut: a departure at exactly local midnight is taken as date-only and says no time; one that really leaves at 00:00 loses it, upgrade when `dated` keeps a has-time flag
+    clock = f" at {at.strftime('%H:%M')}" if kind == "departure" and (at.hour or at.minute) else ""
+    return f"{SAYS[kind]} {_when(day, today)}{clock}: {title}. {ENDING.get(kind, '')}".strip()[:notifier.TEXT_MAX]
 
 
 def _due(p, now, tz):
@@ -110,10 +112,10 @@ def _due(p, now, tz):
     for days, hour in LEADS[p["type"]]:
         if (day - today).days == days and (hour is None or local.hour >= hour):
             midnight = datetime.combine(today, datetime.min.time(), tz).timestamp() + D  # a day lead is of its own day only
-            found.append((f"{days}d", _text(p, day, today, days), {}, midnight))
+            found.append((f"{days}d", _text(p, day, today, days, tz), {}, midnight))
     fire = p["at"] + TIMED[p["type"]] if p["type"] in TIMED else None
     if fire is not None and fire <= now < fire + GRACE:
-        found.append(("t", _text(p, day, today, None), {"on_time": True}, fire + GRACE))
+        found.append(("t", _text(p, day, today, None, tz), {"on_time": True}, fire + GRACE))
     return found
 
 
