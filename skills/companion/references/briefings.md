@@ -24,7 +24,7 @@ hours and `blocked_topics` still apply. The Follow-ups line lets the user answer
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
 
 With `briefing_live` on (the default for a new Briefing; a user who only had the daily brief stays code-only) the
-`daily-checkin` job reads the user's live sources first and its findings are added under "From your sources". If it does
+`daily-checkin` job reads the user's live sources first and its findings follow the opener, then one line of what could not be checked ("Couldn't check: Mail (not connected)", written by code from the failing sources) and what it reported reading ("Checked: Home, Tasks"). Name sources the way the user does (their TOOLS.md headings), never `mail:work`. If it does
 not answer in 20 minutes, or the job is off, the Store's part goes alone. Nothing needs the user: nothing is sent, unless
 `briefing_all_clear` is on. Change the times, days, slots, `briefing_live` and `briefing_all_clear` with `preferences` when the
 user asks; the old keys (`brief`, `checkin_*`, `midday_*`, `evening_*`) are read from older files until a Briefing setting is

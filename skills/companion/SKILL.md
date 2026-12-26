@@ -12,7 +12,7 @@ Muse keeps the user's accepted work, interests and proactive notices for this pr
 All fields, types and limits are in [interface](references/interface.md). That file is generated from the code, so
 no other page repeats it. Muse fills every ID, key, next check and managed revision. Only file content
 (`content_write`, forgetting a file) needs the `revision` from `read`. An error names the field and what it must be:
-fix that field and do not resend an unchanged call.
+fix that field and do not resend an unchanged call. A write result may carry `confirm`: tell the user that line in your own words, never an id.
 
 Judgment, by topic:
 - Accepted work, reminders (repeating, prepared, spaced review and practice), the Follow-ups list, interests, ideas, watches and dormancy: [goals](references/goals.md).

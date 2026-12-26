@@ -15,7 +15,7 @@
 - 写一次规则（`muse/RULES.md`），事件就能自己找到执行者：CI 失败交给你的代理，后续动态跟着转过去；只有要拍板、有结果或出错时才告诉你。每件事都有带证据的记录。
 
 **提醒与跟进**
-- 智能提醒：在聊天里说“提醒我……”（或回答“Want a reminder?”）；发一张截图或照片（预约、订阅确认、计划、收据），Muse 会读图并只提议一次最有用的一件事：提醒、跟踪订阅、建目标、记兴趣或记一条笔记，你说 yes 才会保存。提醒可以重复（每天、工作日、每周、每月、每隔几天），按你给的精确时间发出（静默时段也一样），还能先做准备（“8 点提醒我，并先查一下火车”），到点时答案已备好；准备失败时仍照常发普通提醒。
+- 智能提醒：在聊天里说“提醒我……”（或回答“Want a reminder?”）；发一张截图或照片（预约、订阅确认、计划、收据），Muse 会读图并只提议一次最有用的一件事：提醒、跟踪订阅、建目标、记兴趣或记一条笔记，你说 yes 才会保存。提醒可以重复（每天、工作日、每周、每月、每隔几天），按你给的精确时间发出（静默时段也一样），还能先做准备（“8 点提醒我，并先查一下火车”），到点时答案已备好；准备失败时仍照常发普通提醒。只有日期没有时间的提醒按当天 09:00 保存（读到恰为午夜的日期不会变成午夜提醒），标题是简短的事项（“Call the bank”）而不是你的整句话；已经过去或超过一年的时间会被拒绝并询问，同一天的同一条提醒会被识别而不是重复创建，助手用大白话（什么事、什么时候）确认，从不展示内部 id。
 - Follow-ups：提醒、开放事项、日期和建议是同一张列表，处处都是同样的 Done、Snooze、Drop，10 分钟内可撤销，Briefing 里的编号可直接回复（“1 done, 2 snooze”）。
 - 开放事项（别人欠你的回复、要回头处理或准备的事）、年日（生日、续订、截止日，提前几天提醒），以及间隔复习（“help me keep X fresh”：1、3、7、21 天后再问）。
 - 保持联系、决定复盘（问以前的决定是否仍成立）、旅行、续订与试用（来自你已有的邮件，只记日期，不记金额或确认码）。
@@ -114,7 +114,7 @@ Muse 的后台检查（查新邮件和消息、读聊天找提醒、准备检查
 
 ## 数据源
 
-Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、日历、提醒和网页：先用 Hermes 内置（`web_search`/`web_extract`、`google-workspace`、`himalaya`、`apple-reminders`、`imessage`、`apple-notes`），再用 [Apple PIM](skills/companion/references/source-apple-pim.md)，个人来源记在 profile 的 `muse/TOOLS.md`（[来源说明](skills/companion/references/sources.md)）。每次检查按来源记录，并有最小检查间隔；未连接或持续失败的来源会出现在 Health 中。安装后按[来源校验](skills/companion/references/source-verification.md)逐个确认。
+Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、日历、提醒和网页：先用 Hermes 内置（`web_search`/`web_extract`、`google-workspace`、`himalaya`、`apple-reminders`、`imessage`、`apple-notes`），再用 [Apple PIM](skills/companion/references/source-apple-pim.md)，个人来源记在 profile 的 `muse/TOOLS.md`（[来源说明](skills/companion/references/sources.md)）。每次检查按来源记录，并有最小检查间隔；未连接或持续失败的来源会出现在 Health 中。安装后按[来源校验](skills/companion/references/source-verification.md)逐个确认。job 打不开 TOOLS.md，所以 patrol 每次都会拿到每个来源在你的 TOOLS.md 里的小节、允许使用的读取方式和上次失败的原因；权限会拒绝的读取会标出并给出修法，Health 会显示哪里坏了。你修好路由或权限后，正在退避的来源会在下一次 patrol 重新检查，而不是等完退避。Muse 的 job 也会拿到当地日期、时间和时区。
 
 ### 交互式助手与首次设置
 
@@ -122,7 +122,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ### Briefing
 
-- **Briefing**（`briefing`，默认关）：每日简报和 check-in 合并为每个时段一条消息。早间的一条（`briefing_time`，或觉醒时段开始时）列出 Muse 记录里到期、在等和即将发生的事；可选的午间（`briefing_midday`，只在 4 小时内有事到期时）和晚间（`briefing_evening`，说明明天）随后。`briefing_live`（默认开）时，check-in job 先读你的邮件、日历和提醒，把发现放在“From your sources”下；20 分钟内没回答就不带它发出。Manage 标签里的 **Brief me now** 立即生成一份。旧键（`brief`、`checkin_enabled` 等）在你保存 Briefing 设置前仍按新键读取。
+- **Briefing**（`briefing`，默认关）：每日简报和 check-in 合并为每个时段一条消息。早间的一条（`briefing_time`，或觉醒时段开始时）列出 Muse 记录里到期、在等和即将发生的事；可选的午间（`briefing_midday`，只在 4 小时内有事到期时）和晚间（`briefing_evening`，说明明天）随后。`briefing_live`（默认开）时，check-in job 先读你的邮件、日历和提醒，把发现直接放在开场白后（随后一行 “Couldn't check: Mail (not connected)” 写明在失败的来源，再一行 “Checked: Home, Tasks” 写它读了什么，用你的来源名而不是 id）；20 分钟内没回答就不带它发出。Manage 标签里的 **Brief me now** 立即生成一份。旧键（`brief`、`checkin_enabled` 等）在你保存 Briefing 设置前仍按新键读取。
 
 ### 助手与复盘
 
