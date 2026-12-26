@@ -1491,12 +1491,16 @@ def part_image_offer(base):
         ref = adapter.sessions.live_turn("i1")["ref"]
         again = ctx("i1", cap)
         check("image offer: a stored @image row with Hermes' default caption gets the image line once, marked image: true (a date in the path is not a text offer)",
-              companion.IMAGE_OFFER in first and companion.OFFER not in first and companion.IMAGE_OFFER not in again
+              companion.with_sub(companion.IMAGE_OFFER) in first and companion.OFFER not in first and companion.IMAGE_OFFER not in again
               and marks.get(ref, {}).get("image") is True, [first[-300:], marks])
         check("image offer: the generic line names every action and, with the subscription option, still fits the injection budget",
               all(w in first for w in ("commitment_create", "goal_create", "interest_record", "idea_add", "content_write", "subscription_create"))
-              and len(companion.IMAGE_OFFER) <= 600 and len(companion.IMAGE_EARLIER) <= 680 and "name, amount, how often, date" in first
+              and len(companion.IMAGE_OFFER) <= 600 and len(companion.IMAGE_EARLIER) <= 680 and "name, amount, date" in first
+              and "clarify tool" in first and "never write choices as text" in first and "questions=[{question, choices}]" in first
               and first.count('"Not now"') == 1, [len(companion.IMAGE_OFFER), len(companion.IMAGE_EARLIER)])
+        check("image offer: with the subscription option it comes BEFORE the dated-event option; without it a renewal falls back to the reminder",
+              "Subscription" in first and first.index("Subscription") < first.index("Want a reminder?")
+              and "renewal" in companion.IMAGE_OFFER and "Subscription" not in companion.IMAGE_OFFER, first[-400:])
         say("i22", cap)
         full = companion.reminder_offer(k, "i22", cap, [], now, taken=("x" * 1000,))
         marked_full = any(r.startswith("i22:") for r in k.store.meta("reminder_offers") or {})
@@ -1509,10 +1513,10 @@ def part_image_offer(base):
         say("i3", "what is this?\n@image:/data/x.png")
         listed = ctx("i3", parts)
         check("image offer: an image-only [screenshot] row and a part-list hook message with an image_url part each get the line",
-              companion.IMAGE_OFFER in shot and companion.IMAGE_OFFER in listed, [shot[-200:], listed[-200:]])
+              companion.with_sub(companion.IMAGE_OFFER) in shot and companion.with_sub(companion.IMAGE_OFFER) in listed, [shot[-200:], listed[-200:]])
         both = send("i4", "dentist on Thursday at 3pm\n@image:/data/x.png")
         check("image offer: image plus a time-hint text gives one line, the image one",
-              both.count("[Muse reminder offer]") == 1 and companion.IMAGE_OFFER in both, both[-300:])
+              both.count("[Muse reminder offer]") == 1 and companion.with_sub(companion.IMAGE_OFFER) in both, both[-300:])
         say("i5", "plain words with no hint")
         mismatch = ctx("i5", [{"type": "image", "image": "x"}, {"type": "text", "text": "plain words with no hint"}])
         check("image offer: the hook says image but the stored row does not, and no time hint: no line, no mark",
@@ -1544,7 +1548,7 @@ def part_image_offer(base):
             followups.append(send("i7", f"I changed the model to another one {n}"))
         seen7 = (k.store.meta("reminder_offers") or {}).get(ref7, {})
         check("image offer: an earlier-image follow-up gets the 'earlier in this chat' line, at most 2 times in all (its own turn and one follow-up), marked on the image message",
-              [companion.IMAGE_EARLIER in f for f in followups] == [True, False, False] and seen7.get("shown") == 2
+              [companion.with_sub(companion.IMAGE_EARLIER) in f for f in followups] == [True, False, False] and seen7.get("shown") == 2
               and all("[Muse reminder offer]" not in f for f in followups[1:]), [seen7, [f[-120:] for f in followups]])
         now += 700
         say("i8", cap)
@@ -1656,6 +1660,19 @@ def part_image_offer(base):
               and typed_row["payload"]["quote"] == "dentist on Thursday"
               and "You wrote" not in commitments._notice_text("Dentist", "Yes") and "You wrote" in commitments._notice_text("Dentist", "dentist on Thursday"),
               [yes, lone])
+        now += 700
+        say("i23", "dentist on Thursday at 3pm")
+        ctx("i23", "dentist on Thursday at 3pm")
+        say("i23", "Yes at the time")
+        label = create("i23", "Yes, at the time")
+        label_row = k.store.get(label["result"]["id"])
+        answer_what = create("i23", "Yes at the time", what="Yes at the time")
+        check("answer guards: a choice label as quote is stored with no quote, a choice label or an answer as what is refused, a real subject is not",
+              label["ok"] and label_row and label_row["payload"]["quote"] is None and not answer_what["ok"] and "data.what" in json.dumps(answer_what)
+              and all(commitments.answer_like(w) for w in ("Yes at the time", "yes", "Not now", "Change time", "Yes \u2014 I'll tell you when"))
+              and not any(commitments.answer_like(w) for w in ("Dentist appointment", "No-show fee", "Yesterday review"))
+              and all(commitments.bare(q) for q in ("yes at the time", "Yes, 1 hour before", "Change time")) and not commitments.bare("dentist at 3"),
+              [label, answer_what])
         prompt = (ROOT / "prompts" / "system.md").read_text(encoding="utf-8")
         check("image offer: system.md carries the any-source offer sentence, stays within 5000 characters",
               "holds something Muse can track" in prompt and len(prompt) <= 5000,
