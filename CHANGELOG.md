@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.9 — Smarter goal completion: no goals for finished work, an in-chat "Mark as done?" (2026-12-26)
+
 - No goals for work already done (feat): when Muse turns a message into a goal overnight, it now also sees the reply that followed. If the reply shows the job was finished, Muse records "done in chat" and creates no goal; a request that failed, is waiting on someone or was put off still becomes a goal.
 - Offer to close a finished goal (feat): when your message, or the assistant's last reply, shows an open goal is finished, the assistant asks once, "Mark '<goal>' as done?" (Not yet / Yes, it's done). Yes closes it with what showed it; Not yet or no answer changes nothing, and it asks again only after the goal has new activity. It is skipped in group chats, background runs and replies to a delivery, with Proactive off, with the topic `goal-done` blocked, and for goals that name a Sensitive person.
 

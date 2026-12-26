@@ -1,4 +1,4 @@
-# Hermes Muse 1.0.8
+# Hermes Muse 1.0.9
 
 [English](README.md) · [设计文档](docs/DESIGN.md) · [接口](skills/companion/references/interface.md) · [验收](docs/ACCEPTANCE.md) · [更新日志](CHANGELOG.md) · [Companion skill](skills/companion/SKILL.md)
 
