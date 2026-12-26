@@ -6,6 +6,11 @@ meeting the patrol is offered it as a `meeting` item (at most twice) and answers
 the notice is paced like a scheduled check-in. When it has ended, the `meetings` tick step sends one question written by code
 with three buttons (All good, Need a follow-up, Not now: `offers.after`). Only counts are kept about the
 attendees, never names; a title that is Sensitive, or names a hidden person, is neither kept nor offered.
+
+One exception (1.0.23, owner decision OD-B): the user's own in-person appointment whose title is only word-Sensitive (a health
+visit) keeps its row, flagged `sensitive`, and is the one thing a job run may see by title: its patrol pack item (`_own`). Its
+notice is `private` + `sensitive` (private routes only; no recheck, edition or prep), its reminders are private and generic, and
+every other reader still goes through `_visible`, which never sees the row.
 """
 from datetime import datetime, time, timedelta
 
@@ -38,6 +43,24 @@ def _visible(k):
     return lambda p: not claims.sensitive(p["title"]) and ok(_words(p)) is True
 
 
+def _own(k, in_person=True):
+    """A test for "may the patrol pack, and the private notices, name this appointment": the row is word-Sensitive, in person (unless
+    `in_person` is False), and names no hidden person (None while the people pages cannot be read: nothing then). Every other reader
+    uses `_visible`."""
+    ok = claims.offerable(k)
+    return lambda p: bool(p.get("sensitive") and (p.get("in_person") or not in_person)) and ok(_words(p)) is True
+
+
+def _private(p, now, tz):
+    """The extra of a private appointment notice and its code offers: remind 1 hour / 30 minutes before the start (still ahead), worded
+    without the title, each a private reminder."""
+    what = f"Leave for your {offers.clock(datetime.fromtimestamp(p['start'], tz))} appointment"
+    found = [{"do": "remind", "args": {"what": what, "due_at": p["start"] - s, "timed": True, "private": True}}
+             for s in (3600, 1800) if p["start"] - s > now]
+    items = offers.labeled(found, now, tz)
+    return {"private": True, "sensitive": True, **({"offers": True, "offer_items": items} if items else {})}
+
+
 def important(p):
     """The user's override first, then D27: an outside guest, or 30 minutes or more; a recurring meeting with no outside
     guest is routine. A declined one never is."""
@@ -56,7 +79,8 @@ def observed(k, item, now):
     key = keys.meeting_key(item["source_id"], ev["id"])
     p = {"source_id": item["source_id"], "upstream_id": one_line(item.get("upstream_id"), 500) or None,
          "title": one_line(item["title"], 300), **{f: ev[f] for f in ("start", "end", "attendees", "external", "response")},
-         "recurring": ev.get("recurring", False), **({"in_person": True} if ev.get("in_person") else {})}
+         "recurring": ev.get("recurring", False), **({"in_person": True} if ev.get("in_person") else {}),
+         **({"sensitive": True} if ev.get("sensitive") else {})}
     deadline, row = ev["end"] + KEEP, one(k.store, "meeting", key)
     if one(k.store, "tombstone", key) or row and row["state"] == "done":
         return None
@@ -67,6 +91,8 @@ def observed(k, item, now):
             deadline=deadline, now=now, reason="meeting:seen")
     if row["payload"].get("in_person") and not p.get("in_person"):  # a later read says it is no longer in person
         p["in_person"] = False
+    if row["payload"].get("sensitive") and not p.get("sensitive"):  # a later read shows a title that is no longer Sensitive
+        p["sensitive"] = False
     moved = row["state"] == "upcoming" and row["payload"]["start"] != p["start"]
     if (p["response"] == "declined" or moved) and row["state"] == "upcoming":
         n = k.store.get(row["payload"].get("prep_notice") or "")
@@ -144,9 +170,9 @@ def items(k, now):
     rows = [e for e in k.store.query("meeting", state="upcoming") if due(e["payload"])]
     if not rows:
         return []
-    visible = _visible(k)
+    visible, own = _visible(k), _own(k)
     when = lambda t: datetime.fromtimestamp(t, tz).isoformat()
-    rows = sorted((e for e in rows if visible(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))[:PER_PACKET]
+    rows = sorted((e for e in rows if visible(e["payload"]) or own(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))[:PER_PACKET]
     left, out = packs.PACK_DAILY - packs.used(k, now), []  # only this many first-time packs fit today; the rest are the plain important-meeting prep or nothing
     for e in rows:
         p = e["payload"]
@@ -155,10 +181,13 @@ def items(k, now):
         if p.get("in_person") and _pack_window(p, now, tz):
             if p["prep_offers"] or left > 0:  # a second offer is the same pack, already counted
                 left -= 0 if p["prep_offers"] else 1
-                item.update(pack="meeting", depth=packs.depth(k, "meeting", now), related=packs.related(k, p["title"], now), maps=packs.maps(k),
-                            max_reads=1 if packs.depth(k, "meeting", now) == "light" else 8)
-            elif not old(p):
+                item.update(pack="meeting", depth=packs.depth(k, "meeting", now), related=packs.related(k, p["title"], now, safe=bool(p.get("sensitive"))), maps=packs.maps(k),
+                            max_reads=1 if packs.depth(k, "meeting", now) == "light" else 8,
+                            **({"private": True, "note": "private appointment: the notice goes only to the user's private chat"} if p.get("sensitive") else {}))
+            elif p.get("sensitive") or not old(p):  # a sensitive row is only ever a pack; without room the code heads-up (`heads_up`) is all it gets
                 continue
+        elif p.get("sensitive"):
+            continue
         out.append(item)
     return out
 
@@ -215,8 +244,11 @@ def submit(k, i, r, origin, now):
     with k.store.atomic():
         e = k.store.get(i["ref"])
         p = e and e["payload"]
-        if not e or e["state"] != "upcoming" or p["prep_notice"] is not None or p["start"] <= now or not _visible(k)(p):
+        sens = bool(p and p.get("sensitive"))
+        if (not e or e["state"] != "upcoming" or p["prep_notice"] is not None or p["start"] <= now
+                or not (_own(k)(p) and i.get("pack") if sens else _visible(k)(p))):
             return {"result": "not_pending"}
+        private = _private(p, now, k.tz()) if sens else {}
         if verdict == "skip":
             candidates.record_decision(k.store, {**e, "payload": {**p, "topic": notifier.MEETING_TOPIC}}, stage="gate",
                                        reason="meeting_skip", verdict="withdrawn", now=now, tz=k.tz())
@@ -226,12 +258,12 @@ def submit(k, i, r, origin, now):
                       contract={**contract, "type": "prepared", "topic_key": e["id"]}, origin=origin,
                       notice_key=keys.meeting_notice_key(e["id"], "prep"), expires=p["start"], model_text=True, now=now,
                       extra={"meeting": "prep", **({"pack": "meeting"} if i.get("pack") else {}),
-                             **({"offers": True} if i.get("pack") and str(r.get("text")).rstrip().endswith("?") else {})})
+                             **({"offers": True} if i.get("pack") and str(r.get("text")).rstrip().endswith("?") else {}), **private})
         if i.get("pack") and (why := _pack_fails(k, p, i, r.get("text") or "", now)):  # the pack lost the time or showed an id: the plain heads-up goes
             candidates.record_decision(k.store, {**e, "payload": {**p, "topic": notifier.MEETING_TOPIC}}, stage="prepare", reason=f"prep_fallback:{why}",
                                        verdict="fallback", now=now, tz=k.tz())
             made = notifier.draft(k, text=_plain(p, now, k.tz()), priority=r["priority"], title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
-                                  evidence=[e["id"]], expires=p["start"], notice_key=notice["notice_key"], extra={"meeting": "prep"}, now=now)
+                                  evidence=[e["id"]], expires=p["start"], notice_key=notice["notice_key"], extra={"meeting": "prep", **private}, now=now)
         else:
             made = (notifier.draft(k, **notice) if prepared is None
                     else artifacts.draft(k, notice["notice_key"], prepared, **notice))
@@ -254,19 +286,47 @@ def after_open(k, now):
                 and now < sent[-1]["payload"]["sent_at"] + AFTER_PAUSE)
 
 
-def ask_after(k, text, title, about, key, evidence, expires, topic, now, **extra):
-    """Draft one after-event question with its three buttons (All good, Need a follow-up, Not now); the first answer settles the rest."""
+def ask_after(k, text, title, about, key, evidence, expires, topic, now, private=False, **extra):
+    """Draft one after-event question with its three buttons (All good, Need a follow-up, Not now); the first answer settles the rest.
+    `private` (a sensitive appointment): the notice is private + sensitive and its follow-up reminder is generic and private."""
     return notifier.draft(k, text=text, priority="ordinary", title=title, topic=topic, kind="tell", evidence=[evidence], expires=expires,
-                          notice_key=key, extra={**extra, "after": local_day(now, k.tz()), "offers": True, "offer_items": offers.after(about)}, now=now)
+                          notice_key=key, extra={**extra, "after": local_day(now, k.tz()), "offers": True, "offer_items": offers.after(about, private),
+                                                 **({"private": True, "sensitive": True} if private else {})}, now=now)
+
+
+def heads_up(k, now):
+    """Tick step part: a sensitive appointment that no pack covers (not in person, or the day's packs were full, so the patrol was never offered it)
+    gets one heads-up written by code, 75 to 20 minutes before the start: private, with the same two reminder buttons. Needs `meeting_prep`."""
+    try:
+        if not preferences(k.home)["meeting_prep"]:
+            return 0
+    except ValueError:  # invalid preferences hold every notice anyway
+        return 0
+    rows = [e for e in k.store.query("meeting", state="upcoming") if e["payload"].get("sensitive") and e["payload"]["prep_notice"] is None
+            and e["payload"]["prep_offers"] == 0 and e["payload"]["start"] - LEAD <= now <= e["payload"]["start"] - LAST]
+    own, tz, n = _own(k, False) if rows else None, k.tz(), 0
+    for candidate in rows:
+        with k.store.atomic():
+            e = k.store.get(candidate["id"])
+            p = e["payload"]
+            if e["state"] != "upcoming" or p["prep_notice"] is not None or p["response"] == "declined" or not own(p):
+                continue
+            made = notifier.draft(k, text=_plain(p, now, tz), priority="ordinary", title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
+                                  evidence=[e["id"]], expires=p["start"], notice_key=keys.meeting_notice_key(e["id"], "prep"),
+                                  extra={"meeting": "prep", **_private(p, now, tz)}, now=now)
+            patch(k.store, e["id"], reason="meeting:prep", payload={"prep_notice": made["id"]}, now=now)
+            n += 1
+    return n
 
 
 def tick(k, now):
     """Tick step: one question written by code (with buttons) for each ended important, prepped or in-person meeting, then the row is
     done. Invalid preferences raise before any row moves. A row that never qualifies is moved to done by Store.tick, 12h after its end."""
+    handled = heads_up(k, now) + blank_ended(k, now)
     ended = [e for e in k.store.query("meeting", state="upcoming") if e["payload"]["end"] <= now]
     if not ended:
-        return 0
-    prefs, handled, visible = preferences(k.home), 0, None
+        return handled
+    prefs, visible, clear = preferences(k.home), None, None
     ended.sort(key=lambda e: (not (important(e["payload"]) or e["payload"]["prep_notice"] not in (None, "skipped")), e["payload"]["end"]))  # important first under the daily cap
     for candidate in ended:
         with k.store.atomic():
@@ -275,15 +335,28 @@ def tick(k, now):
             if (e["state"] != "upcoming" or not prefs["meeting_capture"] or p["response"] == "declined" or now >= p["end"] + CAPTURE_WINDOW
                     or not (important(p) or p.get("in_person") or p["prep_notice"] not in (None, "skipped"))):
                 continue
-            visible = visible or _visible(k)
-            if not visible(p) or not after_open(k, now):
+            visible, clear = visible or _visible(k), clear or _own(k, False)
+            sens = bool(p.get("sensitive"))
+            if not (clear(p) if sens else visible(p)) or not after_open(k, now):
                 continue
             kind = "appointment" if p.get("in_person") and p["external"] == 0 and p["attendees"] <= 1 else "meeting"
             made = ask_after(k, TEXTS[kind].format(p["title"]), "After the meeting", p["title"], keys.meeting_notice_key(e["id"], "capture"), e["id"], p["end"] + KEEP,
-                             notifier.MEETING_TOPIC, now, meeting="capture")
-            patch(k.store, e["id"], "done", expect=("upcoming",), reason="meeting:capture", payload={"capture_notice": made["id"]}, now=now)
+                             notifier.MEETING_TOPIC, now, private=sens, meeting="capture")
+            patch(k.store, e["id"], "done", expect=("upcoming",), reason="meeting:capture",
+                  payload={"capture_notice": made["id"], **({"title": ""} if sens else {})}, now=now)
             handled += 1
     return handled
+
+
+def blank_ended(k, now):
+    """A sensitive appointment's row keeps its title only while it is upcoming: once it is done (the after-question went, or Store.tick ended it
+    12h after the end) the title is blanked. Returns how many rows were blanked."""
+    n = 0
+    for e in k.store.query("meeting", state="done", contains='"sensitive"'):
+        if e["payload"].get("sensitive") and e["payload"].get("title"):
+            patch(k.store, e["id"], reason="meeting:blank", payload={"title": "", "upstream_id": None}, now=now)
+            n += 1
+    return n
 
 
 def mark(k, e, value, now):

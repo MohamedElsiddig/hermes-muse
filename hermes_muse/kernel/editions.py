@@ -44,7 +44,7 @@ CHANGES = 5
 
 def waits(p):
     return (candidates.learns(p) and p.get("priority") != "urgent" and p.get("type") != "awaited" and not p.get("due_soon")
-            and not p.get("edition"))  # a delivery retry already had its window
+            and not p.get("edition") and not p.get("sensitive"))  # a delivery retry already had its window; a sensitive appointment pack is seen by no second run
 
 
 def editable(p):

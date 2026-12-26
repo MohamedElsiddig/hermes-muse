@@ -596,7 +596,8 @@ class Surface:
                     "note": "an open reminder already covers this, so nothing new was created; tell the user it is already set "
                             "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
         e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
-                            timed=timed, extra=commitments.extras(d, due, self.k.tz()),
+                            timed=timed, extra={**commitments.extras(d, due, self.k.tz()),
+                                                **({"private": True} if (self.k.store.get(turn.get("briefing") or "") or {}).get("payload", {}).get("sensitive") else {})},
                             origin=turn.get("origin", "chat"), now=self.now())
         if turn.get("briefing") and not before:
             companion.briefing_used(self.k, turn["briefing"], turn["origin"])

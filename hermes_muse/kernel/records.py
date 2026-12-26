@@ -131,7 +131,7 @@ def _forget_drawn(k, ref, now, said=""):
                 or bool(said) and p.get("topic") == notifier.BRIEF_TOPIC and said in notifier.text_of(p))
     notices = [n for n in k.store.query("notice") if drawn(n["payload"])]
     for n in notices:  # the follow-up reminder an after-event question made goes too, while it still names the event (a renamed one stays)
-        title = next((i["args"]["what"].split('"')[1] for i in n["payload"].get("offer_items") or () if i.get("fixed")), None) if n["payload"].get("after") else None
+        title = next((i["args"]["what"].split('"')[1] for i in n["payload"].get("offer_items") or () if i.get("fixed") and '"' in i["args"]["what"]), None) if n["payload"].get("after") else None
         for t in n["payload"].get("taken") or ():
             c = title and t.get("commitment") and k.store.get(t["commitment"])
             if c and not c["payload"].get("forgotten") and title.lower() in c["payload"]["what"].lower():

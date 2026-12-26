@@ -51,7 +51,7 @@ def mode(k):
 
 
 def applies(p):
-    return bool(p.get("model_text")) and p.get("priority") != "urgent"
+    return bool(p.get("model_text")) and p.get("priority") != "urgent" and not p.get("sensitive")  # a sensitive appointment pack is seen by no second run
 
 
 def edited_at(p):

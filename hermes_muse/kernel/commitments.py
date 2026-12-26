@@ -520,8 +520,8 @@ def due(k, now):
             notifier.draft(k, text=_notice_text(p.get("what") or "", p.get("quote")), priority="ordinary",
                            title="Reminder", notice_key=keys.commitment_notice_key(e["id"], p["due_at"]),
                            topic=notifier.COMMITMENT_TOPIC, kind="tell", evidence=[f"commitment:{e['id']}"],
-                           extra=({"on_time": True, "not_before": p["due_at"], **({"prep": {"state": "skipped", "why": "edited", "at": now}} if p.get("no_prep") else {})}
-                                  if p.get("timed") else None), now=now)
+                           extra={**({"on_time": True, "not_before": p["due_at"], **({"prep": {"state": "skipped", "why": "edited", "at": now}} if p.get("no_prep") else {})}
+                                     if p.get("timed") else {}), **({"private": True} if p.get("private") else {})} or None, now=now)
             patch(k.store, e["id"], reason="commitment:reminded", payload={"reminded_at": now}, now=now)
             handled += 1
     if woke:  # once per tick, outside the transaction; a lost wake is covered by the 20-minute timeout

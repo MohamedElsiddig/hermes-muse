@@ -22,10 +22,12 @@ ALL_GOOD = {"label": "All good", "do": "none", "args": {}}
 FOLLOW_UP = "Need a follow-up"
 
 
-def after(title):
+def after(title, private=False):
     """The three buttons of an after-event question (1.0.22). The follow-up reminder is date-only and its day is worked out when it is
-    taken (tomorrow, at the learned hour or 09:00), so `fixed` keeps the label and leaves `due_at` out of the item."""
-    return [ALL_GOOD, {"label": FOLLOW_UP, "do": "remind", "fixed": True, "args": {"what": f'Follow up on "{" ".join(str(title).split())[:WHAT_MAX - 20]}"'}}, NONE]
+    taken (tomorrow, at the learned hour or 09:00), so `fixed` keeps the label and leaves `due_at` out of the item. `private` (1.0.23, a
+    sensitive appointment): the reminder says "Follow up on your appointment", never the title, and is a private reminder."""
+    what = "Follow up on your appointment" if private else f'Follow up on "{" ".join(str(title).split())[:WHAT_MAX - 20]}"'
+    return [ALL_GOOD, {"label": FOLLOW_UP, "do": "remind", "fixed": True, "args": {"what": what, **({"private": True} if private else {})}}, NONE]
 
 
 def tomorrow(k, now):
@@ -171,7 +173,7 @@ def take(k, notice_id, label, now):
             if item["do"] == "remind":
                 twin = commitments.similar(k, a["what"], a["due_at"], a["timed"], k.tz())
                 made = twin or commitments.add(k, f"offer:{notice_id}:{list(items).index(label)}", kind="reminder", what=a["what"], due_at=a["due_at"],
-                                               timed=a["timed"], origin="offer", now=now)
+                                               timed=a["timed"], origin="offer", extra={"private": True} if a.get("private") else None, now=now)
                 result = "twin" if twin else "set"
             else:
                 c = k.store.get(a["commitment"])

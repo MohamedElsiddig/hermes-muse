@@ -12,7 +12,7 @@ Nothing here stores an address, a code or an amount.
 import re
 
 from ..host.sessions import redact
-from . import commitments, loops, people, replies, routes
+from . import claims, commitments, loops, people, replies, routes
 from .common import D, local_day
 
 PACK_DAILY, COUNTS, KINDS = 3, "pack_counts", ("meeting", "trip")
@@ -58,8 +58,9 @@ def _words(text):
     return {w for w in re.findall(r"[a-z0-9]{4,}", people.fold(text)) if w not in SKIP}
 
 
-def related(k, title, now):
-    """[{kind, text}] of what the user already holds about `title` (see the module note); none while the people pages cannot be read."""
+def related(k, title, now, safe=False):
+    """[{kind, text}] of what the user already holds about `title` (see the module note); none while the people pages cannot be read.
+    `safe` (a private sensitive appointment, 1.0.23): a row that is itself Sensitive is left out, so health words come from nowhere but the title."""
     try:
         names = {n for p in people.pages(k) if not p["private"] for n in p["names"] if people.mentions([n], title)}
     except OSError:
@@ -73,7 +74,7 @@ def related(k, title, now):
     out = []
     for kind, text in reversed(pool):  # newest messages first
         if (people.mentions(names, text) if names else False) or len(mine & _words(text)) >= 2:
-            if commitments._cleared(k, {"what": text}):
+            if commitments._cleared(k, {"what": text}) and not (safe and claims.sensitive(text)):
                 row = {"kind": kind, "text": " ".join(redact(text).split())[:RELATED_CHARS]}
                 if row["text"] and row not in out:
                     out.append(row)

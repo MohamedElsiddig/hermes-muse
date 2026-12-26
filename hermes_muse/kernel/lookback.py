@@ -55,7 +55,8 @@ def notices(store, session_id):
 def clipped(items):
     """Packet items without the conversation text."""
     return [{n: v for n, v in i.items() if n != "excerpt"} if i.get("kind") == "lookback" else
-            {n: v for n, v in i.items() if n != "related"} if i.get("kind") == "meeting" else i for i in items]
+            {**{n: v for n, v in i.items() if n != "related"}, **({"title": "", "upstream_id": None} if i.get("private") else {})}
+            if i.get("kind") == "meeting" else i for i in items]
 
 
 def scrub(store, now, state, keep=lambda item: False):

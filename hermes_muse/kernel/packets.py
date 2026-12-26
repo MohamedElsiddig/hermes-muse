@@ -364,7 +364,8 @@ def _reply(raw, path):
 
 def capture_extras(k, fields, items, clean, now, on):
     """Per observed item (same order as `clean`), the `event`, `reply`, `dated` and `subscription` it keeps: only the fields the switches ask for, and
-    never one whose words are Sensitive or name a hidden person; anything else is dropped without an error."""
+    never one whose words are Sensitive or name a hidden person (but an `event` that is only word-Sensitive is kept with `sensitive: true`);
+    anything else is dropped without an error."""
     extras = [{} for _ in clean]
     if not fields:
         return extras
@@ -381,8 +382,12 @@ def capture_extras(k, fields, items, clean, now, on):
                 continue
             words = f"{item['title']} {value.get('name', '')}".strip()
             ok = ok or claims.offerable(k)
-            if not claims.sensitive(words) and ok({"payload": {"subject": words, "private": None}}) is True:
+            if ok({"payload": {"subject": words, "private": None}}) is not True:  # a hidden person, or the pages cannot be read: nothing is kept
+                continue
+            if not claims.sensitive(words):
                 extras[i][field] = value
+            elif field == "event":  # OD-B: the user's own appointment keeps its row, flagged, for the one private pack path (meetings._own)
+                extras[i][field] = {**value, "sensitive": True}
     return extras
 
 
