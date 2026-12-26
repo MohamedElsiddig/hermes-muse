@@ -49,6 +49,7 @@ def _gather(k, start, end, now, tz):
             continue
         flags = {"timed"} if at is not None else set()
         flags |= {"important"} if i.get("important") else set()
+        flags |= {"in_person"} if i.get("in_person") else set()
         flags |= {"money"} if i["kind"] in ("subscription", "renewal") else set()
         rows.append({"ref": _ref(i), "kind": i.get("travel") or i["kind"], "title": _line(i["title"]), "at": at, "end": i.get("end"), "day": i["date"],
                      "flags": flags, "prepped": i.get("prepped"), "src": i})
@@ -93,11 +94,14 @@ def _name(r):
 
 
 def _prep_due(r, now, tz):
-    """Whether a prep should already exist: an important meeting inside its prep lead window, a departure once its evening-before notice time (18:00) is past."""
-    if r["kind"] == "meeting":
-        return "important" in r["flags"] and now >= r["at"] - meetings.LEAD
-    evening = datetime.combine(datetime.fromtimestamp(r["at"], tz).date() - timedelta(days=1), time(dated.LEADS["departure"][0][1]), tz)
-    return now >= evening.timestamp()
+    """Whether a prep should already exist: an important meeting inside its prep lead window, an in-person one inside its pack lead (the evening
+    before, 18:00, when it starts before 10:00), a departure once its evening-before notice time (18:00) is past."""
+    eve = lambda hour: datetime.combine(datetime.fromtimestamp(r["at"], tz).date() - timedelta(days=1), time(hour), tz).timestamp()
+    if r["kind"] != "meeting":
+        return now >= eve(dated.LEADS["departure"][0][1])
+    if "in_person" in r["flags"]:
+        return now >= (eve(meetings.EVENING[0]) if datetime.fromtimestamp(r["at"], tz).hour < meetings.EARLY else r["at"] - meetings.PACK_LEAD)
+    return "important" in r["flags"] and now >= r["at"] - meetings.LEAD
 
 
 def hints(rows, now, tz, skip=()):

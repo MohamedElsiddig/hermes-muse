@@ -273,6 +273,8 @@ def patrol_items(k, n, now, offered):
     fps = routes.fingerprints(k, [e["natural_key"] for e in k.store.query("source") if sources.listed(e["natural_key"])])
     return due_notices + due + quiet + detectors.items(k, now) + meet, {
         **around, **meetings.around(k, meet), **({"capture": capture} if capture else {}),
+        **({"pack": {"day": day.context(k, now, now + 36 * H, now)["rows"], "weather_context": bool(preferences(k.home).get("weather_context"))}}
+           if any(i.get("pack") for i in meet) else {}),
         "rules": assignments.rule_context(k, due),
         "sources_registered": (registered := sum(sources.listed(e["natural_key"]) for e in k.store.query("source"))),
         **routes.patrol_context(k, sources.due(k.store, now, overrides, fps)[:SOURCES_DUE],
@@ -326,6 +328,10 @@ def _event(raw, path, now):
         raise ValueError(f"{path}.recurring must be true or false")
     if raw.get("recurring"):  # kept only when true, so an event without it is stored as before
         out["recurring"] = True
+    if type(raw.get("in_person", False)) is not bool:
+        raise ValueError(f"{path}.in_person must be true or false")
+    if raw.get("in_person"):  # 1.0.18: only the yes is kept, never a place
+        out["in_person"] = True
     if out["response"] not in EVENT_RESPONSES:
         raise ValueError(f"{path}.response must be one of {', '.join(EVENT_RESPONSES)}")
     if not start < end <= start + EVENT_MAX_LEN or not now - EVENT_BEHIND <= start <= now + EVENT_AHEAD:

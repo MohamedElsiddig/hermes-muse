@@ -227,7 +227,8 @@ PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions
 EVENT = obj(["id", "start", "end"], id=text(200, "stable event id, without revision"), start={"type": "number", "description": "epoch seconds"},
             end={"type": "number", "description": "epoch seconds"}, attendees=count(0, 500),
             external=count(0, 500), response=enum(*packets.EVENT_RESPONSES),
-            recurring={**BOOL, "description": "true for one occurrence of a repeating series"})
+            recurring={**BOOL, "description": "true for one occurrence of a repeating series"},
+            in_person={**BOOL, "description": "true when it is at a physical place away from the user's home (not a call or video link); never write the place"})
 EVENT["description"] = "a calendar event: external counts attendees outside the user's own domain or organisation, as you judge"
 REPLY = obj(["thread", "owed_by", "last_at"], thread=text(200, "stable thread id"), owed_by=enum(*packets.REPLY_OWED),
             last_at={"type": "number", "description": "epoch seconds of the last message"}, name=text(80, "the other party's display name"),

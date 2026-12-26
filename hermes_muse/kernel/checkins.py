@@ -28,7 +28,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, recheck, routes
+from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, packs, recheck, routes
 from .common import D, H, clip, local_day, patch, preferences
 from .store import keys
 
@@ -149,7 +149,11 @@ def items(k, n, now, offered):
     """(packet items, context) of the one check-in to offer: a requested Check In Now, else the slot that is due."""
     if (reminder := commitments.prep_item(k, now) or notice_item(k, now)):  # a prepared reminder is the whole packet
         tail = _tail(k, now) if "notice" in reminder else None
-        return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 10, "standing_rules": recheck.standing_rules(k),
+        full = reminder.get("depth") == "full"
+        pack = {"day": daymod.context(k, now, now + 36 * H, now)["rows"], "maps": packs.maps(k),
+                "weather_context": bool(preferences(k.home).get("weather_context"))} if full else {}
+        return [reminder], {"slot": "reminder", "local_day": local_day(now, k.tz()), "max_reads": 1 if reminder.get("depth") == "light" else 10,
+                            **pack, "standing_rules": recheck.standing_rules(k),
                             "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"), **routes.checkin_context(k), **({"tail": tail} if tail else {})}
     prefs = preferences(k.home)
     want = k.store.meta(NOW)
@@ -250,6 +254,8 @@ def scrub(k, refs, now):
         if e["payload"].get("job") == "checkin" and any(i["kind"] == "reminder" and f"commitment:{i['commitment']}" in refs
                                                          for i in e["payload"].get("items") or ()):
             patch(k.store, e["id"], reason="forget", now=now, payload={"items": clipped_items(e["payload"])})
+        if e["payload"].get("job") == "patrol" and any(r.get("ref") in refs for r in (context.get("pack") or {}).get("day", ())):
+            patch(k.store, e["id"], reason="forget", now=now, payload={"context": {n: v for n, v in context.items() if n != "pack"}})
         named = [h for h in context.get("hints", ()) if refs & set(h.get("refs", ()))]
         if e["payload"].get("job") in ("checkin", "ponder") and (named or any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ()))):
             kept = {n: [r for r in context[n] if r.get("ref") not in refs] if n in CONTEXT_LISTS else context[n] for n in context}
@@ -488,6 +494,18 @@ def _until(k, q, now):
     return due
 
 
+def _pack(k, q, now):
+    """{kind, depth} when this code notice is a ready pack (1.0.18): a bill (muse-subscriptions: one light read) or the evening before a
+    departure (the exact-time reminder stays a light prep); else None. A trip is `full` (about 8 reads) while packs have room today and
+    its kind has not been rated down, else `light` (one read)."""
+    if q.get("topic") == notifier.SUBSCRIPTIONS_TOPIC:
+        return {"kind": "bill", "depth": "light"}
+    row = k.store.get((q.get("evidence") or [""])[0])
+    if q.get("topic") == notifier.DATES_TOPIC and not q.get("on_time") and row and row["kind"] == "dated" and row["payload"]["type"] == "departure":
+        return {"kind": "trip", "depth": packs.depth(k, "trip", now) if packs.room(k, now) else "light"}
+    return None
+
+
 def prep_tick(k, now):
     """Tick step `prep`: a waiting prepared run past its `until` falls back; with `interactive` on (and `proactive`), each
     scheduled code `tell` notice of PREP_TOPICS that becomes eligible within 15 minutes gets one request (state `requested`,
@@ -534,8 +552,11 @@ def prep_tick(k, now):
                 _fallback(k, cur, why, now)
                 continue
             commitments.count(k, now, NOTICE_COUNTS)
+            pack = _pack(k, q, now)
+            if pack and pack["depth"] == "full":
+                packs.count(k, now)
             patch(k.store, cur["id"], reason="prep:requested", now=now, payload={"prep": {
-                "state": "requested", "at": now, "tries": 0, "until": until}})
+                "state": "requested", "at": now, "tries": 0, "until": until, **({"pack": pack} if pack else {})}})
             woke, n = woke or job, n + 1
     if woke:  # once per tick, outside the transactions; a lost wake is covered by `until`
         k.adapter.cron.wake(woke["id"])
@@ -559,9 +580,12 @@ def notice_item(k, now):
                 if cur["state"] == "scheduled":
                     _fallback(k, cur, "veiled", now)
             continue
+        pack = (p.get("prep") or {}).get("pack")
         return {"kind": "reminder", "ref": "r1", "notice": e["id"], "subject": (p.get("evidence") or [""])[0], "title": p.get("title") or "",
                 "text": notifier.text_of(p), "prepare": None,
-                "due_local": datetime.fromtimestamp(max(p.get("next_eligible") or now, now), k.tz()).isoformat(timespec="minutes")}
+                "due_local": datetime.fromtimestamp(max(p.get("next_eligible") or now, now), k.tz()).isoformat(timespec="minutes"),
+                **({"pack": pack["kind"], "depth": pack["depth"]} if pack else {}),
+                **({"related": packs.related(k, p.get("title") or "", now)} if pack and pack["depth"] == "full" else {})}
     return None
 
 
@@ -657,11 +681,15 @@ def prepared(k, i, r, now):
         elif deck.DONE_CLAIM.search(text):
             _fallback(k, e, "claim", now, blocked)
             out = {"result": "fallback", "why": "claim"}
-        elif not facts_kept(notifier.text_of(e["payload"]), text):
+        elif not facts_kept(notifier.text_of(e["payload"]), text) or prep.get("pack") and plumbing(text, [i.get("subject", ""), i["notice"]], None):
+            # shortcut: an id in a pack's text is filed under `facts`, not a reason of its own
             _fallback(k, e, "facts", now, blocked)
             out = {"result": "fallback", "why": "facts"}
         else:
-            patch(k.store, e["id"], reason="prep:done", now=now, payload={"text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"}})
+            pack = prep.get("pack")
+            patch(k.store, e["id"], reason="prep:done", now=now, payload={
+                "text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"},
+                **({"pack": pack["kind"]} if pack and pack["kind"] in packs.KINDS else {}), **({"offers": True} if pack and text.rstrip().endswith("?") else {})})
             out = {"result": "prepared"}
     job = k.adapter.cron.job(notifier.DELIVER)  # the wait is the run, not the 10-minute delivery cycle
     if job:

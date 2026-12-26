@@ -198,6 +198,6 @@ def checkin_context(k):
 
 def clipped(context):
     """A patrol context kept once its packet is answered or expired: no TOOLS.md text, so only the routes' size is stored."""
-    return {**{n: v for n, v in context.items() if n not in ("sources_due", "sources_paused", "tools_note", "tools_note_sections")},
+    return {**{n: v for n, v in context.items() if n not in ("sources_due", "sources_paused", "tools_note", "tools_note_sections", "pack")},
             **{n: [{k: v for k, v in r.items() if k != "route"} for r in context[n]]
                for n in ("sources_due", "sources_paused") if n in context}}

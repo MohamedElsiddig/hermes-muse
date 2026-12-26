@@ -241,7 +241,7 @@ def numbered(k, message, now):
     return followups.reply(k, newest["payload"]["followups"], pairs, now, wait=recheck.HOOK_WAIT)
 
 
-BRIEFING_OFFERS = ("[Muse briefing offers] Only if their message reacts to the Briefing they just read (not an unrelated question) and it ended in an offer: "
+BRIEFING_OFFERS = ("[Muse briefing offers] Only if their message reacts to the Briefing or heads-up they just read (not an unrelated question) and it ended in an offer: "
                    "if the message accepts one, do it (muse_manage commitment_create or commitment_update; the quote may be their reply or the choice label they picked, "
                    "the time is the one you offered). If they only reacted, put the offers to them "
                    'now with ONE native clarify call: questions=[{question, choices}], one question per offer, at most 4 choices each, first "Not now" '

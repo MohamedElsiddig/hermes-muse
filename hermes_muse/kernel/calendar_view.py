@@ -140,7 +140,7 @@ def _meeting_items(k, first, after, tz):
         if lo <= p["start"] < hi and visible(p):
             day, clock = _local(p["start"], tz)
             out.append({"id": e["id"], "kind": "meeting", "ref": e["id"], "title": p["title"], "date": day, "time": clock, "at": p["start"], "end": p["end"],
-                        "state": e["state"], "overdue": False, "important": meetings.important(p), "prepped": p["prep_notice"] is not None})
+                        "state": e["state"], "overdue": False, "important": meetings.important(p), "in_person": bool(p.get("in_person")), "prepped": p["prep_notice"] is not None})
     return out
 
 

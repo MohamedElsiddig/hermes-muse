@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, recheck, replies, subscriptions, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, packs, recheck, replies, subscriptions, suggestions, touch
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -88,6 +88,7 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
             moved = patch(k.store, e["id"], reason=f"feedback:{value}", now=now,
                           payload={**mark, **(artifacts.acted(current["payload"]) if value == "useful" else {})})
             notifier.record_feedback(k.store, current["payload"], value, now)
+            packs.rated(k, current["payload"], value, now)
             if value != "useful":  # a draft the user rated down is never sent
                 deck.void_card(k, e["id"], now)
         return {"result": "recorded", "id": e["id"], "state": (moved or k.store.get(e["id"]))["state"]}

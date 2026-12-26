@@ -7,14 +7,17 @@ the notice is paced like a scheduled check-in. When it has ended, the `meetings`
 asking for follow-ups; the user's answer is an ordinary message that intake handles. Only counts are kept about the
 attendees, never names; a title that is Sensitive, or names a hidden person, is neither kept nor offered.
 """
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
-from . import artifacts, candidates, claims, commitments, loops, notifier
+from ..calendar import local_boundary
+from . import artifacts, candidates, claims, commitments, loops, notifier, packs
 from .common import D, H, one, one_line, patch, preferences
 from .store import keys
 
 LEAD, LAST = 75 * 60, 20 * 60      # a prep is offered from 75 to 20 minutes before the start
 LONG = 30 * 60                     # an internal meeting is important from this length
+PACK_LEAD, PACK_LAST, EVENING = 3 * H, 90 * 60, (18, 23)  # 1.0.18: an in-person meeting is prepped from 3 h to 90 min before, and the evening before when it starts before 10:00
+EARLY = 10
 OFFERS, PER_PACKET = 2, 3          # times a prep is offered; items per patrol packet
 CAPTURE_WINDOW, KEEP = 3 * H, 12 * H  # the note goes within 3h of the end; a row lives until 12h after it
 OVERLAP, BACK_TO_BACK, BREAK, PREP_GAP = 5 * 60, 10 * 60, 3 * H, 15 * 60  # F6: overlap, "back to back" gap, longest stretch, time to prepare
@@ -51,7 +54,7 @@ def observed(k, item, now):
     key = keys.meeting_key(item["source_id"], ev["id"])
     p = {"source_id": item["source_id"], "upstream_id": one_line(item.get("upstream_id"), 500) or None,
          "title": one_line(item["title"], 300), **{f: ev[f] for f in ("start", "end", "attendees", "external", "response")},
-         "recurring": ev.get("recurring", False)}
+         "recurring": ev.get("recurring", False), **({"in_person": True} if ev.get("in_person") else {})}
     deadline, row = ev["end"] + KEEP, one(k.store, "meeting", key)
     if one(k.store, "tombstone", key) or row and row["state"] == "done":
         return None
@@ -60,6 +63,8 @@ def observed(k, item, now):
         return None if p["response"] == "declined" else k.store.create(
             "meeting", key, {**p, "override": None, "prep_notice": None, "prep_offers": 0, "capture_notice": None},
             deadline=deadline, now=now, reason="meeting:seen")
+    if row["payload"].get("in_person") and not p.get("in_person"):  # a later read says it is no longer in person
+        p["in_person"] = False
     moved = row["state"] == "upcoming" and row["payload"]["start"] != p["start"]
     if (p["response"] == "declined" or moved) and row["state"] == "upcoming":
         n = k.store.get(row["payload"].get("prep_notice") or "")
@@ -108,23 +113,48 @@ def guard(k, start, end):
     return "; ".join(found[:3] + ([f"+{len(found) - 3} more"] if len(found) > 3 else [])) or None
 
 
+def _pack_window(p, now, tz):
+    """Whether an in-person meeting is inside its pack lead: 3 h to 90 minutes before the start, and (a start before 10:00) the evening before."""
+    if p["start"] - PACK_LEAD <= now <= p["start"] - PACK_LAST:
+        return True
+    local = datetime.fromtimestamp(p["start"], tz)
+    if local.hour >= EARLY:
+        return False
+    eve = (local_boundary(datetime.combine(local.date() - timedelta(days=1), time(h)), tz).timestamp() for h in EVENING)
+    return next(eve) <= now < next(eve)
+
+
 def items(k, now):
-    """Patrol items of the important upcoming meetings inside the prep window that have no prep yet."""
+    """Patrol items of the upcoming meetings inside a prep window that have no prep yet: an important one 75 to 20 minutes before, an
+    in-person one (the pack, `pack: meeting`) from its pack lead while packs have room today (else it is the important kind of before)."""
     try:
         if not preferences(k.home)["meeting_prep"]:
             return []
     except ValueError:  # invalid preferences hold every notice anyway
         return []
-    rows = [e for e in k.store.query("meeting", state="upcoming")
-            if e["payload"]["start"] - LEAD <= now <= e["payload"]["start"] - LAST and e["payload"]["prep_notice"] is None
-            and e["payload"]["prep_offers"] < OFFERS and important(e["payload"])]
+    tz, room = k.tz(), packs.room(k, now)
+
+    def due(p):
+        if p["prep_notice"] is not None or p["prep_offers"] >= OFFERS:
+            return False
+        if p.get("in_person") and room:
+            return _pack_window(p, now, tz)
+        return important(p) and p["start"] - LEAD <= now <= p["start"] - LAST
+    rows = [e for e in k.store.query("meeting", state="upcoming") if due(e["payload"])]
     if not rows:
         return []
-    visible, tz = _visible(k), k.tz()
+    visible = _visible(k)
     when = lambda t: datetime.fromtimestamp(t, tz).isoformat()
     rows = sorted((e for e in rows if visible(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))[:PER_PACKET]
-    return [{"kind": "meeting", "ref": e["id"], **{f: e["payload"][f] for f in ("title", "attendees", "external", "source_id", "upstream_id")},
-             "start": when(e["payload"]["start"]), "end": when(e["payload"]["end"])} for e in rows]
+    out = []
+    for e in rows:
+        p = e["payload"]
+        item = {"kind": "meeting", "ref": e["id"], **{f: p[f] for f in ("title", "attendees", "external", "source_id", "upstream_id")},
+                "start": when(p["start"]), "end": when(p["end"])}
+        if p.get("in_person") and room:
+            item.update(pack="meeting", depth=packs.depth(k, "meeting", now), related=packs.related(k, p["title"], now), maps=packs.maps(k))
+        out.append(item)
+    return out
 
 
 def around(k, packet_items):
@@ -133,11 +163,31 @@ def around(k, packet_items):
 
 
 def offered(k, packet_items, now):
-    """Count the hand-out; call inside the transaction that creates the packet."""
+    """Count the hand-out; call inside the transaction that creates the packet. A full pack uses one of the day's packs."""
     for item in packet_items:
         if item["kind"] == "meeting":
+            first = k.store.get(item["ref"])["payload"]["prep_offers"] == 0  # a second offer of the same meeting is the same pack
             patch(k.store, item["ref"], reason="meeting:offered", now=now,
                   payload=lambda e: {"prep_offers": e["payload"]["prep_offers"] + 1})
+            if first and item.get("pack") and item["depth"] == "full":
+                packs.count(k, now)
+
+
+def _plain(p, now, tz):
+    """The heads-up code writes when a pack cannot be used: the title, the day and the time."""
+    start, today = datetime.fromtimestamp(p["start"], tz), datetime.fromtimestamp(now, tz).date()
+    gap = (start.date() - today).days
+    return f"Heads up: \u201c{p['title']}\u201d is {'today' if gap == 0 else 'tomorrow' if gap == 1 else start.strftime('on %A')} at {start.strftime('%H:%M')}."
+
+
+def _pack_fails(k, p, i, text, now):
+    """Why a pack's text cannot go as written, else None: it lost the start time (`facts`), showed an id of this packet, or claims to have done
+    something (`claim`). shortcut: an id counts as `facts`, not a reason of its own."""
+    from . import checkins, deck  # checkins imports this module
+    if deck.DONE_CLAIM.search(text):
+        return "claim"
+    clock = datetime.fromtimestamp(p["start"], k.tz()).strftime("%H:%M")
+    return "facts" if not checkins.facts_kept(clock, text) or checkins.plumbing(text, [i["ref"]], None) else None
 
 
 def submit(k, i, r, origin, now):
@@ -168,9 +218,17 @@ def submit(k, i, r, origin, now):
             return {"result": "skipped"}
         notice = dict(text=r.get("text"), priority=r["priority"], title=p["title"], topic=notifier.MEETING_TOPIC, evidence=[e["id"]],
                       contract={**contract, "type": "prepared", "topic_key": e["id"]}, origin=origin,
-                      notice_key=keys.meeting_notice_key(e["id"], "prep"), expires=p["start"], model_text=True, now=now, extra={"meeting": "prep"})
-        made = (notifier.draft(k, **notice) if prepared is None
-                else artifacts.draft(k, notice["notice_key"], prepared, **notice))
+                      notice_key=keys.meeting_notice_key(e["id"], "prep"), expires=p["start"], model_text=True, now=now,
+                      extra={"meeting": "prep", **({"pack": "meeting"} if i.get("pack") else {}),
+                             **({"offers": True} if i.get("pack") and str(r.get("text")).rstrip().endswith("?") else {})})
+        if i.get("pack") and (why := _pack_fails(k, p, i, r.get("text") or "", now)):  # the pack lost the time or showed an id: the plain heads-up goes
+            candidates.record_decision(k.store, {**e, "payload": {**p, "topic": notifier.MEETING_TOPIC}}, stage="prepare", reason=f"prep_fallback:{why}",
+                                       verdict="fallback", now=now, tz=k.tz())
+            made = notifier.draft(k, text=_plain(p, now, k.tz()), priority=r["priority"], title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
+                                  evidence=[e["id"]], expires=p["start"], notice_key=notice["notice_key"], extra={"meeting": "prep"}, now=now)
+        else:
+            made = (notifier.draft(k, **notice) if prepared is None
+                    else artifacts.draft(k, notice["notice_key"], prepared, **notice))
         patch(k.store, e["id"], reason="meeting:prep", payload={"prep_notice": made["id"]}, now=now)
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 

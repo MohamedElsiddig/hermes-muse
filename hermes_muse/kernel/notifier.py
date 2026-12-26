@@ -225,6 +225,8 @@ def reset_learning(store, now):
     with store.atomic():
         store.set_meta("notice_feedback", {})
         store.set_meta("hint_stats", {})
+        store.set_meta("pack_rated", {})
+        store.set_meta("pack_depth", {})
         store.set_meta(candidates.RESET_AT, now)
 
 
