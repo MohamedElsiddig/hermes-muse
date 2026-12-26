@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kernel._common import *  # noqa: E402,F401,F403  (re-exported: other acceptance scripts import these names from here)
 from kernel.store import part_growth, part_speed, part_store_concurrency  # noqa: E402
 from kernel.sources import part_source_backoff, part_source_coverage  # noqa: E402
-from kernel.intake import part_drain, part_feed, part_findings, part_intake, part_intake_drain, part_journal, part_proposals, part_reviews, part_upkeep, part_upkeep_areas, part_views  # noqa: E402
+from kernel.intake import part_drain, part_feed, part_findings, part_intake, part_intake_drain, part_journal, part_proposal_turn, part_proposals, part_reviews, part_upkeep, part_upkeep_areas, part_views  # noqa: E402
 from kernel.notices import part_candidates, part_cooldowns, part_f4, part_k5, part_notifier, part_pacing, part_quieting, part_retry, part_t17, part_why, part_why_not  # noqa: E402
 from kernel.goals import part_assignments, part_followups, part_goals, part_opportunities, part_patrol_trim, part_research, part_research_job, part_review  # noqa: E402
 from kernel.ponder import part_ponder, part_ponder_times  # noqa: E402
@@ -47,7 +47,7 @@ from kernel.final import a3_a10, part_native  # noqa: E402
 PARTS = (
     ("store_concurrency", part_store_concurrency), ("source_coverage", part_source_coverage), ("source_backoff", part_source_backoff), ("intake",
     part_intake), ("notifier", part_notifier), ("goals", part_goals), ("research", part_research), ("research_job", part_research_job), ("drain",
-    part_drain), ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("feed", part_feed), ("upkeep",
+    part_drain), ("intake_drain", part_intake_drain), ("reviews", part_reviews), ("proposals", part_proposals), ("proposal_turn", part_proposal_turn), ("feed", part_feed), ("upkeep",
     part_upkeep), ("assignments", part_assignments), ("review", part_review), ("findings", part_findings), ("followups", part_followups), ("ponder",
     part_ponder), ("ponder_times", part_ponder_times), ("patrol_trim", part_patrol_trim), ("retry", part_retry), ("why", part_why), ("f4", part_f4),
     ("views", part_views), ("journal", part_journal), ("suggestions", part_suggestions), ("commitment", part_commitment), ("why_not", part_why_not),

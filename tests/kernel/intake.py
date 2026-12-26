@@ -1098,3 +1098,46 @@ def part_upkeep_areas(base):
     check("K13-T16 forgetting a claim deletes the derived domains file and the rebuilt offer lacks its text",
           not file.exists() and "aisle" not in json.dumps(area(k, "domains", T0 + 3 * D)[0]["items"]), None)
     return k
+
+
+def part_proposal_turn(base):
+    """1.0.9: a nightly goal proposal carries the tail of the assistant reply that followed the message, so the model can
+    decline work already done in chat; the reply is clipped after the packet is answered."""
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base / "proposal-turn"), adapter=host, clock=lambda: clock[0])
+    long_reply = "Synthetic filler line. " * 120 + "Result: the synthetic cleanup finished and the output file is attached."
+    done = host.add("chat", "user", "please run the synthetic cleanup", T0 - H)
+    host.add("chat", "assistant", long_reply, T0 - H + 1)
+    failed = host.add("chat2", "user", "please run the synthetic export", T0 - H + 2)
+    host.add("chat2", "assistant", "The export failed with a timeout; I will retry later.", T0 - H + 3)
+    hidden = host.add("chat3", "user", "please plan the synthetic audit", T0 - H + 4)
+    host.add("chat3", "assistant", "The audit is finished.", T0 - H + 5)
+    k.tick()
+    for ref in (done, failed, hidden):
+        intake.dispose(k, ref, "saved", ["a task"], "new", T0)
+    items = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
+    turn = items[done].get("turn", "")
+    check("N7 a goal proposal carries the tail of the reply that followed the message, not the user's own text",
+          turn.endswith("the output file is attached.") and len(turn) == packets.TURN_TAIL and "please run" not in turn
+          and "failed with a timeout" in items[failed]["turn"], {r: i.get("turn", "")[-60:] for r, i in items.items()})
+    page = {"available": False}
+    k.adapter.sessions.read = lambda *a, **kw: page
+    bare = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
+    check("N7 when the host cannot read the turn the proposal has no turn field and the model decides as before",
+          set(bare) == set(items) and all("turn" not in i for i in bare.values()), list(bare.values())[0])
+    page = {"available": True, "text": "user: x\n\nassistant: The result mentions a diagnosis in the attached file."}
+    sensitive = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
+    check("N7 a reply with sensitive wording is left out of the proposal", all("turn" not in i for i in sensitive.values()) and len(sensitive) == 3, None)
+    k.adapter.sessions.read = host.read
+    packet = k.build_packet("nightly")
+    k.start_run("nightly", job_id="job-n", execution_id="turn1", packet_id=packet["id"])
+    props = [p for p in packet["items"] if p["kind"] == "signal"]
+    k.submit(packet["id"], [{"decline": {"signal_ref": p["ref"], "reason": "done in chat: the file is attached"}} for p in props])
+    host.outcomes["turn1"] = {"status": "completed"}
+    k.tick()
+    stored = k.store.get(packet["id"])["payload"]["items"]
+    check("N7 a decline with a done-in-chat reason sets proposed_at, and the answered packet keeps no reply text",
+          props and all("turn" in p for p in props) and all("turn" not in i for i in stored)
+          and all(k.store.query("signal", natural_key=p["ref"])[0]["payload"].get("proposed_at") for p in props),
+          {"props": [(p["ref"], "turn" in p) for p in props], "turns": ["turn" in i for i in stored]})
