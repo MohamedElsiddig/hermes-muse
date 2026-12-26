@@ -72,8 +72,8 @@ def check(k, offer, refs, now, *, moves=True):
         commitments.check_due(due, timed, now, tz)
     except ValueError as exc:
         raise ValueError(f"offer.due: {exc}") from None
-    if due <= now:
-        raise ValueError("offer.due must be a time still ahead: a button for a time that has passed cannot be pressed")
+    if due <= now:  # it was ahead when the run wrote it and passed while it worked: only the offer goes
+        return None, "passed"
     if action == "move":
         ref = str(offer.get("ref") or "")
         if not ref.startswith("commitment:") or ref not in refs:
@@ -100,10 +100,12 @@ def live(p, now):
     return [i for i in p.get("offer_items") or () if i["do"] != "none" and i["label"] not in done and i["args"]["due_at"] > now]
 
 
-def buttons(p, now):
-    """The card's buttons for this notice: each live offer, then Not now; none once nothing is left to answer."""
+def buttons(p, now, tz):
+    """The card's buttons for this notice: each live offer, then Not now; none once nothing is left to answer. The words are worked out
+    again for now ("tomorrow 6 PM" written last night reads "tonight 6 PM" today); the stored label is what a press sends."""
     items = live(p, now)
-    return [{"label": i["label"], "body": {"choice": i["label"]}} for i in [*items, *([NONE] if items else [])]]
+    return [{"label": _label(i, now, tz, " · " in i["label"]) if i["do"] != "none" else i["label"], "body": {"choice": i["label"]}}
+            for i in [*items, *([NONE] if items else [])]]
 
 
 def note(p, now, tz):
@@ -161,6 +163,8 @@ def take(k, notice_id, label, now):
                 c = k.store.get(a["commitment"])
                 if not c or c["state"] != "open" or c["payload"].get("forgotten"):
                     raise ValueError("That reminder is already closed.")
+                if c["payload"].get("due_at") != a["was"]:
+                    raise ValueError("That reminder has already changed.")
                 commitments.update(k, c["id"], due_at=a["due_at"], timed=a["timed"], now=now)
                 result = "moved"
             new = [{"label": label, "at": now, "result": result}]

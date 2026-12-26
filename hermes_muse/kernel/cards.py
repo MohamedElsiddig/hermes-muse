@@ -117,8 +117,9 @@ def view(store, adapter, card, *, home, now=None):
             "recommendation": clean(p.get("recommendation")),
             "answer": clean(answer.get("choice") or answer.get("note")),
             "rating": (p.get("feedback") or {}).get("value"),
-            "actions": [] if blocked else clean([*offers.buttons(p, now), *_offered(store, p), *_deck(e, now)]),
-            "note": blocked[1] if blocked else offers.note(p, now, adapter.now().tzinfo)}
+            "actions": [] if blocked else clean([*offers.buttons(p, now, adapter.now().tzinfo), *_offered(store, p), *_deck(e, now)]),
+            "note": blocked[1] if blocked else offers.note(p, now, adapter.now().tzinfo),
+            **({"offers": True} if p.get("offer_items") and not blocked else {})}
 
 
 def press(k, card, *, action=None, choice=None, note=None, now):

@@ -5,8 +5,7 @@ const MUSE_CARD_CSS = `
 .muse-root.muse-notice-card{max-width:68ch;margin:0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card);--muse-ctl:44px}
 .muse-notice-card p{margin:0 0 8px;white-space:pre-wrap}
 .muse-notice-card .muse-btn{min-width:44px}
-.muse-root.muse-notice-card{container-type:inline-size}
-@container (max-width:360px){.muse-notice-card .muse-btn{flex:1 1 auto}}
+@media (max-width:360px){.muse-notice-card .muse-offers .muse-btn{flex:1 1 auto}}
 `;
 function museNoticeId(attrs) {
   const id = attrs && attrs.notice_id;
@@ -85,7 +84,7 @@ function makeMuseNoticeCard(React, useScope, request) {
       card && line('Your answer', card.answer),
       card && line('Rated', card.rating && card.rating.replace('_', ' ')),
       card && card.note ? h('p', {className: 'muse-row-meta'}, card.note) : null,
-      card ? h('div', {className: 'muse-idea-actions'}, museNoticeActions(card.actions).map(a =>
+      card ? h('div', {className: card.offers ? 'muse-idea-actions muse-offers' : 'muse-idea-actions'}, museNoticeActions(card.actions).map(a =>
         h('button', {key: JSON.stringify(a.body), type: 'button', className: 'muse-btn secondary', disabled: busy,
           onClick: () => press(a.body)}, a.label))) : null,
       h('p', {role: 'status', 'aria-live': 'polite'}, message),
