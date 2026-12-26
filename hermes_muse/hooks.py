@@ -374,8 +374,8 @@ class Hooks:
         if offer and commit:
             lines[lines.index(commit)] = short
         lines += offer
-        if not offer:  # one clarify per turn: the reminder offer has the message first
-            lines += self.subscription_offer_hint(session_id, kwargs, now, lines)
+        if not offer:  # one clarify per turn: the reminder offer has the message first, then the subscription, then the goal check
+            lines += self.subscription_offer_hint(session_id, kwargs, now, lines) or self.goal_done_hint(session_id, kwargs, now, lines)
         lines += self.companion_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 
@@ -438,6 +438,17 @@ class Hooks:
             return [line] if line else []
         except Exception as exc:
             log.warning("Muse subscription offer skipped: %s", type(exc).__name__)
+            return []
+
+    def goal_done_hint(self, session_id, turn, now, taken):
+        """The one-time "Mark it as done?" line (companion.goal_done_offer); a failure costs only it."""
+        try:
+            if migrating(self.k.home):
+                return []
+            line = companion.goal_done_offer(self.k, session_id, turn.get("user_message"), turn.get("conversation_history"), now, taken)
+            return [line] if line else []
+        except Exception as exc:
+            log.warning("Muse goal check skipped: %s", type(exc).__name__)
             return []
 
     def companion_hint(self, turn, now, taken):

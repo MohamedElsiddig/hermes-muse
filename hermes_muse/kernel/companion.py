@@ -62,6 +62,13 @@ SUB_OFFER = ('[Muse subscription offer] If this message says the user pays for a
              "their own words as quote and the next renewal date they gave; if the currency, interval or date is unclear ask one short "
              "question first and never guess it; Change details: ask in plain text, then create. Repeat the record before saving. "
              "Not now, No or a cancel writes nothing. Do not ask if it is small talk or already tracked.")
+FINISHED = re.compile(  # shortcut: English wording only; the nightly goal proposal reads any language
+    r"\b(?:done|finished|completed|fixed|solved|resolved|sorted|all set|works now|it works|that worked|it worked|that did it)\b", re.I)
+GOAL_OFFERS, GOAL_OFFER_TTL, GOAL_OFFER_MAX, GOAL_LOOK = "goal_done_offers", 14 * D, 200, 3000
+GOAL_OFFER = ('[Muse goal check] The open goal "{title}" ({slug}) may be finished in this conversation. If the result is really '
+              'here, ask ONCE now with native clarify "Mark “{title}” as done?" and choices ["Not yet","Yes, it\'s done"]; on Yes '
+              "call muse_manage goal_update goal_id={slug} status=done with evidence: one line naming what shows it (a file, link, "
+              "output or the user's words). Not yet or a cancel writes nothing; if it is not finished, do not mention it.")
 REPLIES = {  # the whole message, and nothing else
     "not_useful": r"(?:that(?:'s| is| was)? |this is )?(?:not (?:this(?: one)?|useful|helpful|relevant|interested)|isn't useful)",
     "stop": r"(?:please )?(?:stop (?:telling|reminding) me about (?:this|that)|don't tell me about (?:this|that) again|no more of these)",
@@ -310,6 +317,48 @@ def subscription_offer(k, session_id, message, history, now, taken=()):
         seen[ref] = {"at": now}
         k.store.set_meta(SUB_OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
     return SUB_OFFER
+
+
+def goal_done_offer(k, session_id, message, history, now, taken=()):
+    """The in-turn "Mark it as done?" line when the user's live message or the assistant's last reply sounds finished and
+    shares words with exactly one open goal, once per goal and stretch of activity (meta goal_done_offers, ids and times
+    only). Nothing when proactive is off, goal-done is blocked, the title is sensitive, the goal is a rule's (its executor
+    closes it) or has a live question, or the turn answers a Muse delivery. Only the user's Yes, with evidence, closes it."""
+    if not isinstance(message, str) or answered(history, message):
+        return None
+    rows = [m for m in history or [] if isinstance(m, dict)]
+    if rows and rows[-1].get("role") == "user" and rows[-1].get("content") == message:
+        rows.pop()
+    reply = next((m["content"] for m in reversed(rows) if m.get("role") == "assistant" and isinstance(m.get("content"), str)), "")[-GOAL_LOOK:]
+    text = f"{message[:GOAL_LOOK]}\n{reply}"
+    if not FINISHED.search(text):
+        return None
+    try:
+        prefs = preferences(k.home)
+    except ValueError:
+        return None
+    if not prefs["proactive"] or goals.DONE_TOPIC in prefs["blocked_topics"]:
+        return None
+    said = _words(text)
+    near = [e for e in k.store.query("goal", state=goals.OPEN)[:goals.OPEN_LISTED] if not e["payload"].get("rule")
+            and len(said & _words(e["payload"].get("title"))) >= (1 if e["payload"].get("session_id") == session_id else 2)]
+    turn = k.adapter.sessions.live_turn(session_id)
+    if len(near) != 1 or not turn or turn.get("status") == HOST_ERROR or turn["machinery"]:
+        return None
+    slug, title = near[0]["natural_key"], redact(str(near[0]["payload"].get("title") or ""))
+    line = GOAL_OFFER.format(title=_one(title), slug=slug)
+    found = goals.read(k.home, slug)
+    if (not found or len("\n".join(taken)) + len(line) >= BUDGET or not _plain(title, claims.offerable(k))
+            or any(e["payload"].get("kind") == "ask" and goals.live(e, now) for e in goals.notices(k.store, slug))):
+        return None
+    activity = goals.activity(found[0])
+    with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no line this turn
+        seen = {s: v for s, v in (k.store.meta(GOAL_OFFERS) or {}).items() if now - v["at"] < GOAL_OFFER_TTL}
+        if slug in seen and seen[slug]["activity"] == activity:
+            return None
+        seen[slug] = {"at": now, "activity": activity}
+        k.store.set_meta(GOAL_OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-GOAL_OFFER_MAX:]))
+    return line
 
 
 def offered(k, session_id, now):
