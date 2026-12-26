@@ -1448,7 +1448,7 @@ def part_image_offer(base):
     (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
     SessionDB(db_path=home / "state.db").close()
     now = time.time()
-    names = [f"i{n}" for n in range(1, 22)] + ["cron-s", "group-s"]
+    names = [f"i{n}" for n in range(1, 23)] + ["cron-s", "group-s"]
     with closing(sqlite3.connect(home / "state.db")) as db, db:
         db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
                        [(n, "cron" if n == "cron-s" else "cli", "group" if n == "group-s" else "dm", n) for n in names])
@@ -1495,7 +1495,14 @@ def part_image_offer(base):
               and marks.get(ref, {}).get("image") is True, [first[-300:], marks])
         check("image offer: the generic line names every action and, with the subscription option, still fits the injection budget",
               all(w in first for w in ("commitment_create", "goal_create", "interest_record", "idea_add", "content_write", "subscription_create"))
-              and len(companion.IMAGE_OFFER + companion.IMAGE_SUB) < 1000, len(companion.IMAGE_OFFER + companion.IMAGE_SUB))
+              and len(companion.IMAGE_OFFER) <= 600 and len(companion.IMAGE_EARLIER) <= 680 and "name, amount, how often, date" in first
+              and first.count('"Not now"') == 1, [len(companion.IMAGE_OFFER), len(companion.IMAGE_EARLIER)])
+        say("i22", cap)
+        full = companion.reminder_offer(k, "i22", cap, [], now, taken=("x" * 1000,))
+        marked_full = any(r.startswith("i22:") for r in k.store.meta("reminder_offers") or {})
+        tight = companion.reminder_offer(k, "i22", cap, [], now, taken=("x" * 900,))
+        check("image offer: with no room at all the offer is skipped and unmarked (so it can come back); with room for the plain line only, the subscription option is dropped, not the offer",
+              full is None and not marked_full and tight == companion.IMAGE_OFFER, [full, tight and len(tight)])
         now += 700
         shot = send("i2", "[screenshot]")
         parts = [{"type": "text", "text": "what is this?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]
