@@ -574,15 +574,14 @@ def part_hooks(home, ids):
     notices_s = hk.store.query("notice", natural_key=hook_keys.suggestion_notice_key(sug["id"]))
     notice_s = notices_s[0] if notices_s else None
     local_due = datetime.fromtimestamp(due_s, hk.tz()).strftime("%Y-%m-%d %H:%M")
-    before_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])),
-                       notice_s["version"] if notice_s else None, len(hk.store.events(notice_s["id"])) if notice_s else None)
+    # since 1.0.16 a suggestion notice is prepared like a reminder, so a background tick may request that (prep:*); the hook itself writes nothing
+    unprepared = lambda e: [(x["reason"], x["to_state"] if "to_state" in x else None) for x in hk.store.events(e["id"]) if not x["reason"].startswith("prep:")]  # noqa: E731
+    before_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])), unprepared(notice_s) if notice_s else None)
     first_s = hooks.pre_turn(session_id="s1", platform="cli")
     s_text = (first_s or {}).get("context", "")
     second_s = hooks.pre_turn(session_id="s1", platform="cli")
     second_text = (second_s or {}).get("context", "")
-    after_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])),
-                      hk.store.get(notice_s["id"])["version"] if notice_s else None,
-                      len(hk.store.events(notice_s["id"])) if notice_s else None)
+    after_versions = (hk.store.get(sug["id"])["version"], len(hk.store.events(sug["id"])), unprepared(notice_s) if notice_s else None)
     check("K9 hooks: a pending suggestion with a live notice adds a repeated read-only ask line for user turns (no /muse, no asked_at)",
           drafted == 1 and notice_s is not None and notice_s["state"] == "scheduled"
           and f"[Muse suggestion {sug['id']}]" in s_text
