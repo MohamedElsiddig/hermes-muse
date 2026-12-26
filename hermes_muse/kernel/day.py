@@ -105,7 +105,7 @@ def hints(rows, now, tz, skip=()):
                       and datetime.fromtimestamp(b["at"], tz).date() > datetime.fromtimestamp(stop, tz).date()), None)
             if b:
                 add("short_night", [a["ref"], b["ref"]], f"{_name(a)} ends {_clock(stop, tz)} and {_name(b)} is at {_clock(b['at'], tz)} the next day: "
-                    f"{int((b['at'] - stop) // H)} hours between")
+                    f"{int((b['at'] - stop) // H)}h{int((b['at'] - stop) % H // 60):02d} between")
     for r in rows:
         if "away" in r["flags"]:
             add("away", [r["ref"]], f"{_name(r)} falls on {r['day'].strftime('%a %d %b')}, while the user is away ({r['trip']})")
