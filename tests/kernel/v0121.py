@@ -323,3 +323,4 @@ def part_v0121(base):
           len((ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8").splitlines()) <= 15
           and "never offer to send, book or pay" in (ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8")
           and "`offer`" in (ROOT / "prompts" / "jobs" / "checkin.md").read_text(encoding="utf-8"), None)
+    return k
