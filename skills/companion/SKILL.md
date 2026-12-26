@@ -1,7 +1,7 @@
 ---
 name: companion
 description: Goals, reminders, interests, watches, proactive notices, the Briefing, calendar views, notes, Feed and preferences in the current Hermes profile.
-version: 1.0.17
+version: 1.0.18
 ---
 # Companion
 
