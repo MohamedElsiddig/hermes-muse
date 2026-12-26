@@ -161,6 +161,7 @@ def part_v0119(base):
     check("1.0.19 weekly: with briefing_weekly set the weekly job's input says the plan Briefing has what was done; unset it is the input it always was",
           entry.weekly(k, clock[0]).get("plan_in_briefing") is True and "plan_in_briefing" not in entry.weekly(world({"briefing_weekly": None})[0], clock[0])
           and "plan_in_briefing" in (ROOT / "prompts/jobs/weekly.md").read_text(encoding="utf-8"), None)
+    return k
 
 
 def _ok(call):
