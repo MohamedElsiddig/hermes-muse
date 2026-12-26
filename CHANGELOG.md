@@ -1,6 +1,6 @@
 # Unreleased
 
-- Heads-up before a skipped item is due (feat): a task or event patrol skipped earlier comes back once, about 2 hours before its time, so you get a heads-up near the time; that heads-up is not held by pacing.
+- Heads-up before a skipped item is due (feat): a task or event patrol skipped earlier comes back once, about 2 hours before its time, so you get a heads-up near the time. Up to 3 such heads-ups a day are not held by pacing or by the topic's earlier messages; rating the topic Not useful or Stop still stops them, and date-only tasks (no time of day) are not re-offered.
 
 # 1.0.7 — Planner tab opens on the Calendar, subscription currency and switches in Settings (2026-12-25)
 

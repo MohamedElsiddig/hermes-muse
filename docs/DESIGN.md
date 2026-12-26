@@ -344,9 +344,19 @@ within 7 days, no live event is known for the item and no rule marks it `dispatc
 the packet with `duplicate: true` and omitted from the returned items. Known events stay visible for
 `about`/`supersede`. A duplicate whose `ts` is in the future, within `packets.DUE_LEAD` (2 hours) of now, and
 whose hash was recorded before `ts - DUE_LEAD` is returned once instead, marked `due_soon` (the submit re-stamps
-the hash, so it comes back only once; past or missing `ts` is unchanged). A `send` on it drafts a notice whose
-payload carries a code-derived `due_soon`: it counts as `pacing.awaited` (no daily cap, gap, reserve, typing wait
-or cooldown; no edition window or recheck wait) and its deadline is at most `ts + 1h`. Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
+the hash, so it comes back only once). Past or missing `ts` is unchanged, and so is a `ts` exactly on local
+midnight (a dated task, not a timed one; shortcut until sources mark date-only items).
+
+A `send` on a `due_soon` item drafts a notice whose payload carries a code-derived `due_soon`. At most
+`notifier.DUE_SOON_DAILY` (3) a local day count as `pacing.awaited`: no daily cap, gap, 18:00 reserve or typing
+wait, no edition window, and the same-topic cooldowns (7-day topic rest, topic pause, category/type pause, same
+goal) do not apply at draft or claim. The user's `not_useful`/`stop` rating of the topic and `learned_quiet` still
+stop it. Recheck still offers it: a suppress needs a `delta_refs` citation (else it becomes a defer), a model
+defer counts as usual (at most 2), and an offer unanswered after 300 s releases it instead of postponing it.
+Past the cap it is drafted and paced like any model notice. Its deadline is at most `ts + 1h`, and a supersede of
+it is an ordinary notice.
+
+Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
 2000 kept).
 
 Patrol also keeps a candidate journal (kind `candidate`, key `cand:<packet_id>:<ref>`, 30-day TTL): `observe`
@@ -1624,7 +1634,7 @@ in the same commit.
 
 ### M13 流程 2 · 重复预过滤
 
-- **重复预过滤**：`observe` 对每个 observed 条目按 `[source_id, upstream_id, url, title, ts]` 计算 sha256 前 24 位，存在 meta `patrol_seen`（`{hash: at}`，记录时清掉超过 7 天的、只留最新 2000 个）。命中、`notifier.known(...)` 为空且规则标注不是 `do=dispatch`/`forward` 时，条目仍记入 packet 的 `observed`（带 `duplicate: true` 和规则标注）但不返回给模型；临近重提：`ts` 在未来、离现在不超过 `packets.DUE_LEAD`（2h）且哈希记录早于 `ts − DUE_LEAD` 的重复条目返回一次并标 `due_soon`（提交后哈希重记，所以只一次），对它的 `send` 起草的通知为 `pacing.awaited`、deadline 不晚于 `ts + 1h`；已知事件和规则派发/转发仍返回，供 `about`/`supersede`。hash 只在 `packets.submit` 成功处理 patrol 的 observed 条目后记录，`observe` 不记录，失败或未提交的 packet 与出错结果也不记录；
+- **重复预过滤**：`observe` 对每个 observed 条目按 `[source_id, upstream_id, url, title, ts]` 计算 sha256 前 24 位，存在 meta `patrol_seen`（`{hash: at}`，记录时清掉超过 7 天的、只留最新 2000 个）。命中、`notifier.known(...)` 为空且规则标注不是 `do=dispatch`/`forward` 时，条目仍记入 packet 的 `observed`（带 `duplicate: true` 和规则标注）但不返回给模型；临近重提：`ts` 在未来、离现在不超过 `packets.DUE_LEAD`（2h）且哈希记录早于 `ts − DUE_LEAD` 的重复条目返回一次并标 `due_soon`（提交后哈希重记，所以只一次；`ts` 恰在本地零点的只有日期的任务不重提），对它的 `send` 起草的通知每个本地日最多 3 条为 `pacing.awaited`、不受同 topic 冷却约束（用户评分仍生效）、deadline 不晚于 `ts + 1h`；已知事件和规则派发/转发仍返回，供 `about`/`supersede`。hash 只在 `packets.submit` 成功处理 patrol 的 observed 条目后记录，`observe` 不记录，失败或未提交的 packet 与出错结果也不记录；
 
 ### M14 流程 2 · 候选日志
 

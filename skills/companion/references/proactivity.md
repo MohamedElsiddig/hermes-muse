@@ -63,8 +63,9 @@ authorized.
 - **Pick one strong item.** An ordinary unsolicited message carries one strong item. The others wait, or are skipped.
   The limits are ceilings, not targets, and an empty patrol is normal.
 - **Skipped is not forgotten.** An item you skipped does not come back, except once when its time is within about two
-  hours: it then carries `due_soon`. Send it unless the user has handled it; that heads-up is not held by pacing and
-  expires an hour after the item's time.
+  hours: it then carries `due_soon`. Send it unless the user has handled it; up to three such heads-ups a day are not held by pacing or by the topic's earlier
+  messages (a Not useful or Stop rating still stops them), and each expires an hour after the item's time. Date-only
+  tasks are not re-offered.
 - **Read the user's situation.** Check `recent_user_messages` first, because the user may already have handled it.
   Silence or an unread mark is not a problem in itself. Never nag about a dismissed topic, and never invent urgency
   because nobody replied.
