@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.11 — Suggest the one useful thing from a photo: reminder, subscription, goal, interest or note (2026-12-26)
+
 - Image offers for more than appointments (feat): when you send a screenshot or photo, the assistant looks at what it shows and offers, once, the one most useful thing: a reminder for a dated event or task, tracking a subscription or bill, a goal for a project or plan, an interest or idea, or a note for a receipt or reference number. It repeats what it read before saving and saves only when you say yes. `subscription_create` accepts the image you sent (quote "image", nothing stored as a quote) on the same terms as a reminder; mail read in the background still goes through the patrol suggestion path. The prompt sentence now covers any shared source with one action.
 
 # 1.0.10 — Reminder offers for appointments in images and replies (2026-12-26)
