@@ -111,11 +111,16 @@ GAP_WHY = (("rate_limit", "rate limited"), ("offline", "phone offline"), ("phone
 
 def friendly(k, names):
     """What a user calls these sources: a name the model reported as a source id (`mail:work`) becomes the heading of the TOOLS.md
-    section that names it (without a trailing `(id)`), else its kind in words; anything else is kept. Deduplicated, in order."""
+    section that names it (without a trailing `(id)`) when that section names this source and no other registered one, else its
+    kind in words; anything else is kept. Deduplicated, in order."""
     parts, out = sections(tools_text(k.home)), []
+    registered = {e["natural_key"] for e in k.store.query("source") if sources.listed(e["natural_key"])}
+
+    def own(h, body, sid):
+        return route_of([(h, body)], sid) and not any(route_of([(h, body)], o) for o in registered - {sid})
     for n in names:
         sid = str(n).strip().lower()
-        head = next((h for h, body in parts if route_of([(h, body)], sid)), None) if SOURCE_ID.fullmatch(sid) else None
+        head = next((h for h, body in parts if own(h, body, sid)), None) if SOURCE_ID.fullmatch(sid) else None
         shown = re.sub(r"\s*\([^)]*\)\s*$", "", head).strip() if head else None
         shown = shown or (KINDS.get(sid.partition(":")[0], sid.partition(":")[0].capitalize()) if SOURCE_ID.fullmatch(sid) and ":" in sid else str(n))
         if shown and shown not in out:
@@ -123,12 +128,17 @@ def friendly(k, names):
     return out
 
 
-def gaps(k):
+GAP_AGE = 7 * 86400  # a source nobody has tried for a week is not "failing right now"
+
+
+def gaps(k, now):
     """The line `Couldn't check: Mail (not connected), Calendar (phone offline).` from the source rows failing right now, as a list
-    of 0 or 1 lines: names grouped by a plain reason class taken from the stored error."""
-    why = {}
+    of 0 or 1 lines: names grouped by a plain reason class taken from the stored error. A row last tried over 7 days ago, or whose
+    source no TOOLS.md section names any more, is left out."""
+    why, parts = {}, sections(tools_text(k.home))
     for e in sorted(k.store.query("source", state="failing"), key=lambda e: e["natural_key"]):
-        if not sources.listed(e["natural_key"]):
+        if (not sources.listed(e["natural_key"]) or now - (e["payload"].get("last_checked") or 0) > GAP_AGE
+                or not route_of(parts, e["natural_key"])):
             continue
         err = str(e["payload"].get("error") or "").lower()
         reason = next((label for word, label in GAP_WHY if word in err), "not responding")

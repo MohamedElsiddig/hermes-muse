@@ -178,7 +178,7 @@ MAIN = {  # action: (kind, summary, data schema)
                               prepare=text(commitments.PREPARE_MAX), repeat=enum(*commitments.REPEATS, "none"),
                               every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS),
                               quote=text(commitments.QUOTE_MAX, "with repeat: the user's own words from their current message"))),
-    "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. what is a short subject in your own words (e.g. 'Call the bank; pay the rent'), never the user's request sentence and never their answer; quote keeps their words. A date with no time is date-only: give the date without a time. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. due_at in the past or over a year ahead is refused: ask the user. The same reminder on the same day returns result duplicate with duplicate_of instead of a second one. Tell the user the result's `confirm` line, never an id. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
+    "commitment_create": ("write", "Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. what is a short subject in your own words (e.g. 'Call the bank; pay the rent'), never the user's request sentence and never their answer; quote keeps their words. A date with no time is date-only: give the date without a time. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. due_at in the past or over a year ahead is refused: ask the user. The same reminder at the same time returns result duplicate with duplicate_of instead of a second one. Tell the user the result's `confirm` line, never an id. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.",
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
                               repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
@@ -582,18 +582,18 @@ class Surface:
         commitments.check_due(due, timed, self.now(), self.k.tz())
         ref = keys.signal_key(call["session_id"], turn["ref"])
         before = any(c["payload"].get("signal_ref") == ref for c in self.k.store.query("commitment"))
-        twin = None if before else commitments.similar(self.k, d["what"], due, self.k.tz())
+        twin = None if before else commitments.similar(self.k, d["what"], due, timed, self.k.tz())
         if twin:  # the same reminder on the same day from another message: one row, the model tells the user
             return {"result": "duplicate", "duplicate_of": twin["id"], "id": twin["id"], "due_at": self.iso(twin["payload"].get("due_at")),
-                    "what": twin["payload"].get("what"), "confirm": commitments.confirm(twin["payload"], self.k.tz()),
+                    "what": twin["payload"].get("what"), "confirm": commitments.confirm(twin["payload"], self.k.tz(), self.now()),
                     "note": "an open reminder already covers this, so nothing new was created; tell the user it is already set "
-                            "(never show ids). To change it use commitment_update; if they want a second one, give it a different wording or time"}
+                            "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
         e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
                             timed=timed, extra=commitments.extras(d, due, self.k.tz()),
                             origin="chat", now=self.now())
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
                 "repeat": (e["payload"].get("repeat") or {}).get("every"),
-                "confirm": commitments.confirm(e["payload"], self.k.tz()), "tell_user": TELL,
+                "confirm": commitments.confirm(e["payload"], self.k.tz(), self.now()), "tell_user": TELL,
                 **({"what": e["payload"].get("what"), "note": "this message already has this reminder; one reminder per message, "
                     "so nothing new was created (change it with commitment_update)"} if before else {})}
 
@@ -635,8 +635,10 @@ class Surface:
     def subscription_view(self, e, now):
         """What the model repeats of a saved subscription: code-made price and next renewal."""
         p = e["payload"]
-        facts = subscriptions.facts(p, subscriptions.today_of(self.k, now))
-        return {"name": p["name"], **facts, "confirm": f"{p['name']}: {facts['price']} {facts['every']}, next on {subscriptions.long_day(facts['next'])}"}
+        today = subscriptions.today_of(self.k, now)
+        facts = subscriptions.facts(p, today)
+        return {"name": p["name"], **facts, "confirm": f"{p['name']}: {facts['price']} {facts['every']}, next on {subscriptions.plain_day(facts['next'], today)}"
+                if e["state"] == "active" else f"{p['name']}: {e['state']}"}
 
     def iso(self, at):
         return datetime.fromtimestamp(at, self.k.tz()).isoformat() if type(at) in (int, float) else None
@@ -688,7 +690,7 @@ class Surface:
                 note = {"note": "the current occurrence is not due yet, so nothing moved; it will remind at its time"}
         due_at = self.iso(p.get("due_at"))
         return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
-                "what": p.get("what") or "", "confirm": commitments.confirm(p, self.k.tz()), "tell_user": TELL, **note}
+                "what": p.get("what") or "", "confirm": commitments.confirm(p, self.k.tz(), self.now()), "tell_user": TELL, **note}
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]

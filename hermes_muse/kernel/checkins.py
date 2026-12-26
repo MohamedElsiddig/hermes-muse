@@ -253,15 +253,15 @@ def write(k, key, slot, now, text, refs, *, asked, expires=None, outcome="", cit
     return {"result": "existing" if made["existing"] else "drafted", "notice": made["id"], "state": made["state"]}
 
 
-def live_lines(k, findings, sources):
+def live_lines(k, findings, sources, now):
     """The live part of the text: what the run found, then (from the source rows, by code) what could not be checked and (as the
     run reported it, which Muse has not confirmed) what was. Names are the user's own, never source ids."""
-    return [*(f"- {f['text']}" for f in findings), *tail_lines(k, sources)] if findings else []
+    return [*(f"- {f['text']}" for f in findings), *tail_lines(k, sources, now)] if findings else []
 
 
-def tail_lines(k, sources):
+def tail_lines(k, sources, now):
     done = routes.friendly(k, sources)
-    return [*routes.gaps(k), *([f"Checked: {', '.join(done)}."] if done else [])]
+    return [*routes.gaps(k, now), *([f"Checked: {', '.join(done)}."] if done else [])]
 
 
 def submit(k, i, r, now):
@@ -307,11 +307,11 @@ def submit(k, i, r, now):
         refs = []  # the Briefing's own sections; Brief me now is the full morning view
         lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
                                None if asked else prefs["briefing_weekly"])
-        found = live_lines(k, findings, sources) if verdict == "send" else []
+        found = live_lines(k, findings, sources, now) if verdict == "send" else []
         if lines or found or asked or prefs["briefing_all_clear"]:
             quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
-            text = "\n".join([quiet, *tail_lines(k, sources)]) if asked and not (lines or found) \
-                else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources)))
+            text = "\n".join([quiet, *tail_lines(k, sources, now)]) if asked and not (lines or found) \
+                else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)))
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None,
                         cited=[f["ref"] for f in findings if f.get("ref")])
         close(k, key, now, notice=out.get("notice"))

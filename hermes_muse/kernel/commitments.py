@@ -414,17 +414,24 @@ def _same(what):
     return " ".join(str(what or "").casefold().split())
 
 
-def similar(k, what, due_at, tz):
-    """The open commitment that is the same reminder: same normalized `what` and the same local day (both undated counts)."""
+def similar(k, what, due_at, timed, tz):
+    """The open commitment that is the same reminder: same normalized `what`, the same local day (both undated counts) and either
+    both untimed or due times within a minute, so "Call the bank" at 14:30 and at 16:00 are two reminders."""
     day = lambda t: None if t is None else datetime.fromtimestamp(t, tz).date()  # noqa: E731
+
+    def alike(p):
+        if day(p.get("due_at")) != day(due_at):
+            return False
+        return abs(p["due_at"] - due_at) <= 60 if p.get("timed") and timed else not p.get("timed") and not timed
     return next((e for e in k.store.query("commitment", state="open")
-                 if _same(e["payload"].get("what")) == _same(what) and day(e["payload"].get("due_at")) == day(due_at)), None)
+                 if _same(e["payload"].get("what")) == _same(what) and alike(e["payload"])), None)
 
 
-def confirm(p, tz):
-    """A plain-words line for the user: what and when, never an id."""
+def confirm(p, tz, now):
+    """A plain-words line for the user: what and when (with the year when it is not this one), never an id."""
     at = datetime.fromtimestamp(p["due_at"], tz) if p.get("due_at") is not None else None
-    when = f" on {at:%a} {at.day} {at:%b}" + (f" at {at:%H:%M}" if p.get("timed") else "") if at else ""
+    year = f" {at.year}" if at and at.year != datetime.fromtimestamp(now, tz).year else ""
+    when = f" on {at:%a} {at.day} {at:%b}{year}" + (f" at {at:%H:%M}" if p.get("timed") else "") if at else ""
     every = (p.get("repeat") or {}).get("every")
     return f"{p.get('what')}{when}" + (f", repeating ({every})" if every else "")
 

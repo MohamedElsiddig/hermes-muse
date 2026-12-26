@@ -345,8 +345,10 @@ def _long(day):
     return f"{day.strftime('%A')} {day.day} {day.strftime('%b')} {day.year}"
 
 
-def long_day(iso):
-    return _long(date.fromisoformat(iso))
+def plain_day(iso, today):
+    """A date in words, with the year only when it is not this one."""
+    day = date.fromisoformat(iso)
+    return _short(day) + (f" {day.year}" if day.year != today.year else "")
 
 
 def facts(p, today):

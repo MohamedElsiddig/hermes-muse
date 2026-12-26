@@ -376,7 +376,7 @@ def due(k, now):
             key = keys.briefing_notice_key(day, name)
             if one(k.store, "notice", key) is not None:
                 continue
-            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k)]), refs, now, start)
+            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)]), refs, now, start)
             if not e.get("existing"):
                 n += 1
                 if rowkey in rows(k):  # a live slot that went out without its run

@@ -243,8 +243,10 @@ def known(k):
     ok = claims.offerable(k)
     newest = sorted((e for e in k.store.query("claim", state="active") if e["payload"].get("source_type") == "user_stated" and ok(e) is True),
                     key=lambda e: (-(e["payload"].get("stated_at") or 0), e["id"]))[:KNOWN_CLAIMS]
-    dated = [e for e in k.store.query("annual_date", state="active") if ok({"payload": {"subject": e["payload"].get("label")}}) is True][:KNOWN_DATES]
-    subs = [e for e in subscriptions.active(k) if ok({"payload": {"subject": e["payload"].get("name")}}) is True][:KNOWN_DATES]
+    dated = sorted((e for e in k.store.query("annual_date", state="active") if ok({"payload": {"subject": e["payload"].get("label")}}) is True),
+                   key=lambda e: (e["payload"]["label"].casefold(), e["id"]))[:KNOWN_DATES]  # sorted before the cap: the same 20 every time
+    subs = sorted((e for e in subscriptions.active(k) if ok({"payload": {"subject": e["payload"].get("name")}}) is True),
+                  key=lambda e: (e["payload"]["name"].casefold(), e["id"]))[:KNOWN_DATES]
     return {**({"claims": [{"subject": e["payload"]["subject"], "predicate": e["payload"]["predicate"]} for e in newest]} if newest else {}),
             **({"annual_dates": [{"label": e["payload"]["label"], "month_day": f"{e['payload']['month']:02d}-{e['payload']['day']:02d}",
                                   "kind": e["payload"]["kind"]} for e in dated]} if dated else {}),
