@@ -1775,7 +1775,10 @@ def part_v08_offer(base):
     (home / "muse").mkdir(parents=True)
     (home / "config.yaml").write_text("timezone: UTC\nplugins:\n  enabled: [hermes-muse]\n")
     SessionDB(db_path=home / "state.db").close()
-    now = time.time()
+    # noon UTC (the profile zone) of the latest such day not in the future: this part takes about ten 700 s steps and "due today" is a
+    # calendar-day test, so a real clock near midnight UTC used to roll the day over mid-part
+    now = time.time() // 86400 * 86400 + 12 * 3600
+    now -= 86400 if now > time.time() else 0
     with closing(sqlite3.connect(home / "state.db")) as db, db:
         db.executemany("INSERT INTO sessions (id, source, chat_type, title, started_at) VALUES (?,?,?,?,0)",
                        [("owner", "cli", "dm", "Chat", ), ("cron-s", "cron", "dm", "Cron"), ("group-s", "telegram", "group", "Group")])
