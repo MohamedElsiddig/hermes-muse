@@ -1407,6 +1407,29 @@ def part_goal_done(base):
         both = ctx("I need to renew the synthetic photos license next week, the archive is done")
         check("goal check: it yields to the reminder offer in the same turn (one clarify per turn)",
               "[Muse reminder offer]" in both and "[Muse goal check]" not in both, both[-300:])
+
+        billing = goal("Reconcile the synthetic billing export")
+        casual = ctx("billing is sorted for now")
+        check("goal check: one shared word is not enough, even for a goal born in this conversation, and nothing is marked",
+              "[Muse goal check]" not in casual and billing not in (k.store.meta("goal_done_offers") or {}), casual[-150:])
+        engine = goal("Tune the synthetic engine")
+        blocker = sqlite3.connect(k.store.path, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")
+        try:
+            busy = ctx("the synthetic engine is tuned, done")
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+        check("goal check: a busy Store writes no mark and so adds no line, and the next turn asks",
+              "[Muse goal check]" not in busy and engine not in (k.store.meta("goal_done_offers") or {})
+              and "[Muse goal check]" in ctx("the synthetic engine is tuned, done"), busy[-150:])
+        trophy = goal("Polish the synthetic trophy")
+        k.store.set_meta("goal_done_offers", {**{f"g-old-{n}": {"at": now - 10 * D + n, "activity": 1.0} for n in range(205)},
+                                              "g-stale": {"at": now - 15 * D, "activity": 1.0}})
+        ctx("the synthetic trophy is polished, done")
+        marks = k.store.meta("goal_done_offers")
+        check("goal check: meta drops entries older than 14 days and keeps the newest 200, the new mark among them",
+              "g-stale" not in marks and len(marks) == 200 and trophy in marks and "g-old-0" not in marks, len(marks))
     finally:
         os.environ.update(saved)
 

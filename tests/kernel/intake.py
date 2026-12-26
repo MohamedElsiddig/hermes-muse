@@ -1141,4 +1141,26 @@ def part_proposal_turn(base):
           props and all("turn" in p for p in props) and all("turn" not in i for i in stored)
           and all(k.store.query("signal", natural_key=p["ref"])[0]["payload"].get("proposed_at") for p in props),
           {"props": [(p["ref"], "turn" in p) for p in props], "turns": ["turn" in i for i in stored]})
+    # a reply longer than one host page: the proposal keeps its real end, and a failing second read drops the turn
+    big = host.add("chat4", "user", "please run the long synthetic job", T0 - H + 6)
+    host.add("chat4", "assistant", "START-OF-REPLY " + "Synthetic progress line. " * 700 + "FINAL: the long synthetic job failed at step 9.", T0 - H + 7)
+    k.tick()
+    intake.dispose(k, big, "saved", ["a task"], "new", T0)
+    long_item = next(i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["ref"] == big)
+    check("N7 a reply longer than one host page keeps its real end in the proposal, not the end of the first page",
+          long_item["turn"].endswith("failed at step 9.") and "START-OF-REPLY" not in long_item["turn"], long_item["turn"][-80:])
+    first = k.adapter.sessions.read
+    k.adapter.sessions.read = lambda ref, offset=0, *a, **kw: first(ref, offset, *a, **kw) if offset == 0 else {"available": False}
+    cut = next(i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["ref"] == big)
+    k.adapter.sessions.read = first
+    check("N7 when the second read of a long turn fails the proposal has no turn", "turn" not in cut, None)
+    # forgetting a signal blanks its excerpt and turn in an issued nightly packet
+    packet = k.build_packet("nightly")
+    sig = next(i for i in packet["items"] if i["kind"] == "signal")
+    records.forget(k, k.store.query("signal", natural_key=sig["ref"])[0], now=T0)
+    held = next(i for i in k.store.get(packet["id"])["payload"]["items"] if i["ref"] == sig["ref"])
+    others = [i for i in k.store.get(packet["id"])["payload"]["items"] if i["kind"] == "signal" and i["ref"] != sig["ref"]]
+    check("N7 forgetting a signal blanks its excerpt and turn in an issued nightly packet and leaves the other proposals",
+          "turn" in sig and "turn" in held and held["turn"] == "" and held["excerpt"] == ""
+          and all(o.get("excerpt") for o in others), {"held": held, "others": len(others)})
     return k
