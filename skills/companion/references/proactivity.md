@@ -159,6 +159,13 @@ drafts one ordinary-priority `tell` notice under topic `muse-commitment-suggesti
 (project) asking whether to record it, respecting quiet hours and daily budgets. Patrol neither re-checks nor
 reuses these topics.
 
+Routine suggestions (the `routines` preference, on by default) come from code, not from a message: a reminder the user
+keeps setting by hand at a regular rhythm, or date-only reminders they keep moving to the same hour. They use the same
+topic and the same pending line. Ask in your own words with a native clarify (Yes -> `useful`, No -> `not_useful`); say what
+you noticed and what would change ("monthly on the 1st", "18:00 for reminders with only a date"), never an id. A yes makes
+the reminder repeat or sets the hour; nothing changes without it. At most one offer a week, a no is final for that habit,
+two no's pause offers for 30 days. Do not suggest routines yourself from one or two repeats; the code counts them.
+
 Annual dates (birthdays, anniversaries, renewals and deadlines) the user states in private messages are captured
 by intake with a month and day; code drafts ordinary-priority `tell` reminders under topic `muse-dates` 14/1/0
 days ahead for birthdays and anniversaries, or 7/1/0 days ahead for renewals and deadlines (Feb 29 falls on Feb 28
