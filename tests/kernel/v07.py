@@ -183,8 +183,10 @@ def part_v07_scaffold(base):
         {"title": "Your diagnosis results", "upstream_id": "c", "event": event, "reply": reply},
         {"title": "Quarterly numbers", "upstream_id": "d", "event": event, "reply": reply}], now=T0)
     flags = [("event" in i, "reply" in i) for i in k6.store.get(p6["id"])["payload"]["observed"]]
-    check("v07 a Sensitive person in the title or reply name, or a sensitive word, keeps the item without its extras",
-          flags == [(False, False), (True, False), (False, False), (True, True)], flags)
+    check("v07 a Sensitive person in the title or reply name keeps the item without its extras; a sensitive word does too, except an event (1.0.23, kept flagged)",
+          flags == [(False, False), (True, False), (True, False), (True, True)]
+          and k6.store.get(p6["id"])["payload"]["observed"][2]["event"].get("sensitive") is True
+          and "sensitive" not in k6.store.get(p6["id"])["payload"]["observed"][3]["event"], flags)
     k7, p7 = with_prefs("unlisted", meeting_prep=True)
     (k7.home / "muse" / "memory").mkdir(parents=True)
     (k7.home / "muse" / "memory" / "people").write_text("not a directory", encoding="utf-8")
@@ -1024,7 +1026,8 @@ def part_v07_meetings(base):
     (page / "secretia.md").write_text("# Secretia Voss\nSensitive: yes\n", encoding="utf-8")
     see(k2, title="Diagnosis results review", eid="xsensitive")
     see(k2, title="Sync with Secretia Voss", eid="xpage")
-    check("F1 a sensitive word, or a person on a Sensitive page, in the title: no row is kept", rows(k2) == [], rows(k2))
+    check("F1 a person on a Sensitive page in the title: no row is kept; a sensitive word: a row kept only flagged (1.0.23), seen by no reader but the private pack",
+          [r["payload"]["title"] for r in rows(k2)] == ["Diagnosis results review"] and rows(k2)[0]["payload"].get("sensitive") is True, rows(k2))
 
     # -- D27: who is important --------------------------------------------------------------------
     base_p = {"response": "accepted", "external": 0, "start": 0, "end": 30 * 60, "override": None, "recurring": False}

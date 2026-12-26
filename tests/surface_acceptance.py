@@ -2266,8 +2266,36 @@ def main():
         part_subscription_discovery(Path(tmp) / "j")
         part_subscription_discovery_chat(Path(tmp) / "k")
         part_v0115_chat(Path(tmp) / "l")
+        part_v0123_anchor(Path(tmp) / "m")
     print("RESULT", "FAIL " + ",".join(FAILED) if FAILED else "PASS")
     sys.exit(1 if FAILED else 0)
+
+
+def part_v0123_anchor(base):
+    """1.0.23 on the model surface: a reminder the user accepts in chat on a private sensitive appointment pack is private (code-derived from the
+    anchoring notice), one on an ordinary pack is not."""
+    from hermes_muse.kernel import companion, notifier
+    host = Host(lambda: T0)
+    k = Kernel(make_home(base, {}), adapter=host, clock=lambda: T0)
+    ui = s.Surface(k)
+    turn = {"ref": "chat:1", "text": "Remind me 1 hour before", "machinery": False}
+    host.sessions.live_turn = lambda session_id: turn
+
+    def pack(key, **extra):
+        return notifier.draft(k, text="Your 3 PM: leave by 2.", priority="ordinary", title="t", topic=notifier.MEETING_TOPIC, kind="tell", notice_key=key,
+                              evidence=["x"], extra={"meeting": "prep", "pack": "meeting", "offers": True, **extra}, now=T0)["id"]
+
+    def accept(nid, ref, what):
+        turn["ref"] = ref
+        with k.store.atomic():
+            k.store.set_meta(companion.BRIEFING_ANCHORS, {nid: {"at": T0 - 60, "session": "chat", "used": 0}})
+        got = ui.handle("muse_manage", {"action": "commitment_create", "data": {"what": what, "quote": "Yes", "due_at": "2026-10-29T14:00:00", "kind": "reminder"}}, MAIN_CALL)
+        return k.store.get(got["result"]["id"])["payload"] if got["ok"] else got
+
+    plain = accept(pack("meeting:plain"), "chat:1", "Leave for the meeting")
+    secret = accept(pack("meeting:secret", private=True, sensitive=True), "chat:2", "Leave for the visit")
+    check("1.0.23 anchor: the reminder accepted on a sensitive private pack is private; on an ordinary pack it is not",
+          secret.get("private") is True and "private" not in plain and plain["origin"] == secret["origin"] == "briefing", [plain, secret])
 
 
 def part_v0115_chat(base):
