@@ -279,7 +279,7 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
         seen = {n: v for n, v in (k.store.meta(BRIEFING_ANCHORS) or {}).items() if now - v["at"] < OFFER_TTL}
         if found[0]["id"] in seen:
             return None
-        seen[found[0]["id"]] = {"at": now, "session": session_id, "used": 0}
+        seen[found[0]["id"]] = {"at": now, "session": session_id, "used": BRIEFING_USES if top.get("after") else 0}  # an after-question is never a Briefing anchor
         k.store.set_meta(BRIEFING_ANCHORS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
     return line
 
@@ -626,6 +626,7 @@ TEMPLATE_REVISIONS = (
     "d4cf87b13dde5890b8b0bb156359d8c886f20ed1011a5451bc96a00659b70869",  # 1.0.3 (subscriptions keys)
     "c6549be02bb55b70742ba43056970d38862d0d0546356d96482e526f785e18be",  # 1.0.5 (subscription_discovery)
     "6dd8ec6644709974cd448456abaf58821239f8066a24cc13bcd0fafb8df5f8ef",  # 1.0.20 (routines)
+    "54b8b2f65e639208296ded1373e754ea4357ddde418d2cc0ca71b10ae385bcea",  # 1.0.22 (after-event question wording)
 )
 
 

@@ -123,7 +123,7 @@ MAIN = {  # action: (kind, summary, data schema)
                                               every_hours=count(1, 168), above=nullable({"type": "number"}), below=nullable({"type": "number"}))},
                         calendar_guard={**BOOL, "description": "true adds a Calendar line to the evening Briefing (the morning one without an evening slot) naming tomorrow's overlapping meetings, long runs without a break and an important meeting with under 15 minutes to prepare; suggestions only, nothing in your calendar is changed (needs a calendar source)"},
                         meeting_prep={**BOOL, "description": "true lets the patrol prepare a short file shortly before an important meeting (needs a calendar source; sent as one notice)"},
-                        meeting_capture={**BOOL, "description": "true sends one short note after an important or prepared meeting asking for action items; your reply is handled like any message"},
+                        meeting_capture={**BOOL, "description": "true asks one short question after an important or prepared meeting, an in-person event or a trip's return (All good, Need a follow-up, Not now buttons); Need a follow-up sets a reminder for tomorrow"},
                         reply_debt={**BOOL, "description": "true lists mail threads where you owe a reply, or are owed one, for 3 or more days in the daily brief and weekly report (never one notice per thread)"},
                         runway={**BOOL, "description": "true sends one nudge 7 days and one 2 days before an open goal's deadline or a dated commitment"},
                         interactive={**BOOL, "description": "true (default) prepares due reminders, open loops and dates with one read-only check before they go, and lets a reply to a delivery in a messaging chat continue as a conversation; false sends the plain text as before"},
@@ -412,7 +412,7 @@ def row(e):
 
 
 REMAINS = ("Messages already delivered to a chat, the original conversation, and anything written from it elsewhere "
-           "(such as a goal, a note or a reminder you accepted) are not removed.")
+           "(such as a goal, a note or a reminder you accepted) are not removed. A follow-up reminder you renamed after an event question stays.")
 
 
 class Surface:

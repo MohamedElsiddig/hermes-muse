@@ -171,6 +171,7 @@ def tick(k, now):
                                kind="tell", evidence=[row["id"]], expires=expires, extra=extra, now=now)
                 handled += 1
         p = row["payload"]
+        # shortcut: two return rows of one trip (separate mails) are asked twice, no trip key exists; upgrade when `dated` keeps one
         if p["type"] == "return" and p["at"] + AFTER_FROM <= now < p["at"] + AFTER_UNTIL:
             key = keys.dated_notice_key(row["id"], "after")
             with k.store.atomic():

@@ -1071,7 +1071,7 @@ function museFieldHint(name, schema) {
 // page checks a command with the patterns the server uses; the server still validates every write.
 const MUSE_FEATURES = [
   ['meeting_prep', 'Meeting prep', 'Before an important meeting, one notice with a short prep file.'],
-  ['meeting_capture', 'After-meeting note', 'After an important meeting, Muse asks for the action items.'],
+  ['meeting_capture', 'After-event question', 'After an important meeting, an in-person event or a trip, Muse asks how it went, with buttons; Need a follow-up sets a reminder for tomorrow.'],
   ['reply_debt', 'Reply tracking', 'Mail you owe or are owed a reply on for 3+ days shows in the Briefing.'],
   ['runway', 'Deadline runway', 'A nudge 7 days and 2 days before a goal or dated commitment is due.'],
   ['drafts', 'Draft replies', 'A notice may include a reply draft. Nothing is sent until you say “send” in chat.'],

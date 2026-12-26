@@ -39,7 +39,7 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
             if not choice or note:
                 raise ValueError("a notice with offers is answered with choice, one of its labels")
             result = offers.take(k, e["id"], choice, now)
-            made = next((t["commitment"] for t in k.store.get(e["id"])["payload"].get("taken") or () if t["label"] == choice and t.get("commitment")), None)
+            made = next((t["commitment"] for t in k.store.get(e["id"])["payload"].get("taken") or () if t["label"] == choice and t["result"] == "set"), None)
             return {"result": result, "id": e["id"], "state": "sent", **({"reminder": made} if made and p.get("after") else {})}
         if e["kind"] != "notice" or p.get("kind") != "ask" or e["state"] != "sent":
             raise ValueError("value=answered applies only to a sent question notice (kind=ask, state=sent)")
@@ -130,10 +130,11 @@ def _forget_drawn(k, ref, now, said=""):
         return (ref in (p.get("evidence") or ()) or p.get("interest_id") == ref
                 or bool(said) and p.get("topic") == notifier.BRIEF_TOPIC and said in notifier.text_of(p))
     notices = [n for n in k.store.query("notice") if drawn(n["payload"])]
-    for n in notices:  # the follow-up reminder an after-event question made names the event
+    for n in notices:  # the follow-up reminder an after-event question made goes too, while it still names the event (a renamed one stays)
+        title = next((i["args"]["what"].split('"')[1] for i in n["payload"].get("offer_items") or () if i.get("fixed")), None) if n["payload"].get("after") else None
         for t in n["payload"].get("taken") or ():
-            c = n["payload"].get("after") and t.get("commitment") and k.store.get(t["commitment"])
-            if c and not c["payload"].get("forgotten"):
+            c = title and t.get("commitment") and k.store.get(t["commitment"])
+            if c and not c["payload"].get("forgotten") and title.lower() in c["payload"]["what"].lower():
                 _forget_commitment(k, c, now)
     recheck.forget_notices(k, notices, now)
     checkins.scrub(k, {ref, *(n["id"] for n in notices)}, now)

@@ -267,6 +267,7 @@ def tick(k, now):
     if not ended:
         return 0
     prefs, handled, visible = preferences(k.home), 0, None
+    ended.sort(key=lambda e: (not (important(e["payload"]) or e["payload"]["prep_notice"] not in (None, "skipped")), e["payload"]["end"]))  # important first under the daily cap
     for candidate in ended:
         with k.store.atomic():
             e = k.store.get(candidate["id"])
