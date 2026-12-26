@@ -91,7 +91,10 @@ def _offer(k, pattern_text, fields, now):
 
 def tick(k, now):
     """Tick step: at most one new routine offer (see the module doc); returns how many it made."""
-    prefs = preferences(k.home)
+    try:
+        prefs = preferences(k.home)
+    except ValueError:  # invalid preferences hold every notice anyway and Health reports them: no offers, no step error
+        return 0
     if not (prefs["routines"] and prefs["proactive"]):
         return 0
     state, day = (k.store.meta("routines") or {}), datetime.fromtimestamp(now, k.tz()).date().isoformat()
