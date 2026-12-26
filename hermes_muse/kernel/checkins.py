@@ -42,7 +42,7 @@ MISSED_AFTER, KEEP, TRIES = 185 * 60, 3 * D, 2
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
 MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, brief.SOON
 TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
-CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus", "day")  # `hints` (refs and a line each) are scrubbed alongside, never kept
+CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus", "week", "day")  # `hints` (refs and a line each) are scrubbed alongside, never kept
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
 PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC, notifier.SUBSCRIPTIONS_TOPIC, notifier.COMMITMENT_SUGGESTION_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
@@ -172,7 +172,7 @@ def items(k, n, now, offered):
     offerable = claims.offerable(k)
     found = {**gather(k, now), **({"focus": f} if (f := [r for r in brief.focus_rows(k, now) if offerable({"payload": {"subject": r["title"]}})]) else {})}
     tomorrow = (datetime.fromtimestamp(now, k.tz()).date() + timedelta(days=1)).isoformat() if slot == "evening" else None
-    connect = connected(k, slot, now) if slot in DAY_SLOTS else {}
+    connect = connected(k, slot, now, prefs["briefing_weekly"]) if slot in DAY_SLOTS else {}
     context = {"slot": slot, "local_day": local_day(now, k.tz()), "now": datetime.fromtimestamp(now, k.tz()).isoformat(timespec="minutes"),
                **found, **connect, "standing_rules": recheck.standing_rules(k), "max_findings": MAX_FINDINGS, "max_reads": 10, **routes.checkin_context(k),
                **({"tomorrow": tomorrow, "weather_context": bool(prefs.get("weather_context"))} if tomorrow else {})}
@@ -188,20 +188,26 @@ def recent(k, now):
     return rows if all(commitments._cleared(k, {"what": m["text"]}) for m in rows) else []
 
 
-def connected(k, slot, now):
+def connected(k, slot, now, weekday=None):
     """What a morning or evening Briefing may connect (1.0.17): `day` (the veiled timeline: now to +36 h, or tomorrow 00:00 to the day after
     at 12:00), `hints` (sense checks that point, never words) and `recent_user_messages`. Empty parts are left out, so with nothing
-    to connect the packet is what it always was."""
+    to connect the packet is what it always was. On the plan day (`briefing_weekly`) the morning one looks 7 days ahead and adds `week`:
+    the Focus candidates, those that slipped marked (1.0.19)."""
     tz = k.tz()
+    week = []
     if slot == "evening":
         tomorrow = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
         start, end = (local_boundary(datetime.combine(tomorrow, time(h)) + timedelta(days=d), tz).timestamp() for h, d in ((0, 0), (12, 1)))
     else:
-        start, end = now, now + 36 * H
+        plan = slot == "morning" and brief.plan_day(now, tz, weekday)
+        start, end = now, now + (7 * D if plan else 36 * H)
+        if plan:
+            offerable = claims.offerable(k)
+            week = [r for r in brief.plan_rows(k, now, tz, weekday) if offerable({"payload": {"subject": r["title"]}})]
     found = daymod.context(k, start, end, now)
-    if not (found["rows"] or found["hints"]):  # messages only help connect something: an empty day is the packet it always was
+    if not (found["rows"] or found["hints"] or week):  # messages only help connect something: an empty day is the packet it always was
         return {}
-    return {name: v for name, v in (("day", found["rows"]), ("hints", found["hints"]), ("recent_user_messages", recent(k, now))) if v}
+    return {name: v for name, v in (("day", found["rows"]), ("hints", found["hints"]), ("week", week), ("recent_user_messages", recent(k, now))) if v}
 
 
 def offered(k, packet_items, now):

@@ -35,8 +35,13 @@ def weekly(k, now):
         for e in k.store.query(kind, since=now - WEEK):
             week.setdefault(kind, {}).setdefault(e["state"], 0)
             week[kind][e["state"]] += 1
+    try:
+        planned = preferences(k.home)["briefing_weekly"] is not None  # the plan day's Briefing already says what was done for them
+    except ValueError:  # invalid preferences hold every notice anyway: the note is what it always was
+        planned = False
     return {"health": health.summary(k.home), "last_7_days": week, "assignments": assignments.week(k.store, now - WEEK),
-            "opportunities": opportunities.open_list(k.store, 5), **({"replies": owed} if (owed := replies.week(k, now)) else {})}
+            "opportunities": opportunities.open_list(k.store, 5), **({"replies": owed} if (owed := replies.week(k, now)) else {}),
+            **({"plan_in_briefing": True} if planned else {})}
 
 
 def watch(k, key):

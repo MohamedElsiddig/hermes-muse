@@ -18,7 +18,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, subscriptions, suggestions, why
+from .kernel import assignments, brief, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, subscriptions, suggestions, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -169,8 +169,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL,
                         reset_learning=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not.",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting"), id=ID,
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3).",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting", "focus"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered", "start", "hide", "undo", "send", "edit"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat. A past or over-a-year due_at is refused: ask the user. Tell the user the result's `confirm` line, never an id.",
@@ -548,6 +548,8 @@ class Surface:
                 **({"paused_jobs": paused} if pause else {})}
 
     def muse_manage_feedback(self, d, call):
+        if d["kind"] == "focus":
+            return brief.pick(self.k, d["id"], d["value"], self.now())
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),
                                 session_id=(call or {}).get("session_id"))
 
@@ -562,7 +564,7 @@ class Surface:
         before = companion.offered(self.k, call.get("session_id"), self.now())  # the message a "Want a reminder?" was asked for
         brief = anchor and not before and companion.briefing_anchor(self.k, call.get("session_id"), self.now())
         if brief and not intake.own_words(turn["text"], said):  # accepting an offer of a delivered Briefing: a bare yes or the choice label picked; no quote is kept
-            return {**turn, "ref": f"briefing-{brief['notice'].split(':')[-1]}-{brief['n']}", "quote": None, "briefing": brief["notice"]}
+            return {**turn, "ref": f"briefing-{brief['notice'].split(':')[-1]}-{brief['n']}", "quote": None, "briefing": brief["notice"], "origin": brief["origin"]}
         if anchor and commitments.bare(said):  # a bare "Yes" is no quote: the row anchors to the offered message, else to this turn
             return {**(before or turn), "quote": None}
         if intake.own_words(turn["text"], said):
@@ -594,9 +596,9 @@ class Surface:
                             "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
         e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what=d["what"], quote=turn.get("quote", d["quote"]), due_at=due,
                             timed=timed, extra=commitments.extras(d, due, self.k.tz()),
-                            origin="briefing" if turn.get("briefing") else "chat", now=self.now())
+                            origin=turn.get("origin", "chat"), now=self.now())
         if turn.get("briefing") and not before:
-            companion.briefing_used(self.k, turn["briefing"])
+            companion.briefing_used(self.k, turn["briefing"], turn["origin"])
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
                 "repeat": (e["payload"].get("repeat") or {}).get("every"),
                 "confirm": commitments.confirm(e["payload"], self.k.tz(), self.now()), "tell_user": TELL,

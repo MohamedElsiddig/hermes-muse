@@ -158,11 +158,11 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 
 ### `feedback` (write)
 
-The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not.
+The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3).
 
 | field | | type |
 |---|---|---|
-| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion / open_loop / meeting |
+| `kind` | required | notice / interest / idea / commitment / annual_date / finding / opportunity / suggestion / open_loop / meeting / focus |
 | `id` | required | string; ≤200 chars — an id returned by Muse |
 | `value` | required | useful / not_useful / stop / answered / start / hide / undo / send / edit |
 | `note` |  | string; ≤500 chars |

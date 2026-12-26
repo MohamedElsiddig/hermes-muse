@@ -155,6 +155,23 @@ def _candidates(k, now, overdue):
     return [r for r in dict.fromkeys(refs) if live_focus(k, r)][:CANDIDATES]
 
 
+def _plan(k, now, today):
+    """(meta, overdue) of today's plan: the candidates are written once per plan day however many Briefings are built at once.
+    `ignored` counts the plan days in a row whose Briefing went out and was never answered in the chat (the plan line then shows once)."""
+    overdue = sorted((e for e in k.store.query("commitment", state="open")
+                      if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now and not e["payload"].get("forgotten")),
+                     key=lambda e: (e["payload"]["due_at"], e["id"]))
+    with k.store.atomic():
+        meta = k.store.meta(FOCUS) or {}
+        if meta.get("week") != today.isoformat():
+            cands = _candidates(k, now, overdue)
+            note = one(k.store, "notice", keys.briefing_notice_key(meta["week"], "morning")) if meta.get("week") else None
+            ignored = meta.get("ignored", 0) if not note or note["state"] != "sent" else 0 if (meta.get("chat") or {}).get("turns") else meta.get("ignored", 0) + 1
+            meta = {"week": today.isoformat(), "cands": cands, "refs": cands[:PICKS], "at": now, "ignored": ignored}
+            k.store.set_meta(FOCUS, meta)
+    return meta, overdue
+
+
 def week(k, now, tz, weekday):
     """The Week block of the morning Briefing (F5, code only): on `weekday` (Monday = 0) what was done and slipped in the last 7 days,
     the next 7 days and the numbered Focus candidates, the first PICKS pre-picked (*); on the other days of that week only the
@@ -165,17 +182,9 @@ def week(k, now, tz, weekday):
     if today.weekday() != weekday:
         picks = [live_focus(k, r) for r in meta.get("refs", ())] if now < meta.get("at", 0) + WEEK else []
         return ["Focus: " + "; ".join(p[1] for p in picks if p)] if any(picks) else []
-    overdue = sorted((e for e in k.store.query("commitment", state="open")
-                      if e["payload"].get("due_at") is not None and e["payload"]["due_at"] <= now and not e["payload"].get("forgotten")),
-                     key=lambda e: (e["payload"]["due_at"], e["id"]))
+    meta, overdue = _plan(k, now, today)
     past = [_label(e["payload"].get("title") or "(untitled)") for e in k.store.query("goal", state="active")
             if e["payload"].get("deadline") is not None and e["payload"]["deadline"] <= now]
-    with k.store.atomic():  # one plan per day however many Briefings are built at once
-        meta = k.store.meta(FOCUS) or {}
-        if meta.get("week") != today.isoformat():
-            cands = _candidates(k, now, overdue)
-            meta = {"week": today.isoformat(), "cands": cands, "refs": cands[:PICKS], "at": now}
-            k.store.set_meta(FOCUS, meta)
     focus = [(n, live_focus(k, r)) for n, r in enumerate(meta["cands"], 1)]
     return [*_tally("Done in the last 7 days", _recent(k, "commitment", "done", now) + _recent(k, "goal", "done", now)),
             *_tally("Slipped", _recent(k, "commitment", "expired", now) + [_label(e["payload"].get("what")) for e in overdue] + past),
@@ -220,8 +229,62 @@ def focus_rows(k, now):
     for r in meta.get("refs", ()) if now < meta.get("at", 0) + WEEK else ():
         if (found := live_focus(k, r)) and found[0]["kind"] != "open_loop":
             e, title = found
-            out.append({"ref": f"commitment:{e['id']}" if e["kind"] == "commitment" else e["natural_key"], "title": title})
+            out.append({"ref": _ref(e), "title": title})
     return out
+
+
+def _ref(e):
+    """A Focus entity as a check-in context ref (a commitment `commitment:<id>`, a goal its slug)."""
+    return f"commitment:{e['id']}" if e["kind"] == "commitment" else e["natural_key"]
+
+
+def plan_day(now, tz, weekday):
+    return weekday is not None and datetime.fromtimestamp(now, tz).weekday() == weekday
+
+
+def plan_rows(k, now, tz, weekday):
+    """The plan day's Focus candidates as check-in context rows {ref, title[, slipped]} for the live run (open loops are never offered to a
+    check-in, so they are left out); [] on any other day. It writes the day's plan first, so these are the candidates the notice will show."""
+    if not plan_day(now, tz, weekday):
+        return []
+    meta, overdue = _plan(k, now, datetime.fromtimestamp(now, tz).date())
+    late = {e["id"] for e in overdue}
+    out = []
+    for r in meta["cands"]:
+        if (found := live_focus(k, r)) and found[0]["kind"] != "open_loop":
+            e, title = found
+            out.append({"ref": _ref(e), "title": title,
+                        **({"slipped": True} if e["id"] in late or e["kind"] == "goal" and (e["payload"].get("deadline") or now + 1) <= now else {})})
+    return out
+
+
+def pick(k, ref, value, now):
+    """feedback(kind=focus): `useful` adds, `stop` removes one of the current plan's candidates (an entity id, with or without its kind prefix)
+    in the Focus picks (at most PICKS). Applied by code in the user's own turn."""
+    if value not in ("useful", "stop"):
+        raise ValueError("value must be useful (focus on it) or stop (take it off the focus) for kind=focus")
+    with k.store.atomic():
+        meta = k.store.meta(FOCUS) or {}
+        if not meta.get("cands") or now >= meta.get("at", 0) + WEEK:
+            raise ValueError("there is no week plan to change; the focus is set from the week plan")
+        found = next((c for c in meta["cands"] if ref in (c, c.split(":", 1)[-1])), None)
+        if not found or not live_focus(k, found):
+            raise ValueError("kind=focus takes one of this week's focus candidates (its id from the week plan line)")
+        refs = [r for r in meta["refs"] if r != found]
+        if value == "useful":
+            if found in meta["refs"]:
+                return {"result": "unchanged", "focus": _titles(k, refs + [found])}
+            if len(refs) >= PICKS:
+                raise ValueError(f"the focus holds at most {PICKS}; take one off first (value=stop)")
+            refs.append(found)
+        elif found not in meta["refs"]:
+            return {"result": "unchanged", "focus": _titles(k, refs)}
+        k.store.set_meta(FOCUS, {**meta, "refs": refs})
+    return {"result": "recorded", "focus": _titles(k, refs)}
+
+
+def _titles(k, refs):
+    return [p[1] for p in (live_focus(k, r) for r in refs) if p]
 
 
 def _calendar(k, now, tz, slot):
