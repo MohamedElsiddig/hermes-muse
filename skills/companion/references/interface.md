@@ -186,7 +186,7 @@ Change an open commitment for the user: done or dropped, or move its due time or
 
 ### `commitment_create` (write)
 
-Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.
+Create a reminder or commitment from what the user said in their current message, e.g. after they answered a reminder offer or asked to be reminded. what is a short subject in your own words (e.g. 'Call the bank; pay the rent'), never the user's request sentence and never their answer; quote keeps their words. A date with no time is date-only: give the date without a time. quote and prepare must be the user's own words from that message (after an image offer with no typed words, quote may be 'image'; it is not stored); the id is returned. Optional prepare is an instruction to carry out when it is due (needs due_at), repeat makes it a series.
 
 | field | | type |
 |---|---|---|
