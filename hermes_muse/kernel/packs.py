@@ -65,7 +65,8 @@ def related(k, title, now):
     except OSError:
         return []
     mine = _words(title)
-    pool = [("message", t["text"]) for t in k.adapter.sessions.user_turns(now - MESSAGES, limit=50) or ()]
+    # shortcut: user_turns is oldest first with the host default cap of 500, so past 500 messages in 3 days the newest are missed; narrow the window if that happens
+    pool = [("message", t["text"]) for t in k.adapter.sessions.user_turns(now - MESSAGES) or ()]
     pool += [("reminder", e["payload"].get("what") or "") for e in k.store.query("commitment", state="open")]
     pool += [("loop", i["what"]) for i in loops.open_list(k)]
     pool += [("thread", e["payload"].get("title") or "") for e in replies.rows(k, now)]
