@@ -277,7 +277,7 @@ def apply(k, i, r, now):
             return {"result": "logged"}
         why = "recheck_deferred"
         # "already handled", or dropping something the user waits for, needs something that really happened
-        awaited = p.get("assignment_id") or p.get("type") == "awaited" or p.get("kind") == "ask"
+        awaited = p.get("assignment_id") or p.get("type") == "awaited" or p.get("kind") == "ask" or p.get("due_soon")
         if verdict == "suppress" and (reason == "already_handled" or awaited) and r.get("delta_ref") not in i["delta"]["delta_refs"]:
             verdict, until, why = "defer", now + TIMEOUT_DEFER, "recheck_uncited"
         if verdict == "suppress":
@@ -366,7 +366,7 @@ def timeouts(k, now):
             continue
         waits = p.get("recheck_defers") or 0
         # shortcut: "awaited" is what the notice says it is; a model could claim it to skip the wait, never a gate
-        if (p.get("type") == "awaited" or p.get("kind") == "ask" or waits >= MAX_DEFERS
+        if (p.get("type") == "awaited" or p.get("kind") == "ask" or p.get("due_soon") or waits >= MAX_DEFERS
                 or e["deadline"] <= sendable(k, p, now + TIMEOUT_DEFER) + UNOFFERED):
             with k.store.atomic():
                 moved = patch(k.store, e["id"], expect=("scheduled",), reason="recheck:fallback", now=now,

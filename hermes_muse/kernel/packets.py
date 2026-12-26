@@ -26,6 +26,7 @@ READ_MAX, READ_TOTAL = 12000, 24000
 OBSERVE_MAX = 50
 SOURCES_DUE = 8  # per patrol packet, least recently checked first, so a longer list rotates
 PATROL_SEEN, SEEN_TTL, SEEN_MAX = "patrol_seen", 7 * D, 2000  # observed hashes {hash: at}; pruned on record
+DUE_LEAD = 2 * H  # a skipped item comes back once this close to its time: sources are read about hourly, patrol runs every 30 min
 JOBS = {  # cron period, packet lease, fixed items per packet (a batch when draining)
     "intake": {"type": "intake", "period": H, "lease": H, "items": 15, "drain": True},
     "patrol": {"type": "patrol", "period": 30 * 60, "lease": 30 * 60, "items": 8},
@@ -699,6 +700,9 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
             at = seen.get(seen_hash(item))
             duplicate = (at is not None and at >= now - SEEN_TTL and not known
                          and annotation.get("do") not in ("dispatch", "forward"))
+            # skipped before its time was near: offered once more inside DUE_LEAD (the submit re-stamps the hash)
+            if duplicate and item["ts"] and 0 < item["ts"] - now <= DUE_LEAD and at < item["ts"] - DUE_LEAD:
+                duplicate, item["due_soon"] = False, True
             if duplicate:
                 item["duplicate"] = True
                 journal.record(k, packet["id"], item["ref"], item, "duplicate", now=now)
@@ -715,7 +719,7 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                 replies.observed(k, item, now)
             if not duplicate:
                 out.append({"ref": item["ref"], "notified": known and {"ref": known["id"], "state": known["state"]},
-                            **annotation})
+                            **annotation, **({"due_soon": True} if item.get("due_soon") else {})})
         patch(k.store, packet["id"], reason="observe", payload={"observed": observed}, now=now)
     return {"source": {"id": source_id, "state": state["state"], "gap": state["payload"].get("gap")}, "items": out,
             **({"rules_error": broken} if broken else {})}

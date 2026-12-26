@@ -369,6 +369,8 @@ def draft(k, *, text, priority="ordinary", title="", upstream_id=None, sources=(
         if origin or model_text:
             payload.update(candidates.fields(payload, contract, now, origin=origin))
             deadline = expires or now + candidates.expiry(payload)
+            if payload.get("due_soon") and observed_at:  # a heads-up for a time: useless once that time has passed
+                deadline, payload["fixed_expiry"] = min(deadline, observed_at + H), True
             told = None if notice_key else candidates.same_event(payload, [
                 e for e in k.store.query("notice", state=LIVE | set(SPENT), since=now - 7 * D) if e["natural_key"] != key])
             if told:  # the same topic about the same thing: a real development is a supersede
@@ -564,6 +566,7 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
         if topic in RESERVED_TOPICS:
             raise ValueError(f"topic {topic!r} is reserved for Muse's own questions and follow-ups")
         notice = dict(text=text, priority=priority or "ordinary", contract=contract, title=item["title"], upstream_id=item.get("upstream_id"),
+                      extra={"due_soon": True} if item.get("due_soon") else None,
                       topic=str(topic or "").strip()[:100], kind=kind, assignment_id=assignment_id,
                       sources=sources, source_id=item.get("source_id"), observed_at=item.get("ts"), evidence=[item["ref"]],
                       origin=origin, options=options, recommendation=recommendation, now=now)
@@ -574,7 +577,7 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
                 card, why = deck.attach(k.store, {"prompt": deck.check(start, text, topic)}, key, contract["development_hash"], now)
                 offered = {"card": why or "attached"}
                 if card:
-                    notice["extra"] = {"card": card}
+                    notice["extra"] = {**(notice["extra"] or {}), "card": card}
             elif send is not None:  # a draft card; a refused one leaves the notice and its file, as deck_full does
                 from . import artifacts, deck
                 try:
@@ -586,7 +589,7 @@ def decide(k, item, verdict, *, text=None, priority=None, topic=None, about=None
                     card, why = None, f"refused: {exc}"
                 offered = {"card": why or "attached"}
                 if card:
-                    notice["extra"] = {"card": card}
+                    notice["extra"] = {**(notice["extra"] or {}), "card": card}
             if prepared is None:
                 e = draft(k, **notice)
             else:

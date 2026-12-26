@@ -27,7 +27,7 @@ def awaited(p):
     scheduled check-in is typed `awaited` only for its place in a bundle: it is not work someone asked for (Check In
     Now is urgent and asked)."""
     return (notifier.category(p) == "assignment" or p.get("type") == "awaited" and notifier.category(p) != "checkin"
-            or p.get("kind") == "ask" and bool(p.get("goal_id") or p.get("assignment_id")))
+            or p.get("kind") == "ask" and bool(p.get("goal_id") or p.get("assignment_id")) or bool(p.get("due_soon")))
 
 
 def exempt(p):

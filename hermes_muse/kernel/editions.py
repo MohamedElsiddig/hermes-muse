@@ -43,7 +43,7 @@ CHANGES = 5
 
 
 def waits(p):
-    return (candidates.learns(p) and p.get("priority") != "urgent" and p.get("type") != "awaited"
+    return (candidates.learns(p) and p.get("priority") != "urgent" and p.get("type") != "awaited" and not p.get("due_soon")
             and not p.get("edition"))  # a delivery retry already had its window
 
 
