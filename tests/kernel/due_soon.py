@@ -61,4 +61,73 @@ def part_due_soon(base):
     got, out = look(T0 + 19 * H, plain, "send", text="Read the memo.", priority="ordinary", topic="work", type="alert", claim="memo")
     q = k.store.get(out[0]["notice"])["payload"] if out else {}
     check("DS5 regression: a plain notice has no due_soon and is not awaited", bool(q) and "due_soon" not in q and not pacing.awaited(q) and not pacing.exempt(q), q.get("state"))
+
+    # DS6-DS9 each get their own profile, so no other notice colours the count or the cooldowns
+    scenes = [0]
+
+    def scene():
+        scenes[0] += 1
+        (base / f"s{scenes[0]}").mkdir()
+        c = [T0]
+        h = make_home(base / f"s{scenes[0]}", {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None})
+        w = Kernel(h, adapter=FakeHost(lambda: c[0]), clock=lambda: c[0])
+
+        def go(now, item, verdict=None, **more):
+            c[0] = now
+            pk = seen(w.build_packet("patrol", now))
+            got = w.observe(pk["id"], "tasks:home", [item], now=now)["items"]
+            out = w.submit(pk["id"], [{"candidate_ref": got[0]["ref"], "verdict": verdict, **more}], now=now) if got and verdict else None
+            return got, out
+        return w, go
+
+    send = dict(priority="ordinary", topic="tasks-due-today", type="alert")
+
+    def heads_up(go, n, hour=20, **more):  # an item skipped at T0, sent 90 minutes before its time (hour hours after T0)
+        item = {"upstream_id": f"u{n}", "title": f"Task {n}", "ts": T0 + hour * H}
+        go(T0, item, "skip")
+        _, out = go(T0 + (hour - 1.5) * H, item, "send", text=f"Task {n} is due soon.", claim=f"task {n}", **{**send, **more})
+        return out[0]["notice"]
+
+    def mark_sent(w, nid, at, **payload):
+        patch(w.store, nid, "sending", reason="test", now=at)
+        patch(w.store, nid, "sent", reason="test", payload={"dispatched_at": at, "sent_at": at, **payload}, now=at)
+
+    # DS6: the topic spoke this morning; the heads-up is still drafted, a plain notice on that topic is not
+    w, go = scene()
+    plain_item = {"upstream_id": "m1", "title": "Morning list", "ts": None}
+    _, out = go(T0, plain_item, "send", text="Today: two tasks.", claim="list", **send)
+    mark_sent(w, out[0]["notice"], T0)
+    n = w.store.get(heads_up(go, 1))
+    _, out = go(T0 + 1, {"upstream_id": "m2", "title": "Another list"}, "send", text="More tasks.", claim="more", **send)
+    check("DS6 same topic sent earlier: a due_soon heads-up is still drafted and exempt, a plain notice is held",
+          n["state"] == "scheduled" and n["payload"]["due_soon"] is True and w.store.get(out[0]["notice"])["state"] == "withdrawn", [n["state"], out])
+
+    # DS7: the user rated the topic not_useful: the heads-up is withdrawn
+    w, go = scene()
+    _, out = go(T0, plain_item, "send", text="Today: two tasks.", claim="list", **send)
+    mark_sent(w, out[0]["notice"], T0, feedback={"value": "not_useful", "at": T0 + 60})
+    n = w.store.get(heads_up(go, 2))
+    check("DS7 topic rated not_useful: the heads-up is withdrawn", n["state"] == "withdrawn", n["state"])
+
+    # DS8: at most 3 a local day keep the exemption; the 4th is drafted, paced, and still short-lived
+    w, go = scene()
+    rows = [w.store.get(heads_up(go, i, hour=13.5 + i / 60, topic=f"t{i}")) for i in range(4)]
+    flags = [bool(r["payload"].get("due_soon")) for r in rows]
+    check("DS8 the 4th due_soon notice of the day is drafted but no longer exempt from pacing",
+          flags == [True, True, True, False] and rows[3]["state"] != "withdrawn" and not pacing.exempt(rows[3]["payload"])
+          and rows[3]["payload"].get("fixed_expiry"), [flags, [r["state"] for r in rows]])
+
+    # DS9: a superseding notice is an ordinary one
+    w, go = scene()
+    old = w.store.get(heads_up(go, 5))
+    new = notifier.supersede(w, old["id"], text="Task 5 moved to 21:00.", evidence=["o1"], now=T0 + 19 * H)
+    check("DS9 a superseded heads-up becomes an ordinary notice", "due_soon" not in new["payload"] and not new["payload"].get("fixed_expiry")
+          and not pacing.exempt(new["payload"]), new["payload"].get("due_soon"))
+
+    # DS10: a ts on local midnight is a dated task, never re-offered
+    w, go = scene()
+    midnight = {"upstream_id": "d1", "title": "File the form", "ts": T0 + 14 * H}  # 00:00 the next day
+    go(T0, midnight, "skip")
+    got, _ = go(midnight["ts"] - 1.5 * H, midnight)
+    check("DS10 a date-only (midnight) task is not re-offered", got == [], got)
     return k
