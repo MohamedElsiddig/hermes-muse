@@ -1320,7 +1320,7 @@ def part_v07_meetings(base):
         kernel_preferences.update(k.home, {name: False}, expected_revision=kernel_preferences.snapshot(k.home)["revision"])
     got = packet(k)
     v061 = {"rules", "sources_registered", "sources_due", "sources_paused", "notified", "recent_user_messages", "send_limit",
-            "blocked_topics", "recent_outcomes"}
+            "blocked_topics", "recent_outcomes", "reads", "routes_note"}  # 1.0.14: a due source brings its reads and note
     stub = SimpleNamespace(items=lambda kk, now: [], around=lambda kk, i: {}, offered=lambda kk, i, now: None, observed=lambda kk, i, now: None)
     with mock.patch.object(packets, "meetings", stub):
         baseline = packets.patrol_items(k, 8, clock[0], set())

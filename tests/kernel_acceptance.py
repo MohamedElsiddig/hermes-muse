@@ -70,6 +70,8 @@ PARTS = (
 
 from kernel.discovery_review import part_subscription_discovery_review  # noqa: E402
 PARTS = (*PARTS, ("subscription_discovery_review", part_subscription_discovery_review))
+from kernel.routes import part_routes  # noqa: E402
+PARTS = (*PARTS, ("routes", part_routes))
 
 
 def main(only=()):
