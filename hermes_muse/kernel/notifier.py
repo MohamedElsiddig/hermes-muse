@@ -77,6 +77,7 @@ DELIVER = "deliver"   # cron key of the owned no-agent job that prints claimed n
 PER_MESSAGE = 5       # notices in one delivered message; the rest go in the next run
 DUE_SOON_DAILY = 3   # heads-ups for a skipped item that pacing and cooldowns let through per local day
 SEPARATOR = "\n\n---\n\n"
+REPLIES = {"yes_no": "Reply yes or no.", "yes_price": "Reply yes, or tell me the right price."}  # a plain-text route has no buttons; cards and chats do
 REPLY_HINT = 'Reply in chat to act on a notice ("done", "snooze 1h", "stop") or ask "What can Muse do?".'
 NOTIFIED = 20         # notified events shown to patrol, newest first
 ARTIFACT_NAME = re.compile(r"[0-9a-f]{16}\.md")
@@ -223,6 +224,7 @@ def reset_learning(store, now):
     """Clear the learned ratings history and stop counting what was ignored or rated before now."""
     with store.atomic():
         store.set_meta("notice_feedback", {})
+        store.set_meta("hint_stats", {})
         store.set_meta(candidates.RESET_AT, now)
 
 
@@ -892,7 +894,8 @@ def message(notices, *, home=None, media_ok=False, deck=True):
     File: line elsewhere. `deck` False (the route is not the user's private surface) leaves out the Start card's reply line.
     shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
     root; the File: fallback covers bot-chat and any route not known to accept media."""
-    text = SEPARATOR.join(render(e["payload"]) + (_card_line(e["payload"]) if deck else "") for e in notices)
+    text = SEPARATOR.join(render(e["payload"]) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES else "")
+                          + (_card_line(e["payload"]) if deck else "") for e in notices)
     if not text:
         return ""
     if any(e["payload"].get("reply_hint") for e in notices):

@@ -1,4 +1,5 @@
-"""The Dashboard Calendar (1.0.4): one read-only function per screen. `month(k, ym, now)` merges what Muse already knows into one list
+"""The Dashboard Calendar (1.0.4): one read-only function per screen. `span` is the merge over a window of local dates (1.0.16: also the
+source of `day.context`); `month(k, ym, now)` merges what Muse already knows into one list
 for a local month: subscription renewals (the only items with money, and the only source of the totals), F10 renewals and trials found
 in mail (hidden when the `renewals` switch is off or an active subscription covers them), open reminders, annual dates and the Goal
 `deadline` of open goals. Nothing is stored and nothing is written; the browser never computes a total, a date or a match.
@@ -13,7 +14,7 @@ from calendar import monthrange
 from datetime import date, datetime
 
 from .. import logos
-from . import dated, dates, goals, subscriptions
+from . import dated, dates, goals, loops, meetings, subscriptions
 from .common import preferences
 from .commitments import next_due
 
@@ -41,8 +42,7 @@ def _lines(by, currencies, default):
     return [{"currency": c, "minor": by.get(c, 0), "text": subscriptions.money(by.get(c, 0), c)} for c in order]
 
 
-def _subscription_items(k, ps_rows, year, month, today):
-    first, after = date(year, month, 1), date(year + (month == 12), month % 12 + 1, 1)
+def _subscription_items(k, ps_rows, first, after, today):
     out = []
     for e in ps_rows:
         p = e["payload"]
@@ -100,16 +100,17 @@ def _reminder_items(k, first, after, now, tz):
     return out
 
 
-def _date_items(k, year, month):
+def _date_items(k, first, after):
     out = []
     for e in k.store.query("annual_date", state="active"):
         p = e["payload"]
         if p.get("forgotten") or p.get("kind") not in dates.LEADS or type(p.get("month")) is not int or type(p.get("day")) is not int:
             continue
-        day = dates.occurrence(year, p["month"], p["day"])
-        if day.month == month:
-            out.append({"id": f"{e['id']}@{day}", "kind": "date", "ref": e["id"], "title": p.get("label") or "(untitled)", "date": day, "time": None,
-                        "state": e["state"], "date_kind": p["kind"], "overdue": False, "actions": ["drop"]})
+        for year in range(first.year, after.year + 1):  # a window may cross a year end
+            day = dates.occurrence(year, p["month"], p["day"])
+            if first <= day < after:
+                out.append({"id": f"{e['id']}@{day}", "kind": "date", "ref": e["id"], "title": p.get("label") or "(untitled)", "date": day, "time": None,
+                            "state": e["state"], "date_kind": p["kind"], "overdue": False, "actions": ["drop"]})
     return out
 
 
@@ -126,19 +127,80 @@ def _goal_items(k, first, after, today, tz):
     return out
 
 
+def _epoch(day, tz):
+    return datetime.combine(day, datetime.min.time(), tz).timestamp()
+
+
+def _meeting_items(k, first, after, tz):
+    """Visible upcoming meetings starting in the window (`at`/`end` are epochs; no attendee names or places are kept)."""
+    visible, lo, hi = meetings._visible(k), _epoch(first, tz), _epoch(after, tz)
+    out = []
+    for e in k.store.query("meeting", state="upcoming"):
+        p = e["payload"]
+        if lo <= p["start"] < hi and visible(p):
+            day, clock = _local(p["start"], tz)
+            out.append({"id": e["id"], "kind": "meeting", "ref": e["id"], "title": p["title"], "date": day, "time": clock, "at": p["start"], "end": p["end"],
+                        "state": e["state"], "overdue": False, "important": meetings.important(p), "prepped": p["prep_notice"] is not None})
+    return out
+
+
+def travel_items(k, first, after, now, tz):
+    """Departures, check-ins, hotel stays and returns (dated rows of the `travel` switch) in the window."""
+    try:
+        rows = dated._rows(k, now) if preferences(k.home)["travel"] else []
+    except ValueError:  # invalid preferences: the rest still shows
+        return []
+    out = []
+    for e in rows:
+        p = e["payload"]
+        day, clock = _local(p["at"], tz)
+        if p["type"] in dated.TYPES["travel"] and first <= day < after:
+            out.append({"id": e["id"], "kind": "travel", "ref": e["id"], "title": p["title"], "date": day, "time": clock, "at": p["at"],
+                        "end": p.get("ends"), "state": e["state"], "overdue": False, "travel": p["type"]})
+    return out
+
+
+def _loop_items(k, first, after, tz):
+    """Open loops whose own check time falls in the window (only those a job run may see)."""
+    shown, lo, hi = loops.shown(k), _epoch(first, tz), _epoch(after, tz)
+    out = []
+    for e in loops.live(k):
+        p = e["payload"]
+        if type(p.get("check_at")) in (int, float) and lo <= p["check_at"] < hi and shown(p):
+            day, clock = _local(p["check_at"], tz)
+            out.append({"id": e["id"], "kind": "loop", "ref": e["id"], "title": p["what"], "date": day, "time": clock, "at": p["check_at"],
+                        "state": e["state"], "overdue": False})
+    return out
+
+
+def span(k, first, after, now, kinds=()):
+    """The unsorted items of the local dates [first, after) (dates still `date` objects, no `group`). `month` is this over one month.
+    `kinds` adds what the Dashboard month does not show: "meeting", "travel", "loop" (those items also carry an epoch `at`)."""
+    tz, today = k.tz(), subscriptions.today_of(k, now)
+    rows = subscriptions.active(k)
+    out = (_subscription_items(k, rows, first, after, today) + _renewal_items(k, [e["payload"] for e in rows], first, after, now, tz)
+           + _reminder_items(k, first, after, now, tz) + _date_items(k, first, after) + _goal_items(k, first, after, today, tz))
+    if "meeting" in kinds:
+        out += _meeting_items(k, first, after, tz)
+    if "travel" in kinds:
+        out += travel_items(k, first, after, now, tz)
+    if "loop" in kinds:
+        out += _loop_items(k, first, after, tz)
+    return out
+
+
 def month(k, text, now):
     """The merged calendar of the local month `text` ("YYYY-MM"): totals of the subscriptions only, every item, and `upcoming` (item
     ids: open goals past their deadline first, then today onward in the current month, the whole month otherwise)."""
     year, mon = parse_month(text)
-    tz, today = k.tz(), subscriptions.today_of(k, now)
+    today = subscriptions.today_of(k, now)
     first, after = date(year, mon, 1), date(year + (mon == 12), mon % 12 + 1, 1)
     rows = subscriptions.active(k)
     ps = [e["payload"] for e in rows]
     default = preferences(k.home)["subscription_currency"]
     label, totals = subscriptions.month_total(ps, year, mon, today)
     currencies = {p["currency"] for p in ps} or {default}
-    items = (_subscription_items(k, rows, year, mon, today) + _renewal_items(k, ps, first, after, now, tz) + _reminder_items(k, first, after, now, tz)
-             + _date_items(k, year, mon) + _goal_items(k, first, after, today, tz))
+    items = span(k, first, after, now)
     for i in items:
         i["group"] = GROUP[i["kind"]]
         i["date"] = i["date"].isoformat()

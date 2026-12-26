@@ -51,6 +51,7 @@ SAY = {
     "prep_fallback:empty": "Sent as the plain reminder: the check found nothing to add", "prep_fallback:job_off": "Sent as the plain reminder: the check-in job is off",
     "prep_fallback:circuit": "Sent as the plain reminder: background jobs are paused for today", "prep_fallback:cap": "Sent as the plain reminder: today's limit of checks is reached",
     "prep_fallback:veiled": "Sent as the plain reminder: it touches a private page", "prep_fallback:claim": "Sent as the plain reminder: the answer claimed something it could not have done",
+    "prep_fallback:facts": "Sent as the plain reminder: the reworded one changed a time, date or amount",
     "prep_fallback:error": "Sent as the plain reminder: the check failed",
 }
 

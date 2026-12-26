@@ -30,7 +30,7 @@ NEEDS_DECISION = ("prepared", "goal", "followup")
 TEXTS = {"claim": 300, "rationale": 300, "novelty_basis": 300, "decision_needed": 200, "urgent_reason": 200}
 FIELDS = ("type", "freshness", "score", *TEXTS)
 STAGES = ("gate", "schedule", "claim", "withdraw", "recheck", "shadow", "editor", "draft", "prepare")
-PREP_WHY = ("timeout", "not_started", "empty", "job_off", "circuit", "cap", "veiled", "claim", "error")  # why a prepared reminder went out as the plain one
+PREP_WHY = ("timeout", "not_started", "empty", "job_off", "circuit", "cap", "veiled", "claim", "facts", "error")  # why a prepared reminder went out as the plain one
 REASONS = (
     "no_evidence", "expired", "duplicate", "below_threshold", "no_decision_value",
     "interest_closed", "learned_quiet", "topic_blocked", "priority_off", "brief_stale",
@@ -245,7 +245,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
     topic = p.get("topic_key") if p.get("topic") != DONE_TOPIC else None  # one code topic for every goal
     loose = p.get("priority") != "urgent" and not p.get("supersedes") and not p.get("deadline_fire")
     offer = p.get("kind") == "ask" or p.get("decision_needed")
-    found, unread, hidden = [], [], []
+    found, unread, hidden, engaged = [], [], [], 0
     free = bool(p.get("due_soon"))  # a heads-up for a time: only the user's rating on the topic holds it
     for e in rows:
         if e["id"] == own:
@@ -261,6 +261,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
             if at := (q.get("card") or {}).get("hidden"):
                 hidden.append(at)
             found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
+            engaged = max(engaged, (q.get("answer") or {}).get("at") or 0)  # E9: an answered question is the user engaging with this topic
             if ignored(e, now, reset, window=float("inf")):
                 unread.append(sent_at(e))
             if offer and q.get("kind") == "ask" and ignored(e, now, reset):  # one unanswered question is enough
@@ -269,7 +270,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
             found.append((sent_at(e) + ENTITY_AFTER, "cooldown_active"))
     if hidden:
         found.append((max(hidden) + HIDDEN_AFTER[min(len(hidden), len(HIDDEN_AFTER)) - 1], "cooldown_active"))
-    if end := topic_pause(unread, rule):
+    if end := topic_pause([t for t in unread if t > engaged], rule):  # what was ignored before the user last answered no longer counts
         found.append((end, "cooldown_active"))
     if loose and not free and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
         end = type_cooldowns(rows, now, reset).get((category(p), p.get("type") or DEFAULT_TYPE))

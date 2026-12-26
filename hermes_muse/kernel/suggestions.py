@@ -145,24 +145,30 @@ def every(p):
     return p["interval_unit"] if p["interval_count"] == 1 else f"{p['interval_count']} {p['interval_unit']}s"
 
 
+def reply_of(p):
+    """How a plain-text route says the question can be answered (`notifier.REPLIES`): the buttons of a card, and the clarify of a chat, need no
+    words; a subscription found in mail without a price needs a typed answer, so it has none."""
+    return None if p.get("source") == "email" and p.get("amount_minor") is None else "yes_price" if p.get("source") == "email" else "yes_no"
+
+
 def notice_text(k, e):
     """Deterministic redacted notice text for one suggestion, clipped to notifier.TEXT_MAX."""
     p = e["payload"]
     if p.get("kind") == "commitment":
         what = one_line(p.get("what"), WHAT_MAX)
         quote = one_line(p.get("quote"), QUOTE_MAX) or what
-        when = (f" on {datetime.fromtimestamp(p['due_at'], k.tz()).strftime('%Y-%m-%d %H:%M')}"
-                if p.get("due_at") is not None else "")
-        return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}? Reply yes or no.'[:notifier.TEXT_MAX]
+        at = datetime.fromtimestamp(p["due_at"], k.tz()) if p.get("due_at") is not None else None
+        when = f" on {at.strftime('%a')} {at.day} {at.strftime('%b')} at {at:%H:%M}" if at else ""  # as a person would say it
+        return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}?'[:notifier.TEXT_MAX]
     if p.get("source") == "email":
         name, seen = one_line(p.get("name"), NAME_MAX), f"every {every(p)}, next on {subscriptions._short(date.fromisoformat(p['next_date']))}"
         if p.get("amount_minor") is None:
-            return f"Want me to track {name}? Your mail shows it renews {seen}. Reply yes and tell me the amount, or no."[:notifier.TEXT_MAX]
+            return f"Want me to track {name}? Your mail shows it renews {seen}. Tell me the amount and I'll add it."[:notifier.TEXT_MAX]
         return (f"Want me to track {name}? Your mail shows {subscriptions.money(p['amount_minor'], p['currency'])} {seen}. "
-                f"Reply yes, or tell me the right price.")[:notifier.TEXT_MAX]
+                f"Is that the right price?")[:notifier.TEXT_MAX]
     if p.get("kind") == "subscription":
         return (f"You mentioned {one_line(p.get('name'), NAME_MAX)} at {subscriptions.money(p['amount_minor'], p['currency'])} per {every(p)}. "
-                f"Want me to track it and remind you before it renews? Reply yes or no.")[:notifier.TEXT_MAX]
+                f"Want me to track it and remind you before it renews?")[:notifier.TEXT_MAX]
     name = one_line(p.get("name"), NAME_MAX)
     summary = one_line(p.get("summary"), SUMMARY_MAX)
     weekday = p.get("weekday")
@@ -176,7 +182,7 @@ def notice_text(k, e):
     if summary and not summary.endswith((".", "!", "?")):
         body += "."
     return (body + f" Want a weekly research brief every {WEEKDAYS[weekday]} at {hour:02d}:00 with cited sources and "
-                   f"one next step? Reply yes or no.")[:notifier.TEXT_MAX]
+                   f"one next step?")[:notifier.TEXT_MAX]
 
 
 def withdraw_notices(k, entity_id, reason, now):
@@ -414,7 +420,7 @@ def due(k, now):
             topic = {"commitment": notifier.COMMITMENT_SUGGESTION_TOPIC, "subscription": notifier.SUBSCRIPTIONS_TOPIC}.get(p.get("kind"), notifier.RESEARCH_TOPIC)
             notifier.draft(k, text=notice_text(k, e), priority="ordinary", title=(p.get("title") or "Suggestion")[:TITLE_MAX],
                            notice_key=keys.suggestion_notice_key(e["id"]), topic=topic, kind="tell",
-                           evidence=[f"suggestion:{e['id']}"], now=now)
+                           evidence=[f"suggestion:{e['id']}"], now=now, extra={"reply": reply_of(p)} if reply_of(p) else None)
             patch(k.store, e["id"], reason="suggestion:notified", payload={"notified_at": now}, now=now)
             handled += 1
     for e in k.store.query("suggestion"):

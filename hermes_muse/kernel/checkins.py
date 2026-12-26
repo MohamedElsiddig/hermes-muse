@@ -23,6 +23,7 @@ taken.
 """
 import json
 import logging
+import re
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
@@ -40,9 +41,9 @@ MISSED_AFTER, KEEP, TRIES = 185 * 60, 3 * D, 2
 NOW_TIMEOUT, NOW_LIFE = 20 * 60, 6 * H
 MAX_FINDINGS, MAX_SOURCES, MAX_ROWS, SOON = 3, 6, 3, brief.SOON
 TOLD, ASK_AGE, PREPARED_AGE = 2 * D, 7 * D, 3 * D
-CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus")
+CONTEXT_LISTS = ("overdue", "soon", "asks", "prepared", "goals", "focus", "day")  # `hints` (refs and a line each) are scrubbed alongside, never kept
 # Prepared notices (v0.9, preference `interactive`): a due code reminder, loop or date is checked once before it goes.
-PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC)
+PREP_TOPICS = (notifier.COMMITMENT_TOPIC, notifier.LOOP_TOPIC, notifier.DATES_TOPIC, notifier.SUBSCRIPTIONS_TOPIC, notifier.COMMITMENT_SUGGESTION_TOPIC)
 NOTICE_PREP_DAILY, NOTICE_COUNTS = 8, "notice_prep_counts"  # its own, lower cap: a commitment's `prepare` keeps all 12 of PREP_DAILY
 PREP_NEAR, PREP_MIN, TAIL = commitments.NOTICE_LEAD, 120, 2  # requested this close to eligibility; messages of context
 
@@ -219,23 +220,26 @@ def scrub(k, refs, now):
         if e["payload"].get("job") == "checkin" and any(i["kind"] == "reminder" and f"commitment:{i['commitment']}" in refs
                                                          for i in e["payload"].get("items") or ()):
             patch(k.store, e["id"], reason="forget", now=now, payload={"items": clipped_items(e["payload"])})
-        if e["payload"].get("job") == "checkin" and any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ())):
+        named = [h for h in context.get("hints", ()) if refs & set(h.get("refs", ()))]
+        if e["payload"].get("job") == "checkin" and (named or any(r.get("ref") in refs for n in CONTEXT_LISTS for r in context.get(n, ()))):
             kept = {n: [r for r in context[n] if r.get("ref") not in refs] if n in CONTEXT_LISTS else context[n] for n in context}
+            if named:  # a hint's line carries titles: one that cites a forgotten ref goes whole
+                kept["hints"] = [h for h in context["hints"] if h not in named]
             # an issued packet remembers the ids (not the words) it lost, so a late answer citing one is dropped, not refused
             gone = sorted({*context.get("gone", ()), *(r["ref"] for n in CONTEXT_LISTS for r in context.get(n, ()) if r.get("ref") in refs)})
             patch(k.store, e["id"], reason="forget", now=now, payload={"context": {
-                **{n: v for n, v in kept.items() if v or n not in CONTEXT_LISTS}, **({"gone": gone} if e["state"] == "issued" else {})}})
+                **{n: v for n, v in kept.items() if v or n not in (*CONTEXT_LISTS, "hints")}, **({"gone": gone} if e["state"] == "issued" else {})}})
 
 
 def live(k, ref):
     """Whether the entity a context `ref` names still exists and is not forgotten: a commitment, a notice or a goal."""
     store = k.store
-    if ref.startswith("commitment:"):
-        e = store.get(ref[len("commitment:"):])
-    elif ref.startswith("notice:"):
-        e = store.get(ref)
+    for prefix in ("commitment:", "annual_date:"):
+        if ref.startswith(prefix):
+            e = store.get(ref[len(prefix):])
+            break
     else:
-        e = next(iter(store.query("goal", natural_key=ref)), None)
+        e = store.get(ref) if ref.startswith("notice:") else next(iter(store.query("goal", natural_key=ref)), None) or store.get(ref)
     return bool(e) and not e["payload"].get("forgotten")
 
 
@@ -526,6 +530,27 @@ def offer_notice(k, i, now):
             patch(k.store, e["id"], reason="prep:offered", now=now, payload={"prep": {**prep, "state": "offered", "tries": prep["tries"] + 1, "offered_at": now, **until}})
 
 
+NUMBER = re.compile(r"\d+(?:[:.,]\d+)*")
+ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def _figures(text):
+    """The numbers of a text as normalized tokens ("09:00" is "9:00"); a full ISO date is checked apart."""
+    return {":".join(str(int(p)) for p in re.split(r"[:.,]", t)) for t in NUMBER.findall(ISO.sub(" ", text))}
+
+
+def facts_kept(code, text):
+    """Whether every time, date and amount of the code text is still in the reworded one: numbers as written (a leading zero is the only slack); an ISO date as itself or as its day and month name. The model words it, code keeps it true.
+    shortcut: a number spelled out ("three hours") or an am/pm time counts as lost, so that notice goes out plain; upgrade if that is common."""
+    low = text.casefold()
+    for day in ISO.findall(code):
+        y, m, d = (int(x) for x in day.split("-"))
+        if day not in text and not (re.search(rf"\b{d}(?:st|nd|rd|th)?\b", low) and 1 <= m <= 12 and MONTHS[m - 1] in low):
+            return False
+    return _figures(code) <= _figures(text)
+
+
 def prepared(k, i, r, now):
     """The check-in run's answer (send or nothing) to one notice item. A `send` replaces the notice text once; nothing, empty,
     a done-claim, a late answer or a notice that is no longer waiting leave the plain text, and nothing is sent twice."""
@@ -554,6 +579,9 @@ def prepared(k, i, r, now):
         elif deck.DONE_CLAIM.search(text):
             _fallback(k, e, "claim", now, blocked)
             out = {"result": "fallback", "why": "claim"}
+        elif not facts_kept(notifier.text_of(e["payload"]), text):
+            _fallback(k, e, "facts", now, blocked)
+            out = {"result": "fallback", "why": "facts"}
         else:
             patch(k.store, e["id"], reason="prep:done", now=now, payload={"text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"}})
             out = {"result": "prepared"}

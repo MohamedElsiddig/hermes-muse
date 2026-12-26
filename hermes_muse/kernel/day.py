@@ -1,0 +1,192 @@
+"""The day context (1.0.16): one bounded, veiled timeline of what Muse knows between two times, and deterministic sense checks over it.
+
+`context(k, start, end, now)` is for job runs only. It merges, through `calendar_view.span`, subscription renewals, renewals and trials from
+mail, reminders (each occurrence of a series), annual dates, goal deadlines, visible meetings and trips into at most 30 rows
+and 4000 characters of redacted titles. The veil is the check-ins': a row that names a Sensitive person or is private is out, and while the people
+pages cannot be read every row is. Refs are the ids `checkins.scrub` and `checkins.live` reach, so forget works.
+
+`hints` are facts for the model, never user text: each is {rule, refs, says}, `says` one plain line, and the model judges them, words
+what it finds itself and may ignore them. A rule offered 10 times in 30 days and never cited is left out for 30 days (`meta.hint_stats`;
+`reset_learning` clears it). Nothing is stored about the timeline itself.
+"""
+import json
+from datetime import datetime, timedelta
+
+from ..host.sessions import redact
+from . import calendar_view, claims, goals, meetings, notifier
+from .common import D, H
+
+ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
+LATE_HOUR, SHORT_GAP, SOON, DEADLINE, IDLE, TRIP = 21, 10 * H, 36 * H, 2, 7, 30 * D
+AWAY_KINDS = ("subscription", "renewal", "reminder", "meeting")  # what "falls while you are away" is about
+STATS, STAT_WINDOW, STAT_OFFERED, STAT_PAUSE = "hint_stats", 30 * D, 10, 30 * D
+RULES = ("short_night", "away", "overlap", "tight", "stacked", "unprepared", "deadline_near")
+
+
+def _line(value, limit=TITLE):
+    return " ".join(redact(str(value or "")).split())[:limit]
+
+
+def _ref(i):
+    prefix = {"reminder": "commitment:", "date": "annual_date:"}.get(i["kind"], "")
+    return prefix + i["ref"]
+
+
+def _gather(k, start, end, now, tz):
+    """The veiled, sorted internal rows of [start, end) plus the trip rows around it (for `away`)."""
+    first = datetime.fromtimestamp(start, tz).date()
+    after = datetime.fromtimestamp(end - 1, tz).date() + timedelta(days=1)
+    ok = claims.offerable(k)
+    visible = lambda i: not claims.sensitive(i["title"]) and ok({"payload": {"subject": i["title"]}}) is True
+    rows = []
+    for i in calendar_view.span(k, first, after, now, ("meeting", "travel")):  # no open loops: a check-in never lists them (T29)
+        at = i.get("at")
+        if at is None and i["time"]:
+            at = datetime.combine(i["date"], datetime.strptime(i["time"], "%H:%M").time(), tz).timestamp()
+        if (at is not None and not start <= at < end) or not visible(i):
+            continue
+        flags = {"timed"} if at is not None else set()
+        flags |= {"important"} if i.get("important") else set()
+        flags |= {"money"} if i["kind"] in ("subscription", "renewal") else set()
+        rows.append({"ref": _ref(i), "kind": i.get("travel") or i["kind"], "title": _line(i["title"]), "at": at, "end": i.get("end"), "day": i["date"],
+                     "flags": flags, "prepped": i.get("prepped"), "src": i})
+    rows.sort(key=lambda r: (r["day"], r["at"] or 0, r["title"].casefold(), r["ref"]))
+    trips = sorted((i for i in calendar_view.travel_items(k, first - timedelta(days=30), after + timedelta(days=30), now, tz) if visible(i)),
+                   key=lambda i: i["at"])
+    return rows, trips
+
+
+def _mark(k, rows, trips, now, tz):
+    """Facts only code knows: `away` (between a departure and its return), whether a departure has a notice, idle days of a goal deadline."""
+    for d in (t for t in trips if t["travel"] == "departure"):
+        back = next((t for t in trips if t["travel"] == "return" and d["at"] < t["at"] <= d["at"] + TRIP), None)
+        if not back:
+            continue
+        for r in rows:
+            if r["kind"] not in AWAY_KINDS:
+                continue
+            inside = d["at"] < r["at"] < back["at"] if r["at"] is not None else d["date"] < r["day"] < back["date"]
+            if inside:
+                r["flags"].add("away")
+                r["trip"] = f"{d['date'].strftime('%a %d %b')} to {back['date'].strftime('%a %d %b')}"
+    if any(r["kind"] == "departure" for r in rows):
+        told = {e for n in k.store.query("notice", since=now - 3 * D) if n["state"] in notifier.LIVE for e in n["payload"].get("evidence") or ()}
+        for r in rows:
+            if r["kind"] == "departure":
+                r["prepped"] = r["ref"] in told
+    for r in rows:
+        if r["kind"] == "goal":
+            try:
+                r["idle"] = (now - goals.activity(goals.read(k.home, r["ref"])[0])) / D
+            except (OSError, ValueError, TypeError):  # an unreadable or missing goal file is no idle claim
+                r["idle"] = None
+
+
+def _clock(t, tz):
+    return datetime.fromtimestamp(t, tz).strftime("%H:%M")
+
+
+def _name(r):
+    return f'"{r["title"][:50]}"'
+
+
+def hints(rows, now, tz, skip=()):
+    """Sense checks over internal rows (see `_gather`), at most 5, as [{rule, refs, says}]. They point; they never word a finding."""
+    found, timed = [], [r for r in rows if r["at"] is not None]
+
+    def add(rule, refs, says):
+        if rule not in skip:
+            found.append({"rule": rule, "refs": list(dict.fromkeys(refs)), "says": says[:240]})
+
+    for a in timed:  # something ends late, then a timed item the next morning under 10 hours on
+        stop = a["end"] or (a["at"] if a["kind"] == "return" else None)
+        if stop and datetime.fromtimestamp(stop, tz).hour >= LATE_HOUR:
+            b = next((b for b in timed if b is not a and stop < b["at"] < stop + SHORT_GAP
+                      and datetime.fromtimestamp(b["at"], tz).date() > datetime.fromtimestamp(stop, tz).date()), None)
+            if b:
+                add("short_night", [a["ref"], b["ref"]], f"{_name(a)} ends {_clock(stop, tz)} and {_name(b)} is at {_clock(b['at'], tz)} the next day: "
+                    f"{int((b['at'] - stop) // H)} hours between")
+    for r in rows:
+        if "away" in r["flags"]:
+            add("away", [r["ref"]], f"{_name(r)} falls on {r['day'].strftime('%a %d %b')}, while the user is away ({r['trip']})")
+    point = [r for r in timed if r["kind"] in ("meeting", "reminder", "departure")]
+    for i, b in enumerate(point):
+        for a in point[:i]:
+            stop = a["end"] or a["at"]
+            if b["at"] < stop and (not b["end"] or min(stop, b["end"]) - b["at"] >= meetings.OVERLAP):
+                add("overlap", [a["ref"], b["ref"]], f"{_name(b)} at {_clock(b['at'], tz)} falls inside {_name(a)} ({_clock(a['at'], tz)}-{_clock(stop, tz)})")
+            elif a["end"] and 0 <= b["at"] - a["end"] < meetings.PREP_GAP and ("important" in b["flags"] or b["kind"] == "reminder"):
+                add("tight", [a["ref"], b["ref"]], f"only {int((b['at'] - a['end']) // 60)} min between {_name(a)} and {_name(b)} at {_clock(b['at'], tz)}")
+    days = {}
+    for r in rows:
+        days.setdefault(r["day"], []).append(r)
+    for day, rs in sorted(days.items()):
+        if len(rs) >= 3 and any("money" in r["flags"] for r in rs):
+            add("stacked", [r["ref"] for r in rs][:6], f"{len(rs)} things on {day.strftime('%a %d %b')}, at least one of them a payment")
+    for r in timed:
+        if r["kind"] in ("meeting", "departure") and r["prepped"] is False and now <= r["at"] <= now + SOON and (r["kind"] == "departure" or "important" in r["flags"]):
+            add("unprepared", [r["ref"]], f"{_name(r)} is at {_clock(r['at'], tz)} on {r['day'].strftime('%a %d %b')} and nothing is prepared for it yet")
+    today = datetime.fromtimestamp(now, tz).date()
+    for r in rows:
+        if r["kind"] == "goal" and 0 <= (r["day"] - today).days <= DEADLINE and (r.get("idle") or 0) >= IDLE:
+            add("deadline_near", [r["ref"]], f"the deadline of {_name(r)} is {r['day'].strftime('%a %d %b')} and there has been no activity for {int(r['idle'])} days")
+    order = {rule: n for n, rule in enumerate(RULES)}
+    return sorted(found, key=lambda h: order[h["rule"]])[:HINTS]
+
+
+def _off(k, now):
+    return {rule for rule, s in (k.store.meta(STATS, {}) or {}).items() if s.get("off_until", 0) > now}
+
+
+def _public(r, tz):
+    at = datetime.fromtimestamp(r["at"], tz).isoformat(timespec="minutes") if r["at"] is not None else r["day"].isoformat()
+    end = {"end": datetime.fromtimestamp(r["end"], tz).isoformat(timespec="minutes")} if r["end"] else {}
+    return {"ref": r["ref"], "kind": r["kind"], "at": at, **end, "title": r["title"], "flags": sorted(r["flags"])}
+
+
+def context(k, start, end, now):
+    """{rows, hints} of the veiled timeline in [start, end) (epoch seconds) for a job run. Rows are the first 30 in time order that fit
+    4000 characters; each hint cites refs that are among them."""
+    tz = k.tz()
+    rows, trips = _gather(k, start, end, now, tz)
+    _mark(k, rows, trips, now, tz)
+    kept, size = [], 0
+    for r in rows[:ROWS]:
+        size += len(json.dumps(_public(r, tz), ensure_ascii=False))
+        if size > CHARS:
+            break
+        kept.append(r)
+    kinds = {r["ref"]: r["kind"] for r in kept}
+    # shortcut: "in_brief" is true for any meeting-to-meeting hint while the Calendar line has something to say, not pair by pair
+    told = meetings.guard(k, start, end) is not None
+    out = []
+    for h in hints(kept, now, tz, _off(k, now)):
+        refs = [x for x in h["refs"] if x in kinds]
+        if refs:
+            out.append({**h, "refs": refs, **({"in_brief": True} if told and h["rule"] in ("overlap", "tight") and {kinds[x] for x in refs} == {"meeting"} else {})})
+    return {"rows": [_public(r, tz) for r in kept], "hints": out}
+
+
+def offered(k, found, now):
+    """A packet carried these hints (call inside its transaction): a rule offered STAT_OFFERED times in 30 days and never cited rests 30 days."""
+    with k.store.atomic():
+        stats = dict(k.store.meta(STATS, {}) or {})
+        for rule in {h["rule"] for h in found}:
+            s = stats.get(rule) or {}
+            if now - s.get("since", 0) > STAT_WINDOW:
+                s = {"since": now, "offered": 0, "cited": 0, "off_until": s.get("off_until", 0)}
+            s = {**s, "offered": s.get("offered", 0) + 1}
+            if s["offered"] >= STAT_OFFERED and not s.get("cited"):
+                s = {"since": now, "offered": 0, "cited": 0, "off_until": now + STAT_PAUSE}
+            stats[rule] = s
+        k.store.set_meta(STATS, stats)
+
+
+def cited(k, found, refs, now):
+    """A run's findings cited `refs`: count it for each rule whose hint shares one."""
+    with k.store.atomic():
+        stats = dict(k.store.meta(STATS, {}) or {})
+        for rule in {h["rule"] for h in found if set(h["refs"]) & set(refs)}:
+            s = stats.get(rule) or {"since": now, "offered": 0, "cited": 0}
+            stats[rule] = {**s, "cited": s.get("cited", 0) + 1}
+        k.store.set_meta(STATS, stats)
