@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.19 — Weekly planning chat with buttons (2026-12-27)
+
 - Weekly planning chat (feat, owner decisions O4 and O6): on the `briefing_weekly` day the morning run looks 7 days ahead and sees the week's focus candidates (the slipped ones marked), and writes up to three things that matter; no new setting. After that Briefing is delivered, for 18 hours or 6 of your own turns a short `[Muse week plan]` line guides the assistant through settling the week with you: at most three questions in all, each one native `clarify` call with buttons ("Not now" first, never typed choices), then your agreed reminders, goals and focus are set with the existing actions and one recap ends it. A button label is accepted as your answer for a reminder (no quote kept, `origin: week_plan`), and `feedback(kind=focus)` (by the number in the plan's list; `useful` or `stop`, at most 3 picked) sets the focus from free talk; "focus 1 4 5" still works. Plans nobody answered on three plan days in a row show the line on the first turn only. With `briefing_weekly` set the weekly note no longer lists what was done for you (it lives in the plan). With the setting off nothing changes.
 
 # 1.0.18 — Ready packs before appointments, trips and bills (2026-12-26)
