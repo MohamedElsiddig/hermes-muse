@@ -853,7 +853,7 @@ def runway(k, now):
             days = int(-(-(due_at - now) // D))
             notifier.draft(k, text=f"Coming up in {days} days ({when}): {p.get('what') or ''}"[:notifier.TEXT_MAX],
                            priority="ordinary", title="Coming up", notice_key=key, topic=notifier.COMMITMENT_TOPIC,
-                           kind="tell", evidence=[f"commitment:{e['id']}"], now=now)
+                           kind="tell", evidence=[f"commitment:{e['id']}"], extra={"private": True} if p.get("private") else None, now=now)
             handled += 1
     return handled
 
