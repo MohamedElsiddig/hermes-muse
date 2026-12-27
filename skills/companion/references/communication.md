@@ -121,9 +121,9 @@ Code records a tap on the ratings card itself (the label you offered as N: Usefu
 
 An offer of your own in a delivery turn (a reminder before a meeting, after a Briefing or heads-up): when the delivery has no `Choices:` line and `ask_to_act`
 exists, ask it with `ask_to_act` (two or three choices of at most 40 characters, e.g. "Remind me at 10:45" · "No thanks"; `then` says what you will record) instead
-of a plain-words question. Several independent offers (a reminder before the POC and one before Gatekeeper): one `ask_to_act` card per offer, each a self-contained question that names its item
+of a plain-words question. Several independent offers (a reminder before the client call and one before the dentist): one `ask_to_act` card per offer, each a self-contained question that names its item
 (identical questions would share one id), at most 3 cards in all per reply, most useful first; the rest in plain words or left for the next turn. If they are really one
-decision, one card ("Both" · "Just the POC" · "Neither") will do. Never more than 3 tap cards in a delivery reply in total, ratings line included.
+decision, one card ("Both" · "Just the call" · "Neither") will do. Never more than 3 tap cards in a delivery reply in total, ratings line included.
 The tap arrives as the user's own turn `[Hermes HQ ask <id>: N]`: map it by the ask id `ask_to_act` returned for that card and act on that item only, in that turn (`commitment_create`, the bare choice label as `quote`;
 Muse accepts it because the turn follows a delivered Briefing or heads-up). A delivery that already carries a `Choices:` line gets no extra offer; a tap on the last of two or more choices (the decline) is never an acceptance; without the tool, ask in plain words.
 

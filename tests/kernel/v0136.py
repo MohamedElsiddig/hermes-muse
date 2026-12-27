@@ -56,7 +56,7 @@ def part_v0136_ratings(base):
     (base / "tap").mkdir()
     host = FakeHost(lambda: NOON)
     k = Kernel(make_home(base / "tap", {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
-    heads = notifier.draft(k, text="Heads-up for tomorrow: POC at 11:00", title="Heads-up for tomorrow", topic="muse-brief",
+    heads = notifier.draft(k, text="Heads-up for tomorrow: client call at 11:00", title="Heads-up for tomorrow", topic="muse-brief",
                            notice_key="briefing:2026-11-05:evening", now=NOON)["id"]
     run_deliver(k, host)
     for execution in host.delivered:
@@ -71,13 +71,13 @@ def part_v0136_ratings(base):
           and companion.offers_line(k, "bot", tap, history, NOON) is not None, None)
     host.sessions.live_turn = lambda sid: {"ref": "chat:tap1", "text": tap, "machinery": False}
     made = Surface(k).handle("muse_manage", {"action": "commitment_create", "data": {
-        "what": "POC", "quote": "Remind me at 10:45", "due_at": "2026-11-06T10:45:00", "kind": "reminder"}}, {"kind": "user", "session_id": "bot"})
+        "what": "Client call", "quote": "Remind me at 10:45", "due_at": "2026-11-06T10:45:00", "kind": "reminder"}}, {"kind": "user", "session_id": "bot"})
     row = k.store.get(made["result"]["id"]) if made.get("ok") else None
     check("1.0.36 tap: commitment_create with the choice label as quote succeeds via briefing_anchor on the tap turn",
           made.get("ok") and made["result"]["result"] == "created" and row["payload"].get("quote") is None, made)
     host.sessions.live_turn = lambda sid: {"ref": "chat:tap2", "text": "[Hermes HQ ask a-5e6f7a8b: 1]", "machinery": False}
     second = Surface(k).handle("muse_manage", {"action": "commitment_create", "data": {
-        "what": "Gatekeeper", "quote": "Remind me at 11:15", "due_at": "2026-11-06T11:15:00", "kind": "reminder"}}, {"kind": "user", "session_id": "bot"})
+        "what": "Dentist", "quote": "Remind me at 11:15", "due_at": "2026-11-06T11:15:00", "kind": "reminder"}}, {"kind": "user", "session_id": "bot"})
     check("1.0.36 tap: a second tap (another offer of the same heads-up) makes its own reminder, not the first returned as existing",
           second.get("ok") and second["result"]["result"] == "created" and second["result"]["id"] != made["result"]["id"]
           and len(k.store.query("commitment")) == 2, second)
@@ -143,7 +143,7 @@ def part_v0136_ratings(base):
     (base / "w2").mkdir()
     host = FakeHost(lambda: NOON)
     k = Kernel(make_home(base / "w2", {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
-    heads = delivered(k, host, text="Heads-up for tomorrow: POC", title="Heads-up for tomorrow", topic="muse-brief", notice_key="briefing:2026-11-05:evening")
+    heads = delivered(k, host, text="Heads-up for tomorrow: client call", title="Heads-up for tomorrow", topic="muse-brief", notice_key="briefing:2026-11-05:evening")
     no = "[Hermes HQ ask a-1a2b3c4d: 2]"
     check("1.0.36 W2: a tap on the last choice of two (No thanks) anchors nothing",
           companion.offers_line(k, "bot", no, convo(k, heads, no, ["Remind me at 10:45", "No thanks"]), NOON) is None
