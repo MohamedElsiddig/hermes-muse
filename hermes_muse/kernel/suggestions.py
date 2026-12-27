@@ -273,6 +273,10 @@ def accept(k, id, *, now, mark=None):
                     raise ValueError("this one needs its amount: ask the user how much it costs, then use subscription_create with their own words as the quote")
                 raw = {f: p[f] for f in ("name", "currency", "interval_count", "interval_unit", "next_date")}
                 raw["amount"] = subscriptions.amount_text(p["amount_minor"], p["currency"])
+                if p.get("source") == "email":  # found on a charge that is paid: if it was left unanswered past that date, roll on
+                    cycle = {"anchor": p["next_date"], "anchor_day": date.fromisoformat(p["next_date"]).day,
+                             **{f: p[f] for f in ("interval_count", "interval_unit")}}
+                    raw["next_date"] = subscriptions.next_on_or_after(cycle, subscriptions.today_of(k, now) + timedelta(days=1)).isoformat()
                 held = one(k.store, "subscription", keys.subscription_key(p["name"], p["currency"], p["interval_count"], p["interval_unit"]))
                 if held and not held["payload"].get("forgotten"):
                     moved = patch(k.store, id, "dismissed", expect=("pending",), reason="suggestion:duplicate_subscription",
@@ -372,7 +376,7 @@ def from_mail(k, hint, ts, now):
         if any(e["payload"].get("source") == "email" for e in pending) or len(pending) >= PENDING_MAX:
             return None
         payload = {"kind": "subscription", "source": "email", "title": name, "name": name, "interval_count": hint["interval_count"],
-                   "interval_unit": hint["interval_unit"], "next_date": subscriptions.next_on_or_after(rule, today).isoformat(),
+                   "interval_unit": hint["interval_unit"], "next_date": subscriptions.next_on_or_after(rule, today + timedelta(days=1)).isoformat(),  # a charge today is paid
                    "signal_ref": None, "created": now, "notified_at": None,
                    **{f: hint[f] for f in ("amount_minor", "currency") if f in hint}}
         return store.create("suggestion", key, payload, now=now, reason="suggestion:mail")

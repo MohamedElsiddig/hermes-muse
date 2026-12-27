@@ -868,6 +868,16 @@ def part_subscription_discovery(base):
     mail(k, pk, "Netflix Premium")
     mail(k, pk, "Netflix")
     check("discovery: mail about a service the user already tracks asks nothing, whatever the wording", len(k.store.query("suggestion")) == 1, len(k.store.query("suggestion")))
+    # 1.0.33: a receipt charged today is paid; its next renewal is the day after today's interval, never today
+    k2, pk2 = world("charged-today")
+    mail(k2, pk2, "Hulu", on=clock[0], amount="9.00", currency="USD")
+    row2 = k2.store.query("suggestion")[0]
+    check("discovery 1.0.33: a receipt charged today proposes next month, not today", row2["payload"]["next_date"] == "2027-01-24", row2["payload"])
+    clock[0] = local(2027, 1, 24)  # unanswered until the proposed renewal day itself
+    records.feedback(k2, k2.store.get(row2["id"]), "useful", now=clock[0])
+    saved = k2.store.query("subscription")
+    check("discovery 1.0.33: accepting it on that day anchors the next renewal in the future", len(saved) == 1 and saved[0]["payload"]["anchor"] == "2027-02-24", saved)
+    clock[0] = local(2026, 12, 24)
 
     # -- a user who says no is never asked about that name again; another name is asked ---------------------
     mail(k, pk, "Spotify", amount="12.99", currency="USD")
