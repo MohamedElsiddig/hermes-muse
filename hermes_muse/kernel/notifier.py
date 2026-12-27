@@ -475,7 +475,7 @@ def schedule(k, e, now, prefs=None):
             return drop(k, e, "shadow", now, stage="shadow")
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
     later = candidates.extended(e, eligible) if eligible > now else None
-    if eligible > now and (later or e["deadline"]) <= eligible:  # held past its own life: say so now, not as a silent ttl at the very minute it opens
+    if p.get("due_soon") and eligible > now and (later or e["deadline"]) <= eligible:  # a heads-up held past its use: say so now, not as a silent ttl at the very minute it opens
         return drop(k, e, "expired", now)
     with k.store.atomic():
         moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),

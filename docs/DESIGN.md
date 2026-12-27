@@ -357,7 +357,7 @@ Past the cap it is drafted and paced like any model notice. Its deadline is at m
 it is an ordinary notice. A hold (quiet hours, a gate) that moves `next_eligible` to or past that deadline (1.0.32) would have let `ttl`
 expire it at the minute it opens, before the deliver run could claim it: `candidates.extended` now gives it `DUE_GRACE` (30 minutes)
 past `next_eligible` while that is within `DUE_LATE` (2 hours) after `ts` (a chore due 06:00 is still worth one line at 07:00), and
-when the time has truly passed `notifier.schedule` withdraws it at once with the logged reason `expired`. Other notices keep their expiry rules, except that one held to or past its own deadline is withdrawn at schedule time with that logged reason.
+when the time has truly passed `notifier.schedule` withdraws it at once with the logged reason `expired`. Other notices keep their expiry rules.
 
 Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
 2000 kept).
