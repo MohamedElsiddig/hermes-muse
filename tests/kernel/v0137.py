@@ -193,6 +193,17 @@ def part_v0137_taps(base):
     late = NOON + deck.LIFE + 60
     check("1.0.37 C: a Send tap after the draft expired grants nothing",
           companion.tap_draft(k, "[Hermes HQ ask a-00000008: 1]", draft_history(trio, "a-00000008", question, 1), late, "s-user") is None and d4 not in (k.store.meta("draft_approvals") or {}), None)
+
+    # -- sweep: a text that has a Choices line never also asks the user to type a reply ------------------------------------------------------
+    k, host = world()
+    plain = {"payload": {"text": "Want a weekly brief?", "reply": "yes_no", "choices": ["Yes", "No"]}}
+    bare = {"payload": {"text": "Want a weekly brief?", "reply": "yes_no"}}
+    check("1.0.37 sweep: a notice with Choices does not also say Reply yes or no; one without still does",
+          "Reply yes or no" not in notifier.message([plain], media_ok=True) and "Choices: Yes" in notifier.message([plain], media_ok=True)
+          and "Reply yes or no" in notifier.message([bare], media_ok=True), notifier.message([plain], media_ok=True))
+    start = {"payload": {"text": "News", "choices": ["Start", "Hide"], "card": {"prompt": "Draft a recap"}}}
+    check("1.0.37 sweep: a Start card with its Start / Hide taps says what Start does and never asks for a typed reply",
+          'Reply "start"' not in notifier.message([start]) and "Start: I will Draft a recap" in notifier.message([start]), notifier.message([start]))
     return k
 
 
