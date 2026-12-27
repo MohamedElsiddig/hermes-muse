@@ -59,7 +59,7 @@ def part_v0127(base):
     e = notes(k)[0] if notes(k) else None
     p = e and e["payload"]
     check("1.0.27 win: one plain line, a tell, ordinary, topic muse-wins, category win, evidence the commitment, two days of life",
-          got == 1 and len(notes(k)) == 1 and p["text"] == 'That\'s "Gym" done 3 times this week.' and p["kind"] == "tell" and p["priority"] == "ordinary"
+          got == 1 and len(notes(k)) == 1 and p["text"] == 'That\'s "Gym" 3 times this week.' and p["kind"] == "tell" and p["priority"] == "ordinary"
           and notifier.category(p) == "win" and p["evidence"] == [f"commitment:{cid}"] and abs(e["deadline"] - (T0 + 2 * D)) < 1 and not p.get("offers"), p and p["text"])
     check("1.0.27 win: it is rateable (the usual Useful / Not useful / Stop) and no button of its own",
           notifier.category(p) not in notifier.CODE_CATEGORIES, None)
@@ -89,7 +89,7 @@ def part_v0127(base):
     cid = series(k, "Piano", every="week", first=-24)
     done(k, cid, 4, 7 * D)
     got = wins.tick(k, clock[0])
-    check("1.0.27 weekly: four weeks running is a win in its own words", got == 1 and notes(k)[0]["payload"]["text"] == 'That\'s "Piano" done 4 weeks running.', notes(k) and notes(k)[0]["payload"]["text"])
+    check("1.0.27 weekly: four weeks running is a win in its own words", got == 1 and notes(k)[0]["payload"]["text"] == 'That\'s "Piano" 4 weeks running.', notes(k) and notes(k)[0]["payload"]["text"])
     k = world()
     cid = series(k, "Piano", every="week", first=-17)
     done(k, cid, 3, 7 * D)
