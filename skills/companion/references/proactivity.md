@@ -308,4 +308,4 @@ readings; a check not read for three times its interval shows in Health as `chec
 
 ## Quiet wins
 
-Once in a while (at most one a week) code sends a plain line when the user kept a daily or weekly reminder going, or finished a goal that had been open two weeks or more (topic `muse-wins`, category `win`). It is code text, so you never write one and the patrol never sees it. If the user answers it, take it lightly: a short thanks back, nothing more, no praise of your own and no summary of their habits. "Not useful" or "stop telling me this" about it is a rating like any other: record it, and it goes quiet for good.
+Once in a while (at most one a week) code sends a plain line when the user kept a daily or weekly reminder going, or finished a goal that had been open two weeks or more (topic `muse-wins`, category `win`). It is code text, so you never write one and the patrol never sees it. If the user answers it, take it lightly: a short thanks back, nothing more, no praise of your own and no summary of their habits. "Not useful" or "stop telling me this" about it is a rating like any other: record it: one Stop or two Not useful pause wins for 30 days.
