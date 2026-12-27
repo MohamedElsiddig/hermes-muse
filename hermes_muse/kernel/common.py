@@ -14,7 +14,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "fade_question": None, "daily_max": 3, "min_gap_minutes": 180, "bundle_max": 3,
                        "proactive": True, "recheck": "off", "shadow": False, "editions": False, "edition_editor": "off",
                        "topic_pause_after": 2, "topic_pause_days": 14, "lookback": False, "ingest": False,
-                       "usage_probe": False, "token_daily_max": None, "native_ui": False, "fence": True, "fence_allow": None,
+                       "usage_probe": False, "token_daily_max": None, "native_ui": False, "weather_context": False, "fence": True, "fence_allow": None,
                        "fence_jobs": {}, "fence_commands": [], "fence_tools": [], "fence_web_jobs": list(fence_rules.WEB_JOBS),
                        "checkin_enabled": False, "checkin_time": "09:00", "checkin_days": "daily", "midday_checkin": False,
                        "midday_time": "13:00", "evening_lookahead": False, "evening_time": "20:30", "checkin_all_clear": False,
@@ -53,7 +53,7 @@ def check_preferences(prefs):
     """Validate effective preferences; raises ValueError on invalid metadata instead of guessing."""
     ranges = (("start_hour", 0, 23), ("end_hour", 0, 24), ("urgent_per_day", 0, 50), ("min_gap_minutes", 0, 1440),
               ("bundle_max", 1, 5), ("topic_pause_after", 0, 10), ("topic_pause_days", 8, 90))
-    bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "checkin_enabled",
+    bools = ("brief", "proactive", "shadow", "editions", "lookback", "ingest", "usage_probe", "native_ui", "weather_context", "checkin_enabled",
              "midday_checkin", "evening_lookahead", "checkin_all_clear", "timed_reminders_quiet_hours",
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
              "keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "routines", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")

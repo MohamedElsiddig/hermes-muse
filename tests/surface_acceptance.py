@@ -56,7 +56,7 @@ def static():
           and all(name in prefs_schema["properties"] for name in s.PREFERENCES_UI)
           and list(fields) == list(s.PREFERENCES_UI)
           and all(fields[name] == prefs_schema["properties"][name] for name in s.PREFERENCES_UI)
-          and not ({"notes", "deliver", "pause_jobs", "fade_question"} & set(fields)),
+          and not ({"notes", "pause_jobs", "reset_learning"} & set(fields)) and {"deliver", "fade_question", "native_ui", "recheck", "goal_fade_days"} <= set(fields),
           {"ui": list(s.PREFERENCES_UI), "brief": prefs_schema["properties"].get("brief")})
 
     def prefs_error(changes):
@@ -69,7 +69,7 @@ def static():
     accepted = [s.check_preferences_changes({"brief": True}),
                 s.check_preferences_changes({"start_hour": 8, "blocked_topics": ["x"]})]
     rejected = {name: prefs_error(changes) for name, changes in {
-        "empty": {}, "notes": {"notes": "x"}, "deliver": {"deliver": "x"}, "pause": {"pause_jobs": True},
+        "empty": {}, "notes": {"notes": "x"}, "fade_q": {"fade_question": "{nope}"}, "pause": {"pause_jobs": True},
         "unknown": {"nope": 1}, "brief_str": {"brief": "yes"}, "hour": {"start_hour": 25}}.items()}
     try:
         s.check_preferences_changes({"notes": "x"})
@@ -79,7 +79,7 @@ def static():
     check("K7 check_preferences_changes validates structured fields, refuses empty, chat-only, unknown and wrong-typed values with field codes",
           accepted == [{"brief": True}, {"start_hour": 8, "blocked_topics": ["x"]}]
           and rejected == {"empty": ("invalid_argument", "body"), "notes": ("invalid_argument", "notes"),
-                           "deliver": ("invalid_argument", "deliver"), "pause": ("invalid_argument", "pause_jobs"),
+                           "fade_q": ("invalid_argument", "fade_question"), "pause": ("invalid_argument", "pause_jobs"),
                            "unknown": ("invalid_argument", "nope"), "brief_str": ("invalid_argument", "brief"),
                            "hour": ("invalid_argument", "start_hour")}
           and "can be changed only in chat" in chat_msg,

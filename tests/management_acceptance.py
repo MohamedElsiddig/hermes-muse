@@ -903,7 +903,7 @@ def main(base):
           and "error" not in prefs and prefs.get("values", {}).get("brief") is False
           and set(prefs.get("values", {})) == set(ui) and set(prefs.get("defaults", {})) == set(ui)
           and set(prefs.get("fields", {})) == set(ui)
-          and not ({"notes", "deliver", "pause_jobs", "fade_question", "goal_fade_days"} & set(prefs.get("values", {})))
+          and not ({"notes", "pause_jobs"} & set(prefs.get("values", {})))
           and not (home_a / "muse" / "state-v2.db").exists(),
           {"status": response.status_code, "body": body})
 
@@ -927,7 +927,7 @@ def main(base):
           and prefs.get("values", {}).get("start_hour") == 8 and prefs.get("values", {}).get("blocked_topics") == ["crypto"]
           and set(prefs.get("values", {})) == set(ui) and set(prefs.get("defaults", {})) == set(ui)
           and prefs.get("defaults", {}).get("brief") is False
-          and not ({"deliver", "goal_fade_days", "feed_brief", "notes"} & set(prefs.get("values", {}))),
+          and not ({"feed_brief", "notes"} & set(prefs.get("values", {}))),
           {"body": body, "seen": seen_profiles})
 
     home_invalid = make_home(base, "profile-invalid", {"start_hour": 99, "brief": "yes"})
@@ -1004,6 +1004,34 @@ def main(base):
               and not (home_w / "muse" / "state-v2.db").exists(),
               {"status": saved.status_code, "header": header_of(home_w), "response": saved_body})
         rev1 = saved_body.get("preferences", {}).get("revision", "")
+        card_on = client.put("/preferences", json={"expected_revision": rev1, "native_ui": True})
+        card_rev = card_on.json().get("preferences", {}).get("revision", "") if card_on.status_code == 200 else ""
+        card_off = client.put("/preferences", json={"expected_revision": card_rev, "native_ui": False})
+        card_bad = client.put("/preferences", json={"expected_revision": card_off.json().get("preferences", {}).get("revision", ""), "native_ui": "yes"})
+        check("M5b PUT /preferences round-trips native_ui on and off and rejects a non-boolean with its field",
+              "native_ui" in ui and card_on.status_code == 200 and card_on.json()["preferences"]["values"]["native_ui"] is True
+              and card_off.status_code == 200 and card_off.json()["preferences"]["values"]["native_ui"] is False
+              and card_bad.status_code == 400 and detail(card_bad).get("field") == "native_ui",
+              {"on": card_on.status_code, "off": card_off.status_code, "bad": detail(card_bad)})
+        rev1 = client.get("/settings").json()["preferences"]["revision"]
+        mixed = {"proactive": False, "recheck": "shadow", "edition_editor": "on", "deliver": "telegram", "goal_dormant_days": 5,
+                 "goal_fade_days": None, "fade_question": "Still on {title}?", "weather_context": True, "shadow": True, "editions": True,
+                 "lookback": True, "ingest": True, "usage_probe": True}
+        mixed_put = client.put("/preferences", json={"expected_revision": rev1, **mixed})
+        mixed_vals = mixed_put.json().get("preferences", {}).get("values", {}) if mixed_put.status_code == 200 else {}
+        rev_mixed = mixed_put.json().get("preferences", {}).get("revision", "") if mixed_put.status_code == 200 else ""
+        bad_enum = client.put("/preferences", json={"expected_revision": rev_mixed, "recheck": "maybe"})
+        bad_days = client.put("/preferences", json={"expected_revision": rev_mixed, "goal_dormant_days": 0})
+        bad_fade = client.put("/preferences", json={"expected_revision": rev_mixed, "fade_question": "About {nope}"})
+        clear_route = client.put("/preferences", json={"expected_revision": rev_mixed, "deliver": None})
+        check("M5c PUT /preferences round-trips the former chat-only fields (enum, int, null, text, switches) and refuses bad values by field",
+              mixed_put.status_code == 200 and all(mixed_vals.get(k) == v for k, v in mixed.items())
+              and bad_enum.status_code == 400 and detail(bad_enum).get("field") == "recheck"
+              and bad_days.status_code == 400 and detail(bad_days).get("field") == "goal_dormant_days"
+              and bad_fade.status_code == 400 and detail(bad_fade).get("field") == "fade_question"
+              and clear_route.status_code == 200 and clear_route.json()["preferences"]["values"]["deliver"] is None,
+              {"mixed": mixed_put.status_code, "enum": detail(bad_enum), "days": detail(bad_days), "fade": detail(bad_fade)})
+        rev1 = client.get("/settings").json()["preferences"]["revision"]
         raw_before = (home_w / "muse" / "PROACTIVE_PREFERENCES.md").read_bytes()
         stale = client.put("/preferences", json={"expected_revision": rev0, "brief": False})
         check("M6 stale expected_revision gets 409 revision_conflict with current_revision and no-store; file unchanged",
@@ -1045,8 +1073,7 @@ def main(base):
               and settings_min["values"]["start_minute"] == 30 and settings_min["defaults"]["end_minute"] == 0,
               {"bad": detail(bad_minute), "ok": ok_minute.status_code, "header": header_of(home_m)})
         chat_only = {key: value for key, value in {
-            "notes": "chat note", "deliver": "telegram", "goal_dormant_days": 4, "goal_fade_days": 4,
-            "fade_question": "Question?", "weather_context": True, "pause_jobs": True}.items()}
+            "notes": "chat note", "pause_jobs": True, "reset_learning": True}.items()}
         rejected_chat = {}
         for key, value in chat_only.items():
             response = client.put("/preferences", json={"expected_revision": rev1, key: value})

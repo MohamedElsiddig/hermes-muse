@@ -219,8 +219,9 @@ AUTOMATION = {
     "assignment_record": lambda d: True,
     "assignment_update": lambda d: d.get("state") != "running",   # running resumes it with the user's answer
 }
-# Structured preferences the Dashboard may edit and write through PUT /preferences; every other field is chat-only.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "routines", "subscription_currency", "travel", "interactive", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+# Structured preferences the Dashboard may edit and write through PUT /preferences. Only the free-text `notes` body and the
+# actions `pause_jobs` and `reset_learning` stay chat-only: they are not stored header fields.
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "routines", "subscription_currency", "travel", "interactive", "native_ui", "proactive", "weather_context", "shadow", "editions", "edition_editor", "recheck", "lookback", "ingest", "usage_probe", "deliver", "goal_dormant_days", "goal_fade_days", "fade_question", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -375,6 +376,14 @@ def bad(path, problem):
     return DomainError("invalid_argument", f"{path} {problem}", field=path)
 
 
+def check_fade_question(text):
+    if text:
+        try:
+            text.format(title="t", days=7, date="2026-01-01")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
+
+
 def preferences_fields():
     """UI-editable preference field schemas, taken verbatim from MAIN so there is no second field table."""
     return {name: MAIN["preferences"][2]["properties"][name] for name in PREFERENCES_UI}
@@ -399,6 +408,10 @@ def check_preferences_changes(changes):
         else:
             raise DomainError("invalid_argument", f"{key} is not a field here; fields: {', '.join(PREFERENCES_UI)}", field=key)
         valid[key] = value
+    try:
+        check_fade_question(valid.get("fade_question"))
+    except ValueError as exc:
+        raise DomainError("invalid_argument", str(exc), field="fade_question") from None
     wrong = fence_rules.problem(valid, fence.BUILTINS, tuple(fence.HQ)) or fence_rules.checks_problem(valid)
     if wrong:
         raise DomainError("invalid_argument", f"{wrong[0]} {wrong[1]}", field=wrong[0])
@@ -566,11 +579,7 @@ class Surface:
     def muse_manage_preferences(self, d, call):
         pause = d.pop("pause_jobs", None)
         reset = d.pop("reset_learning", None)
-        if d.get("fade_question"):
-            try:
-                d["fade_question"].format(title="t", days=7, date="2026-01-01")
-            except (KeyError, IndexError, ValueError) as exc:
-                raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
+        check_fade_question(d.get("fade_question"))
         wrong = fence_rules.problem(d, fence.BUILTINS, tuple(fence.HQ))
         if wrong:
             raise bad(f"data.{wrong[0]}", wrong[1])
