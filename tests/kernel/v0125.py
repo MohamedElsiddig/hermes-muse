@@ -48,7 +48,7 @@ def part_v0125(base):
     # -- the rhythm: median gap, clamp, a Cadence line wins ------------------------------------------------------------
     ords = lambda gaps: [sum(gaps[:i]) for i in range(len(gaps) + 1)]
     check("1.0.25 rhythm: the median gap of the distinct mention days; three days is too thin",
-          touch.usual(ords([7, 7, 8])) == 7 and touch.usual(ords([1, 30, 30])) == 30 and touch.usual(ords([7, 7])) is None, [touch.usual(ords([7, 7, 8])), touch.usual(ords([7, 7]))])
+          touch.usual(ords([7, 7, 14])) == 7 and touch.usual(ords([1, 30, 30])) == 30 and touch.usual(ords([7, 7])) is None, [touch.usual(ords([7, 7, 14])), touch.usual(ords([7, 7]))])
     k = world([page(sara, "Sara")], weekly("Sara", 35))
     r = touch.overdue(k, T0, learn=True)
     check("1.0.25 rhythm: weekly mentions give twice the gap, clamped to at least 21 days; silent 35 days is 14 days over",
@@ -61,6 +61,10 @@ def part_v0125(base):
     k = world([page(sara, "Sara", "Cadence: every 2 weeks\n")], weekly("Sara", 35))
     r = touch.overdue(k, T0, learn=True)
     check("1.0.25 rhythm: a Cadence line always wins over the learned one", len(r) == 1 and not r[0]["inferred"] and r[0]["cadence"] == 14, r and r[0]["cadence"])
+
+    k = world([page(sara, "Sara")], [("trip with Sara", 35 + i) for i in range(5)])
+    check("1.0.25 rhythm: five mention days in a row (a trip) span under 28 days, so no 'usually' is learned and nothing is nudged",
+          touch.usual(ords([1, 1, 1, 1])) is None and touch.overdue(k, T0, learn=True) == [] and touch.tick(k, T0) == 0, touch.overdue(k, T0, learn=True))
 
     # -- end to end: weekly person silent for five weeks -> one human note with buttons -> tap -> reminder -----------------
     k = world([page(sara, "Sara"), page(tom, "Tom")], weekly("Sara", 35))
@@ -153,6 +157,39 @@ def part_v0125(base):
           and claim(k, after["payload"]["next_eligible"] + 1) == [e["id"]] and pacing.nudge(e["payload"]) and pacing.nice(e["payload"]),
           [got, after["payload"].get("next_eligible")])
     check("1.0.25 packed day: an ordinary code reminder is not held by it", not pacing.nudge({"topic": "muse-commitment"}) and not pacing.nice({"topic": "muse-commitment"}), None)
+
+    # -- held to a later day: no stale time (drafted Friday 8 PM for Saturday 10 AM, a packed Saturday, delivered Sunday) ---------------------------------------
+    fri = T0 + D + 10 * H  # Fri 30 Oct 20:00
+    k = world([page(sara, "Sara")], weekly("Sara", 35))
+    for i in range(5):  # five timed things on Saturday 31 Oct
+        commitments.add(k, f"chat:t{i}", kind="reminder", what=f"Errand {i}", due_at=T0 + 2 * D + (1 + i) * H, timed=True, now=T0 - D)
+    touch.tick(k, fri)
+    e = notes(k)[0]
+    check("1.0.25 late: drafted Friday 8 PM it offers Saturday 10 AM", e["payload"]["offer_items"][0]["label"] == "Remind me tomorrow 10 AM" and "tomorrow at 10 AM" in e["payload"]["text"], e["payload"]["text"])
+    sat = T0 + 2 * D + 6 * H  # Saturday 16:00, packed
+    check("1.0.25 late: the packed Saturday holds it", claim(k, sat) == [] and k.store.get(e["id"])["payload"]["next_eligible"] == T0 + 2 * D + 14 * H, k.store.get(e["id"])["payload"].get("next_eligible"))
+    sun = T0 + 2 * D + 14 * H + 300  # Sunday 00:05
+    got = claim(k, sun)
+    q = k.store.get(e["id"])["payload"]
+    check("1.0.25 late: delivered Sunday it offers Sunday 10 AM with a live button, never the passed Saturday",
+          got == [e["id"]] and "today at 10 AM" in q["text"] and "Saturday" not in q["text"] and q["offer_items"][0]["label"] == "Remind me today 10 AM"
+          and [b["label"] for b in offers.buttons(q, sun, k.tz())][0] == "Remind me today 10 AM" and q["offer_items"][0]["args"]["due_at"] == T0 + 3 * D, [q["text"], q["offer_items"][0]])
+    check("1.0.25 late: its button still sets the reminder", offers.take(k, e["id"], "Remind me today 10 AM", sun + 60) == "recorded"
+          and any(c["payload"]["due_at"] == T0 + 3 * D for c in k.store.query("commitment") if c["payload"].get("origin") == "offer"), None)
+    k = world([page(sara, "Sara")], weekly("Sara", 35))
+    touch.tick(k, fri)
+    e = notes(k)[0]
+    now = T0 + 2 * D + 5 * H  # Saturday 15:00: only the next weekend is far enough ahead
+    claim(k, now)
+    q = k.store.get(e["id"])["payload"]
+    check("1.0.25 late: delivered after Saturday 10 AM with nothing else free it offers Sunday 10 AM", "on Sunday at 10 AM" in q["text"] or "tomorrow at 10 AM" in q["text"], q["text"])
+    k = world([page(sara, "Sara")], weekly("Sara", 35))
+    touch.tick(k, T0)
+    e = notes(k)[0]
+    before = dict(e["payload"])
+    claim(k, T0 + 60)
+    check("1.0.25 late: a nudge still good when sent is untouched", k.store.get(e["id"])["payload"]["text"] == before["text"]
+          and k.store.get(e["id"])["payload"]["offer_items"] == before["offer_items"], None)
 
     # -- forget clears the rhythm data and a pending nudge -------------------------------------------------------------------------------
     k = world([page(sara, "Sara")], weekly("Sara", 35))
