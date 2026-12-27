@@ -178,7 +178,7 @@ def part_logos():
              ("PS Plus", "playstation"), ("Notion AI", "notion"), ("Cursor Pro", "cursor"), ("Amazon Prime", None), ("OpenAI", None), ("ChatGPT Plus", None),
              ("Microsoft 365", None), ("Adobe", None), ("Canva", None), ("LinkedIn", None), ("Disney+", None), ("Prime Video", None), ("ChatGPT Max", None),
              # false-positive guards: a key inside a longer word, and short keys, never match
-             ("Duplex rent", None), ("Spring water", None), ("Otherwise Ltd", None), ("Kickstarter", None), ("Xbox Game Pass", None), ("Maximum gym", None))
+             ("Netflix Premium", "netflix"), ("Openai Cloud", None), ("Duplex rent", None), ("Spring water", None), ("Otherwise Ltd", None), ("Kickstarter", None), ("Xbox Game Pass", None), ("Maximum gym", None))
     got = [(n, logos.slug(n)) for n, _ in cases]
     check("logos: exact slugs, aliases (googleone, max, hbo, twitter, xpremium), the longest key of 4+ characters that is a word, a start or (6+) inside the name wins (Anthropic Claude, Apple iCloud is icloud not apple), accents fold, short keys match the whole name only (Xbox is not X, Duplex is not plex), and brands Simple Icons lacks stay None",
           got == list(cases), [g for g, c in zip(got, cases) if g != c])

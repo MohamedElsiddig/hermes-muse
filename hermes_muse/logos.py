@@ -23,7 +23,7 @@ def _fold(text):
 
 def slug(name):
     """The bundled slug for `name`, or None: exact slug or alias for the whole name; else the longest key (slug or alias) of 4+ characters
-    that is a whole word of it, starts the name, or (6+ characters) sits anywhere inside it, so "Apple iCloud" is icloud, not apple."""
+    that is a whole word of it, starts the name, or (6+ characters) sits inside one word of it, so "Apple iCloud" is icloud, not apple."""
     folded = _fold(name)
     n = re.sub(r"[^a-z0-9]", "", folded)
     icons, aliases = data()["icons"], data()["aliases"]
@@ -32,5 +32,5 @@ def slug(name):
         return hit(n)
     words = re.findall(r"[a-z0-9]+", folded)
     keys = [key for key in (*icons, *aliases) if len(key) >= MIN_PREFIX
-            and (n.startswith(key) or key in words or len(key) >= MIN_INSIDE and key in n)]
+            and (n.startswith(key) or key in words or len(key) >= MIN_INSIDE and any(key in w for w in words))]
     return hit(max(keys, key=len)) if keys else None
