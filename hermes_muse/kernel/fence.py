@@ -268,7 +268,6 @@ def shape(spec, scripts="<profile home>/skills/productivity/google-workspace/scr
     `<arg>` positionals. Syntax only: never an argument value."""
     start, (fewest, most), flags, *required = spec
     words = [w.format(scripts=scripts) for w in start]  # the model gets no local path from us
-    words[0] = words[0].rpartition("/")[2]  # a user entry's program is an absolute path: show its name only
     words += [f"{f} <value>" if flags.get(f) else f for f in required]
     words += [f"[{f} <value>]" if check else f"[{f}]" for f, check in flags.items() if f not in required]
     return " ".join([*words, *["<arg>"] * fewest, *(["[<arg>]" if most == fewest + 1 else "[<arg>...]"] if most > fewest else [])])

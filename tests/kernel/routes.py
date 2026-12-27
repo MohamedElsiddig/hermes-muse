@@ -81,8 +81,8 @@ def part_routes(base):
           and "himalaya envelope list" in said and "<profile home>/skills/productivity/google-workspace/scripts/google_api.py" in said
           and str(k.home) not in said and "read_commands" in ctx["routes_note"], [shape, said])
     user = fence.user_spec({"program": ["/opt/x/bin/tool", "list"], "min_args": 1, "max_args": 2})
-    check("1.0.32 a user command shows its program name only, no local path, and one optional argument is `[<arg>]`",
-          fence.shape(user) == "tool list <arg> [<arg>]" and fence.shape(fence.user_spec({"program": ["/a/t"], "max_args": 3})) == "t [<arg>...]",
+    check("1.0.32 a user command shows its program as configured, and one optional argument is `[<arg>]`",
+          fence.shape(user) == "/opt/x/bin/tool list <arg> [<arg>]" and fence.shape(fence.user_spec({"program": ["/a/t"], "max_args": 3})) == "/a/t [<arg>...]",
           fence.shape(user))
     check("1.0.32 a job with no shell command is told so, and the check-in packet lists its own commands",
           "No shell command is allowed" in fence.message("execute_code", "not_read_only", k.home, "weekly")
