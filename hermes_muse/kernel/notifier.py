@@ -917,17 +917,20 @@ def media_route(deliver):
 
 
 def _card_line(p):
-    """The plain-text form of a Start card: what Start would do, and both replies."""
+    """The plain-text form of a Start card or draft: what each choice would do. With the tap `Choices:` line the choices are named, never typed
+    as replies."""
     card = p.get("card") or {}
     if not card or card.get("hidden") or card.get("started") or card.get("edited") or "to" not in card.get("draft", {"to": 1}):
         return ""
+    tap = len(choices_of(p)) > 1
     if draft := card.get("draft"):
         from . import deck
         ask = deck.question(draft)  # the question a tap card must carry: its recipients and subject come from code
-        return (f'\nReply "send" and I will send this draft by {draft["channel"]} to {", ".join(draft["to"])}, exactly as written, once '
-                '(good for 72 hours). Reply "edit" to change it or "no" to drop it.' + (f'\nTap card question, word for word: {ask}' if ask else ""))
-    return (f'\nReply "start" and I will: {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). '
-            'Reply "hide" to drop it.')
+        now = ('\nSend: I will send this draft by {c} to {to}, exactly as written, once (good for 72 hours). Edit changes it, Don\'t send drops it.' if tap else
+               '\nReply "send" and I will send this draft by {c} to {to}, exactly as written, once (good for 72 hours). Reply "edit" to change it or "no" to drop it.')
+        return now.format(c=draft["channel"], to=", ".join(draft["to"])) + (f'\nTap card question, word for word: {ask}' if ask and tap else "")
+    return (f'\nStart: I will {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). Hide drops it.' if tap else
+            f'\nReply "start" and I will: {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). Reply "hide" to drop it.')
 
 
 def message(notices, *, home=None, media_ok=False, deck=True):
@@ -940,7 +943,7 @@ def message(notices, *, home=None, media_ok=False, deck=True):
     root; the File: fallback covers bot-chat and any route not known to accept media."""
     last = [choices_line(choices_of(e["payload"])) for e in notices if choices_line(choices_of(e["payload"]))]
     last = last[0] if len(last) == 1 else ""  # one tap set closes the message (after the hint and any file line); several stay with their notices
-    text = SEPARATOR.join(render(e["payload"], choices=not last) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES else "")
+    text = SEPARATOR.join(render(e["payload"], choices=not last) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES and len(choices_of(e["payload"])) < 2 else "")  # a Choices line is the answer
                           + (_card_line(e["payload"]) if deck else "") for e in notices)
     if not text:
         return ""
