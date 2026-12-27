@@ -406,7 +406,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `handle` |  | string; ≤200 chars — dispatch: what the executor's run template returned |
 | `executor` |  | string; ≤100 chars — dispatch: the rule's executor |
 | `expected_end` |  | string; ≤40 chars — dispatch: ISO 8601, only when the executor gave an estimate; otherwise the rule's expect applies |
-| `options` |  | array — question (do=ask): 2–4 short choices to offer the user |
+| `options` |  | array — question (do=ask): 2–3 short choices of at most 40 characters, so they fit a tap card (up to 4 are accepted, but a tap card needs 3 at most) |
 | `recommendation` |  | string; ≤300 chars — question (do=ask): your recommended choice and why |
 
 ### goals
@@ -447,7 +447,7 @@ One result per packet item. The packet's `schema` names the shapes its items tak
 | `evidence` |  | string; ≤1000 chars — done: a link, commit, file path or checkable observation |
 | `question` |  | string; ≤2000 chars — waiting or failed: the decision for the user, your recommendation, why, and the options |
 | `expected_end` |  | string; ≤40 chars — ISO 8601, only when the executor gave a new estimate |
-| `options` |  | array — waiting/failed/stalled question: 2–4 short choices to offer the user |
+| `options` |  | array — waiting/failed/stalled question: 2–3 short choices of at most 40 characters, so they fit a tap card (up to 4 are accepted, but a tap card needs 3 at most) |
 | `recommendation` |  | string; ≤300 chars — waiting/failed/stalled question: your recommended choice and why |
 
 ### opportunity

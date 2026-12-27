@@ -8,7 +8,7 @@ import time
 
 from ..content_io import DomainError
 from ..host.sessions import clean
-from . import commitments, deck, notifier, offers, records, suggestions
+from . import commitments, deck, goals, meetings, notifier, offers, records, subscriptions, suggestions
 from .store import keys
 
 NOTE_MAX = 2000
@@ -84,7 +84,7 @@ def _offered(store, p):
         actions = SUGGESTION[1:] if _needs_price(suggestion) else SUGGESTION
     elif commitment and commitment["state"] == "open":
         actions = COMMITMENT
-    elif notifier.category(p) not in notifier.CODE_CATEGORIES and not p.get("feedback"):
+    elif notifier.category(p) not in notifier.CODE_CATEGORIES and not p.get("feedback") and not _no_ratings(p):
         actions = RATINGS
     else:
         actions = tuple((a, b[5]) for a, b in SUBJECT_BUTTONS.items()
@@ -97,19 +97,242 @@ def asks(store, p):
     return [o["label"] for o in _offered(store, p) if o["body"].get("action") not in dict(RATINGS)]
 
 
+def _no_ratings(p):
+    """A goal or assignment question, or a deadline or runway nudge, is answered, not rated (1.0.37)."""
+    return bool(p.get("kind") == "ask" and (p.get("goal_id") or p.get("assignment_id")) or p.get("deadline_fire") or p.get("runway"))
+
+
+# -- tap labels for a text delivery (1.0.37) -------------------------------------------------------------
+# One table: a rule picks a notice, gives its (at most 3, each at most 40 characters) labels, and HANDLERS says what a tap on each does.
+# A handler is (call, then): `call(k, e, row, label, now)` writes through the existing writer and returns what it recorded (the tap is
+# the user's own choice in their own turn, as for a rating), or None when only the model can do it (it needs the user's words or evidence);
+# `then` tells the model which call that is. Asks never mix with ratings.
 ASK_TOOL_CHOICES, ASK_TOOL_LABEL = (2, 3), 40  # hermes-hq-push's ask_to_act: two or three choices of at most 40 characters
+SNOOZE = 3600
 
 
-def chat_choices(store, p):
-    """The labels to show as `Choices:` in a text delivery: the notice's asks when they fit a tap card (2-3, each short), else none and the
-    model asks in plain words or with clarify, which takes any number."""
+def _evidence_row(store, p, kind):
+    """The row of `kind` a notice's evidence names by its id (subscriptions and meetings), else None."""
+    for ref in p.get("evidence") or ():
+        row = store.get(str(ref))
+        if row and row["kind"] == kind and not row["payload"].get("forgotten"):
+            return row
+    return None
+
+
+def _goal_row(store, p):
+    row = store.get(f"goal:{p['goal_id']}") if p.get("goal_id") else None
+    return row if row and row["kind"] == "goal" and row["state"] in goals.OPEN else None
+
+
+def _rule_offers(store, p, key, now):
+    if not p.get("offer_items") or p.get("learned"):
+        return None
+    live, taken = offers.live(p, now), {t["label"] for t in p.get("taken") or ()}
+    return "offers", None, [i["label"] for i in p["offer_items"] if i["label"] not in taken and (i["do"] in offers.ANSWERS or i in live)]
+
+
+def _rule_subscription(store, p, key, now):
+    row = _evidence_row(store, p, "subscription") if p.get("topic") == notifier.SUBSCRIPTIONS_TOPIC and p.get("kind") != "ask" else None
+    return ("subscription", row, ["Keep it", "I cancelled it", "Pause it"]) if row and row["state"] == "active" else None
+
+
+def _rule_meeting(store, p, key, now):
+    row = _evidence_row(store, p, "meeting") if p.get("topic") == notifier.MEETING_TOPIC and p.get("meeting") == "prep" else None
+    return ("meeting", row, ["Keep prepping these", "Not important"]) if row else None
+
+
+def _rule_date(store, p, key, now):
+    row = _subject(store, p, notifier.DATES_TOPIC, "annual_date")
+    return ("date", row, ["Keep", "Stop"]) if row and row["state"] == "active" else None
+
+
+def _rule_loop(store, p, key, now):
+    row = _subject(store, p, notifier.LOOP_TOPIC, "open_loop")
+    return ("loop", row, ["Done", "Drop"]) if row and row["state"] in ("open", "snoozed") else None
+
+
+def _rule_commitment(store, p, key, now):  # four choices on a card (Done, two snoozes, Drop) become three here
+    row = _subject(store, p, notifier.COMMITMENT_TOPIC, "commitment")
+    return ("commitment", row, ["Done", "Snooze 1 hour", "Drop"]) if row and row["state"] == "open" else None
+
+
+def _rule_goal(store, p, key, now):
+    row = _goal_row(store, p)
+    if not row or p.get("answer") or p.get("assignment_id"):
+        return None
+    if p.get("runway"):  # the goal nudge from the deadline detector; it also carries `deadline_fire`, so it comes first
+        return "runway", row, ["On track", "Need help"]
+    if p.get("topic") == notifier.FADE_TOPIC:
+        return "fade", row, ["Still on it", "Done", "Cancel it"]
+    if p.get("topic") == notifier.DONE_TOPIC or ":maint-complete:" in key:
+        return "done", row, ["Yes, it's done", "Not yet"]
+    if ":deadline:" in key or p.get("deadline_fire"):
+        return "deadline", row, ["Done", "Move the deadline", "Cancel it"]
+    return None
+
+
+def _rule_assignment(store, p, key, now):
+    row = _goal_row(store, p)
+    held = key.rsplit(":", 2)[-2:-1] in (["failed"], ["stalled"])
+    return ("assignment", row, ["Retry", "Give up"]) if row and held and p.get("kind") == "ask" and not p.get("answer") and p.get("assignment_id") else None
+
+
+def _rule_research(store, p, key, now):
+    ref = next((str(r) for r in p.get("evidence") or () if str(r).startswith("research:")), "")
+    row = store.get(f"goal:{ref.split(':')[1]}") if p.get("topic") == notifier.RESEARCH_TOPIC and ref else None
+    return ("research", row, ["Keep them coming", "Stop the briefs"]) if row and row["state"] in goals.OPEN else None
+
+
+def _rule_deck(store, p, key, now):
+    card = p.get("card")
+    if not card or card.get("hidden") or card.get("started") or card.get("edited") or "to" not in card.get("draft", {"to": 1}):
+        return None
+    return ("draft", None, ["Send", "Edit", "Don't send"]) if "draft" in card else ("start", None, ["Start", "Hide"])
+
+
+RULES = (_rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop, _rule_commitment, _rule_goal, _rule_assignment, _rule_research,
+         _rule_deck)
+
+
+def taps(store, p, key="", now=None):
+    """(handler group, subject row, labels) of a notice's tap card, else None: 2 or 3 labels, each short enough for ask_to_act. A question
+    with its own options is not here (its options are its choices, see `asks`)."""
+    now = time.time() if now is None else now
+    if p.get("kind") == "ask" and p.get("options"):
+        return None
+    for rule in RULES:
+        found = rule(store, p, key, now)
+        labels = found[2][:ASK_TOOL_CHOICES[1]] if found else []  # an offers card of three plus Not now keeps the first three
+        if len(labels) >= ASK_TOOL_CHOICES[0] and all(len(x) <= ASK_TOOL_LABEL for x in labels):
+            return found[0], found[1], labels
+    return None
+
+
+# What a tap does. `call` returns what it recorded; the question's own tap is its answer, so a question is marked answered first.
+def _answered(k, e, label, now):
+    if e["payload"].get("kind") == "ask" and not e["payload"].get("answer"):
+        records.feedback(k, e, "answered", now=now, choice=label)
+
+
+def _nothing(k, e, row, label, now):
+    return "nothing to change"
+
+
+def _offer(k, e, row, label, now):
+    return f"the answer {label!r}, and its reminder if it was one" if records.feedback(k, e, "answered", now=now, choice=label)["result"] != "unchanged" else None
+
+
+def _rate(value, said):
+    return lambda k, e, row, label, now: records.feedback(k, row, value, now=now) and said
+
+
+def _sub(state):
+    return lambda k, e, row, label, now: subscriptions.set_state(k, row["id"], state, now) and f"the subscription is now {state}"
+
+
+def _commit(state):
+    return lambda k, e, row, label, now: commitments.close(k, row["id"], state, now) and f"the reminder is {state}"
+
+
+def _snooze(k, e, row, label, now):
+    commitments.update(k, row["id"], due_at=now + SNOOZE, timed=True, now=now)
+    return "the reminder moved one hour later"
+
+
+def _goal(changes, said, *, evidence=False):
+    def call(k, e, row, label, now):
+        change = {**changes, **({"evidence": (e["payload"].get("sources") or [""])[0]} if evidence else {})}
+        if evidence and not str(change["evidence"]).strip():
+            return None  # the question carried no evidence: the model asks the user for one
+        _answered(k, e, label, now)
+        goals.update(k, row["natural_key"], change, by="user", now=now, only_from=goals.OPEN)
+        return said
+    return call
+
+
+def _not_yet(k, e, row, label, now):
+    _answered(k, e, label, now)
+    return "the question is answered, the goal stays open"
+
+
+def _start(k, e, row, label, now):
+    got = deck.start(k, e["id"], now)
+    return f"Start is taken. Now only prepare this, send and change nothing: {got['prompt']} ({got['policy']})"
+
+
+def _hide(k, e, row, label, now):
+    deck.hide(k, e["id"], now)
+    return "the card is hidden"
+
+
+# `then` is formatted with the notice id {id}, the subject row {row} and the goal {goal}
+ANSWER = "First muse_manage feedback kind=notice id={id} value=answered choice=<the label>. "
+EVIDENCE = "Ask them for one checkable piece of evidence, then "
+HANDLERS = {
+    "offers": {"*": (_offer, "feedback kind=notice id={id} value=answered choice=<the label>")},
+    "subscription": {"Keep it": (_nothing, "write nothing"),
+                     "I cancelled it": (_sub("cancelled"), "subscription_update id={row} state=cancelled"),
+                     "Pause it": (_sub("paused"), "subscription_update id={row} state=paused")},
+    "meeting": {"Keep prepping these": (_rate("useful", "meetings of this kind keep being prepared"), "feedback kind=meeting id={row} value=useful"),
+                "Not important": (_rate("stop", "meetings of this kind are no longer prepared"), "feedback kind=meeting id={row} value=stop")},
+    "date": {"Keep": (_nothing, "write nothing"), "Stop": (_rate("stop", "the date is removed"), "feedback kind=annual_date id={row} value=stop")},
+    "loop": {"Done": (_rate("useful", "the open loop is done"), "feedback kind=open_loop id={row} value=useful (never commitment_update)"),
+             "Drop": (_rate("stop", "the open loop is dropped"), "feedback kind=open_loop id={row} value=stop (never commitment_update)")},
+    "commitment": {"Done": (_commit("done"), "commitment_update id={row} state=done"),
+                   "Snooze 1 hour": (_snooze, "commitment_update id={row} due_at=<one hour from now, local time>"),
+                   "Drop": (_commit("dropped"), "commitment_update id={row} state=dropped")},
+    "fade": {"Still on it": (_goal({"status": "active", "progress_note": "Still on it (tapped)"}, "the goal stays open"),
+                             ANSWER + "goal_update id={goal} status=active progress_note=<their words>"),
+             "Done": (None, ANSWER + EVIDENCE + "goal_update id={goal} status=done evidence=<it>"),
+             "Cancel it": (_goal({"status": "cancelled"}, "the goal is cancelled"), ANSWER + "goal_update id={goal} status=cancelled")},
+    "deadline": {"Done": (None, ANSWER + EVIDENCE + "goal_update id={goal} status=done evidence=<it>"),
+                 "Move the deadline": (None, ANSWER + "ask for the date, then goal_update id={goal} deadline=<date>"),
+                 "Cancel it": (_goal({"status": "cancelled"}, "the goal is cancelled"), ANSWER + "goal_update id={goal} status=cancelled")},
+    "runway": {"On track": (_nothing, "write nothing"),
+               "Need help": (None, "read(kind=goal id={goal}), then offer ONE read-only check or draft and write nothing until they pick it")},
+    "done": {"Yes, it's done": (_goal({"status": "done"}, "the goal is done", evidence=True),
+                                ANSWER + "goal_update id={goal} status=done with the evidence in the notice (read(kind=notice id={id}))"),
+             "Not yet": (_not_yet, ANSWER.rstrip())},
+    "assignment": {"Retry": (None, ANSWER + "relaunch with the rule's run template, then assignment_record"),
+                   "Give up": (_goal({"status": "cancelled"}, "the goal is cancelled"), ANSWER + "goal_update id={goal} status=cancelled")},
+    "research": {"Keep them coming": (_nothing, "write nothing"),
+                 "Stop the briefs": (_goal({"research": None}, "the weekly briefs are stopped"), "goal_update id={goal} research=null")},
+    "start": {"Start": (_start, "feedback kind=notice id={id} value=start, then only prepare what it returns"),
+              "Hide": (_hide, "feedback kind=notice id={id} value=hide")},
+}
+
+
+def tap(k, e, key, label, now):
+    """What a tap on `label` of notice `e` does: ("recorded", what) when code wrote it through the existing writer, ("model", the call to make)
+    when only the model can (it needs the user's words or evidence), else None (not one of this card's labels). A writer that refuses says so."""
+    found = taps(k.store, e["payload"], key, now)
+    handler = found and label in found[2] and HANDLERS.get(found[0], {}).get(label, HANDLERS.get(found[0], {}).get("*"))
+    if not handler:
+        return None
+    row = found[1]
+    then = handler[1].format(id=e["id"], row=row["id"] if row else "", goal=e["payload"].get("goal_id") or "")
+    if handler[0] is None:
+        return "model", then
+    try:
+        said = handler[0](k, e, row, label, now)
+    except (ValueError, KeyError, PermissionError) as exc:
+        return "refused", str(exc)
+    return ("recorded", said) if said else ("model", then)
+
+
+def chat_choices(store, p, key="", now=None):
+    """The labels to show as `Choices:` in a text delivery: the tap table's, else the notice's asks when they fit a tap card (2-3, each short);
+    else none and the model asks in plain words or with clarify, which takes any number."""
+    if found := taps(store, p, key, now):
+        return found[2]
     labels = asks(store, p)
     return labels if len(labels) in ASK_TOOL_CHOICES and all(len(label) <= ASK_TOOL_LABEL for label in labels) else []
 
 
 def chat_ratings(store, p):
     """`Choices:` for a model-category notice that waits for no answer: the rating labels (what `_offered` draws on a card). A question never gets them, nor does a Start card (it has its own Start/Hide reply)."""
-    return [] if p.get("kind") == "ask" or p.get("card") or asks(store, p) else [o["label"] for o in _offered(store, p)]
+    return [] if p.get("kind") == "ask" or p.get("card") or _no_ratings(p) or asks(store, p) else [o["label"] for o in _offered(store, p)]
 
 
 def _deck(e, now):

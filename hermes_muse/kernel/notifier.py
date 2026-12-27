@@ -804,7 +804,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
             if native:
                 extra.update(ui_claim=now, ui_chat=native, ui_card=2, expires_at=e["deadline"], choices=None)
-            elif choices := cards.chat_choices(store, p):  # text delivery: the question carries its choices, whichever sender routed it
+            elif choices := cards.chat_choices(store, p, e["natural_key"], now):  # text delivery: the question carries its choices, whichever sender routed it
                 extra["choices"] = choices
             elif choices := cards.chat_ratings(store, p):  # news of a model category: tap to rate it (cut below when it shares the message)
                 extra["choices"] = choices
@@ -922,8 +922,10 @@ def _card_line(p):
     if not card or card.get("hidden") or card.get("started") or card.get("edited") or "to" not in card.get("draft", {"to": 1}):
         return ""
     if draft := card.get("draft"):
+        from . import deck
+        ask = deck.question(draft)  # the question a tap card must carry: its recipients and subject come from code
         return (f'\nReply "send" and I will send this draft by {draft["channel"]} to {", ".join(draft["to"])}, exactly as written, once '
-                '(good for 72 hours). Reply "edit" to change it or "no" to drop it.')
+                '(good for 72 hours). Reply "edit" to change it or "no" to drop it.' + (f'\nTap card question, word for word: {ask}' if ask else ""))
     return (f'\nReply "start" and I will: {card["prompt"]} (preparation only; nothing is sent or changed outside Muse). '
             'Reply "hide" to drop it.')
 

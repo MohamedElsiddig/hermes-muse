@@ -88,8 +88,8 @@ def part_v0133_chat(base):
     asyncio.run(bridge.step())
     flagged = k.store.get(reminder["id"])["payload"]
     said = run_deliver(k, host)
-    check("1.0.33 chat: the reminder is flagged for text, no card posted for it, and its delivery names the two choices",
-          flagged["chat_ask"] and all("Call the vet" not in c["text"] for c in ui.posted) and said.endswith("Choices: Done \u00b7 Drop"), said)
+    check("1.0.33 chat: the reminder is flagged for text, no card posted for it, and its delivery names the three tap choices (1.0.37)",
+          flagged["chat_ask"] and all("Call the vet" not in c["text"] for c in ui.posted) and said.endswith("Choices: Done \u00b7 Snooze 1 hour \u00b7 Drop"), said)
 
     # -- with a Desktop client connected, or when Hermes cannot say, nothing changes ----------------------------------------------------
     k, host, ui, bridge = world("without", True)
