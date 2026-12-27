@@ -245,8 +245,8 @@ def _goal(changes, said, *, evidence=False):
         change = {**changes, **({"evidence": (e["payload"].get("sources") or [""])[0]} if evidence else {})}
         if evidence and not str(change["evidence"]).strip():
             return None  # the question carried no evidence: the model asks the user for one
+        goals.update(k, row["natural_key"], change, by="user", now=now, only_from=goals.OPEN)  # first: a refusal leaves the question open
         _answered(k, e, label, now)
-        goals.update(k, row["natural_key"], change, by="user", now=now, only_from=goals.OPEN)
         return said
     return call
 
@@ -303,6 +303,17 @@ HANDLERS = {
 }
 
 
+def _then(handler, e, row):
+    return handler[1].format(id=e["id"], row=row["id"] if row else "", goal=e["payload"].get("goal_id") or "")
+
+
+def then_map(k, e, key, now):
+    """What each label of this notice's tap card means as a call, for a tap code could not map: "Done: ...; Cancel it: ..." ('' when none)."""
+    found = taps(k.store, e["payload"], key, now)
+    group = HANDLERS.get(found[0], {}) if found else {}
+    return "; ".join(f"{label}: {_then(group[label] if label in group else group['*'], e, found[1])}" for label in found[2] if label in group or "*" in group) if found else ""
+
+
 def tap(k, e, key, label, now):
     """What a tap on `label` of notice `e` does: ("recorded", what) when code wrote it through the existing writer, ("model", the call to make)
     when only the model can (it needs the user's words or evidence), else None (not one of this card's labels). A writer that refuses says so."""
@@ -311,7 +322,7 @@ def tap(k, e, key, label, now):
     if not handler:
         return None
     row = found[1]
-    then = handler[1].format(id=e["id"], row=row["id"] if row else "", goal=e["payload"].get("goal_id") or "")
+    then = _then(handler, e, row)
     if handler[0] is None:
         return "model", then
     try:

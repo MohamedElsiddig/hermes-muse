@@ -19,7 +19,7 @@ import re
 
 from ..host.sessions import redact
 from . import candidates, claims
-from .common import D, H, patch
+from .common import D, H, clip, one_line, patch
 
 MAX, LIFE, UNDO, PROMPT_MAX = 3, 72 * H, 10 * 60, 500
 VERBS = ("draft", "prepare", "research", "check", "summarize", "compare", "outline", "list", "review")
@@ -225,11 +225,38 @@ def question(draft):
     return f"{head} Subject: {subject[:room]}" if room >= 20 else None
 
 
+def _same(a, b):
+    return " ".join(str(a).split()) == " ".join(str(b).split())
+
+
 def names(draft, text):
-    """Whether `text` (the question of an ask card) shows this draft's channel, every recipient and the start of its subject."""
-    text = " ".join(str(text).casefold().split())
-    subject = " ".join(redact(str(draft["subject"])).casefold().split())[:30]
-    return draft["channel"].casefold() in text and all(redact(a).casefold() in text for a in draft["to"]) and subject in text
+    """Whether `text` (the question of an ask card) is exactly the question code wrote for this draft (`question`), whitespace aside:
+    a substring or partial match (tom@x.com inside atom@x.com, an empty subject) is no match."""
+    want = question(draft)
+    return bool(want) and _same(want, text)
+
+
+def clarify_question(notice_id, draft):
+    """The question of the clarify card in the user's own turn: the card id, channel, every recipient and the subject, written by code."""
+    to = ", ".join(redact(a) for a in draft["to"])  # never cut: the user must see every recipient (each is at most ADDRESS_MAX)
+    return f'Send draft {notice_id} by {draft["channel"]} to {to}? Subject: {clip(one_line(redact(draft["subject"]), 120), 120)}'
+
+
+ASKS, ASK_LIFE = "draft_asks", 24 * H  # meta: {ask id: {notice, hash, at}}. A Send tap counts for a card asked at most a day ago (the draft itself lives LIFE)
+
+
+def note_ask(k, ask, text, now):
+    """An ask_to_act card was asked with exactly the question of one live draft: remember which draft and which version (its hash), ids and time only,
+    so a later tap approves that version and no other. Called from post_tool when the host answers the call."""
+    from .recheck import HOOK_WAIT
+    drafts = [e for e in live(k.store, now) if "draft" in e["payload"]["card"] and names(e["payload"]["card"]["draft"], text)]
+    if len(drafts) != 1:
+        return False
+    with k.store.atomic(wait=HOOK_WAIT, durable=False):
+        marks = {a: m for a, m in (k.store.meta(ASKS) or {}).items() if now - m["at"] <= ASK_LIFE}
+        draft = drafts[0]["payload"]["card"]["draft"]
+        k.store.set_meta(ASKS, dict(sorted({**marks, ask: {"notice": drafts[0]["id"], "hash": draft["hash"], "at": now}}.items(), key=lambda r: r[1]["at"])[-50:]))
+    return True
 
 
 def grant(k, session_id, notice_id, now, question="", via="clarify"):

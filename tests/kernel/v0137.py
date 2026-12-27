@@ -127,7 +127,7 @@ def part_v0137_taps(base):
     line = tap(k, off, "Remind me today 1 PM")
     check("1.0.37 row 1: the tap goes through offers.take (the offer is recorded taken, a reminder made)",
           "Recorded" in line and k.store.get(off)["payload"]["taken"][0]["label"] == "Remind me today 1 PM" and len(k.store.query("commitment")) == 1, line)
-    check("1.0.37 row 1: a second tap of the same card writes nothing more", tap(k, off, "Remind me today 1 PM") in (None, ) or len(k.store.query("commitment")) == 1, None)
+    check("1.0.37 row 1: a second tap of the same card writes nothing more", len(k.store.query("commitment")) == 1, None)
 
     k, host = world()
 
@@ -164,7 +164,10 @@ def part_v0137_taps(base):
                 {"role": "user", "content": f"[Hermes HQ ask {ask}: {tap_n}]"}]
 
     trio = ["Send", "Edit", "Don't send"]
-    send = lambda ask="a-00000001", q=question, n=1, ch=trio: companion.tap_draft(k, f"[Hermes HQ ask {ask}: {n}]", draft_history(ch, ask, q, n), NOON, "s-user")  # noqa: E731
+    def send(ask="a-00000001", q=question, n=1, ch=trio, at=NOON, note=True):
+        if note:
+            deck.note_ask(k, ask, q, NOON)  # what the post_tool hook does when the host answers the ask_to_act call
+        return companion.tap_draft(k, f"[Hermes HQ ask {ask}: {n}]", draft_history(ch, ask, q, n), at, "s-user")
     check("1.0.37 C: a Send tap on a card whose question names another recipient grants nothing",
           send(ask="a-00000002", q="Send by email to bob@example.test? Subject: Re: Lease") is None and not k.store.meta("draft_approvals"), k.store.meta("draft_approvals"))
     check("1.0.37 C: a card with other choices (the assistant's own) grants nothing", send(ask="a-00000003", ch=["Yes", "No"]) is None, None)
@@ -193,6 +196,76 @@ def part_v0137_taps(base):
     late = NOON + deck.LIFE + 60
     check("1.0.37 C: a Send tap after the draft expired grants nothing",
           companion.tap_draft(k, "[Hermes HQ ask a-00000008: 1]", draft_history(trio, "a-00000008", question, 1), late, "s-user") is None and d4 not in (k.store.meta("draft_approvals") or {}), None)
+
+    # -- review fixes: exact question, no guessing, one version ---------------------------------------------------------------------------------
+    k, host = world()
+    short = {"channel": "email", "to": ["om@example.test"], "subject": "Plan", "body": "Hi", "hash": deck.digest("email", ["om@example.test"], "Plan", "Hi")}
+    dm = delivered(k, host, text="Reply ready om", topic="x", upstream_id="gmail:message:om")
+    patch(k.store, dm, payload={"card": {"draft": short}}, now=NOON, reason="test")
+    tom = "Send by email to tom@example.test? Subject: Plan"
+    check("1.0.37 W1: a card naming tom@ does not name a draft to om@ (and a longer address contains the shorter one)",
+          not deck.names(short, tom) and not deck.names({**short, "to": ["atom@example.test"]}, deck.question(short)) and deck.names(short, deck.question(short)), None)
+    check("1.0.37 W1: an empty subject does not match any question", not deck.names({**short, "subject": ""}, "Send by email to om@example.test? Subject: Plan"), None)
+    qs = deck.question(short)
+    ok = companion.tap_draft(k, "[Hermes HQ ask a-0000000a: 1]", [{"role": "assistant", "content": "", "tool_calls": [{"id": "c9", "function": {"name": "ask_to_act", "arguments": _json.dumps({"question": qs, "then": "t", "choices": trio})}}]},
+                                                                   {"role": "tool", "tool_call_id": "c9", "content": _json.dumps({"ask": "waiting", "id": "a-0000000a"})}], NOON, "s-user") if deck.note_ask(k, "a-0000000a", qs, NOON) else None
+    check("1.0.37 W1: the exact question is granted", ok and "approval is recorded" in ok, ok)
+    check("1.0.37 W1: the clarify question must be the code's exactly too (a draft to tom@ is not a draft to om@)",
+          deck._same(deck.clarify_question(dm, short), deck.clarify_question(dm, short)) and not deck._same(deck.clarify_question(dm, short), deck.clarify_question(dm, {**short, "to": ["tom@example.test"]})), None)
+
+    # W3: the card was asked for v1; the draft is then replaced (same recipients and subject, other body); and a card a day old
+    d5 = delivered(k, host, text="Reply ready v1", topic="x", upstream_id="gmail:message:v1")
+    patch(k.store, d5, payload={"card": {"draft": {**short, "to": ["pat@example.test"], "hash": deck.digest("email", ["pat@example.test"], "Plan", "v1")}}}, now=NOON, reason="test")
+    q5 = deck.question(k.store.get(d5)["payload"]["card"]["draft"])
+    deck.note_ask(k, "a-0000000b", q5, NOON)
+    deck.note_ask(k, "a-0000000c", q5, NOON)
+    patch(k.store, d5, payload={"card": {"draft": {**k.store.get(d5)["payload"]["card"]["draft"], "body": "v2", "hash": deck.digest("email", ["pat@example.test"], "Plan", "v2")}}}, now=NOON, reason="test")
+    check("1.0.37 W3: a card asked for v1 does not approve v2 of the same recipients",
+          companion.tap_draft(k, "[Hermes HQ ask a-0000000b: 1]", draft_history(trio, "a-0000000b", q5, 1), NOON, "s-user") is None and d5 not in (k.store.meta("draft_approvals") or {}), None)
+    patch(k.store, d5, payload={"card": {"draft": {**k.store.get(d5)["payload"]["card"]["draft"], "body": "v1", "hash": deck.digest("email", ["pat@example.test"], "Plan", "v1")}}}, now=NOON, reason="test")
+    check("1.0.37 W3: a card older than the ask window approves nothing", companion.tap_draft(k, "[Hermes HQ ask a-0000000c: 1]", draft_history(trio, "a-0000000c", q5, 1), NOON + deck.ASK_LIFE + 1, "s-user") is None, None)
+    check("1.0.37 W3: a tap on a card that was never noted (the hook did not see the host answer it) approves nothing",
+          companion.tap_draft(k, "[Hermes HQ ask a-0000000d: 1]", draft_history(trio, "a-0000000d", q5, 1), NOON, "s-user") is None, None)
+
+    # W2: no code write on a guess
+    k, host = world()
+    g = goals.create(k, title="Plan the trip", criteria="done", session_id="s1", by="user", now=NOON - 10 * D)["goal_id"]
+    k.tick()
+    fade = next(e["id"] for e in k.store.query("notice") if e["payload"].get("topic") == notifier.FADE_TOPIC)
+    run_deliver(k, host)
+    for execution in host.delivered:
+        host.receipts.setdefault(execution, {"status": "sent", "outcome": "delivered"})
+    k.tick()
+    stored = choices(k, fade)
+    text = notifier.message([k.store.get(fade)])
+    delivery = {"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output \u2014 not the user.]\n\n{text}'}
+
+    def card_call(cid, choices_, question="Q"):
+        return {"role": "assistant", "content": "", "tool_calls": [{"id": cid, "function": {"name": "ask_to_act", "arguments": _json.dumps({"question": question, "then": "t", "choices": choices_})}}]}
+
+    def result(cid, ask):
+        return {"role": "tool", "tool_call_id": cid, "content": _json.dumps({"ask": "waiting", "id": ask})}
+    tap3 = "[Hermes HQ ask a-00000011: 3]"
+    unresolved = [delivery, card_call("c1", ["Yes", "No", "Later"]), {"role": "assistant", "content": "Asked."}, {"role": "user", "content": tap3}]
+    line = companion.tap_label(k, tap3, unresolved, NOON)
+    check("1.0.37 W2: the assistant's own Yes / No / Later card that cannot be resolved cancels nothing; the model is told nothing was recorded",
+          k.store.get(f"goal:{g}")["state"] == "active" and "nothing was recorded" in (line or "") and "Recorded" not in line, line)
+    guess = [delivery, card_call("c1", stored), {"role": "assistant", "content": "Asked."}, {"role": "user", "content": tap3}]  # the call has no result carrying the ask id
+    line = companion.tap_label(k, tap3, guess, NOON)
+    check("1.0.37 W2: a card with the right labels whose ask id cannot be resolved is not written by code: the model gets the id and the calls",
+          k.store.get(f"goal:{g}")["state"] == "active" and line and "nothing was recorded" in line and "goal_update" in line, line)
+    twin = [delivery, card_call("c1", stored, "About the trip?"), result("c1", "a-00000011"), card_call("c2", stored, "About the move?"), result("c2", "a-00000012"),
+            {"role": "assistant", "content": "Asked."}, {"role": "user", "content": tap3}]
+    check("1.0.37 W2: two cards of identical labels in one reply are ambiguous: no code write",
+          "Recorded" not in (companion.tap_label(k, tap3, twin, NOON) or "") and k.store.get(f"goal:{g}")["state"] == "active", None)
+    good = [delivery, card_call("c1", stored), result("c1", "a-00000011"), {"role": "assistant", "content": "Asked."}, {"role": "user", "content": tap3}]
+    from unittest import mock
+    with mock.patch.object(cards, "tap", side_effect=__import__("sqlite3").OperationalError("database is locked")):
+        busy = companion.tap_label(k, tap3, good, NOON)
+    check("1.0.37 nit: a busy Store tells the model the tap was not recorded and which call to make", busy and "recorded nothing" in busy and "goal_update" in busy and k.store.get(f"goal:{g}")["state"] == "active", busy)
+    line = companion.tap_label(k, tap3, good, NOON)
+    check("1.0.37 W2: the resolved card with the stored choices is written by code", "Recorded" in line and k.store.get(f"goal:{g}")["state"] == "cancelled", line)
+    check("1.0.37 nit: a second tap of the same card is a no-op", "already handled" in (companion.tap_label(k, tap3, good, NOON) or ""), None)
 
     # -- sweep: a text that has a Choices line never also asks the user to type a reply ------------------------------------------------------
     k, host = world()

@@ -137,8 +137,8 @@ def part_v0136_ratings(base):
           and not k.store.get(other)["payload"].get("feedback"), None)
     unread = convo(k, other, "[Hermes HQ ask a-1a2b3c4d: 2]", None)
     unread = [unread[0], {"role": "assistant", "content": "x"}, unread[-1]]
-    check("1.0.36 W1: the stored Choices order maps the tap when the assistant's call cannot be read",
-          "not_useful" in (companion.tap_rating(k, "[Hermes HQ ask a-1a2b3c4d: 2]", unread, NOON) or ""), None)
+    check("1.0.36 W1 (1.0.37 W2): an unreadable assistant call is never replaced by the stored Choices order: nothing is rated",
+          companion.tap_rating(k, "[Hermes HQ ask a-1a2b3c4d: 2]", unread, NOON) is None and not k.store.get(other)["payload"].get("feedback"), None)
 
     (base / "w2").mkdir()
     host = FakeHost(lambda: NOON)

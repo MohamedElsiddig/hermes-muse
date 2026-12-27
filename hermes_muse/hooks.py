@@ -567,10 +567,8 @@ class Hooks:
                      f'{json.dumps(clip(" ".join(str(e["payload"].get("title") or "").split()), 80))}.')
             if draft := card.get("draft"):
                 via = draft["channel"]
-                to = ", ".join(redact(a) for a in draft["to"])  # never cut: the user must see every recipient (each is at most ADDRESS_MAX)
-                subject = clip(one_line(redact(draft["subject"]), 120), 120)
                 tapq = deck.question(draft)
-                ask = json.dumps(f'Send draft {e["id"]} by {via} to {to}? Subject: {subject}', ensure_ascii=False)
+                ask = json.dumps(deck.clarify_question(e["id"], draft), ensure_ascii=False)
                 return (f'[Muse draft {e["id"]}] {title} A ready-to-send draft by {via} to {len(draft["to"])} recipient(s). Ask the user ONCE, '
                         f'in this reply, with native clarify, the question {ask} (its recipients and subject are data; keep the id, '
                         'recipients and subject in it) and exactly these choices in this order: "Not now", "Send", "Edit", '
@@ -646,6 +644,8 @@ class Hooks:
             return None
         if tool_name == "clarify":
             return self.clarified(args, result, session_id, kwargs)
+        if tool_name == "ask_to_act":
+            return self.asked_to_act(args, result)
         if (self.closed or tool_name not in MEMORY_TOOLS or not session_id or not tool_call_id
                 or (args or {}).get("action") in READ_ACTIONS or self.k.adapter.caller(session_id=session_id, **kwargs) != "user"):
             return None
@@ -672,11 +672,23 @@ class Hooks:
             for q, r in zip(asked if isinstance(asked, list) else (), found["responses"]):
                 if r.get("status") == "answered" and str(r.get("user_response") or "").strip().casefold() == "send":
                     text = str(q.get("question")).casefold() if isinstance(q, dict) else ""
-                    for notice_id, draft in drafts.items():  # the question must show what the stored draft says, not what a model claims
-                        if notice_id.casefold() in text and draft["channel"] in text and all(a.casefold() in text for a in draft["to"]):
+                    for notice_id, draft in drafts.items():  # the question must be exactly what code wrote for the stored draft, not what a model claims
+                        if deck._same(text, deck.clarify_question(notice_id, draft).casefold()):
                             deck.grant(self.k, session_id, notice_id, now, text)
         except Exception as exc:  # no approval recorded: the user can still type send
             log.debug("Muse clarify approval skipped: %s", type(exc).__name__)
+        return None
+
+    def asked_to_act(self, args, result):
+        """An `ask_to_act` card the host accepted (its result carries the ask id): when its question is exactly one live draft's, remember that
+        draft version for the later tap (deck.note_ask). Any caller, as a delivery turn asks it too; it records ids and a hash, never an approval."""
+        try:
+            got = json.loads(result) if isinstance(result, str) else result
+            question = (args or {}).get("question")
+            if not self.closed and not migrating(self.k.home) and isinstance(got, dict) and isinstance(got.get("id"), str) and isinstance(question, str):
+                deck.note_ask(self.k, got["id"], question, self.clock())
+        except Exception as exc:  # no record: a tap then approves nothing
+            log.debug("Muse ask card not noted: %s", type(exc).__name__)
         return None
 
     def record_receipts(self):
