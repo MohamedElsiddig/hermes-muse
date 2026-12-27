@@ -128,11 +128,16 @@ def friendly(k, names):
     return out
 
 
+def joined(items, word="and"):
+    """"A", "A and B", "A, B and C"."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {word} {items[-1]}"
+
+
 GAP_AGE = 7 * 86400  # a source nobody has tried for a week is not "failing right now"
 
 
 def gaps(k, now):
-    """The line `Couldn't check: Mail (not connected), Calendar (phone offline).` from the source rows failing right now, as a list
+    """The line `I couldn't check Mail (not connected) or Calendar (phone offline).` from the source rows failing right now, as a list
     of 0 or 1 lines: names grouped by a plain reason class taken from the stored error. A row last tried over 7 days ago, or whose
     source no TOOLS.md section names any more, is left out."""
     why, parts = {}, sections(tools_text(k.home))
@@ -147,7 +152,7 @@ def gaps(k, now):
                 why[reason].append(name)
     if not why:
         return []
-    return ["Couldn't check: " + "; ".join(f"{', '.join(names)} ({reason})" for reason, names in why.items()) + "."]
+    return ["I couldn't check " + joined([f"{joined(names)} ({reason})" for reason, names in why.items()], "or") + "."]
 
 
 def annotate(k, rows, job, prefs, *, row_max=ROW_MAX, total=TOTAL_MAX):

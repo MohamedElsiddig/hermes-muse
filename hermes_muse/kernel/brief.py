@@ -5,7 +5,7 @@ one (`briefing_midday`, only when a follow-up falls due within 4 hours) and an o
 (`briefing_evening`); `briefing_days` is daily or weekdays. Each slot drafts ONE code-category notice (topic muse-brief, key
 briefing:<local day>:<slot>; the morning one is the daily brief it replaced: same key brief:<local day>, title and text), ordinary and exempt from
 ordinary_per_day; quiet hours, blocked_topics and the other gates still apply, and `muse-deliver` delivers it unchanged.
-The sections are the Store's alone: due and waiting goals, unanswered sent questions, one numbered Follow-ups line (what waits
+The sections are the Store's alone: due and waiting goals, unanswered sent questions, one numbered Follow-ups list under "On your list:", a line each (what waits
 on the user, from kernel.followups; the payload `followups` lists its refs in number order, so a reply "1 done" can act on
 them) and running or waiting assignments. With `briefing_live` (and `proactive`) the check-in job first reads the user's live
 sources (kernel.checkins), and its findings are appended; if that run does not answer within 20 minutes, or the job is off,
@@ -15,6 +15,7 @@ or an empty Briefing returns 0 even when metadata is invalid (the error is raise
 something to draft).
 """
 import json
+import re
 import sqlite3
 from datetime import datetime, time, timedelta
 
@@ -50,6 +51,26 @@ def _at(when, today, tz):
     return " (overdue)" if lead < 0 else " today" if lead == 0 else " tomorrow" if lead == 1 else f" in {lead} days"
 
 
+DAY_NAMED = re.compile(  # shortcut: English day and month names only, like the other text matching; add words here when other languages are asked for
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight)\b"
+    r"|\b(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\.?\s+\d"
+    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)", re.I)
+LEAD_IN = "On your list:"
+
+
+def _follow_lines(rows, today, tz):
+    """The numbered follow-ups, one per line, under a short lead-in. A title that already names its day gets no relative day after it
+    (an overdue one still does); a row that carries its own date in the title gets the relative day in parentheses."""
+    out = []
+    for n, r in enumerate(rows, 1):
+        at, title = _at(r["when"], today, tz), _label(r["title"])
+        if at and at != " (overdue)":
+            at = f" ({at.strip()})" if r.get("own_date") else "" if DAY_NAMED.search(title) else at
+        out.append(f"{n}. {title}{at}")
+    return [LEAD_IN, *out] if out else []
+
+
 def _sections(k, now, tz, refs=None):
     """The Store-only lines of one brief, in section order; the refs of its numbered Follow-ups are appended to `refs`, in number order."""
     due_goals = sorted((e for e in k.store.query("goal", state="active")
@@ -83,11 +104,12 @@ def _sections(k, now, tz, refs=None):
         ("Goals due", [_label(e["payload"].get("title") or "(untitled)") for e in due_goals]),
         ("Waiting on you", [_label(e["payload"].get("title") or "(untitled)") for e in waiting]),
         ("Open questions", [f'"{label}" (sent {day})' for _, _, label, day in asks]),
-        ("Follow-ups", [f"{n} {_label(r['title'])}{_at(r['when'], today, tz)}" for n, r in enumerate(rows, 1)]),
         ("Assignments", [line for _, _, _, line in work]),
         *replies.section(k, now),
     ]
-    return [f"{heading}: " + "; ".join(items) for heading, items in lines if items]
+    # the numbered list sits after the first three sections (goals, waiting, questions); the rest follow it
+    out = [f"{heading}: " + "; ".join(items) for heading, items in lines[:3] if items]
+    return [*out, *_follow_lines(rows, today, tz), *(f"{heading}: " + "; ".join(items) for heading, items in lines[3:] if items)]
 
 
 def mentioned(k, goal, since):
@@ -108,8 +130,7 @@ def _numbered(k, now, tz, refs, keep):
     """One numbered Follow-ups line of the rows `keep` accepts (their refs go to `refs`, in number order), as a section list."""
     rows = [r for r in followups.items(k, now) if keep(r)][:FOLLOWUPS]
     refs.extend(r["ref"] for r in rows)
-    today = datetime.fromtimestamp(now, tz).date()
-    return [f"Follow-ups: " + "; ".join(f"{n} {_label(r['title'])}{_at(r['when'], today, tz)}" for n, r in enumerate(rows, 1))] if rows else []
+    return _follow_lines(rows, datetime.fromtimestamp(now, tz).date(), tz)
 
 
 def live_focus(k, ref):
@@ -335,6 +356,9 @@ NOTHING = "Nothing needs you {}."
 
 
 def heading(slot, day):
+    """The opener of the message: a greeting naming the weekday of the local `day` for the morning one, no date."""
+    if slot == "morning":
+        return f"Good morning. Here's your {datetime.strptime(day, '%Y-%m-%d'):%A}:"
     return OPENERS.get(slot) or f"{SLOTS[slot][1]} — {day}"
 
 

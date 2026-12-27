@@ -6,8 +6,8 @@ live slot, no Check In Now and no prepared reminder its packet is empty and no m
 waits 20 minutes for its answer; after that, or when the job is off, `brief.due` sends the code sections alone. A slot not
 answered 185 minutes after it started is missed; Health `checkin_missed` says so, nothing is sent late and nothing runs twice.
 `submit` drafts the slot's one notice: an opener line (`brief.OPENERS`), the code sections, then the findings (cleaned of attachment
-directives and links the packet did not hold), `Couldn't check: Mail (not connected).` from the source rows failing right now (code,
-`routes.gaps`) and `Checked: Home, Tasks.` as the model reported it (Muse cannot confirm it), by the user's own names, never source ids. It is a code
+directives and links the packet did not hold), `I couldn't check Mail (not connected).` from the source rows failing right now (code,
+`routes.gaps`) and `I also checked Home and Tasks.` as the model reported it (Muse cannot confirm it), by the user's own names, never source ids. It is a code
 notice (topic muse-brief), so quiet hours, budgets, `blocked_topics` and the other code gates apply; nothing is paced, rated
 into learned quieting or held by the model-notice cooldowns. Nothing is sent when there is nothing to say, unless
 `briefing_all_clear`.
@@ -28,7 +28,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import brief, candidates, claims, commitments, day as daymod, intake, notifier, offers, packs, recheck, routes
+from . import brief, candidates, claims, commitments, companion, day as daymod, followups, intake, notifier, offers, packs, recheck, routes
 from .common import D, H, clip, local_day, patch, preferences
 from .store import keys
 
@@ -308,7 +308,15 @@ def live_lines(k, findings, sources, now):
 
 def tail_lines(k, sources, now):
     done = routes.friendly(k, sources)
-    return [*routes.gaps(k, now), *([f"Checked: {', '.join(done)}."] if done else [])]
+    return [*routes.gaps(k, now), *([f"I also checked {routes.joined(done)}."] if done else [])]
+
+
+def restated(k, findings, refs, now):
+    """The findings that do not repeat a follow-up this Briefing lists (`refs`, its numbered list): one that cites it (the ref's
+    last part, whatever prefix it was given) or shares two meaningful words with its title says it a second time, and the code part says it better."""
+    rows = {r["ref"].rpartition(":")[2]: r["title"] for r in followups.items(k, now) if r["ref"] in refs}
+    return [f for f in findings if not (f.get("ref") and f["ref"].rpartition(":")[2] in rows)
+            and not any(len(companion._topic_words(f["text"]) & companion._topic_words(t)) >= 2 for t in rows.values())]
 
 
 def plumbing(text, refs, found):
@@ -364,9 +372,15 @@ def submit(k, i, r, now):
         out = {"result": "nothing"}
         day = local_day(now, k.tz()) if asked else key.split(":")[0]
         refs, picks = [], None if asked else []  # the Briefing's own sections; Brief me now is the full morning view (and picks nothing)
+        args = (k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
+                None if asked else prefs["briefing_weekly"])
+        lines = brief.sections(*args, picks, bool(findings or asked or prefs["briefing_all_clear"]))
+        if verdict == "send" and (kept := restated(k, findings, refs, now)) != findings:
+            findings, verdict = kept, "send" if kept else "nothing"  # the findings that only repeat the list are dropped
+            refs.clear()
+            picks = None if asked else []
+            lines = brief.sections(*args, picks, bool(findings or asked or prefs["briefing_all_clear"]))
         found = live_lines(k, findings, sources, now) if verdict == "send" else []
-        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
-                               None if asked else prefs["briefing_weekly"], picks, bool(found or asked or prefs["briefing_all_clear"]))
         if lines or found or asked or prefs["briefing_all_clear"]:
             quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
             text = "\n".join([quiet, *tail_lines(k, sources, now)]) if asked and not (lines or found) \
