@@ -6,7 +6,7 @@ RATE = "Choices: Useful \u00b7 Not useful \u00b7 Stop"
 
 
 def part_v0136_ratings(base):
-    from hermes_muse.kernel import cards, records
+    from hermes_muse.kernel import cards, companion, records
 
     (base / "r").mkdir()
     host = FakeHost(lambda: NOON)
@@ -52,7 +52,6 @@ def part_v0136_ratings(base):
           [e["id"] for e in got] == [card] and not got[0]["payload"].get("choices") and "Choices:" not in notifier.message(got), got)
 
     # -- a tap on the assistant's own offer after a heads-up: the notice anchors it, commitment_create accepts the choice label ---------------------
-    from hermes_muse.kernel import companion
     from hermes_muse.surface import Surface
     (base / "tap").mkdir()
     host = FakeHost(lambda: NOON)
@@ -99,4 +98,64 @@ def part_v0136_ratings(base):
     check("1.0.36 forget: an unrelated forget leaves an issued packet's notice item intact and raises nothing", err is None and items()[0]["text"] == "Gym at 7", err)
     recheck.forget_copies(k, {notice}, NOON)
     check("1.0.36 forget: forgetting the notice clips its item to refs only", items()[0] == {"kind": "reminder", "ref": "r1", "notice": notice}, items())
+
+    # -- W1/W2/W3 ------------------------------------------------------------------------------------------------------------------------------------------
+    import json as _json
+    from hermes_muse.kernel import cards as _cards
+
+    def delivered(kernel, host_, **fields):
+        n = notifier.draft(kernel, now=NOON, **fields)["id"]
+        run_deliver(kernel, host_)
+        for execution in host_.delivered:
+            host_.receipts.setdefault(execution, {"status": "sent", "outcome": "delivered"})
+        kernel.tick()
+        return n
+
+    def convo(kernel, n, tap_text, choices, ask="a-1a2b3c4d"):
+        shown = kernel.store.get(n)["payload"]
+        text = notifier.message([kernel.store.get(n)])
+        call = {"name": "ask_to_act", "arguments": _json.dumps({"question": "Q", "then": "t", **({"choices": choices} if choices else {})})}
+        return [{"role": "user", "display_kind": "internal_notification", "content": f'[Cronjob "muse-deliver" output \u2014 not the user.]\n\n{text}'},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": call}]},
+                {"role": "tool", "tool_call_id": "c1", "content": _json.dumps({"ask": "waiting", "id": ask})},
+                {"role": "assistant", "content": "Asked."}, {"role": "user", "content": tap_text}]
+
+    (base / "w1").mkdir()
+    host = FakeHost(lambda: NOON)
+    k = Kernel(make_home(base / "w1", {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
+    other = delivered(k, host, text="Other news", upstream_id="gmail:message:w1o", title="Other")
+    rated = delivered(k, host, text="Rate me", upstream_id="gmail:message:w1", title="Rate")
+    tap = "[Hermes HQ ask a-1a2b3c4d: 3]"
+    history = convo(k, rated, tap, ["Useful", "Not useful", "Stop"])
+    line = companion.tap_rating(k, tap, history, NOON)
+    check("1.0.36 W1: tap 3 on the ratings card rates that notice stop by code, and only it",
+          line and rated in line and k.store.get(rated)["payload"]["feedback"]["value"] == "stop"
+          and not k.store.get(other)["payload"].get("feedback"), line)
+    check("1.0.36 W1: a second tap changes nothing", companion.tap_rating(k, tap, history, NOON) is None, None)
+    check("1.0.36 W1: a label that is not a rating (the assistant offered something else as N) writes nothing",
+          companion.tap_rating(k, "[Hermes HQ ask a-1a2b3c4d: 2]", convo(k, other, "[Hermes HQ ask a-1a2b3c4d: 2]", ["Yes", "No thanks"]), NOON) is None
+          and not k.store.get(other)["payload"].get("feedback"), None)
+    unread = convo(k, other, "[Hermes HQ ask a-1a2b3c4d: 2]", None)
+    unread = [unread[0], {"role": "assistant", "content": "x"}, unread[-1]]
+    check("1.0.36 W1: the stored Choices order maps the tap when the assistant's call cannot be read",
+          "not_useful" in (companion.tap_rating(k, "[Hermes HQ ask a-1a2b3c4d: 2]", unread, NOON) or ""), None)
+
+    (base / "w2").mkdir()
+    host = FakeHost(lambda: NOON)
+    k = Kernel(make_home(base / "w2", {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
+    heads = delivered(k, host, text="Heads-up for tomorrow: POC", title="Heads-up for tomorrow", topic="muse-brief", notice_key="briefing:2026-11-05:evening")
+    no = "[Hermes HQ ask a-1a2b3c4d: 2]"
+    check("1.0.36 W2: a tap on the last choice of two (No thanks) anchors nothing",
+          companion.offers_line(k, "bot", no, convo(k, heads, no, ["Remind me at 10:45", "No thanks"]), NOON) is None
+          and companion.briefing_anchor(k, "bot", NOON) is None, None)
+    yes = "[Hermes HQ ask a-1a2b3c4d: 1]"
+    line = companion.offers_line(k, "bot", yes, convo(k, heads, yes, ["Remind me at 10:45", "No thanks"]), NOON)
+    check("1.0.36 W2: the accepting tap anchors, and the line says a tap accepts only the accepting label", line and "accepting one" in line, line)
+
+    # W3: a Start card notice offers no ratings; the Choices line is the last content line, after the hint and a file line
+    check("1.0.36 W3: a notice with a Start card gets no rating choices", _cards.chat_ratings(k.store, {"topic": "", "card": {"prompt": "Draft a recap"}}) == [], None)
+    fake = {"payload": {"text": "News", "choices": ["Useful", "Not useful", "Stop"], "reply_hint": True, "attachment": "a/b.md"}}
+    out = notifier.message([fake])
+    check("1.0.36 W3: Choices is the last line, after the reply hint and the file line", out.endswith("Choices: Useful \u00b7 Not useful \u00b7 Stop")
+          and out.index(notifier.REPLY_HINT) < out.index("File: a/b.md") < out.index("Choices:") and out.count("Choices:") == 1, out)
     return k

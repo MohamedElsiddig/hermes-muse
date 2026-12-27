@@ -247,6 +247,64 @@ def reply_line(k, message, history, now):
             f"record the one picked, and nothing on None of these, a cancel or a timeout.")
 
 
+TAP_ID = re.compile(r"^\s*\[Hermes HQ ask (a-[0-9a-f]{8}): ([1-3])\]")
+
+
+def tapped(message):
+    """(ask id, choice number) of a tap on an `ask_to_act` card, else None."""
+    found = TAP_ID.match(message) if isinstance(message, str) else None
+    return (found.group(1), int(found.group(2))) if found else None
+
+
+def asked_choices(history, ask):
+    """The choices of the assistant's `ask_to_act` card whose result carried id `ask`; else those of the only such call in the recent turn; else
+    None. Read from the conversation Hermes hands the hook (assistant `tool_calls`, tool results); any other shape is None, never a guess."""
+    rows = [m for m in history or [] if isinstance(m, dict)][-40:]
+    result, calls = set(), []
+    for m in rows:
+        if m.get("role") == "tool":
+            try:
+                got = json.loads(m.get("content") or "")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(got, dict) and got.get("id") == ask:
+                result.add(m.get("tool_call_id"))
+        for c in m.get("tool_calls") or ():
+            call = c.get("function") if isinstance(c, dict) else None
+            if isinstance(call, dict) and call.get("name") == "ask_to_act":
+                try:
+                    args = json.loads(call.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    continue
+                choices = args.get("choices") if isinstance(args, dict) else None
+                calls.append((c.get("id"), [str(x) for x in choices] if isinstance(choices, list) and choices else None))
+    named = [choices for cid, choices in calls if cid in result]
+    found = named[0] if named else calls[0][1] if len(calls) == 1 else None
+    return found if found is not None or not (named or len(calls) == 1) else ["Yes", "No"]  # a card without `choices` is Yes / No
+
+
+def tap_rating(k, message, history, now):
+    """A tap on the ratings card of a lone delivered notice, rated by code: the label the assistant offered as N (read from its call, else the
+    stored `Choices:` order) names useful, not_useful or stop. Any other label writes nothing; a rated notice is a no-op."""
+    tap = tapped(message)
+    row = tap and answered(history, message)
+    if not row:
+        return None
+    from . import cards, records
+    shown, labels = _shown(k, row, now), [label for _, label in cards.RATINGS]
+    if len(shown) != 1 or notifier.SEPARATOR in _delivery(row) or notifier.choices_of(shown[0]["payload"]) != labels:
+        return None
+    offered = asked_choices(history, tap[0]) or labels
+    value = {label: v for v, label in cards.RATINGS}.get(offered[tap[1] - 1]) if tap[1] <= len(offered) else None
+    if not value:
+        return None
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        if k.store.get(shown[0]["id"])["payload"].get("feedback"):
+            return None
+        records.feedback(k, shown[0], value, now=now)
+    return f"[Muse companion] Recorded the user's tap as {value} for the heads-up {shown[0]['id']}; do not record it again."
+
+
 def numbered(k, message, now):
     """The [Muse follow-ups] line for a message that is only numbered verbs ("1 done, 2 snooze") when Muse sent a numbered
     Follow-ups list in the last 24 hours (the newest one, which `payload.followups` holds in number order); else None. The
@@ -270,6 +328,7 @@ BRIEFING_OFFERS = ("[Muse briefing offers] Only if their message reacts to the B
                    'now with ONE native clarify call: questions=[{question, choices}], one question per offer, at most 4 choices each, first "Not now" '
                    "(never write choices as text; one plain question if clarify is unavailable); change something only on a choice picked. "
                    "Speak as to a person, never an id.")
+TAP_NOTE = "A [Hermes HQ ask …: N] tap accepts an offer only when the choice you offered as N was the accepting one; a decline (No thanks) records nothing."
 BRIEFING_ANCHORS, BRIEFING_USES = "briefing_offers", 3  # meta: {notice id: {at, session, used}}; at most one reminder per finding
 
 
@@ -292,7 +351,14 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
     """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None. It also marks the
     conversation (meta `briefing_offers`, ids and times only) so a bare yes or a clarify choice label can accept an offer for OFFER_REPLY.
     A notice with structured offers (1.0.21) lists its labels, and says nothing once the card (or chat) settled them all."""
-    tap = TAP.match(message or "")  # a tap on the assistant's own offer after a Briefing or heads-up: that notice anchors a bare tap, though it carries no offers
+    # a tap on the assistant's own offer after a Briefing or heads-up: that notice anchors a bare tap, though it carries no offers; a tap on the card's last
+    # choice (of two or more) is the decline, so it anchors nothing
+    tap = TAP.match(message or "")
+    picked, choices = tapped(message), None
+    if tap and picked:
+        choices = asked_choices(history, picked[0])
+        tap = not (choices and len(choices) >= 2 and picked[1] == len(choices))
+    # shortcut: when the card's choices cannot be read from the conversation the decline is not seen by code; TAP_NOTE tells the model to act only on an accepting label
     found = [e for e in shown(k, message, history, now) if e["payload"].get("offers") and (not e["payload"].get("offer_items") or offers.live(e["payload"], now))
              or tap and e["payload"].get("topic") == notifier.BRIEF_TOPIC]
     if not found or not session_id:
@@ -301,7 +367,7 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
     top = found[0]["payload"]
     line = AFTER.format(id=found[0]["id"], labels=", ".join(json.dumps(i["label"]) for i in top["offer_items"])) if top.get("after") else \
         LEARNED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels), keep=json.dumps(top["offer_items"][-1]["label"])) if top.get("learned") else \
-        BRIEFING_OFFERS + (" " + STRUCTURED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels)) if labels else "")
+        BRIEFING_OFFERS + (" " + TAP_NOTE if tap else "") + (" " + STRUCTURED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels)) if labels else "")
     if len(line) >= room:
         return None
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no mark, so no line
@@ -407,7 +473,7 @@ def _lines(k, message, history, now, taken, session_id):
     if not isinstance(message, str) or not message.strip():
         return []
     taken = "\n".join(taken)
-    reply = reply_line(k, message, history, now)
+    reply = reply_line(k, message, history, now) or tap_rating(k, message, history, now)
     out = [reply] if reply and len(taken) + len(reply) < BUDGET else []
     free = not out and "[Muse reply buttons]" not in taken  # the reply buttons already own this turn's clarify
     if free and (plan := plan_line(k, session_id, now, BUDGET - len(taken) - 1)):

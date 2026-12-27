@@ -116,7 +116,8 @@ connected the card stays. A delivery turn is an automation turn: clarify is decl
 A news notice of a model category (not a question, not a code topic, not yet rated) in a text delivery of its own ends `Choices: Useful · Not useful · Stop`.
 With `ask_to_act`, ask it with exactly those choices (the line is the offer: say what you told them in your own words, no question about rating); the tap maps to
 `feedback` kind `notice` on that notice with value `useful`, `not_useful` or `stop`. Without the tool say nothing extra: never ask for a rating in plain words in a delivery turn.
-A message with several notices carries no rating line.
+A message with several notices carries no rating line. A Start card notice has none either, and the `Choices:` line is the last line of the delivery.
+Code records a tap on the ratings card itself (the label you offered as N: Useful, Not useful or Stop) and tells you in a `[Muse companion] Recorded the user's tap` line: then do not record it again. Offer exactly those three choices in that order.
 
 An offer of your own in a delivery turn (a reminder before a meeting, after a Briefing or heads-up): when the delivery has no `Choices:` line and `ask_to_act`
 exists, ask it with `ask_to_act` (two or three choices of at most 40 characters, e.g. "Remind me at 10:45" · "No thanks"; `then` says what you will record) instead
@@ -124,6 +125,6 @@ of a plain-words question. Several independent offers (a reminder before the POC
 (identical questions would share one id), at most 3 cards in all per reply, most useful first; the rest in plain words or left for the next turn. If they are really one
 decision, one card ("Both" · "Just the POC" · "Neither") will do. Never more than 3 tap cards in a delivery reply in total, ratings line included.
 The tap arrives as the user's own turn `[Hermes HQ ask <id>: N]`: map it by the ask id `ask_to_act` returned for that card and act on that item only, in that turn (`commitment_create`, the bare choice label as `quote`;
-Muse accepts it because the turn follows a delivered Briefing or heads-up). A delivery that already carries a `Choices:` line gets no extra offer; without the tool, ask in plain words.
+Muse accepts it because the turn follows a delivered Briefing or heads-up). A delivery that already carries a `Choices:` line gets no extra offer; a tap on the last of two or more choices (the decline) is never an acceptance; without the tool, ask in plain words.
 
 An ask that timed out or was not delivered recorded nothing; the question is still open; never say it was dropped.
