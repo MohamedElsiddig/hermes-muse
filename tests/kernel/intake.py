@@ -1141,9 +1141,22 @@ def part_proposal_turn(base):
           props and all("turn" in p for p in props) and all("turn" not in i for i in stored)
           and all(k.store.query("signal", natural_key=p["ref"])[0]["payload"].get("proposed_at") for p in props),
           {"props": [(p["ref"], "turn" in p) for p in props], "turns": ["turn" in i for i in stored]})
+    later = host.add("chat5", "user", "please sync the synthetic files", T0 - H + 8)
+    host.add("chat5", "assistant", "Starting the sync now.", T0 - H + 9)
+    host.add("chat5", "user", "did it finish?", T0 - H + 10)
+    host.add("chat5", "assistant", "Yes, the synthetic sync finished and is verified.", T0 - H + 11)
+    host.add("chat5", "user", "second turn after", T0 - H + 12)
+    host.add("chat5", "assistant", "Noted.", T0 - H + 13)
+    host.add("chat5", "user", "unrelated third turn after", T0 - H + 14)
+    host.add("chat5", "assistant", "OUTSIDE-WINDOW", T0 - H + 15)
+    k.tick()
+    intake.dispose(k, later, "saved", ["a task"], "new", T0)
+    later_turn = next(i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["ref"] == later)["turn"]
+    check("N7 a proposal also carries the next two turns of the chat, so work finished a turn later is visible, and no more",
+          "sync finished and is verified" in later_turn and "Noted." in later_turn and "OUTSIDE-WINDOW" not in later_turn, later_turn)
     # a reply longer than one host page: the proposal keeps its real end, and a failing second read drops the turn
-    big = host.add("chat4", "user", "please run the long synthetic job", T0 - H + 6)
-    host.add("chat4", "assistant", "START-OF-REPLY " + "Synthetic progress line. " * 700 + "FINAL: the long synthetic job failed at step 9.", T0 - H + 7)
+    big = host.add("chat4", "user", "please run the long synthetic job", T0 - H + 40)
+    host.add("chat4", "assistant", "START-OF-REPLY " + "Synthetic progress line. " * 700 + "FINAL: the long synthetic job failed at step 9.", T0 - H + 41)
     k.tick()
     intake.dispose(k, big, "saved", ["a task"], "new", T0)
     long_item = next(i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["ref"] == big)

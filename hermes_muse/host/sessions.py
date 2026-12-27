@@ -608,8 +608,9 @@ class Sessions(Part):
         return out
 
     @tolerant(lambda: {"available": False})
-    def read(self, ref, offset=0, length=READ_MAX, *, turn=False):
-        """At most 12k redacted chars of a private message, or its whole user/assistant turn for review."""
+    def read(self, ref, offset=0, length=READ_MAX, *, turn=False, turns=1):
+        """At most 12k redacted chars of a private message, or its whole user/assistant turn for review (`turns` > 1
+        also takes the next turns of the same chat, for a proposal whose work later turns may have finished)."""
         session_id, _, message_id = str(ref).rpartition(":")
         if not self.path.exists():
             return {"ref": ref, "available": False}
@@ -630,6 +631,7 @@ class Sessions(Part):
                     f"AND {LIVE_ROW} ORDER BY m.timestamp, m.id",
                     (session_id, row["timestamp"], row["id"]))
                 injected = False  # replies to an injected turn belong to it, not to the user's
+                users = 0
                 for message in messages:
                     body = as_text(message["content"])
                     hidden = message["display_kind"] in HIDDEN_KINDS
@@ -637,7 +639,8 @@ class Sessions(Part):
                         injected = hidden or machinery(message["display_kind"], body)
                     if hidden or injected or body.strip() == "[SILENT]":
                         continue
-                    if parts and message["role"] == "user":
+                    users += message["role"] == "user"
+                    if parts and message["role"] == "user" and users > max(1, int(turns)):
                         break
                     parts.append(f"{message['role']}: {body}")
                 text = "\n\n".join(parts)

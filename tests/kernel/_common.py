@@ -90,15 +90,16 @@ class FakeHost:
             raise OSError("state.db unreadable")
         return {"display_kind": None, "content": self.typed[session_id]} if session_id in self.typed else None
 
-    def read(self, ref, offset=0, length=12000, *, turn=False):
+    def read(self, ref, offset=0, length=12000, *, turn=False, turns=1):
         row = next(r for r in self.rows if f"{r['session_id']}:{r['id']}" == ref)
         text = redact(row["text"])
         if turn:
-            parts = []
+            parts, users = [], 0
             for r in self.rows:
                 if r["session_id"] != row["session_id"] or r["id"] < row["id"] or r["role"] not in ("user", "assistant"):
                     continue
-                if parts and r["role"] == "user":
+                users += r["role"] == "user"
+                if parts and r["role"] == "user" and users > turns:
                     break
                 parts.append(f"{r['role']}: {redact(r['text'])}")
             text = "\n\n".join(parts)

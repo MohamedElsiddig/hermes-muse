@@ -24,7 +24,8 @@ from .store import keys, notice_key, paused
 
 EXCERPT_TOTAL = 24000
 READ_MAX, READ_TOTAL = 12000, 24000
-TURN_TAIL = 1500  # reply tail a goal proposal carries
+TURN_TAIL = 1500  # tail of the reply and later turns a goal proposal carries
+TURNS = 3  # the message's own turn and the next two: work often finishes a turn or two later
 OBSERVE_MAX = 50
 SOURCES_DUE = 8  # per patrol packet, least recently checked first, so a longer list rotates
 PATROL_SEEN, SEEN_TTL, SEEN_MAX = "patrol_seen", 7 * D, 2000  # observed hashes {hash: at}; pruned on record
@@ -426,12 +427,12 @@ def nightly_items(k, n, now, offered):
 
 
 def proposal_turn(k, pointer, ok):
-    """The tail of the assistant reply that followed a user message ("" when the host cannot read it, or the text is
+    """The tail of the assistant reply that followed a user message and of the next two turns of that chat ("" when the host cannot read it, or the text is
     sensitive or names a person on a Sensitive page): the same host read the review items use."""
-    page = k.adapter.sessions.read(pointer, 0, READ_MAX, turn=True) if pointer else {}
+    page = k.adapter.sessions.read(pointer, 0, READ_MAX, turn=True, turns=TURNS) if pointer else {}
     reply = (page.get("text") or "").partition("\n\nassistant: ")[2] if page.get("available") else ""
     if reply and page.get("more"):  # a long turn: its end is on a later page, which starts mid-reply
-        page = k.adapter.sessions.read(pointer, max(0, page["total"] - 2 * TURN_TAIL), READ_MAX, turn=True)
+        page = k.adapter.sessions.read(pointer, max(0, page["total"] - 2 * TURN_TAIL), READ_MAX, turn=True, turns=TURNS)
         reply = (page.get("text") or "") if page.get("available") else ""
     if not reply or claims.sensitive(reply) or ok({"payload": {"subject": reply, "private": None}}) is not True:
         return ""

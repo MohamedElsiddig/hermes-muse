@@ -696,7 +696,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    sentence, `line` (v0.9.8, `why.say`: one English template per `candidates.REASONS` value, filled only from the
    decision's `until` as profile-local `HH:MM`, with the date on another day; no notice text, so forgotten and private
    items are safe; an unknown reason gets a generic line). `why.trace` gains `lines` (user only, like `decisions`), and
-   `GET /notices` rows gain `why_line` (the newest decision's line, only when it describes a send; never a stale hold). A test fails when a reason has no template. Forgetting a commitment, annual date,
+   `GET /notices` rows gain `why_line` (the newest decision's line, only when it describes a send; never a stale hold). The line is derived at read time, never stored in the decision row's payload, so every read path adds it: the list, `read(kind=decision, id=…)`, `GET /decisions`, the trace and the `/activity` timeline's decision rows (1.0.32). A test fails when a reason has no template and checks every reason reads back with its own line. Forgetting a commitment, annual date,
    suggestion, interest, Feed article or signal also blanks the notices drafted from it, delivered ones too, and the
    daily briefs that listed it; ids, states and decisions stay. Job runs and delegated tasks see only ids, enums and
    times of private notices and of those naming a Sensitive page or carrying a private claim. The two exceptions are the `recheck` and
@@ -791,7 +791,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    of one fingerprint, noisy skipped or duplicate candidates, failed assignments) as appended items after review
    candidates; the model records or dismisses each one, and a suggestion never changes files, rules or config by
    itself. Goal proposals (disposed in the last 7 days) carry the tail (1500 characters) of the assistant reply that followed
-   the message (the same host read the review items use; left out when the read fails or the reply is sensitive), so the model
+   the message and of the next two turns of that chat (1.0.32; `read(turns=3)`) (the same host read the review items use; left out when the read fails or the reply is sensitive), so the model
    declines work already done in chat ("done in chat: …") and still creates a goal for work that failed, waits or was put off;
    a reply longer than one host page is read again from its end; the reply text is clipped once the packet is answered or expired, and forgetting the signal blanks its excerpt and turn in an issued packet. They are
    offered until the model creates or declines them, no more per day than cron may still create (5); the rest wait for
