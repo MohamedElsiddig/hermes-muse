@@ -4326,23 +4326,38 @@ test('Advanced group: every former chat-only field renders when listed and saves
   buttonIn(adv, 'Save').props.onClick();
   tree = await page.settle();
   assert.deepEqual(puts.pop(), {expected_revision: 'r3', deliver: 'telegram', fade_question: 'Still on {title}?'});
-  // goal days sit in Advanced and save with its button; blank is null and the help says it turns the question off
+  // goal days sit in Advanced and save with its button: an Off | After bar (the How much limit pattern) and a stepper in days
   const dormant = () => nodes(tree).find(n => n.tag === 'details' && /Advanced/.test(text(n)));
-  assert.match(text(nodes(tree).find(n => n.props.id === inputById(tree, 'muse-pref-goal_dormant_days').props['aria-describedby']) || dormant()), /./);
-  assert.match(text(dormant()), /Blank turns these questions off/);
-  assert.match(text(dormant()), /Blank means never close it/);
-  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '');
-  changeInput(inputById(tree, 'muse-pref-goal_fade_days'), '7');
+  const days = 'Days before Muse asks about a quiet goal', close = 'Days to answer before a goal is closed';
+  assert.match(text(dormant()), /Off: Muse never asks/);
+  assert.match(text(dormant()), /Off: never close it/);
+  assert.equal(group(days).props.className, 'muse-seg muse-limit', 'the How much limit bar');
+  assert.equal(buttonIn(group(days), 'After').props['aria-checked'], true, 'default 3 shows as After');
+  assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.value, '3');
+  assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.type, 'number');
+  assert.ok(text(dormant()).includes('days'), 'the unit sits in the box');
+  buttonIn(group(days), 'Off').props.onClick();
   tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.disabled, true, 'Off hides and disables the stepper');
+  // After + 4 presses of + from the default 3 is 7
+  for (let i = 0; i < 4; i++) { nodes(tree).find(n => n.tag === 'button' && n.props['aria-label'] === 'Increase ' + close).props.onClick(); tree = await page.settle(); }
+  assert.equal(inputById(tree, 'muse-pref-goal_fade_days').props.value, '7');
   buttonIn(dormant(), 'Save').props.onClick();
   tree = await page.settle();
   const goalPut = puts.pop();  // the mock never stores values, so the earlier text drafts ride along
-  assert.equal(goalPut.goal_dormant_days, null);
-  assert.equal(goalPut.goal_fade_days, 7);
+  assert.equal(goalPut.goal_dormant_days, null, 'Off saves null');
+  assert.equal(goalPut.goal_fade_days, 7, 'After 7 saves 7');
   assert.equal(goalPut.expected_revision, 'r4');
+  // After from Off restores the default, then saves it as a number
+  buttonIn(group(days), 'After').props.onClick();
+  tree = await page.settle();
+  assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.value, '3');
   changeInput(inputById(tree, 'muse-pref-goal_fade_days'), '0');
   tree = await page.settle();
   assert.equal(buttonIn(dormant(), 'Save').props.disabled, true, 'out of range is refused');
+  // the text boxes show a placeholder so an empty box does not look broken
+  assert.equal(inputById(tree, 'muse-pref-deliver').props.placeholder, 'Current route, e.g. bot-chat');
+  assert.equal(inputById(tree, 'muse-pref-fade_question').props.placeholder, "Muse's own wording");
   page.unmount();
 });
 
