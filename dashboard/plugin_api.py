@@ -594,11 +594,11 @@ def models(request: Request):
     if "selected_profile" in request.query_params:
         fail(400, "invalid_argument", "this route addresses one profile with ?profile=; selected_profile is not accepted",
              field="selected_profile")
-    write_home()
+    home = write_home()
     try:
-        found = _host.model_options()
-    except Exception:  # Hermes failure or over budget: the page falls back to free text
-        log.warning("Muse model list unavailable", exc_info=True)
+        found = _host.model_options(home)
+    except Exception as exc:  # Hermes failure or over budget: the page retries once, then falls back to free text
+        log.warning("Muse model list unavailable: %s: %s", type(exc).__name__, str(exc)[:200])
         return JSONResponse({"available": False, "providers": [], "main": None}, headers=NO_STORE)
     return JSONResponse({"available": True, **found}, headers=NO_STORE)
 

@@ -1,9 +1,14 @@
 """Hermes dashboard host calls: serving profile, profile listing and selection, request token. Read-only."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from . import PLUGIN
+
+# GET /models single flight per profile home: a request that times out, or arrives while a build runs, joins it.
+_flights = {}
+_flights_lock = threading.Lock()
 
 
 class Unavailable(LookupError):
@@ -79,23 +84,42 @@ def _model_id(value):
     return isinstance(value, str) and 0 < len(value) <= 200 and value.isprintable() and not any(c.isspace() for c in value)
 
 
-def model_options(budget=3.0):
+def model_options(home, budget=10.0):
     """Providers this profile is signed in to and their cached models, for the Hermes profile scope of the caller.
 
     Returns {"providers": [{id, label, current, models, total}], "main": {provider, model}}. Only those named fields
-    leave: Hermes rows can also carry key_env, api_url, usage and e-mails. Raises on failure or when over budget."""
-    import concurrent.futures
+    leave: Hermes rows can also carry key_env, api_url, usage and e-mails. Raises on failure or when over budget.
+    One build per home at a time (a cold first build takes seconds); it runs in a daemon thread, so an abandoned
+    build never holds up process exit."""
     import contextvars
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="muse-model-options")
-    try:  # copy_context keeps the request's profile scope (home and secrets) in the worker
-        payload = pool.submit(contextvars.copy_context().run, _picker_payload).result(timeout=budget)
-    finally:
-        pool.shutdown(wait=False)  # never wait on an abandoned probe
-    providers = []
+    key = str(home)
+    with _flights_lock:
+        flight = _flights.get(key)
+        if flight is None:
+            flight = _flights[key] = {"done": threading.Event()}
+            scope = contextvars.copy_context()  # the request's profile scope (home and secrets) reaches the worker
+
+            def build():
+                try:
+                    flight["payload"] = scope.run(_picker_payload)
+                except BaseException as exc:  # handed to every waiter
+                    flight["error"] = exc
+                finally:
+                    with _flights_lock:
+                        _flights.pop(key, None)  # the next request builds afresh from the warmed caches
+                    flight["done"].set()
+            threading.Thread(target=build, name="muse-model-options", daemon=True).start()
+    if not flight["done"].wait(budget):
+        raise TimeoutError(f"Hermes model list took over {budget:g}s")
+    if "error" in flight:
+        raise flight["error"]
+    payload = flight["payload"]
+    providers, slugs = [], set()
     for row in payload.get("providers") or []:
         slug = str(row.get("slug") or "").strip()
-        if not slug:
+        if not slug or slug in slugs:  # the select needs one option per provider id
             continue
+        slugs.add(slug)
         # shortcut: models capped at 1000 per provider, raise if a provider lists more
         models = [m for m in row.get("models") or [] if _model_id(m)][:1000]
         total = row.get("total_models")
