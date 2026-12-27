@@ -1,5 +1,6 @@
 # Unreleased
 
+# 1.0.32 — Goals for finished work, plain why lines, quiet-hours heads-ups, usage probe, exact allowed commands (2026-12-27)
 
 - No goal for work finished a turn later (fix): the overnight goal proposal showed only the reply to the message itself, so work that was finished or confirmed in the next turn or two of the same chat still became a goal. It now also carries the next two turns of that chat (the tail, redacted, left out as before when sensitive or unreadable), and the nightly prompt tells the model to decline with "done in chat" when the reply or a later turn shows the work finished.
 - Plain "why" on every path (fix): the one-line reason was derived for the list and the trace but missing when you read a single decision by id and on the activity timeline; both carry it now, and a test reads every reason the code can log back with its own line.
