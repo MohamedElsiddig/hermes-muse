@@ -107,6 +107,11 @@ def chat_choices(store, p):
     return labels if len(labels) in ASK_TOOL_CHOICES and all(len(label) <= ASK_TOOL_LABEL for label in labels) else []
 
 
+def chat_ratings(store, p):
+    """`Choices:` for a model-category notice that waits for no answer: the rating labels (what `_offered` draws on a card). A question never gets them."""
+    return [] if p.get("kind") == "ask" or asks(store, p) else [o["label"] for o in _offered(store, p)]
+
+
 def _deck(e, now):
     """Hide while a Start card is ready (a draft card says "Don't send") and Undo for ten minutes after it; Start and Send
     are the user's own chat turn: a press is not a turn, so there is no Send button."""

@@ -799,6 +799,8 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 extra.update(ui_claim=now, ui_chat=native, ui_card=2, expires_at=e["deadline"], choices=None)
             elif choices := cards.chat_choices(store, p):  # text delivery: the question carries its choices, whichever sender routed it
                 extra["choices"] = choices
+            elif choices := cards.chat_ratings(store, p):  # news of a model category: tap to rate it (cut below when it shares the message)
+                extra["choices"] = choices
             if hint and not claimed:
                 extra["reply_hint"] = True
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
@@ -829,7 +831,11 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             editions.use(k, slot, now)
         m.update(paced=paced, opened=opened, ask=ask_claimed, count=m["count"] + len(claimed))
         bundle = "b:" + hashlib.sha256("|".join([str(execution_id), *sorted(e["payload"]["delivery_key"] for e in claimed)]).encode()).hexdigest()
-        return [patch(store, e["id"], reason="bundle", payload={"bundle_key": bundle}, now=now) for e in claimed]
+        # one tap set per message: ratings are offered only when the message carries exactly one notice
+        lone = len(claimed) == 1
+        return [patch(store, e["id"], reason="bundle", now=now, payload={
+            "bundle_key": bundle, **({} if lone or e["payload"].get("choices") != [l for _, l in cards.RATINGS] else {"choices": None})})
+            for e in claimed]
 
 
 def health_followup(k, now):

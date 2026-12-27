@@ -1658,7 +1658,7 @@ def part_t17(base):
           {"first": first_flag, "other": other_flag, "meta": meta_after, "text": text})
     check("T17 reply hint is one-time: later runs claim without the flag, append no hint, and leave meta unchanged",
           [e["id"] for e in second] == [c["id"]] and k.store.get(c["id"])["payload"].get("reply_hint") is None
-          and k.store.meta("reply_hint") == T0 and second_text == "Third body" and notifier.REPLY_HINT not in second_text,
+          and k.store.meta("reply_hint") == T0 and second_text == "Third body\n\nChoices: Useful \u00b7 Not useful \u00b7 Stop" and notifier.REPLY_HINT not in second_text,
           {"claimed": [e["id"] for e in second], "text": second_text})
 
     # claiming nothing leaves meta unset and message stays '' (no hint on a silent run)
