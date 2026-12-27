@@ -113,7 +113,7 @@ def _topics(k, now, fit, prefs):
                   and candidates.ignored(e, now, reset, window=float("inf")) and candidates.sent_at(e) > engaged]
         end = candidates.topic_pause(unread, rule)
         if end and end - now > candidates.TOPIC_AFTER:  # a plain rest after one send is not a belief
-            name = _name(topic)
+            name = _name(rs[-1]["payload"].get("topic") or topic)  # the topic key is lower-cased: say it as it was written
             out.append(_belief(f"rest:{topic}", end, f'You\'ve been letting "{name}" alerts go, so I\'m holding them for now.', name, "alerts",
                                f'Got it, "{name}" alerts are back to normal.'))
     return out

@@ -46,7 +46,7 @@ def part_v0127(base):
           wins.tick(k, T0) == 0 and not notes(k) and brief.due(k, T0) == 0 and not k.store.query("notice"), None)
     check("1.0.27 regression: the other topics keep their categories; only `win` is new and it is the one that learns",
           notifier.CODE_CATEGORIES == ("health", "fade", "brief", "dates", "subscription", "commitment", "open_loop", "commitment_suggestion", "research", "ingest",
-                                       "checkin", "meeting")
+                                       "checkin", "meeting", "learned")
           and notifier.TOPIC_CATEGORIES["muse-wins"] == "win" and "win" in notifier.PACED and "muse-wins" in notifier.RESERVED_TOPICS, notifier.CODE_CATEGORIES)
 
     # -- a daily series kept three times this week: one line, human words, one note a week -------------------------------------------------------------------------
