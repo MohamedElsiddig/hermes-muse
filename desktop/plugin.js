@@ -274,6 +274,29 @@ const MUSE_CSS = `
 .muse-text .muse-input{width:100%;min-width:0}
 /* the stepper comes first in the DOM (tab order = desktop visual order); the phone still stacks the bar above it */
 @media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field{order:1}}
+/* 06D pickers: the provider <select> and the model combobox fill the control column (like 06C) on the 42 px control line (05) */
+.muse-delivery .muse-set-ctl>.muse-combo,.muse-delivery .muse-set-ctl>select.muse-select{grid-column:1/-1;justify-self:stretch;width:100%}
+.muse-delivery .muse-set-ctl>select.muse-select,.muse-combo>.muse-input{height:calc(var(--muse-ctl) + 6px)}
+.muse-combo{position:relative;min-width:0}
+.muse-combo>svg{position:absolute;left:12px;top:50%;width:16px;height:16px;margin-top:-8px;color:var(--muse-muted);pointer-events:none}
+.muse-combo>.muse-input{width:100%;min-width:0;padding:0 calc(var(--muse-ctl) + 4px) 0 36px}
+.muse-combo-btn{position:absolute;top:1px;right:1px;bottom:1px;display:grid;place-items:center;width:var(--muse-ctl);border:0;border-radius:var(--muse-radius);background:none;color:var(--muse-muted);cursor:pointer}
+.muse-combo-btn:hover:not(:disabled){background:var(--muse-hover);color:var(--muse-fg)}
+.muse-combo-btn svg{width:16px;height:16px}
+.muse-combo-pop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;display:flex;flex-direction:column;max-height:min(20rem,50vh);overflow:hidden;padding:4px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--color-popover,var(--dt-popover,Canvas));box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.muse-combo-list{flex:1 1 auto;min-height:0;overflow-y:auto;margin:0;padding:0;list-style:none}
+.muse-combo-list>li{display:flex;align-items:center;gap:8px;min-height:var(--muse-ctl);padding:4px 10px;border-radius:var(--muse-radius);cursor:pointer}
+.muse-combo-list>li:hover{background:var(--muse-hover)}
+.muse-combo-list>li.active{background:var(--muse-tint);box-shadow:inset 0 0 0 2px var(--muse-ring)}
+.muse-combo-list>li>svg{flex:none;width:16px;height:16px;margin-left:auto;color:var(--muse-accent)}
+.muse-combo-id{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.muse-combo-id mark{background:none;color:inherit;font-weight:700}
+.muse-combo-id small{display:block;color:var(--muse-muted);font-size:.8rem;overflow:hidden;text-overflow:ellipsis}
+/* 06C fix: 06B's span.muse-field:only-child{grid-column:2} out-ranks 06C, so a lone text box sat in the 16rem column */
+.muse-delivery .muse-set-ctl>span.muse-text:only-child{grid-column:1/-1}
+/* the "Model list unavailable" line under the fallback text box; after the box on phones too (06C's order:1) */
+.muse-delivery .muse-set-ctl>.muse-small{grid-column:1/-1;order:2;margin:0}
+.muse-combo-note{flex:none;margin:0;padding:8px 10px;color:var(--muse-muted);font-size:.875rem}
 /* 07 the hours row: one row. Two time steppers [− 07:30 +] to [− 22:00 +] end at the card's right content edge;
    one description (the row's); the 00–24 timeline stays full width underneath. */
 .muse-hours{grid-template-columns:minmax(0,1fr) auto;column-gap:32px}
@@ -1417,6 +1440,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const [settings, setSettings] = React.useState(null);
     const [fenceState, setFenceState] = React.useState(null);
     const [briefState, setBriefState] = React.useState(null);  // unsaved Briefing times, days and weekly plan
+    // The background pickers (1.0.30): GET /models once per Manage identity; the combobox's own UI state never enters drafts.
+    const [models, setModels] = React.useState(null);  // {identity, status: loading|ready|off, data, hint}
+    const [combo, setCombo] = React.useState({open: false, query: null, active: -1, focusValue: '', cleared: null, say: ''});
+    const comboInput = React.useRef(null), comboSay = React.useRef('');
     const settingsToken = React.useRef(0);
     const savingSettings = React.useRef(false);
     const [capabilitiesWrites, setCapabilitiesWrites] = React.useState(null);
@@ -2063,6 +2090,33 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         Math.min(...ends) * 1000 - Date.now() + 250);
       return () => clearTimeout(timer);
     }, [calAct]);
+    // One GET when Settings can write either background field; a 404 is an older Muse (no hint), anything else not available says "type the id".
+    async function loadModels() {
+      const captured = manageIdentity;
+      setModels({identity: captured, status: 'loading', data: null});
+      try {
+        const v = await request('/models', scope, {method: 'GET'});  // GET with options: the Dashboard then sends ?profile=X, not selected_profile
+        if (manageActive.current !== captured || !scope.current()) return;
+        const ok = Boolean(v && v.available === true && Array.isArray(v.providers) && v.main);
+        setModels({identity: captured, status: ok ? 'ready' : 'off', data: ok ? v : null, hint: true});
+      } catch (e) {
+        if (manageActive.current === captured && scope.current()) setModels({identity: captured, status: 'off', data: null, hint: museStatus(e) !== 404});
+      }
+    }
+    React.useEffect(() => {
+      if (settings && settings.identity === manageIdentity && settings.status === 'ready' && !(models && models.identity === manageIdentity)
+        && manageWrites().some(n => MUSE_TEXT_FIELDS.includes(n))) loadModels();
+    });
+    // the live status line, 400 ms after the last keystroke; the active row scrolls into view
+    React.useEffect(() => {
+      if (!combo.open) return;
+      const timer = setTimeout(() => setCombo(c => c.open && c.say !== comboSay.current ? {...c, say: comboSay.current} : c), 400);
+      return () => clearTimeout(timer);
+    }, [combo.open, combo.query, models && models.status]);
+    React.useEffect(() => {
+      const el = combo.open && combo.active >= 0 && typeof document !== 'undefined' && document.getElementById('muse-model-opt-' + combo.active);
+      if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest'});
+    }, [combo.open, combo.active]);
     // Today's "Coming up" reads what is queued; GET /preview issues no packet.
     async function loadPreview() {
       const captured = manageIdentity, token = ++previewToken.current;
@@ -3259,6 +3313,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             const draftTopics = Array.isArray(drafts.topics) ? drafts.topics : savedTopics;
             const fieldInfo = {}, deliveryChanges = {};
             let deliveryInvalid = false, deliveryDirty = false;
+            const draftText = name => String((Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name)) ?? '').trim();
+            const modelState = models && models.identity === manageIdentity ? models : {status: 'loading'}, mData = modelState.status === 'ready' ? modelState.data : null;
+            const provOf = id => mData ? mData.providers.find(p => p && p.id === (id || mData.main.provider)) : null;
+            const modelsOf = id => { const p = provOf(id); return p && Array.isArray(p.models) ? p.models : []; };
+            const provLabel = id => (provOf(id) || {}).label || id;
             for (const name of deliveryFields) {
               const schema = fieldSchemas[name];
               if (museIsTopicField(schema)) {
@@ -3272,10 +3331,11 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               } else if (MUSE_TEXT_FIELDS.includes(name)) {
                 const raw = Object.prototype.hasOwnProperty.call(draftValues, name) ? draftValues[name] : museSavedText(prefs, name);
                 const parsed = museParseText(name, raw), saved = museSavedValue(prefs, name) || null;
-                // a provider without a model is refused by the server; say so here
-                const noModel = name === 'background_provider' && parsed.ok && parsed.value !== null
-                  && museParseText('background_model', Object.prototype.hasOwnProperty.call(draftValues, 'background_model') ? draftValues.background_model : museSavedText(prefs, 'background_model')).value === null;
-                const bad = noModel ? {ok: false, error: 'Set a background model first, or clear this.'} : parsed;
+                // a provider without a model is refused by the server; say so on the model row, naming a model a provider change cleared
+                const prov = museParseText('background_provider', draftText('background_provider')), provider = prov.ok ? prov.value : null;
+                const noModel = name === 'background_model' && parsed.ok && parsed.value === null && provider !== null;
+                const cleared = combo.cleared && combo.cleared.provider === provider ? combo.cleared.id : '';
+                const bad = noModel ? {ok: false, error: 'Pick ' + (/^[aeiou]/i.test(provLabel(provider)) ? 'an ' : 'a ') + provLabel(provider) + ' model' + (cleared ? ': ' + cleared + ' isn\'t in its list. Or' : ', or') + ' set the provider back to Same as chat.'} : parsed;
                 const changed = bad.ok ? bad.value !== saved : String(raw || '').trim() !== (saved || '');
                 if (!bad.ok) deliveryInvalid = true;
                 if (changed) deliveryDirty = true;
@@ -3526,18 +3586,117 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               seg('Pace', [['quiet', 'Quiet'], ['normal', 'Normal'], ['chatty', 'Chatty'], ['custom', 'Custom']], draftPace,
                 v => { if (v !== 'custom') paceFields.forEach(k => updateNumberDraft(k, MUSE_PACE[v][k] === null ? noneRaw(k) : String(MUSE_PACE[v][k]))); }, 'radio', disabled));
             const LIMITS = ['daily_max', 'token_daily_max', 'ordinary_per_day', 'time_sensitive_per_day', 'urgent_per_day', 'topic_pause_after'];
-            const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n)).sort((a, b) => (a === 'subscription_currency') - (b === 'subscription_currency'));  // currency last
-            const textNode = name => setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name],
-              h('span', {className:'muse-field muse-text'}, h('input', {id:'muse-pref-' + name, className:'muse-input', type:'text', value: fieldInfo[name].raw, maxLength: 200, disabled,
-                placeholder:'Same as chat', autoComplete:'off', spellCheck: false,
-                'aria-label': museFieldLabel(name), 'aria-invalid': fieldInfo[name].parsed.ok ? undefined : true,
-                'aria-describedby': fieldInfo[name].parsed.ok ? undefined : 'muse-pref-' + name + '-error',
-                onChange: e => updateNumberDraft(name, e.target.value)})), !fieldInfo[name].parsed.ok && fieldError(name));
+            // currency last; Background provider just before Background model (pick where it runs, then the model)
+            const at = n => n === 'subscription_currency' ? Infinity : deliveryFields.indexOf(n === 'background_provider' && deliveryFields.includes('background_model') ? 'background_model' : n) - (n === 'background_provider' ? .5 : 0);
+            const muchFields = deliveryFields.filter(n => !/^(start|end)_(hour|minute)$/.test(n)).sort((a, b) => at(a) - at(b));
+            const textNode = name => {
+              const hint = name === 'background_model' && modelState.hint && 'muse-pref-' + name + '-hint', err = !fieldInfo[name].parsed.ok && 'muse-pref-' + name + '-error';
+              return setRow(name, museFieldLabel(name), MUSE_FIELD_HELP[name], [
+                h('span', {key:'t', className:'muse-field muse-text'}, h('input', {id:'muse-pref-' + name, className:'muse-input', type:'text', value: fieldInfo[name].raw, maxLength: 200, disabled,
+                  placeholder:'Same as chat', autoComplete:'off', spellCheck: false,
+                  'aria-label': museFieldLabel(name), 'aria-invalid': err ? true : undefined,
+                  'aria-describedby': [hint, err].filter(Boolean).join(' ') || undefined,
+                  onChange: e => updateNumberDraft(name, e.target.value)})),
+                hint && h('p', {key:'h', id: hint, className:'muse-small'}, 'Model list unavailable; type the id.')], err && fieldError(name));
+            };
+            // Provider: a native select of the signed-in providers; a saved one that is not (or not yet) listed stays choosable.
+            const providerNode = () => {
+              const value = fieldInfo.background_provider.raw.trim();
+              const listed = mData ? mData.providers.filter(p => p && p.id && (p.current || (Array.isArray(p.models) && p.models.length))) : [];
+              const extra = [...new Set([value, museSavedText(prefs, 'background_provider')])].filter(v => v && !listed.some(p => p.id === v));
+              return setRow('background_provider', museFieldLabel('background_provider'), 'Where the background model runs. Same as chat uses your main provider.',
+                h('select', {id:'muse-pref-background_provider', className:'muse-select', value, disabled, 'aria-label': museFieldLabel('background_provider'),
+                  onChange: e => {
+                    // a model the old list offered and the new one does not is cleared; a typed id or one both offer stays
+                    const next = e.target.value, m = draftText('background_model');
+                    const drop = Boolean(m) && modelsOf(value).includes(m) && !modelsOf(next).includes(m);
+                    updateValueDrafts({background_provider: next, ...(drop ? {background_model: ''} : {})});
+                    setCombo(c => ({...c, cleared: drop ? {id: m, provider: next} : null}));
+                  }},
+                  h('option', {key:'', value:''}, 'Same as chat (default)'),
+                  ...listed.map(p => h('option', {key: p.id, value: p.id}, (p.label || p.id) + (p.current ? ' (main)' : ''))),
+                  ...extra.map(v => h('option', {key: v, value: v}, v + (mData ? ' (not signed in)' : '')))));
+            };
+            // Model: the WAI-ARIA 1.2 editable combobox (list autocomplete); focus stays in the input, rows are aria-activedescendant.
+            const comboNode = () => {
+              const info = fieldInfo.background_model, value = info.raw, current = value.trim(), provider = draftText('background_provider');
+              const main = mData ? mData.main : {}, listProv = provider || main.provider || '', label = provLabel(listProv), loading = !mData;
+              const open = combo.open && !disabled, q = open && combo.query !== null ? combo.query.trim() : '', lq = q.toLowerCase();
+              const all = modelsOf(provider), hits = all.filter(m => m.toLowerCase().includes(lq)), p = provOf(provider);
+              // shortcut: renders the first 100 matches, add virtualisation if a provider lists more
+              const shown = [...hits.filter(m => m.toLowerCase().startsWith(lq)), ...hits.filter(m => !m.toLowerCase().startsWith(lq))].slice(0, 100);
+              const rows = [...(!q && !loading ? [{kind: 'chat', id: ''}] : []), ...shown.map(id => ({kind: 'model', id})), ...(q && !all.includes(q) ? [{kind: 'use', id: q}] : [])];
+              const selected = r => r.kind === 'chat' ? !current && !provider : r.kind === 'model' && r.id === current;
+              const act = combo.active < rows.length ? combo.active : -1, last = rows.length - 1, sel = rows.findIndex(selected);
+              const total = Math.max(p && typeof p.total === 'number' ? p.total : 0, all.length);
+              comboSay.current = loading ? 'Loading models' : q && !shown.length ? 'No match. Enter uses ' + q : shown.length + ' models';
+              // opened without typing: the whole list, the current value active (the first model when a provider waits for one)
+              const startAt = !rows.length ? -1 : provider && !current && rows.length > 1 ? 1 : Math.max(sel, 0);
+              const openList = active => setCombo(c => ({...c, open: true, query: null, active}));
+              const close = () => setCombo(c => c.open ? {...c, open: false, query: null, active: -1} : c);
+              const choose = r => {
+                if (r.kind === 'chat') updateValueDrafts({background_model: '', background_provider: ''});
+                else updateNumberDraft('background_model', r.id);
+                setCombo(c => ({...c, open: false, query: null, active: -1, cleared: null}));
+              };
+              const onKeyDown = e => {
+                if (e.isComposing) return;
+                const k = e.key, move = i => { e.preventDefault(); setCombo(c => ({...c, active: Math.max(0, Math.min(last, i))})); };
+                if (!open) {
+                  if (k === 'ArrowDown') { e.preventDefault(); openList(e.altKey ? -1 : startAt); }
+                  else if (k === 'ArrowUp' && !e.altKey) { e.preventDefault(); openList(last); }
+                  else if (k === 'Escape') updateNumberDraft('background_model', combo.focusValue);
+                } else if (k === 'Escape' || (k === 'ArrowUp' && e.altKey)) { e.preventDefault(); close(); }
+                else if (k === 'ArrowDown') move(act + 1);
+                else if (k === 'ArrowUp') move(act - 1);
+                else if (k === 'PageDown') move(act + 10);
+                else if (k === 'PageUp') move(act - 10);
+                else if (k === 'Enter') { e.preventDefault(); if (act >= 0) choose(rows[act]); else close(); }
+              };
+              const keep = e => e.preventDefault();  // a row or the chevron never takes focus from the input
+              const chatSub = provider ? 'also sets the provider back' : main.model ? main.model + ' on ' + main.provider : '';
+              const tick = icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})]);
+              return setRow('background_model', museFieldLabel('background_model'), MUSE_FIELD_HELP.background_model,
+                h('div', {className:'muse-combo'},
+                  icon([h('circle', {key:'c', cx:7, cy:7, r:4.5}), h('path', {key:'p', d:'M10.5 10.5L14 14'})]),
+                  h('label', {htmlFor:'muse-pref-background_model', className:'muse-sr'}, museFieldLabel('background_model')),
+                  h('input', {id:'muse-pref-background_model', ref: comboInput, className:'muse-input', type:'text', role:'combobox', 'aria-autocomplete':'list',
+                    'aria-expanded': open, 'aria-controls':'muse-model-list', 'aria-activedescendant': open && act >= 0 ? 'muse-model-opt-' + act : undefined,
+                    'aria-invalid': info.parsed.ok ? undefined : true, 'aria-describedby': info.parsed.ok ? undefined : 'muse-pref-background_model-error',
+                    value, maxLength: 200, placeholder: provider ? 'Pick a model' : 'Same as chat', autoComplete:'off', spellCheck: false, disabled, onKeyDown,
+                    onChange: e => { updateNumberDraft('background_model', e.target.value); setCombo(c => ({...c, open: true, query: e.target.value, active: 0, cleared: null})); },
+                    onFocus: e => {
+                      setCombo(c => ({...c, focusValue: value}));
+                      const view = e.target && e.target.ownerDocument && e.target.ownerDocument.defaultView;  // phone: room for the list above the keyboard
+                      if (view && view.matchMedia && view.matchMedia('(max-width:760px)').matches && e.target.scrollIntoView) e.target.scrollIntoView({block: 'start'});
+                    },
+                    onBlur: close}),
+                  h('button', {type:'button', className:'muse-combo-btn', tabIndex: -1, 'aria-label':'Show models', 'aria-controls':'muse-model-list', 'aria-expanded': open, disabled,
+                    onMouseDown: keep, onClick: () => { if (open) close(); else { openList(startAt); if (comboInput.current) comboInput.current.focus(); } }},
+                    icon([h('path', {key:'p', d:'M4 6l4 4 4-4'})])),
+                  open && h('div', {className:'muse-combo-pop'},
+                    loading ? h('p', {className:'muse-combo-note'}, 'Loading models from Hermes…')
+                      : q && !shown.length && h('p', {className:'muse-combo-note'}, 'No ' + label + ' model matches “' + q + '”.'),
+                    h('ul', {id:'muse-model-list', className:'muse-combo-list', role:'listbox', 'aria-label': label ? 'Models on ' + label : 'Models'},
+                      ...rows.map((r, i) => {
+                        const at = r.kind === 'model' && lq ? r.id.toLowerCase().indexOf(lq) : -1;
+                        return h('li', {key: r.kind + ':' + r.id, id:'muse-model-opt-' + i, role:'option', 'aria-selected': selected(r), className: i === act ? 'active' : undefined,
+                          onMouseDown: keep, onClick: () => choose(r)},
+                          r.kind === 'chat' ? h('span', {className:'muse-combo-id'}, 'Same as chat (default)', chatSub && h('small', null, chatSub))
+                            : r.kind === 'use' ? h('span', {className:'muse-combo-id'}, 'Use “' + r.id + '”', h('small', null, loading ? 'Saves it as typed' : 'Not in the list; Muse saves it as typed'))
+                            : h('span', {className:'muse-combo-id'}, ...(at < 0 ? [r.id] : [r.id.slice(0, at), h('mark', {key:'m'}, r.id.slice(at, at + lq.length)), r.id.slice(at + lq.length)])),
+                          r.kind === 'model' && r.id === main.model && listProv === main.provider && h('span', {className:'muse-badge'}, 'Chat model'),
+                          selected(r) && tick);
+                      })),
+                    !q && !loading && total > shown.length && h('p', {className:'muse-combo-note'}, 'Showing ' + shown.length + ' of ' + total + '. Type any id to use another.')),
+                  h('span', {id:'muse-model-status', className:'muse-sr', role:'status'}, open ? combo.say : '')),
+                !info.parsed.ok && fieldError('background_model'));
+            };
             const currencyNode = name => setRow(name, 'Subscription currency', 'Used when a subscription has no currency. Totals are never converted.',
               h('select', {id:'muse-pref-' + name, className:'muse-select', value: fieldInfo[name].raw, disabled, 'aria-label':'Subscription currency',
                 onChange: e => updateNumberDraft(name, e.target.value)},
                 ...[...new Set([fieldInfo[name].raw, museSavedText(prefs, name), ...MUSE_CURRENCIES].filter(Boolean))].map(c => h('option', {key: c, value: c}, c))));
-            const muchNode = name => fieldInfo[name].kind === 'choice' ? currencyNode(name) : fieldInfo[name].kind === 'text' ? textNode(name) : fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
+            const muchNode = name => fieldInfo[name].kind === 'choice' ? currencyNode(name) : fieldInfo[name].kind === 'text' ? (modelState.status === 'off' ? textNode(name) : name === 'background_provider' ? providerNode() : comboNode()) : fieldInfo[name].kind === 'topics' ? setRow(name, museFieldLabel(name), null, renderDeliveryField(name))
               : LIMITS.includes(name) ? limitNode(name) : plainNode(name);
             const dirtyCount = Object.keys(deliveryChanges).length + Object.values(fieldInfo).filter(i => i.kind === 'number' && i.dirty && !i.parsed.ok).length
               + Object.values(times).filter(t => t.typedBad).length;
