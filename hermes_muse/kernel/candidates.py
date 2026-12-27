@@ -134,11 +134,18 @@ def expiry(p):
     return TYPE_EXPIRY.get(p["type"], DEFAULT_EXPIRY) if p.get("typed") else DEFAULT_EXPIRY
 
 
+DUE_GRACE, DUE_LATE = 1800, 7200  # seconds: a held heads-up keeps this long to be claimed; it is dropped once this late
+
+
 def extended(e, eligible):
     """The new deadline of model notice `e` first sendable at `eligible`, or None to keep it: its type's lifetime counts
     from then, up to 3 days (or its own longer lifetime) after it was written. An explicit expiry and a delivery
-    retry keep theirs."""
+    retry keep theirs, except a heads-up for a time (due_soon, whose life ends an hour after that time) that quiet hours
+    or a gate held past it: it still gets DUE_GRACE to be claimed while it is no more than DUE_LATE late."""
     p = e["payload"]
+    if (p.get("due_soon") and p.get("observed_ts") and not p.get("retries") and e["deadline"] < eligible + DUE_GRACE
+            and eligible + DUE_GRACE <= p["observed_ts"] + DUE_LATE):
+        return eligible + DUE_GRACE
     if not p.get("model_text") or p.get("fixed_expiry") or p.get("retries"):
         return None
     life = expiry(p)

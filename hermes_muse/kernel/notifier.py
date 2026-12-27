@@ -474,10 +474,12 @@ def schedule(k, e, now, prefs=None):
                 k.store.set_meta("shadow", {**state, "withheld": state["withheld"] + 1})
             return drop(k, e, "shadow", now, stage="shadow")
     over = {"priority": priority, "requested_priority": requested} if priority != requested else {}
+    later = candidates.extended(e, eligible) if eligible > now else None
+    if eligible > now and (later or e["deadline"]) <= eligible:  # held past its own life: say so now, not as a silent ttl at the very minute it opens
+        return drop(k, e, "expired", now)
     with k.store.atomic():
         moved = patch(k.store, e["id"], "scheduled", expect=UNSENT, reason="schedule" + (":urgent_cap" if priority != capped else ""),
-                      payload={"next_eligible": eligible, **over}, now=now,
-                      deadline=candidates.extended(e, eligible) if eligible > now else None)
+                      payload={"next_eligible": eligible, **over}, now=now, deadline=later)
         if moved and eligible > max(now, p.get("not_before") or 0):
             limit = prefs.get(f"{priority}_per_day")
             why = "cooldown" if eligible > opens else "budget" if limit is not None and spent >= limit else "quiet_hours"

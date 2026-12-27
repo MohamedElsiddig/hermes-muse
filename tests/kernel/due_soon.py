@@ -4,7 +4,7 @@ from kernel._common import *  # noqa: E402,F401,F403
 
 
 def part_due_soon(base):
-    from hermes_muse.kernel import pacing
+    from hermes_muse.kernel import candidates, pacing
 
     clock = [T0]
     home = make_home(base, {"start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "time_sensitive_per_day": None})
@@ -130,4 +130,34 @@ def part_due_soon(base):
     go(T0, midnight, "skip")
     got, _ = go(midnight["ts"] - 1.5 * H, midnight)
     check("DS10 a date-only (midnight) task is not re-offered", got == [], got)
+
+    # DS11-DS12: quiet hours hold a heads-up past its own life (the live case: due 06:00, quiet until 07:00)
+    def quiet(name, start_hour):
+        (base / name).mkdir()
+        c = [T0 - 10 * H]  # 00:00
+        host = FakeHost(lambda: c[0])
+        w = Kernel(make_home(base / name, {"start_hour": start_hour, "end_hour": 22, "ordinary_per_day": None, "time_sensitive_per_day": None}),
+                   adapter=host, clock=lambda: c[0])
+        item = {"upstream_id": "q1", "title": "Refill the drum", "ts": c[0] + 6 * H}  # due 06:00
+
+        def go(now, verdict=None, **more):
+            c[0] = now
+            pk = seen(w.build_packet("patrol", now))
+            got = w.observe(pk["id"], "tasks:home", [item], now=now)["items"]
+            return w.submit(pk["id"], [{"candidate_ref": got[0]["ref"], "verdict": verdict, **more}], now=now) if got and verdict else None
+        go(c[0] + H, "skip")
+        out = go(c[0] + 3.5 * H, "send", text="Refill the drum, due at 06:00.", claim="due 06:00", priority="time_sensitive", topic="tasks-due-today", type="alert")
+        return w, host, c, w.store.get(out[0]["notice"]), item
+
+    w, host, c, n, item = quiet("q1", 7)
+    eligible = n["payload"]["next_eligible"]
+    check("DS11 held by quiet hours until 07:00 it keeps a grace past that, not a deadline equal to the opening",
+          n["state"] == "scheduled" and eligible == item["ts"] + H and n["deadline"] == eligible + 1800, [n["state"], n["deadline"] - eligible])
+    c[0] = eligible + 16  # the 07:00 deliver run: tick first, then claim
+    text = run_deliver(w, host)
+    check("DS11 the 07:00 deliver run claims it before anything expires it", "Refill the drum" in text and w.store.get(n["id"])["state"] == "sending", [text, w.store.get(n["id"])["state"]])
+    w, host, c, n, item = quiet("q2", 9)  # 09:00 is 3h late: past its use
+    log = candidates.decisions_of(w.store, n["id"])
+    check("DS12 held past its use: withdrawn at once with a logged reason, never a silent expiry",
+          n["state"] == "withdrawn" and [d["reason"] for d in log] == ["expired"], [n["state"], log])
     return k

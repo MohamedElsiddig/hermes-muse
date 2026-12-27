@@ -354,7 +354,10 @@ goal) do not apply at draft or claim. The user's `not_useful`/`stop` rating of t
 stop it. Recheck still offers it: a suppress needs a `delta_refs` citation (else it becomes a defer), a model
 defer counts as usual (at most 2), and an offer unanswered after 300 s releases it instead of postponing it.
 Past the cap it is drafted and paced like any model notice. Its deadline is at most `ts + 1h`, and a supersede of
-it is an ordinary notice.
+it is an ordinary notice. A hold (quiet hours, a gate) that moves `next_eligible` to or past that deadline (1.0.32) would have let `ttl`
+expire it at the minute it opens, before the deliver run could claim it: `candidates.extended` now gives it `DUE_GRACE` (30 minutes)
+past `next_eligible` while that is within `DUE_LATE` (2 hours) after `ts` (a chore due 06:00 is still worth one line at 07:00), and
+when the time has truly passed `notifier.schedule` withdraws it at once with the logged reason `expired`. Other notices keep their expiry rules, except that one held to or past its own deadline is withdrawn at schedule time with that logged reason.
 
 Only handled patrol observations in `submit` record hashes (pruned past 7 days, newest
 2000 kept).
