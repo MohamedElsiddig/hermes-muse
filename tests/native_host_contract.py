@@ -72,7 +72,9 @@ def lifecycle_hooks():
     summary = ApiRequestHooksMixin._usage_summary_for_api_request_hook(agent, response)
     assert set(TOKENS.values()) <= set(summary) and summary["total_tokens"] == 15, summary
     assert callable(PluginContext.current_cron_execution)
-    assert {"base_url", "read_only"} <= set(inspect.signature(account_usage.fetch_account_usage).parameters)
+    assert {"base_url", "read_only", "on_error"} <= set(inspect.signature(account_usage.fetch_account_usage).parameters)
+    from agent.account_usage_cache import has_account_usage
+    assert callable(has_account_usage)
 
 
 def main():

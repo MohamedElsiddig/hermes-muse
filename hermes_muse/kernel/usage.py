@@ -64,13 +64,18 @@ def tick(k, now):
 
 def probe(k, provider, base_url, now):
     """One provider usage read per PROBE_EVERY, if opted in. The slot is taken first, so processes do not both
-    ask. A failed read keeps the last good windows; before any, `available` is None (unknown, never "used up")."""
+    ask. A failed read keeps the last good windows and says why; before any, `available` is None (unknown, never "used
+    up"). A provider Hermes has no usage source for is `available: False`, not a failure."""
     with k.store.atomic():
         was = k.store.meta(PROBE) or {"available": None, "windows": []}
         if now - was.get("at", 0) < PROBE_EVERY:
             return
         k.store.set_meta(PROBE, {**was, "at": now})
-    windows = k.adapter.account.windows(provider, base_url)
-    k.store.set_meta(PROBE, {"at": now, "available": True, "windows": [
-        {**w, "label": clip(redact(str(w["label"])), 60)} for w in windows[:10]]} if windows
-        else {**was, "at": now, "failed": True})
+    found = k.adapter.account.windows(provider, base_url) or {}
+    if found.get("windows"):
+        k.store.set_meta(PROBE, {"at": now, "available": True, "windows": [
+            {**w, "label": clip(redact(str(w["label"])), 60)} for w in found["windows"][:10]]})
+    elif found.get("unsupported"):  # Hermes has no usage source for this provider: plainly not available, no failure
+        k.store.set_meta(PROBE, {"at": now, "available": False, "provider": clip(redact(str(provider)), 60), "windows": []})
+    else:
+        k.store.set_meta(PROBE, {**was, "at": now, "failed": True, "reason": clip(redact(str(found.get("error") or "unknown")), 60)})

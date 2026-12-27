@@ -277,11 +277,12 @@ def part_usage(base):
     unknown = run("e2")
     throttled = run("e3")
     clock[0] += usage.PROBE_EVERY + 1
-    answer[0] = [{"label": "Session", "used_percent": 100.0, "reset_at": None}]
+    wins = [{"label": "Session", "used_percent": 100.0, "reset_at": None}]
+    answer[0] = {"windows": wins}
     known = run("e4")
     check("K13-T23 the probe asks at most once in 6 hours, from a Muse run only, and a failure is unknown",
           len(asked) == 2 and asked[0] == ("openrouter", "https://example.invalid/v1") and unknown == throttled
-          and unknown["available"] is None and known["available"] is True and known["windows"] == answer[0], [asked, unknown, known])
+          and unknown["available"] is None and known["available"] is True and known["windows"] == wins, [asked, unknown, known])
 
     k.store.set_meta("usage_probe", None)
     owned_job.clear()
@@ -290,13 +291,18 @@ def part_usage(base):
     old.turn_end(session_id="c-run")
     check("K13-T23 without the host's cron identity nothing is counted and nothing fails", not old.pending, old.pending)
 
-    answer[0] = None
+    answer[0] = {"error": "ConnectError"}
     owned_job["j-patrol"] = {"script": "hermes-muse/hermes-muse-proactive-watch.py"}
     clock[0] += usage.PROBE_EVERY + 1
     k.store.set_meta("usage_probe", known)
     failed = run("e5")
     check("K13-T23 a failed probe keeps the last good windows and records the attempt and the failure",
-          failed == {**known, "at": clock[0], "failed": True}, [known, failed])
+          failed == {**known, "at": clock[0], "failed": True, "reason": "ConnectError"}, [known, failed])
+    answer[0] = {"unsupported": True}
+    clock[0] += usage.PROBE_EVERY + 1
+    plain = run("e6")
+    check("S12 a provider Hermes has no usage source for is recorded as not available, with no failure and no windows",
+          plain == {"at": clock[0], "available": False, "provider": "openrouter", "windows": []}, plain)
 
     raised, host.caller = [], lambda session_id="", **kw: "user"
     for sid in (5, b"x", ["a"]):
