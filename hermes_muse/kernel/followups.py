@@ -227,8 +227,8 @@ def _date_items(k, now):
 def _date_title(p, occ):
     """(title, carries its own date): "Sam's birthday", or "<label> — due Sun 10 Jan" for a deadline or renewal; never the kind said twice."""
     label, kind = p.get("label") or "", p["kind"]
-    base = re.sub(rf"[\s:,\u2013\u2014-]*\b{kind}s?\W*$", "", label, flags=re.I).strip() or label
     if kind in ("deadline", "renewal"):
+        base = dates.bare(label) or label
         return f"{base} \u2014 {'due' if kind == 'deadline' else 'renews'} {occ:%a} {occ.day} {occ:%b}", True
     if re.search(rf"\b{kind}\b", label, re.I):
         return label, False

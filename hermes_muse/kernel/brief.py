@@ -51,22 +51,37 @@ def _at(when, today, tz):
     return " (overdue)" if lead < 0 else " today" if lead == 0 else " tomorrow" if lead == 1 else f" in {lead} days"
 
 
-DAY_NAMED = re.compile(  # shortcut: English day and month names only, like the other text matching; add words here when other languages are asked for
-    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight)\b"
-    r"|\b(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\.?\s+\d"
-    r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b"
-    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)", re.I)
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+# shortcut: English day and month names only, like the other text matching; add words here when other languages are asked for
+WORD_DAY = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight)\b"
+                      r"|\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\.?\s+\d", re.I)
+MONTH_DAY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b"
+                       r"|\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", re.I)
+
+
+def names_day(title, due, today):
+    """Whether the title names the day it is due (`due`, a date): that day's weekday name, today or tomorrow when it is, or its month and day."""
+    for m in WORD_DAY.finditer(title):
+        word = (m.group(1) or m.group(2)).lower()
+        hit = due == today if word in ("today", "tonight") else due == today + timedelta(days=1) if word == "tomorrow" else word[:3] == WEEKDAYS[due.weekday()][:3]
+        if hit:
+            return True
+    return any(((m.group(1) or m.group(4)).lower(), int(m.group(2) or m.group(3))) == (MONTHS[due.month - 1], due.day) for m in MONTH_DAY.finditer(title))
+
+
 LEAD_IN = "On your list:"
 
 
 def _follow_lines(rows, today, tz):
     """The numbered follow-ups, one per line, under a short lead-in. A title that already names its day gets no relative day after it
-    (an overdue one still does); a row that carries its own date in the title gets the relative day in parentheses."""
+    (an overdue one still does; a title that names some other day keeps it); a row that carries its own date in the title gets the relative day in parentheses."""
     out = []
     for n, r in enumerate(rows, 1):
         at, title = _at(r["when"], today, tz), _label(r["title"])
         if at and at != " (overdue)":
-            at = f" ({at.strip()})" if r.get("own_date") else "" if DAY_NAMED.search(title) else at
+            due = datetime.fromtimestamp(r["when"], tz).date()
+            at = f" ({at.strip()})" if r.get("own_date") else "" if names_day(title, due, today) else at
         out.append(f"{n}. {title}{at}")
     return [LEAD_IN, *out] if out else []
 
@@ -355,10 +370,14 @@ OPENERS = {"now": "Here's your check-in:", "midday": "Midday check-in:", "evenin
 NOTHING = "Nothing needs you {}."
 
 
-def heading(slot, day):
-    """The opener of the message: a greeting naming the weekday of the local `day` for the morning one, no date."""
+def heading(slot, day, local=None):
+    """The opener of the message. The morning one is a greeting by the local hour it is written at (before 12 morning, before 17
+    afternoon, else evening) naming the weekday of `local`'s date (a window that crossed midnight is written on the next day), or of
+    `day` without it; no date."""
     if slot == "morning":
-        return f"Good morning. Here's your {datetime.strptime(day, '%Y-%m-%d'):%A}:"
+        said = local.date() if local else datetime.strptime(day, "%Y-%m-%d")
+        hour = local.hour if local else 0
+        return f"Good {'morning' if hour < 12 else 'afternoon' if hour < 17 else 'evening'}. Here's your {said:%A}:"
     return OPENERS.get(slot) or f"{SLOTS[slot][1]} — {day}"
 
 
@@ -415,9 +434,9 @@ def next_brief(prefs, now, tz):
     return (at if at > local else at + timedelta(days=1)).isoformat(timespec="seconds")
 
 
-def compose(slot, day, lines, live_lines=()):
+def compose(slot, day, lines, live_lines=(), local=None):
     """The notice text: the slot's heading, the code sections, then the live part."""
-    return "\n".join([heading(slot, day), *lines, *live_lines])[:notifier.TEXT_MAX]
+    return "\n".join([heading(slot, day, local), *lines, *live_lines])[:notifier.TEXT_MAX]
 
 
 def draft(k, slot, day, text, refs, now, start, *, key=None, priority="ordinary", evidence=(), expires=None, extra=None):
@@ -477,7 +496,8 @@ def due(k, now):
             key = keys.briefing_notice_key(day, name)
             if one(k.store, "notice", key) is not None:
                 continue
-            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)]), refs, now, start,
+            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)],
+                                                local=datetime.fromtimestamp(now, tz)), refs, now, start,
                       extra=({"offers": True, "offer_items": offers.merge(now, tz, *(p["items"] for p in picks))} if picks else None))
             if not e.get("existing"):
                 daymod.picked(k, picks, now)

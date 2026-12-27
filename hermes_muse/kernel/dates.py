@@ -81,23 +81,33 @@ def occurrence(year, month, day):
         raise
 
 
-def names_goal(k, label, states=None):
-    """Whether `label` names a goal (in `states`, default any): the goal's title appears in the label, or the label (without a trailing
-    "deadline") in the title, both folded as people and claims are matched. A goal owns its deadline, so no annual date is kept for it."""
+KIND_TAIL = re.compile(r"[\s:,\u2013\u2014-]*\b(?:deadline|due(?:\s+date)?|renewal(?:\s+date)?|renews?)s?\W*$", re.I)
+
+
+def bare(label):
+    """A deadline or renewal label without its trailing kind word ("Passport form deadline" -> "Passport form")."""
+    return KIND_TAIL.sub("", label or "").strip()
+
+
+def goal_of(k, label, states=None):
+    """The goal (in `states`, default any) whose title is this label with its trailing kind word stripped: the same words, folded as
+    people and claims are matched, in any order. Exact, not a substring: a goal "Rent" does not own "Parent-teacher deadline".
+    A goal owns its deadline, so setting it is not a separate annual date."""
     from . import people  # people imports this module
-    said = people.fold(label)
-    short = re.sub(r"\s*\bdeadline\W*$", "", said)
-    for g in k.store.query("goal", state=states):
-        title = people.fold(g["payload"].get("title") or "")
-        if len(title) >= 4 and (title in said or len(short) >= 4 and short in title):
-            return True
-    return False
+    words = lambda text: frozenset(re.findall(r"\w+", people.fold(text)))  # noqa: E731
+    said = words(bare(label))
+    if said:
+        for g in k.store.query("goal", state=states):
+            if words(g["payload"].get("title") or "") == said:
+                return g
+    return None
 
 
 def stray(k, p):
-    """A deadline row whose label names only goals that are done or cancelled: it stays in the Store but is no longer shown or reminded."""
-    return (p.get("kind") == "deadline" and names_goal(k, p.get("label") or "", ("done", "cancelled"))
-            and not names_goal(k, p.get("label") or "", ("active", "waiting")))
+    """A deadline row that belongs only to goals that are done or cancelled: it stays in the Store but is no longer shown or reminded."""
+    label = p.get("label") or ""
+    return (p.get("kind") == "deadline" and goal_of(k, label, ("done", "cancelled")) is not None
+            and goal_of(k, label, ("active", "waiting")) is None)
 
 
 def _notice_text(label, kind, lead, occ):

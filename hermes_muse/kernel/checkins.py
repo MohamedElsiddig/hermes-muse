@@ -311,13 +311,31 @@ def tail_lines(k, sources, now):
     return [*routes.gaps(k, now), *([f"I also checked {routes.joined(done)}."] if done else [])]
 
 
+DATE_WORDS = frozenset("monday tuesday wednesday thursday friday saturday sunday tues thurs sept march april june july august september october "
+                       "november december tonight reminder due".split())  # words that say when, never what: not evidence of a repeat
+
+
+def _what(text):
+    return companion._topic_words(text) - DATE_WORDS
+
+
 def restated(k, findings, refs, now):
-    """The findings that do not repeat a follow-up this Briefing lists (`refs`, its numbered list): one that cites it (the ref's
-    last part, whatever prefix it was given) or shares two meaningful words with its title says it a second time, and the code part says it better.
-    A `connection` finding is kept: it ties items of the day together (1.0.17), it does not restate one."""
-    rows = {r["ref"].rpartition(":")[2]: r["title"] for r in followups.items(k, now) if r["ref"] in refs}
-    again = lambda f: bool(f.get("ref") and f["ref"].rpartition(":")[2] in rows) or any(  # noqa: E731
-        len(companion._topic_words(f["text"]) & companion._topic_words(t)) >= 2 for t in rows.values())
+    """The findings that do not repeat a follow-up this Briefing lists (`refs`, its numbered list). One that cites a listed follow-up
+    (the ref's last part, whatever prefix it was given) says it a second time and the code part says it better. One with no ref is a repeat only
+    when it shares two words, apart from the words that say when, with the follow-up's own `what` and holds no number or time that the
+    follow-up lacks (a new time or amount is news). A `connection` finding is kept: it ties items of the day together (1.0.17)."""
+    rows = {}
+    for r in followups.items(k, now):
+        if r["ref"] in refs:
+            e = k.store.get(r["ref"])
+            p = e["payload"] if e else {}
+            rows[r["ref"].rpartition(":")[2]] = str(p.get("what") or p.get("label") or p.get("title") or r["title"])
+
+    def again(f):
+        if f.get("ref"):
+            return f["ref"].rpartition(":")[2] in rows
+        said, numbers = _what(f["text"]), set(re.findall(r"\d+", f["text"]))
+        return any(len(said & _what(t)) >= 2 and numbers <= set(re.findall(r"\d+", t)) for t in rows.values())
     return [f for f in findings if f.get("category") == "connection" or not again(f)]
 
 
@@ -377,22 +395,25 @@ def submit(k, i, r, now):
         args = (k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
                 None if asked else prefs["briefing_weekly"])
         lines = brief.sections(*args, picks, bool(findings or asked or prefs["briefing_all_clear"]))
+        left = False
         if verdict == "send" and (kept := restated(k, findings, refs, now)) != findings:
-            findings, verdict = kept, "send" if kept else "nothing"  # the findings that only repeat the list are dropped
+            findings, verdict, left = kept, "send" if kept else "nothing", True  # the findings that only repeat the list are dropped
             refs.clear()
             picks = None if asked else []
             lines = brief.sections(*args, picks, bool(findings or asked or prefs["briefing_all_clear"]))
-        found = live_lines(k, findings, sources, now) if verdict == "send" else []
+        found = live_lines(k, findings, sources, now) if verdict == "send" else routes.gaps(k, now) if left else []  # a failing source is never hidden
         if lines or found or asked or prefs["briefing_all_clear"]:
             quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
             text = "\n".join([quiet, *tail_lines(k, sources, now)]) if asked and not (lines or found) \
-                else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)))
+                else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)), datetime.fromtimestamp(now, k.tz()))
             cites = [f["ref"] for f in findings if f.get("ref")]
             rules = {h["rule"]: sorted(set(h["refs"]) & set(cites)) for h in context.get("hints") or () if set(h["refs"]) & set(cites)}
             found_offers = offers.merge(now, k.tz(), offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz()) if verdict == "send" else [],
                                        *(p["items"] for p in picks or ()))
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
                         offers=bool(findings and slot in DAY_SLOTS or found_offers), hint_rules=rules, offer_items=found_offers)
+            if out["result"] == "drafted" and left:
+                candidates.record_decision(k.store, k.store.get(out["notice"]), stage="gate", reason="restated", verdict="withdrawn", now=now, tz=k.tz())
             if out["result"] == "drafted":
                 daymod.picked(k, picks or [], now)
             if out["result"] == "drafted" and rules:

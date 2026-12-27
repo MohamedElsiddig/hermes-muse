@@ -61,7 +61,7 @@ def part_v0129(base):
     out1 = intake.dispose(k, m1, "saved", annual_date=a, now=T0)
     check("1.0.29 intake: a deadline whose label names a goal is refused with a reason, the signal is still disposed and nothing is stored",
           out1["state"] == "disposed" and out1.get("note_annual_date") == "skipped" and out1.get("note_annual_date_reason") == "goal_deadline"
-          and not k.store.query("annual_date"), out1)
+          and out1.get("note_annual_date_goal") == "Continue v2 live tests" and not k.store.query("annual_date"), out1)
     out2 = intake.dispose(k, m2, "saved", annual_date={"label": "Passport form deadline", "month_day": "11-20", "kind": "deadline"}, now=T0)
     out3 = intake.dispose(k, m3, "saved", annual_date={"label": "Continue v2 live tests party", "month_day": "03-04", "kind": "birthday"}, now=T0)
     check("1.0.29 intake: a deadline that names no goal, and a non-deadline kind that does, are kept as before",
@@ -96,6 +96,7 @@ def part_v0129(base):
         fs = [{**f, **({"ref": refs[0]} if f.get("ref") == "@sync" and refs else {})} for f in findings]
         out = kk.submit(pk["id"], [{"slot_ref": pk["items"][0]["ref"], "verdict": "send", "sources": ["mail:work"], "findings": fs}])[0]
         notes = [e for e in kk.store.query("notice") if e["payload"].get("topic") == "muse-brief"]
+        briefing.k = kk
         return out, (notes[0]["payload"]["text"] if notes else ""), refs
 
     out, got, refs = briefing([{"text": "Your Team sync is at 1:30 PM.", "category": "overdue", "ref": "@sync"}, {"text": "The synthetic report is ready.", "category": "goal"}])
@@ -103,7 +104,16 @@ def part_v0129(base):
           refs and out["result"] == "drafted" and "Team sync" in got and "1:30" not in got and "- The synthetic report is ready." in got and "On your list:" in got, [out, got, refs])
     out, got, refs = briefing([{"text": "Heads up: the team sync with Google Meet moved.", "category": "goal"}, {"text": "The synthetic report is ready.", "category": "goal"}])
     check("1.0.29 findings: one sharing two meaningful words with a follow-up title is dropped too", "moved" not in got and "- The synthetic report is ready." in got, got)
-    out, got, refs = briefing([{"text": "Your Team sync is at 1:30 PM.", "category": "overdue", "ref": "@sync"}])
+    real = routes.gaps
+    routes.gaps = lambda k, now: ["I couldn't check Mail (not connected)."]
+    try:
+        out, got, refs = briefing([{"text": "Your Team sync is at 1:30 PM.", "category": "overdue", "ref": "@sync"}])
+    finally:
+        routes.gaps = real
+    why = [e["payload"] for e in briefing.k.store.query("decision") if e["payload"]["reason"] == "restated"]
+    check("1.0.29 findings: a failing source is still said when every finding was dropped, and the drop is in the decision log (ids only)",
+          "I couldn't check Mail (not connected)." in got and "I also checked" not in got and len(why) == 1 and why[0]["stage"] == "gate" and why[0]["subject"].startswith("notice:")
+          and "1:30" not in json.dumps(why), [got, why])
     check("1.0.29 findings: when every finding is dropped the brief is the code part alone, with no `I also checked` line",
           out["result"] == "drafted" and "1:30" not in got and "I also checked" not in got and got.startswith("Good morning. Here's your Thursday:\nOn your list:\n1. Team sync"), [out, got])
     k2, c2, h2 = world(now=day + 7 * H)
@@ -119,4 +129,47 @@ def part_v0129(base):
     got = checkins.tail_lines(k2, ["home:assistant", "tasks:opentodo"], day)
     check("1.0.29 sources: `I also checked A and B.` in friendly names; a list reads with commas and `and`",
           got == ["I also checked Home and Tasks."] and routes.joined(["A", "B", "C"]) == "A, B and C" and routes.joined(["A"]) == "A" and routes.joined(["A", "B"], "or") == "A or B", got)
+
+    # -- precise ownership: the same words as the goal title, not a substring --------------------------------------------------------------------
+    k, clock, host = world()
+    for t in ("Rent", "Plan the move"):
+        goals.create(k, title=t, criteria="c", now=T0 - D, by="user", session_id="s1")
+    old = goals.create(k, title="File taxes 2025", criteria="c", now=T0 - D, by="user", session_id="s2")["goal_id"]
+    goals.update(k, old, {"status": "cancelled"}, by="user", now=T0)
+    owner = lambda label: (dates.goal_of(k, label) or {}).get("payload", {}).get("title")  # noqa: E731
+    check("1.0.29 ownership: the label without its kind word must be the goal's words (any order, any case); a substring owns nothing",
+          owner("Parent-teacher deadline") is None and owner("Rent due date") == "Rent" and owner("PLAN the MOVE deadline") == "Plan the move"
+          and owner("Taxes deadline") is None and owner("File taxes 2025 deadline") == "File taxes 2025" and owner("Plan deadline") is None,
+          [owner("Parent-teacher deadline"), owner("Rent due date"), owner("Taxes deadline")])
+    yearly = dates.add(k, "chat:y:1", label="Taxes deadline", month=11, day=10, kind="deadline", now=T0)
+    gone = dates.add(k, "chat:y:2", label="File taxes 2025 deadline", month=11, day=11, kind="deadline", now=T0)
+    pt = dates.add(k, "chat:y:3", label="Parent-teacher deadline", month=11, day=12, kind="deadline", now=T0)
+    seen = " | ".join(r["title"] for r in followups.items(k, T0) if r["kind"] == "annual_date")
+    check("1.0.29 ownership: a row is stray only when its words equal a finished goal's: a yearly Taxes deadline and a Parent-teacher one stay, the finished goal's own row goes",
+          not dates.stray(k, k.store.get(yearly["id"])["payload"]) and not dates.stray(k, k.store.get(pt["id"])["payload"])
+          and dates.stray(k, k.store.get(gone["id"])["payload"]) and "Taxes \u2014 due" in seen and "Parent-teacher \u2014 due" in seen and "File taxes 2025" not in seen, seen)
+    m5 = host.add("chat", "user", "The parent-teacher deadline is 11-12.", T0 - 50)
+    k.tick()
+    out5 = intake.dispose(k, m5, "saved", annual_date={"label": "Parent-teacher deadline", "month_day": "11-12", "kind": "deadline"}, now=T0)
+    check("1.0.29 ownership: intake keeps a deadline that only contains a goal's word", out5["state"] == "disposed" and "note_annual_date" not in out5, out5)
+
+    # -- the day a title names must be the day it is due; the greeting follows the hour ------------------------------------------------------------
+    today, due = datetime(2026, 10, 29).date(), datetime(2026, 10, 30).date()  # Thursday, Friday
+    check("1.0.29 day words: only the due day's own name, date, today or tomorrow suppresses the relative day (not any day word)",
+          brief.names_day("Team sync Friday", due, today) and brief.names_day("Lunch Oct 30", due, today) and brief.names_day("Call tomorrow", due, today)
+          and brief.names_day("Fri 30th", due, today) and not brief.names_day("Ring back, not Monday", due, today) and not brief.names_day("Pay on 3 Nov", due, today)
+          and not brief.names_day("Plan Thursday", due, today) and brief.names_day("Plan today", today, today), None)
+    at = lambda h: datetime(2026, 12, 28, h, tzinfo=UTC)  # noqa: E731  a Monday
+    check("1.0.29 greeting: by the local hour it is written at, naming the weekday of that local day (a window that crossed midnight is written on the next day)",
+          brief.heading("morning", "2026-12-27", at(8)) == "Good morning. Here's your Monday:" and brief.heading("morning", "2026-12-27", at(13)) == "Good afternoon. Here's your Monday:"
+          and brief.heading("morning", "2026-12-27", at(18)) == "Good evening. Here's your Monday:" and brief.heading("morning", "2026-12-27") == "Good morning. Here's your Sunday:", None)
+
+    # -- the rest of the findings rules ---------------------------------------------------------------------------------------------------------
+    k3, c3, h3 = world(now=day + 7 * H)
+    sync = commitments.add(k3, "chat:h:1", what="Team sync with Google Meet on Friday", due_at=day + D + 10 * H, timed=True, now=day)["id"]
+    f = lambda text, **kw: {"text": text, "category": "goal", **kw}  # noqa: E731
+    got = checkins.restated(k3, [f("The meet link moved"), f("Passport photo due Friday"), f("Team sync moved to 3 PM"), f("Team sync with Google Meet moved"),
+                                 f("Something new", ref=sync)], [sync], day + 7 * H)
+    check("1.0.29 findings: with a ref it is a repeat; with none only two shared words apart from date words and no new number make it one (news survives)",
+          [x["text"] for x in got] == ["The meet link moved", "Passport photo due Friday", "Team sync moved to 3 PM"], [x["text"] for x in got])
     return k
