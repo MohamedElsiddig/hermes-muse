@@ -297,14 +297,10 @@ def light_pick(k, now):
             days, at = int((now - p["created"]) // D), _next_hour(k, now, tz)
             if not title:
                 continue
-            gone = {"label": "Let it go", "do": "close" if kind == "commitment" else "stop", "fixed": True,
-                    "args": {"commitment": e["id"], "state": "dropped"} if kind == "commitment" else {"id": e["id"]}}
             items = [{"do": "move" if kind == "commitment" else "remind", "args": {"what": title, "due_at": at, "timed": True, **({"commitment": e["id"], "was": None} if kind == "commitment" else {})}}] if at else []
             items = offers.labeled(items, now, tz)[:-1] if items else []
-            if kind == "commitment":
-                items.append({"label": "Done already", "do": "close", "fixed": True, "args": {"commitment": e["id"], "state": "done"}})
             line = f'Quiet day today. "{title}" has been waiting {days} days.' + (" Want to get it done today?" if at else "")
-            return {"line": line, "items": [*items, gone, offers.NONE], "ref": e["id"]}
+            return {"line": line, "items": [*items, offers.NONE], "ref": e["id"]}
     return None
 
 

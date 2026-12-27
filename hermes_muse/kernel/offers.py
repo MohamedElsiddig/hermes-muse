@@ -20,7 +20,6 @@ SUBJECT_MAX, LABEL_MAX, WHAT_MAX = 14, 40, 120
 NONE = {"label": NOT_NOW, "do": "none", "args": {}}
 ALL_GOOD = {"label": "All good", "do": "none", "args": {}}
 FOLLOW_UP = "Need a follow-up"
-CLOSED = {"done": "Ticked off.", "dropped": "Okay, let that go.", "stopped": "Okay, let that go."}  # results of the quiet-day pick's buttons (1.0.24)
 
 
 def after(title, private=False):
@@ -145,9 +144,7 @@ def note(p, now, tz):
         a = items.get(t["label"], {"args": None})["args"]
         if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
-        if t["result"] in CLOSED:
-            out.append(CLOSED[t["result"]])
-        elif t["result"] == "skipped":
+        if t["result"] == "skipped":
             out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True)}." if items[t["label"]]["do"] == "remind"
                        else "Okay, leaving that reminder where it is.")
         elif t["result"] in said:
@@ -177,15 +174,6 @@ def take(k, notice_id, label, now):
             if not new:
                 return "unchanged"
             new.append({"label": label, "at": now, "result": "none"})
-        elif item["do"] in ("close", "stop"):  # the quiet-day pick (1.0.24): finish or drop the item it was about
-            a = item["args"]
-            if item["do"] == "close":
-                commitments.close(k, a["commitment"], a["state"], now)
-                new = [{"label": label, "at": now, "result": a["state"]}]
-            else:
-                from . import records  # records imports this module
-                records.feedback(k, k.store.get(a["id"]), "stop", now=now)
-                new = [{"label": label, "at": now, "result": "stopped"}]
         else:
             a = {**item["args"], "due_at": tomorrow(k, now), "timed": False} if item.get("fixed") else item["args"]
             if a["due_at"] <= now:
