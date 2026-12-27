@@ -53,4 +53,19 @@ def part_why_plain(base):
           shown[sent["id"]]["why_line"] == "Sent now: it was urgent", shown)
     check("R11 a sent notice never shows a stale hold: newest decision a hold gives null, only send-type decisions show",
           shown[held["id"]]["why_line"] is None, shown[held["id"]])
+    # every reason the code can log reads back with its own plain line on every path: list, read by id, activity
+    from hermes_muse.kernel import ops
+    from hermes_muse.surface import Surface
+    every = k.store.create("notice", "src:why4", {"text": "t", "title": "T", "priority": "ordinary", "topic": "t", "kind": "tell",
+                                                   "generation": 0}, state="scheduled", deadline=T0 + D, now=T0)
+    for r in candidates.REASONS:
+        candidates.record_decision(k.store, k.store.get(every["id"]), stage="claim", reason=r, verdict="held", now=T0 + 300, tz=tz, until=T0 + H)
+    mine = [r for r in why.decisions(k.store, T0 + 299, tz) if r["subject"] == every["id"]]
+    generic = "Decision recorded; no plain reason is available"
+    check("R11 every logged reason reads back from the list with its own plain line", len(mine) == len(candidates.REASONS)
+          and all(r["line"] != generic and "{" not in r["line"] for r in mine), [r["reason"] for r in mine if r["line"] == generic])
+    one = Surface(k).handle("muse_manage", {"action": "read", "data": {"kind": "decision", "id": mine[0]["id"]}}, {"kind": "user", "session_id": "s"}).get("result") or {}
+    check("R11 reading one decision by id also carries its plain line", one.get("line") == mine[0]["line"], one)
+    acts = [r for r in ops.activity(k.store, T0 + 400, 1, tz) if r["type"] == "decision" and r["id"] in {m["id"] for m in mine}]
+    check("R11 the activity timeline's decision rows carry the line", len(acts) == len(mine) and all(r["line"] for r in acts), acts[:1])
     return k

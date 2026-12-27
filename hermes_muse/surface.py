@@ -834,6 +834,8 @@ class Surface:
             if not shown(e):
                 raise KeyError(f"unknown {kind} {d['id']!r}; list them with read(kind={kind})")
             out = {**view(e), "events": store.events(e["id"])[-10:]}
+            if kind == "decision":
+                out["line"] = why.say(e["payload"], self.k.tz())
             found = kind == "goal" and goals.read(self.k.home, e["natural_key"])
             if found:
                 out.update(record=found[0], **page("body", found[1], offset))

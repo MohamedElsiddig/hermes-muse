@@ -161,8 +161,8 @@ def activity(store, now, days, tz):
             add(p.get("sent_at") or e["state_since"], "delivery", id=e["id"], category=category(p), priority=p.get("priority"))
         if isinstance(p.get("feedback"), dict):
             add(p["feedback"].get("at"), "feedback", id=e["id"], value=p["feedback"].get("value"))
-    for r in why.decisions(store, start):
-        add(r["at"], "decision", id=r["id"], stage=r["stage"], reason=r["reason"], verdict=r["verdict"], category=r["category"])
+    for r in why.decisions(store, start, tz):
+        add(r["at"], "decision", id=r["id"], stage=r["stage"], reason=r["reason"], verdict=r["verdict"], category=r["category"], line=r["line"])
     for r in store.meta(fence.AUDIT) or []:  # what a job run was allowed or refused (T25): job, tool name, reason, count
         add(r["at"], "fence", job=r["job"], tool=r["tool"], reason=r["reason"], count=r["count"])
     for r in store.meta(LOG) or []:
