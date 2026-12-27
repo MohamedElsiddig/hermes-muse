@@ -302,17 +302,20 @@ def _calendar(k, now, tz, slot):
     return [f"Calendar: {_label(line[0].upper() + line[1:], 400)}"] if line else []
 
 
-def sections(k, now, tz, slot, refs, since=0, weekday=None, picks=None):
+def sections(k, now, tz, slot, refs, since=0, weekday=None, picks=None, more=False):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
     detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. The morning one adds
     the Week block when `weekday` (`briefing_weekly`) is set. With `calendar_guard`, one Calendar line (kernel.meetings.guard)
     ends the evening sections, or the morning ones when there is no evening slot. The morning ones end with the Checks line
     (kernel.checks) when checks have readings, then (1.0.24) the busy-day line on a packed day, or on a light one a single long-deferred
-    item whose buttons go into `picks` (a list; the caller adds them to the notice and calls `day.picked`)."""
+    item whose buttons go into `picks` (a list; the caller adds them to the notice and calls `day.picked`). Neither is added to an otherwise
+    empty Briefing unless `more` (the caller has other content, or sends an all-clear): they never create a Briefing by themselves."""
     if slot == "morning":
         lines = _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else []) + _calendar(k, now, tz, slot) + subscriptions.brief_line(k, now, tz)
         lines += checks.line(k, now, bool(lines))
-        found = daymod.load(k, now)
+        if not (lines or more):
+            return lines
+        found = daymod.safe_load(k, now)
         if found["level"] == "packed":
             return lines + [daymod.busy_line(found)]
         pick = daymod.light_pick(k, now) if found["level"] == "light" and picks is not None else None
@@ -438,7 +441,8 @@ def due(k, now):
         if prefs and _wants_live(k, prefs, now) and now < (row.get("offered_at") or start) + LIVE_WAIT:
             continue  # the live run has the slot; its answer (or the 20 minutes) decides
         refs, picks = [], []
-        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0, prefs and prefs["briefing_weekly"], picks)
+        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0, prefs and prefs["briefing_weekly"], picks,
+                         bool(prefs and prefs["briefing_all_clear"]))
         if not lines and (name == "midday" or not (prefs and prefs["briefing_all_clear"])):
             continue
         if prefs is None:
@@ -450,7 +454,7 @@ def due(k, now):
             if one(k.store, "notice", key) is not None:
                 continue
             e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)]), refs, now, start,
-                      extra=({"offers": True, "offer_items": offers.merge(*(p["items"] for p in picks))} if picks else None))
+                      extra=({"offers": True, "offer_items": offers.merge(now, tz, *(p["items"] for p in picks))} if picks else None))
             if not e.get("existing"):
                 daymod.picked(k, picks, now)
                 n += 1

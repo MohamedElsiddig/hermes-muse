@@ -756,7 +756,8 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     packed = False
                     if pacing.nice(p):  # a full day keeps the nice-to-know for tomorrow, unless that would be past its lifetime
-                        m.setdefault("packed", day.load(k, now)["level"] == "packed")
+                        if "packed" not in m:
+                            m["packed"] = day.safe_load(k, now)["level"] == "packed"
                         opens = pacing.tomorrow(now, tz).timestamp()
                         opens = max(opens, gate(priority, item_prefs, opens, tz) or opens)
                         packed = m["packed"] and (candidates.extended(e, opens) or e["deadline"]) > opens

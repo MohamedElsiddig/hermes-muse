@@ -12,13 +12,16 @@ what it finds itself and may ignore them. A rule offered 10 times in 30 days and
 `ponder_view` (1.0.17) is the same timeline for the ponder run, minus what a Briefing already said.
 """
 import json
+import logging
 from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
 from . import calendar_view, claims, commitments, dated, goals, meetings, notifier, offers, pacing
 from .common import D, H, local_midnight, patch
 
+log = logging.getLogger(__name__)
 ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
+ALL_DAY = 12 * 3600
 PACKED_TIMED, PACKED_HOURS, LIGHT_TIMED, LIGHT_HOURS = 5, 4, 1, 1  # a packed day: 5 timed things or 4 h of meetings; a light one: at most 1, under 1 h, no payment
 PICK_AFTER, PICK_GAP, PICK_REPEAT, LIGHT = 7 * D, 3 * D, 30 * D, "light_day"  # a long-deferred item: waiting 7 days, one pick per 3 days, a ref once per 30
 LATE_HOUR, SHORT_GAP, SOON, DEADLINE, IDLE, TRIP = 21, 10 * H, 36 * H, 2, 7, 30 * D
@@ -240,22 +243,34 @@ def cited(k, found, refs, now):
 
 
 def load(k, now):
-    """{level: packed|normal|light, timed, hours} of the local day (1.0.24): meetings, timed reminders due and departures, counted from Store rows
-    and never named, so private and Sensitive ones count as busy. packed: 5 timed things or 4 h of meetings; light: at most 1, under 1 h and no
-    payment. shortcut: a series counts by its current occurrence only and overlapping meetings add up, upgrade if packed fires too often."""
+    """{level: packed|normal|light, timed, hours} of the whole local day (1.0.24), meetings already over included: meetings, timed reminders due
+    and departures, counted from Store rows and never named, so private and Sensitive ones count as busy. packed: 5 timed things or 4 h of
+    meetings; light: at most 1, under 1 h and no payment. An event of 12 h or more is an all-day one (rows do not keep the flag) and counts for
+    nothing; a reminder made from a meeting's own offer (origin offer, due up to 2 h before it) is that meeting, not a second thing.
+    shortcut: a series counts by its current occurrence only and overlapping meetings add up, upgrade if packed fires too often."""
     tz = k.tz()
     lo = local_midnight(now, tz)
     hi = pacing.tomorrow(now, tz).timestamp()
-    seen = [e["payload"] for e in k.store.query("meeting", state="upcoming") if lo <= e["payload"]["start"] < hi]
+    seen = [p for e in k.store.query("meeting", state=("upcoming", "done")) if lo <= (p := e["payload"])["start"] < hi and (p["end"] or p["start"]) - p["start"] < ALL_DAY]
     hours = sum(max(0, (p["end"] or p["start"]) - p["start"]) for p in seen) / H
+    prep = lambda c: c["payload"].get("origin") == "offer" and any(0 <= p["start"] - c["payload"]["due_at"] <= 2 * H for p in seen)
     due = [e for e in k.store.query("commitment", state="open")
-           if e["payload"].get("timed") and not e["payload"].get("forgotten") and lo <= (e["payload"].get("due_at") or -1) < hi]
+           if e["payload"].get("timed") and not e["payload"].get("forgotten") and lo <= (e["payload"].get("due_at") or -1) < hi and not prep(e)]
     day = datetime.fromtimestamp(lo, tz).date()
     left = [t for t in calendar_view.travel_items(k, day, day + timedelta(days=1), now, tz) if t["travel"] == "departure"]
     timed = len(seen) + len(due) + len(left)
     money = any(i["kind"] in ("subscription", "renewal") for i in calendar_view.span(k, day, day + timedelta(days=1), now))
     level = "packed" if timed >= PACKED_TIMED or hours >= PACKED_HOURS else "light" if timed <= LIGHT_TIMED and hours < LIGHT_HOURS and not money else "normal"
     return {"level": level, "timed": timed, "hours": hours}
+
+
+def safe_load(k, now):
+    """`load`, failing open: any error is logged and the day counts as normal (nothing is held or added)."""
+    try:
+        return load(k, now)
+    except Exception as exc:  # a calendar or store read must never stop a delivery or a Briefing
+        log.warning("Muse day load skipped: %s", type(exc).__name__)
+        return {"level": "normal", "timed": 0, "hours": 0.0}
 
 
 def busy_line(found):

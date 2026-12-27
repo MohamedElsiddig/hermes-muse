@@ -74,12 +74,25 @@ def labeled(found, now, tz):
     return [*list(out.values())[:MAX_OFFERS], NONE] if out else []
 
 
-def merge(*lists):
-    """One offer list from several (each as `labeled` or `after` made it): the live items of all, a repeated label once, at most MAX_OFFERS, then Not now."""
+def merge(now, tz, *lists):
+    """One offer list from several (each as `labeled` or `after` made it), the first list winning: the live items of each, then Not now. An item
+    with the same label and args as one already there is dropped; the same label with other args relabels both with their subject (Q12). A later
+    list that would take the buttons past MAX_OFFERS is left out whole (the quiet-day pick never crowds out the model's offers)."""
     out = {}
-    for i in (i for found in lists for i in found if i["do"] != "none"):
-        out.setdefault(i["label"], i)
-    return [*list(out.values())[:MAX_OFFERS], NONE] if out else []
+    for found in lists:
+        mine = [i for i in found if i["do"] != "none"]
+        fresh = [i for i in mine if not any(i["label"] == o["label"] and i["args"] == o["args"] for o in out.values())]
+        if len(out) + len(fresh) > MAX_OFFERS:
+            continue
+        for i in fresh:
+            if (o := out.get(i["label"])) is not None:
+                out.pop(i["label"])
+                for x in (o, i):
+                    x = {**x, "label": _label(x, now, tz, True)}
+                    out[x["label"]] = x
+            else:
+                out[i["label"]] = i
+    return [*out.values(), NONE] if out else []
 
 
 def check(k, offer, refs, now, *, moves=True):

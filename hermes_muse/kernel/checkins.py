@@ -363,21 +363,22 @@ def submit(k, i, r, now):
             return {"result": "existing"}
         out = {"result": "nothing"}
         day = local_day(now, k.tz()) if asked else key.split(":")[0]
-        refs, picks = [], []  # the Briefing's own sections; Brief me now is the full morning view
-        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
-                               None if asked else prefs["briefing_weekly"], picks)
+        refs, picks = [], None if asked else []  # the Briefing's own sections; Brief me now is the full morning view (and picks nothing)
         found = live_lines(k, findings, sources, now) if verdict == "send" else []
+        lines = brief.sections(k, now, k.tz(), "morning" if asked else slot, refs, 0 if asked or slot != "midday" else brief.since_of(k, day),
+                               None if asked else prefs["briefing_weekly"], picks, bool(found or asked or prefs["briefing_all_clear"]))
         if lines or found or asked or prefs["briefing_all_clear"]:
             quiet = brief.NOTHING.format("today" if slot == "morning" and not asked else "right now")
             text = "\n".join([quiet, *tail_lines(k, sources, now)]) if asked and not (lines or found) \
                 else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)))
             cites = [f["ref"] for f in findings if f.get("ref")]
             rules = {h["rule"]: sorted(set(h["refs"]) & set(cites)) for h in context.get("hints") or () if set(h["refs"]) & set(cites)}
-            found_offers = offers.merge(*(p["items"] for p in picks), offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz()) if verdict == "send" else [])
+            found_offers = offers.merge(now, k.tz(), offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz()) if verdict == "send" else [],
+                                       *(p["items"] for p in picks or ()))
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
                         offers=bool(findings and slot in DAY_SLOTS or found_offers), hint_rules=rules, offer_items=found_offers)
             if out["result"] == "drafted":
-                daymod.picked(k, picks, now)
+                daymod.picked(k, picks or [], now)
             if out["result"] == "drafted" and rules:
                 daymod.cited(k, context["hints"], cites, now)
         close(k, key, now, notice=out.get("notice"))
