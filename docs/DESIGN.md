@@ -718,7 +718,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    counted. With `token_daily_max` set (in chat, or Daily token cap in the Dashboard's How much card), once the day's total reaches it no job except intake and
    the weekly report wakes the model until local midnight (reminders and delivery still run; Health `circuit_breaker`,
    and `token_cap` when nothing has been counted for 2 days). With `usage_probe: true` the provider's
-   account usage is read after a Muse run, at most once in 6 hours; a failed read keeps the last good one (unknown if there is none). A Hermes without these
+   account usage is read after a Muse run, at most once in 6 hours; a failed read keeps the last good one and records its `reason` (unknown if there is none); a provider Hermes has no usage source for is recorded as `available: false` with the provider name, not as a failure. A Hermes without these
    hooks leaves the fields absent.
    Only the owned no-agent `muse-deliver` job sends (the tick, other jobs and hooks never do): each run
    re-checks the gates and claims the due notices as `sending` in one transaction, tied to its own host execution,

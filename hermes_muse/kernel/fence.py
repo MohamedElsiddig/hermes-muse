@@ -252,11 +252,30 @@ def message(tool, reason, home=None, job=None, need=None):
         text += FILES_HOW
     if home is None or reason != "not_read_only":
         return text
-    scripts = "<profile home>/skills/productivity/google-workspace/scripts"  # the model gets no local path from us
-    lines = [" ".join((*spec[0], *spec[3:])).format(scripts=scripts) for _, spec in rules(home, job)]
-    return text if not lines else (text + " Only these commands run, one per call, no variables, pipes or redirects, "
-                                   "and only their reading flags (write <profile home> "
-                                   "as the absolute path of this Hermes profile):\n" + "\n".join(lines))
+    lines = shapes(home, job).values()
+    text += (" execute_code, scripts, pipes, loops and any command not listed here never run in a Muse job; after this "
+             "refusal stop trying other ways.")
+    return text + (" Only these commands run, through the terminal tool, one per call, no variables, pipes or redirects, "
+                   "and only their reading flags (write <profile home> as the absolute path of this Hermes profile; "
+                   "<arg> is a value such as an id or a query):\n" + "\n".join(lines) + "\nIf none of them reads the source, "
+                   "observe it with `error: not connected: <reason>`." if lines else
+                   " No shell command is allowed in this job: observe a source you cannot read with the allowed tools as "
+                   "`error: not connected: <reason>`.")
+
+
+def shape(spec, scripts="<profile home>/skills/productivity/google-workspace/scripts"):
+    """One command spec as the line a model can copy: the words, the required flag, then `[--optional <value>]` flags and
+    `<arg>` positionals. Syntax only: never an argument value."""
+    start, (fewest, most), flags, *required = spec
+    words = [w.format(scripts=scripts) for w in start]  # the model gets no local path from us
+    words += [f"{f} <value>" if flags.get(f) else f for f in required]
+    words += [f"[{f} <value>]" if check else f"[{f}]" for f, check in flags.items() if f not in required]
+    return " ".join([*words, *["<arg>"] * fewest, *(["[<arg>...]"] if most > fewest else [])])
+
+
+def shapes(home, job):
+    """{entry name: command line shape} of the commands a `job` run may run."""
+    return {name: shape(spec) for name, spec in rules(home, job)}
 
 
 def spend(store, run, kind, now, reads=READS):
@@ -351,7 +370,7 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
     short = "phone_follow_up" if lacks else "tool_args" if lacks_args else None
     kind = None if short else kind
     if not store:
-        return None if kind else message(tool, short or "not_read_only", shell, job, lacks_args)
+        return None if kind else message(tool, short or "not_read_only", k.home, job, lacks_args)
     reason = spend(k.store, run, kind, now, READ_CAP.get(job, READS))
     reason = short if short and reason == "not_read_only" else reason
     if reason is None:
@@ -359,4 +378,4 @@ def refuse(k, job, tool, run, now, args=None, *, store=True):
             audit(k.store, job, label, "allowed", now, k.tz())
         return None
     audit(k.store, job, label, reason, now, k.tz())
-    return message(tool, reason, shell, job, lacks_args)
+    return message(tool, reason, k.home, job, lacks_args)

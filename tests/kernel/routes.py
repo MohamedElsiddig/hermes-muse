@@ -73,6 +73,17 @@ def part_routes(base):
           "google.calendar.list" in ctx["reads"]["commands"] and "himalaya.envelope.list" in ctx["reads"]["commands"]
           and ctx["reads"]["web"] is True and "mobile_location" in ctx["reads"]["tools"] and not any(t.startswith("device_") for t in ctx["reads"]["tools"]), ctx["reads"])
 
+    shape = ctx["read_commands"]["himalaya.message.read"]
+    said = fence.message("execute_code", "not_read_only", k.home, "patrol")
+    check("1.0.32 the patrol packet gives the exact form of each shell command it may run, and a refused execute_code is told the same forms and to stop",
+          shape.startswith("himalaya message read --preview") and "[--folder <value>]" in shape and shape.endswith("<arg> [<arg>...]")
+          and set(ctx["read_commands"]) == set(ctx["reads"]["commands"]) and "execute_code, scripts, pipes" in said and "stop trying" in said
+          and "himalaya envelope list" in said and "<profile home>/skills/productivity/google-workspace/scripts/google_api.py" in said
+          and str(k.home) not in said and "read_commands" in ctx["routes_note"], [shape, said])
+    check("1.0.32 a job with no shell command is told so, and the check-in packet lists its own commands",
+          "No shell command is allowed" in fence.message("execute_code", "not_read_only", k.home, "weekly")
+          and "himalaya.envelope.list" in routes.checkin_context(k).get("read_commands", {}), None)
+
     # -- paused rows get the same, bounds hold ------------------------------------------------------------------------------------------------
     ctx = packet(k, T0 + 600)["context"]
     check("1.0.14 A1 a paused source carries its route and last error too",

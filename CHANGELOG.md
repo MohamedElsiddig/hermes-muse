@@ -1,10 +1,11 @@
 # Unreleased
 
-## 1.0.32 (part A)
 
 - No goal for work finished a turn later (fix): the overnight goal proposal showed only the reply to the message itself, so work that was finished or confirmed in the next turn or two of the same chat still became a goal. It now also carries the next two turns of that chat (the tail, redacted, left out as before when sensitive or unreadable), and the nightly prompt tells the model to decline with "done in chat" when the reply or a later turn shows the work finished.
 - Plain "why" on every path (fix): the one-line reason was derived for the list and the trace but missing when you read a single decision by id and on the activity timeline; both carry it now, and a test reads every reason the code can log back with its own line.
 - A heads-up held by quiet hours is still sent (fix): a task due 06:00 held until 07:00 expired at exactly 07:00, before the deliver run could claim it. A held heads-up now keeps 30 minutes past the moment it opens (while it is no more than 2 hours late); if its time has truly passed it is withdrawn at once with the logged reason "out of date" instead of expiring unseen.
+- Usage probe (`usage_probe`): a provider Hermes cannot report account usage for (no built-in fetcher or provider hook, checked with Hermes's `has_account_usage`) is now recorded as `available: false` with the provider name, not as a failure; a real failure keeps the last good windows and now records a short `reason` (the exception class, `no_credential` or `no_windows`, never a message). `host.account.windows` returns `{windows}`, `{unsupported}` or `{error}`.
+- Mail and other shell checks: the patrol and check-in packets carry `context.read_commands`, the exact form of every shell command that job may run (built-in and the user's `fence_commands`; syntax only, `<arg>` placeholders). A refused call (execute_code, plain terminal, any not-read-only tool) now lists those forms, says scripts, pipes and loops never run in a Muse job, and tells the run to stop and report the source as not connected; a job with no shell commands is told so. The patrol and check-in prompts say the same in one sentence.
 
 # 1.0.31 — Tool errors a weak model can recover from; English-first docs (2026-12-27)
 
