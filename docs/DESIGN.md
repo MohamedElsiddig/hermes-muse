@@ -123,7 +123,7 @@ file is parseable and valid (invalid values are shown as they are, never replace
 the defaults with revision `absent`). `update` takes `muse/mutations.lock`, checks `expected_revision`, preserves
 unknown header keys and the prose body, validates the merged header with `common.check_preferences` and replaces
 the file with the revision CAS (a stale revision raises `revision_conflict` with the current one). The main
-session's `preferences` action and the Dashboard's `PUT /preferences` both use it; the Dashboard exposes every stored preference field in `surface.PREFERENCES_UI` (1.0.35: all but the `notes` body and the actions `pause_jobs` and `reset_learning`, which stay chat-only). Technical ones sit in a collapsed Settings group, Advanced.
+session's `preferences` action and the Dashboard's `PUT /preferences` both use it; the Dashboard exposes every stored preference field in `surface.PREFERENCES_UI` (1.0.35: all but the `notes` body and the actions `pause_jobs` and `reset_learning`, which stay chat-only). Technical ones sit in a collapsed Settings group, Advanced, laid out on the How much rows' grid (every control ends at the switches' right edge; the goal days are an Off · After bar with a days stepper, Off saving null).
 
 ## Authorization
 
