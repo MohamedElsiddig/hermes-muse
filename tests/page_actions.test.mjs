@@ -4259,6 +4259,90 @@ test('Interactive assistant is one more feature switch, shown only when /setting
   }
 });
 
+test('Show Muse messages as cards is a switch, only when /settings lists native_ui, and saves native_ui alone', async () => {
+  for (const listed of [true, false]) {
+    const data = featureData({}, ['brief', ...FEATURES, ...(listed ? ['native_ui'] : [])]);
+    if (listed) { data.preferences.fields.native_ui = {type: 'boolean'}; data.preferences.defaults.native_ui = false; delete data.preferences.values.native_ui; }
+    const puts = [];
+    const {page, tree} = await manageWith(async (path, scope, opts) => {
+      if (path === '/preferences') { puts.push(opts.body); return {preferences: featureData({}, undefined, 'r2').preferences}; }
+      return path === '/settings' ? data : api()(path);
+    });
+    const box = inputById(tree, 'muse-feature-native_ui');
+    assert.equal(Boolean(box), listed);
+    if (listed) {
+      assert.equal(box.props.role, 'switch');
+      assert.equal(box.props.checked, false, 'defaults to off');
+      assert.match(text(nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(box))), /Show Muse messages as cards/);
+      assert.match(text(nodes(tree).find(n => n.props.id === box.props['aria-describedby'])), /arrive silently on the phone/);
+      box.props.onChange({target: {checked: true}});
+      await page.settle();
+      assert.deepEqual(puts, [{expected_revision: 'r1', native_ui: true}]);
+    }
+    page.unmount();
+  }
+});
+
+test('Advanced group: every former chat-only field renders when listed and saves only its own key', async () => {
+  const switches = ['proactive', 'weather_context', 'shadow', 'editions', 'lookback', 'ingest', 'usage_probe'];
+  const modes = ['recheck', 'edition_editor'], texts = ['deliver', 'fade_question'], ints = ['goal_dormant_days', 'goal_fade_days'];
+  const all = [...switches, ...modes, ...texts, ...ints];
+  const data = featureData({}, ['brief', ...FEATURES, ...all]);
+  const P = data.preferences;
+  for (const n of switches) { P.fields[n] = {type: 'boolean'}; P.defaults[n] = n === 'proactive'; }
+  for (const n of modes) { P.fields[n] = {type: 'string', enum: ['off', 'shadow', 'on']}; P.defaults[n] = 'off'; }
+  P.fields.deliver = {type: ['string', 'null'], maxLength: 200}; P.defaults.deliver = null;
+  P.fields.fade_question = {type: ['string', 'null'], maxLength: 500}; P.defaults.fade_question = null;
+  for (const n of ints) { P.fields[n] = {type: ['integer', 'null'], minimum: 1, maximum: 365}; P.defaults[n] = 3; }
+  for (const n of [...switches, ...modes, ...texts, ...ints]) delete P.values[n];
+  const puts = []; let saves = 1;
+  const {page, tree: first} = await manageWith(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: {...P, revision: 'r' + (++saves)}}; }
+    return path === '/settings' ? data : api()(path);
+  });
+  let tree = first;
+  for (const n of switches) assert.equal(inputById(tree, 'muse-feature-' + n).props.role, 'switch', n);
+  assert.equal(inputById(tree, 'muse-feature-proactive').props.checked, true, 'proactive defaults on');
+  assert.equal(inputById(tree, 'muse-feature-shadow').props.checked, false);
+  for (const n of ints) assert.ok(inputById(tree, 'muse-pref-' + n), n + ' is a number box');
+  for (const n of texts) assert.ok(inputById(tree, 'muse-pref-' + n), n + ' is a text box');
+  const group = label => nodes(tree).find(n => n.props.role === 'radiogroup' && n.props['aria-label'] === label);
+  assert.ok(group('Check notices again before sending') && group('Edit each window before it goes'));
+  assert.match(text(nodes(tree).find(n => n.props.id === inputById(tree, 'muse-feature-ingest').props['aria-describedby'])), /reloaded/);
+  // a switch saves alone
+  inputById(tree, 'muse-feature-shadow').props.onChange({target: {checked: true}});
+  tree = await page.settle();
+  assert.deepEqual(puts.pop(), {expected_revision: 'r1', shadow: true});
+  // a mode saves alone
+  buttonIn(group('Check notices again before sending'), 'On').props.onClick();
+  tree = await page.settle();
+  assert.deepEqual(puts.pop(), {expected_revision: 'r2', recheck: 'on'});
+  // text fields wait for the Advanced Save button, blank means null
+  changeInput(inputById(tree, 'muse-pref-deliver'), ' telegram ');
+  changeInput(inputById(tree, 'muse-pref-fade_question'), 'Still on {title}?');
+  tree = await page.settle();
+  const adv = nodes(tree).find(n => n.tag === 'details' && /Advanced/.test(text(n)));
+  assert.equal(puts.length, 0);
+  buttonIn(adv, 'Save').props.onClick();
+  tree = await page.settle();
+  assert.deepEqual(puts.pop(), {expected_revision: 'r3', deliver: 'telegram', fade_question: 'Still on {title}?'});
+  // a number goes with the delivery Save button
+  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '7');
+  tree = await page.settle();
+  const delivery = nodes(tree).find(n => n.tag === 'section' && n.props['aria-label'] === 'Proactive delivery');
+  buttonIn(delivery, 'Save').props.onClick();
+  tree = await page.settle();
+  assert.deepEqual(puts.pop(), {expected_revision: 'r4', goal_dormant_days: 7});
+  page.unmount();
+});
+
+test('Advanced group is absent when /settings lists none of its fields', async () => {
+  const {page, tree} = await manageWith(async path => path === '/settings' ? featureData() : api()(path));
+  assert.equal(nodes(tree).some(n => n.tag === 'details' && /^Advanced/.test(text(n))), false);
+  assert.equal(inputById(tree, 'muse-feature-shadow'), undefined);
+  page.unmount();
+});
+
 test('Fence folds are catalog-driven, with an HQ family switch only when /settings returns fence_hq', async () => {
   const hq = [{name: 'device_location', kind: 'tool', command: 'device_location', off_by_default: true, switch: 'fence_hq'},
     {name: 'device_alarms', kind: 'tool', command: 'device_alarms', off_by_default: true, switch: 'fence_hq'}];

@@ -905,7 +905,8 @@ const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinar
   time_sensitive_per_day:'Time-sensitive notices a day', urgent_per_day:'Urgent notices a day', blocked_topics:'Topics to keep quiet',
   daily_max:'Muse\'s own messages a day', min_gap_minutes:'Time between messages', bundle_max:'Notices in one message',
   topic_pause_after:'Rest a topic I keep ignoring', topic_pause_days:'Days a topic rests',
-  background_model:'Background model', background_provider:'Background provider', token_daily_max:'Daily token cap'};
+  background_model:'Background model', background_provider:'Background provider', token_daily_max:'Daily token cap',
+  goal_dormant_days:'Days before Muse asks about a quiet goal', goal_fade_days:'Days to answer before it is dropped'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
 const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];
 const MUSE_CURRENCIES = ['USD', 'EUR', 'GBP', 'AED'];  // the add-subscription form and the Settings currency share it  // free-text settings: trimmed, no spaces, blank = off
@@ -920,8 +921,10 @@ const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routin
   bundle_max:'The rest wait for the next message.',
   topic_pause_after:'After this many ignored notices on one topic, Muse stops raising it for a while.',
   topic_pause_days:'8 to 90 days. “Not useful” and “Stop” always rest a topic for 30 days.',
-  blocked_topics:'Muse never notifies you about these.'};
-const MUSE_UNITS = {daily_max:'a day', ordinary_per_day:'a day', time_sensitive_per_day:'a day', urgent_per_day:'a day',
+  blocked_topics:'Muse never notifies you about these.',
+  goal_dormant_days:'A goal with no activity for this long gets one question: keep it or let it go. Blank uses the default (3).',
+  goal_fade_days:'After the question is delivered, a goal that is still untouched is cancelled this many days later. Blank uses the default (3).'};
+const MUSE_UNITS = {goal_dormant_days:'days', goal_fade_days:'days', daily_max:'a day', ordinary_per_day:'a day', time_sensitive_per_day:'a day', urgent_per_day:'a day',
   topic_pause_after:'ignored', topic_pause_days:'days', bundle_max:'notices', token_daily_max:'M tokens'};
 // Fields typed in a larger unit than they are stored in: the box shows millions of tokens (0.5 allowed), the file keeps raw tokens.
 const MUSE_SCALE = {token_daily_max: 1e6};
@@ -1100,6 +1103,9 @@ const MUSE_FEATURES = [
   ['drafts', 'Draft replies', 'A notice may include a reply draft. Nothing is sent until you say “send” in chat.'],
   // shown only when /settings lists the field (a Muse that has the preference)
   ['interactive', 'Interactive assistant', 'Prepares reminders and follow-ups in the background, then opens a conversation about them.'],
+  ['proactive', 'Notices Muse raises on its own', 'Off: Muse stops raising things by itself. Reminders, dates, health and work you asked for still arrive.'],
+  ['weather_context', 'Weather for your plans', 'Lets Muse check the weather for plans it knows about (uses your location).'],
+  ['native_ui', 'Show Muse messages as cards', 'On: messages appear as cards in Bot Chat (with buttons in the desktop app); they arrive silently on the phone. Off: messages come as a chat reply from your assistant, which sends a phone notification. Turning it on starts with your next chat message; turning it off takes effect at the next delivery.'],
   // v0.9.8: no description here, the row uses the server's field description (GET /settings)
   ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials'],
   ['subscriptions', 'Subscriptions', 'Muse tracks subscriptions you tell it about or approve, and reminds you before renewals.'],
@@ -1118,10 +1124,24 @@ const MUSE_BRIEFING_SLOTS = [['briefing_time', 'Morning', 'Morning at a set time
 const MUSE_BRIEFING_SWITCHES = [['briefing_live', 'Check live sources first', 'One model run reads your live sources and adds what it finds. Off: no model run, records only.'],
   ['briefing_all_clear', 'Send when nothing needs you', 'A one-line Briefing on quiet days. Off: quiet days stay silent.'],
   ['calendar_guard', 'Calendar guard', 'Names tomorrow\'s overlapping meetings, long runs without a break and no time to prepare for an important one. Suggestions only; your calendar is never changed.']];
+// Advanced group: technical switches and modes (save right away) and two free-text fields (saved with their own button).
+const MUSE_ADVANCED = [
+  ['shadow', 'Raise notices without sending', 'On: Muse works out the notices it would raise on its own but sends none, so you can see what it would do. Off: they are sent.'],
+  ['editions', 'Morning, afternoon and evening windows', 'On: Muse\'s own notices wait for a window instead of arriving as they happen. Reminders and dates are not held.'],
+  ['lookback', 'Look back at quiet chats', 'On: 30 minutes after a private chat goes quiet, Muse may raise something you left open.'],
+  ['ingest', 'Take webhook deliveries', 'On: Muse reads webhook deliveries itself instead of an agent turn each. Takes effect after the plugin or gateway is reloaded.'],
+  ['usage_probe', 'Read provider usage', 'On: Muse reads your model provider\'s own account usage (a network call, at most once in 6 hours).']];
+const MUSE_ADVANCED_MODES = [
+  ['recheck', 'Check notices again before sending', 'Off: sent as written. Dry run: Muse only logs what the second check would do. On: a second check can hold, shorten or drop a notice.'],
+  ['edition_editor', 'Edit each window before it goes', 'Needs the windows switch. Off: a window sends what it holds. Dry run: only logs. On: a model may drop, reorder or shorten, never add.']];
+const MUSE_ADVANCED_TEXT = [
+  ['deliver', 'Where notices go', 'The route of the delivery job, for example bot-chat or telegram. Applies from its next run. Blank keeps the job\'s current route.', 200],
+  ['fade_question', 'Wording of the quiet-goal question', 'Use {title}, {days} and {date}. Blank uses Muse\'s own wording.', 500]];
+const MUSE_ADVANCED_FIELDS = [...MUSE_ADVANCED, ...MUSE_ADVANCED_MODES, ...MUSE_ADVANCED_TEXT].map(f => f[0]);
 const MUSE_BRIEFING_DRAFTS = ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_days', 'briefing_weekly'];  // saved with the Briefing button
 const MUSE_BRIEFING_FIELDS = ['briefing', ...MUSE_BRIEFING_DRAFTS, 'briefing_live', 'briefing_all_clear', 'calendar_guard'];
 // Saved apart from the How much button (switches right away, the Briefing with its own button).
-const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS];
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS, ...MUSE_ADVANCED_FIELDS];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 // fence_hq is optional (only a Muse with the HQ device family has it), so it is not required to show the card.
 // checks (F11) name a read the patrol already has, so they are edited and saved with the permissions.
@@ -1437,6 +1457,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const goalActPending = React.useRef(false);
     const [settings, setSettings] = React.useState(null);
     const [fenceState, setFenceState] = React.useState(null);
+    const [advState, setAdvState] = React.useState(null);  // unsaved route and quiet-goal wording
     const [briefState, setBriefState] = React.useState(null);  // unsaved Briefing times, days and weekly plan
     // The background pickers (1.0.30): GET /models once per Manage identity; the combobox's own UI state never enters drafts.
     const [models, setModels] = React.useState(null);  // {identity, status: loading|ready|off, data, hint}
@@ -3905,6 +3926,43 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                   button('Discard changes', () => setFenceState(null), disabled || !fenceDirty),
                   button('Save permissions', () => saveSettings(fenceChanges), disabled || !fenceDirty, 'primary')))));
             }
+            let advancedCard = null;
+            {
+              const switches = MUSE_ADVANCED.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]), modes = MUSE_ADVANCED_MODES.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
+              const texts = MUSE_ADVANCED_TEXT.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
+              if (switches.length + modes.length + texts.length) {
+                const mine = advState && advState.key === settingsCurrent.identity ? advState : null;
+                const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+                const av = mine ? Object.fromEntries(Object.entries(mine.values).filter(([n]) => same(mine.saved[n], museSavedText(prefs, n)))) : {};
+                const setAdv = patch => setAdvState(c => ({key: settingsCurrent.identity, saved: Object.fromEntries(texts.map(([n]) => [n, museSavedText(prefs, n)])), values: {...(c && c.key === settingsCurrent.identity ? c.values : av), ...patch}}));
+                const advChanges = {}, advBad = {};
+                for (const [name, , , max] of texts) {
+                  const raw = name in av ? av[name] : museSavedText(prefs, name), t = String(raw).trim();
+                  if (t.length > max) advBad[name] = 'At most ' + max + ' characters.';
+                  if (t !== museSavedText(prefs, name)) advChanges[name] = t === '' ? null : t;
+                }
+                const advDirty = Object.keys(advChanges).length > 0, advInvalid = Object.keys(advBad).length > 0;
+                const modeLabels = [['off', 'Off'], ['shadow', 'Dry run'], ['on', 'On']];
+                advancedCard = h('details', {className:'muse-disclose muse-card', open: folds.advanced !== undefined ? folds.advanced : advDirty,
+                  onToggle: e => { if (e && e.currentTarget && e.target !== e.currentTarget) return; const o = Boolean(e && e.target && e.target.open); setFolds(f => f.advanced === o ? f : {...f, advanced: o}); }},
+                  h('summary', null, icon([h('path', {key:'p', d:'M6 3l5 5-5 5'})]), h('span', {className:'muse-h3'}, 'Advanced')),
+                  h('div', {className:'muse-disclose-body'},
+                    ...switches.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc, museSavedValue(prefs, name) === true)),
+                    ...modes.map(([name, label, desc]) => setRow(name, label, desc, seg(label, modeLabels, museSavedValue(prefs, name), v => saveSettings({[name]: v}), 'radio', disabled))),
+                    ...texts.map(([name, label, desc, max]) => {
+                      const id = 'muse-pref-' + name, err = advBad[name];
+                      return setRow(name, label, desc, h('span', {className:'muse-field muse-text'}, h('input', {id, className:'muse-input', type:'text', maxLength: max + 50,
+                        value: name in av ? av[name] : museSavedText(prefs, name), disabled, autoComplete:'off', spellCheck: false, 'aria-label': label,
+                        'aria-invalid': err ? true : undefined, 'aria-describedby': err ? id + '-error' : undefined, onChange: e => setAdv({[name]: e.target.value})})),
+                        err && h('p', {id: id + '-error', role:'alert', className:'muse-field-error'}, err));
+                    }),
+                    texts.length > 0 && h('div', {className:'muse-savebar' + (advDirty ? ' dirty' : '')},
+                      h('span', {className:'muse-help'}, 'The route and wording save with this button. Switches save right away.'),
+                      advDirty && badge('Unsaved changes', 'warn', {role:'status'}),
+                      button('Discard', () => setAdvState(null), disabled || !advDirty),
+                      button('Save', () => saveSettings(advChanges), disabled || advInvalid || !advDirty, 'primary'))));
+              }
+            }
             const group = (id, title, help, ...kids) => h('section', {key: id, id: 'muse-g-' + id, className:'muse-group', 'aria-labelledby': 'muse-g-' + id + '-h'},
               h('div', {className:'muse-group-head'}, h('h2', {id: 'muse-g-' + id + '-h', className:'muse-h2', tabIndex: -1}, title), help && h('span', {className:'muse-small'}, help)), ...kids);
             const groups = [
@@ -3912,6 +3970,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               briefingCard && ['briefing', 'Briefing', 'Switches save right away', briefingCard],
               deliveryCard && ['much', 'How much', '', deliveryCard],
               featureRows.length > 0 && ['own', 'What Muse does on its own', 'Switches save right away', h('div', {key:'c', className:'muse-card'}, featuresCard)],
+              advancedCard && ['advanced', 'Advanced', '', advancedCard],
               fenceCard && ['access', 'What background jobs may use', '', fenceCard],
             ].filter(Boolean);
             settingsNode = h('section', {className:'muse-card muse-manage', 'aria-label':'Muse settings', 'aria-busy': settingsCurrent.saving ? true : undefined},
