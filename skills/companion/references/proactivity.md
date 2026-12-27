@@ -85,7 +85,7 @@ authorized.
 ## What a notice declares
 
 Say what kind of notice it is with `type`: `awaited` (the user is waiting for it), `alert`, `prepared` (work ready to
-use), `goal`, `followup`, `delight` or `connection`. The type sets how long it stays worth sending. `prepared`, `goal` and
+use), `goal`, `followup`, `delight` or `connection`. The type sets how long it stays worth sending, and a `delight` or `connection` is the only kind a packed day holds back until tomorrow (so use them only for what can wait). `prepared`, `goal` and
 `followup` need `decision_needed`: with nothing to decide or use, skip the item. `freshness` says how fast the evidence
 ages (`volatile` for fares, gates and stock). `score` is optional and all six parts go together; be honest, because it
 can only hold a notice back, never push it through. Muse logs why each notice was sent, held or dropped. When
