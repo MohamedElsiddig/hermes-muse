@@ -9,6 +9,7 @@ only content files take an expected_revision.
 Every result passes one gate on its way to the model (`host.sessions.clean`: all text redacted), and every read
 pages at READ_MAX characters (offset/next_offset), so no Muse read hands the model unbounded or raw text.
 """
+import difflib
 import json
 import sys
 from datetime import datetime
@@ -277,12 +278,20 @@ DESCRIPTIONS = {
 
 
 def tool_schema(tool):
+    """`data` is a plain object at the top and each action's schema sits in an if/then on `action`: Hermes's local
+    validator then names the failing field (data.kind is not one of ...) where an anyOf on `data` only said "not valid
+    under any of the given schemas". Hermes drops top-level allOf before sending to a provider (tools/schema_sanitizer),
+    so the model sees the required fields from the description, not a schema."""
     actions = TOOLS[tool]
-    lines = [f"{name}: {summary}" for name, (_, summary, _) in actions.items()]
+    lines = [f"{name}{' (data: ' + ', '.join(sc['required']) + ')' if sc.get('required') else ''}: {summary}"
+             for name, (_, summary, sc) in actions.items()]
     return {"name": tool, "description": DESCRIPTIONS[tool] + "\n" + "\n".join(lines), "parameters": {
         "type": "object", "required": ["action", "data"], "properties": {
             "action": {"type": "string", "enum": list(actions)},
-            "data": {"anyOf": [{**schema, "title": name} for name, (_, _, schema) in actions.items()]}}}}
+            "data": {"type": "object", "description": "the action's arguments (fields per action in the tool description)"}},
+        "allOf": [{"if": {"properties": {"action": {"const": name}}, "required": ["action"]},
+                   "then": {"properties": {"data": {**schema, "title": name}}}}
+                  for name, (_, _, schema) in actions.items()]}}
 
 
 # -- validation: the subset of JSON Schema the table uses ------------------------------------------
@@ -311,7 +320,9 @@ def check(schema, value, path):
     if value is None:
         return
     if "enum" in schema and value not in schema["enum"]:
-        raise bad(path, f"must be one of {', '.join(map(str, schema['enum']))}, got {json.dumps(value, ensure_ascii=False)[:80]}")
+        near = difflib.get_close_matches(str(value), [str(e) for e in schema["enum"]], 1)
+        raise bad(path, f"{json.dumps(value, ensure_ascii=False)[:80]} is not valid; use one of: {', '.join(map(str, schema['enum']))}"
+                  + (f" (did you mean {near[0]}?)" if near else ""))
     if isinstance(value, str) and len(value) > schema.get("maxLength", len(value)):
         raise bad(path, f"is {len(value)} characters; at most {schema['maxLength']}")
     if type(value) in (int, float) and not schema.get("minimum", value) <= value <= schema.get("maximum", value):
@@ -331,6 +342,11 @@ def check(schema, value, path):
         for name, sub in schema["properties"].items():
             if name in value:
                 check(sub, value[name], f"{path}.{name}")
+
+
+def retry(code, message):
+    """A weak model retries a refused call blindly; say once what to do."""
+    return f"{message.rstrip('.')}. Fix that field and retry once, or answer the user without Muse." if code == "invalid_argument" else message
 
 
 def bad(path, problem):
@@ -443,7 +459,9 @@ class Surface:
         try:
             actions = TOOLS[tool]
             if not isinstance(args, dict) or args.get("action") not in actions:
-                raise bad("action", f"must be one of {', '.join(actions)}")
+                near = difflib.get_close_matches(str(args.get("action") if isinstance(args, dict) else ""), list(actions), 1)
+                raise bad("action", f"{json.dumps(args.get('action') if isinstance(args, dict) else None)[:80]} is not valid; use one of: {', '.join(actions)}"
+                          + (f" (did you mean {near[0]}?)" if near else ""))
             action, data = args["action"], args.get("data", {})
             schema = actions[action][2]
             check({**schema, "title": action}, data, "data")
@@ -453,15 +471,15 @@ class Surface:
                 raise DomainError("host_unavailable", "Muse is installing or upgrading; try again in a minute")
             return {"ok": True, "result": clean(getattr(self, f"{tool}_{action}")(dict(data), caller))}
         except DomainError as exc:
-            return {"ok": False, "code": exc.code, "error": str(exc), **exc.details}
+            return {"ok": False, "code": exc.code, "error": retry(exc.code, str(exc)), **exc.details}
         except PermissionError as exc:
             return {"ok": False, "code": "permission_denied", "error": str(exc)}
         except KeyError as exc:
             return {"ok": False, "code": "not_found", "error": str(exc.args[0] if exc.args else exc)}
         except subscriptions.FieldError as exc:
-            return {"ok": False, "code": "invalid_argument", "error": str(exc), "field": f"data.{exc.field}"}
+            return {"ok": False, "code": "invalid_argument", "error": retry("invalid_argument", str(exc)), "field": f"data.{exc.field}"}
         except ValueError as exc:
-            return {"ok": False, "code": "invalid_argument", "error": str(exc)}
+            return {"ok": False, "code": "invalid_argument", "error": retry("invalid_argument", str(exc))}
 
     @staticmethod
     def authorize(tool, action, data, caller):

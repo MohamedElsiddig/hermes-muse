@@ -122,12 +122,12 @@ def static():
           and s.AUTOMATION["goal_update"]({"goal_id": "g", "status": "cancelled"}) is False,
           {"research": gr, "automation_research": s.AUTOMATION["goal_update"]({"research": {"weekday": 1}})})
     schemas = {t: s.tool_schema(t) for t in s.TOOLS}
-    branches = {t: [b["title"] for b in schemas[t]["parameters"]["properties"]["data"]["anyOf"]] for t in s.TOOLS}
+    branches = {t: [b["then"]["properties"]["data"]["title"] for b in schemas[t]["parameters"]["allOf"]] for t in s.TOOLS}
     results = s.JOB_ACTIONS["submit"][2]["properties"]["results"]["items"]["anyOf"]
     check("S2 tool schemas generated from the table; submit results are packets.SCHEMAS verbatim",
           all(branches[t] == list(s.TOOLS[t]) == schemas[t]["parameters"]["properties"]["action"]["enum"] for t in s.TOOLS)
           and [{k: v for k, v in r.items() if k != "title"} for r in results] == list(packets.SCHEMAS.values())
-          and all(not set(sc["parameters"]) & {"anyOf", "oneOf", "allOf"} for sc in schemas.values()),
+          and all(not set(sc["parameters"]) & {"anyOf", "oneOf"} and "anyOf" not in sc["parameters"]["properties"]["data"] for sc in schemas.values()),
           {t: len(json.dumps(sc)) for t, sc in schemas.items()})
     check("S3 skill reference regenerated from code (single contract source)",
           s.REFERENCE.read_text(encoding="utf-8") == s.reference(), str(s.REFERENCE.relative_to(ROOT)))
@@ -303,6 +303,18 @@ def dynamic(base):
           and not bad_name["ok"] and bad_name["code"] == "invalid_argument" and "delete" in bad_name["error"] and kept
           and narrowed["ok"] and header["fence_tools"] == [{**tool_entry, "jobs": ["watch"]}] and header["fence"] is True and removed["ok"],
           {k: r.get("code") for k, r in refused.items()} | {"bad": bad_name, "narrowed": narrowed, "removed": removed})
+    wrong_kind = call("muse_manage", "read", {"kind": "review"})
+    near_kind = call("muse_manage", "read", {"kind": "goals"})
+    wrong_job = call("muse_job", "submit", {"packet_id": "p"})
+    wrong_action = s.Surface(k).handle("muse_manage", {"action": "gol_create", "data": {}}, MAIN_CALL)
+    check("1.0.31 a refused call names the field and the legal values, suggests a near miss and says to retry once or answer without Muse",
+          not wrong_kind["ok"] and wrong_kind["code"] == "invalid_argument" and wrong_kind["field"] == "data.kind"
+          and 'data.kind "review" is not valid; use one of: status, trace, goal' in wrong_kind["error"] and "did you mean" not in wrong_kind["error"]
+          and wrong_kind["error"].endswith("Fix that field and retry once, or answer the user without Muse.")
+          and "(did you mean goal?)" in near_kind["error"]
+          and wrong_job["code"] == "invalid_argument" and wrong_job["error"].endswith("without Muse.")
+          and "(did you mean goal_create?)" in wrong_action["error"] and wrong_action["field"] == "action",
+          {"kind": wrong_kind, "near": near_kind, "job": wrong_job, "action": wrong_action})
     gated = {"name": "mcp_notes_search", "jobs": ["patrol"], "args": {"k": 1}}
     prefs_path.write_text("<!-- hermes-muse " + json.dumps({**base_header, "fence_tools": [gated]}) + " -->\n# Preferences\n", encoding="utf-8")
     dropped = call("muse_manage", "preferences", {"fence_tools": [{"name": "mcp_notes_search", "jobs": ["patrol"]}]})
@@ -1657,7 +1669,9 @@ def native(base):
     import os
     schemas = [s.tool_schema(t) for t in s.TOOLS]
     sanitized = sanitize_tool_schemas([{"type": "function", "function": sc} for sc in schemas])
-    kept = all(len(f["function"]["parameters"]["properties"]["data"]["anyOf"]) == len(s.TOOLS[f["function"]["name"]]) for f in sanitized)
+    # Hermes drops the top-level allOf for every provider (the per-action schema is for its local validator only)
+    kept = all("allOf" not in f["function"]["parameters"] and f["function"]["parameters"]["properties"]["data"]["type"] == "object"
+               for f in sanitized)
     anthropic = [_normalize_tool_input_schema(sc["parameters"]) for sc in schemas]
     gemini = [sanitize_gemini_schema(sc["parameters"]) for sc in schemas] if sanitize_gemini_schema else []
     home = base / "native-home"
@@ -1687,6 +1701,25 @@ def native(base):
     registered = []
     s.register(SimpleNamespace(register_tool=lambda **kw: registered.append(kw)), k)
     reply = json.loads(registered[0]["handler"]({"action": "read", "data": {"kind": "goal"}}, session_id="native"))
+    try:
+        from jsonschema.exceptions import best_match
+        from jsonschema.validators import validator_for
+        from tools.deferral import _schema_for_local_validation
+    except ImportError as exc:
+        print(f"S12 SKIP Hermes validator not importable: {exc}")
+    else:
+        def hermes(args, tool="muse_manage"):
+            schema = _schema_for_local_validation(s.tool_schema(tool)["parameters"])
+            err = best_match(validator_for(schema)(schema).iter_errors(args))
+            return None if err is None else (list(err.absolute_path), err.validator, err.message)
+        bad = hermes({"action": "read", "data": {"kind": "review"}})
+        check("S12 native: Hermes's own deferred-call validator accepts good calls and names the field and legal values of a bad one",
+              hermes({"action": "read", "data": {"kind": "goal"}}) is None
+              and hermes({"action": "goal_create", "data": {"title": "t", "criteria": "c"}}) is None
+              and hermes({"action": "submit", "data": {"packet_id": "p", "results": []}}, "muse_job") is None
+              and bad and bad[:2] == (["data", "kind"], "enum") and "'review' is not one of ['status'" in bad[2]
+              and hermes({"action": "goal_create", "data": {}})[2] == "'title' is a required property"
+              and hermes({"action": "nope", "data": {}})[:2] == (["action"], "enum"), bad)
     check("S10 native: Hermes sanitizers keep every branch; caller() allows only USER_SOURCES (CLI via its stored source, ios) "
           "and refuses machine/unknown callers; job entry runs on the real adapter; registered handler answers",
           kept and all(a.get("type") == "object" for a in anthropic) and all(g.get("properties") for g in gemini)
