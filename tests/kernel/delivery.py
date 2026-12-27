@@ -1963,6 +1963,18 @@ def part_ui(base):
     check("UI pref off: the worker ends, and a leftover heartbeat holds nothing",
           stopped is None and not ui.posted and "Card check" in text_run(k, host))
 
+    # the Dashboard flips native_ui off while the worker runs: the next poll ends it, and muse-deliver sends the text at once
+    from hermes_muse.kernel import preferences as prefs_mod
+    k, host, ui, bridge, clock = world("flip")
+    note(k, "flip")
+    native.beat(k.store, bridge.owner, clock[0])
+    held = "Card check" not in text_run(k, host)  # fresh heartbeat and pref on: the worker's to send
+    prefs_mod.update(k.home, {"native_ui": False}, expected_revision=prefs_mod.snapshot(k.home)["revision"])
+    sent_text = "Card check" in text_run(k, host)  # no wait for the heartbeat to go stale
+    stopped = step(bridge)
+    check("UI pref flipped off: muse-deliver sends text on its next run, and the worker ends on its next poll and drops its heartbeat",
+          held and sent_text and stopped is None and k.store.meta(native.WORKER) is None, (held, sent_text, stopped))
+
     # the supervised task: started once from a hook, not at all with the pref off, cleared on unload
     spawned = []
     k, host, ui, bridge, clock = world("start")
