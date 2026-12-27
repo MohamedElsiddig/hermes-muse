@@ -616,6 +616,7 @@ def main():
         assert host.fault_count == count + 1 and host.faults[-1]["call"] == "sessions.recent_outcomes"
         ingress_contract()
         fence_contract()
+        models_contract()
     lifecycle_hooks()
     print("PASS native_host_contract")
 
@@ -673,6 +674,23 @@ def ingress_contract():
         registered = [c.args[0] for c in ctx.register_hook.call_args_list]
         assert ("pre_gateway_dispatch" in registered) is on and "pre_llm_call" in registered, (header, registered)
     preferences.write_text(before) if before is not None else preferences.unlink()
+
+def models_contract():
+    """The model picker's source: Hermes still builds the picker payload with the arguments the Dashboard route passes."""
+    from hermes_cli.inventory import build_models_payload, load_picker_context
+    from hermes_muse.host import dashboard
+    assert not inspect.signature(load_picker_context).parameters.keys() - {"config"}
+    assert {"for_picker", "non_blocking_catalogs", "probe_custom_providers", "probe_current_custom_provider"} \
+        <= set(inspect.signature(build_models_payload).parameters)
+    seen = {}
+    with mock.patch("hermes_cli.inventory.build_models_payload", lambda ctx, **kw: seen.update(kw) or {
+            "providers": [{"slug": "p", "name": "P", "models": ["m"], "total_models": 1, "api_url": "x"}], "provider": "p", "model": "m"}):
+        out = dashboard.model_options()
+    assert seen == {"for_picker": True, "non_blocking_catalogs": True, "probe_custom_providers": False,
+                    "probe_current_custom_provider": False}, seen
+    assert out == {"providers": [{"id": "p", "label": "P", "current": False, "models": ["m"], "total": 1}],
+                   "main": {"provider": "p", "model": "m"}}, out
+
 
 def fence_contract():
     """K13-T25: the host honours a pre_tool_call block, gives a cron run the task id and identity the fence reads,

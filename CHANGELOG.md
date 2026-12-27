@@ -1,5 +1,7 @@
 # Unreleased
 
+- Model picker, backend part: `GET /models?profile=X` returns the providers this profile is signed in to and their cached models (`{available, providers: [{id, label, current, models, total}], main: {provider, model}}`) for the background model and provider boxes. It reads Hermes's picker caches only (no live probe, no config write), is token-gated like a write, rejects `selected_profile`, and answers `available: false` when Hermes fails or takes over 3 seconds. Only the named fields are returned. Host side: `host/dashboard.model_options`; tests in management_acceptance, wp6_acceptance and native_host_contract.
+
 # 1.0.29 — The brief reads like a person (2026-12-27)
 
 - The brief opens "Good morning. Here's your Sunday:" ("afternoon" from 12, "evening" from 17, by the local hour it is written at; the weekday of that local day, no ISO date; the notice title stays "Daily brief" and its key is unchanged). The other slots keep their openers.

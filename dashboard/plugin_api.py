@@ -1,7 +1,7 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions add/update/state/forget, CSV import and export), the merged calendar (GET /calendar) and the bundled logos."""
+feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions add/update/state/forget, CSV import and export), the merged calendar (GET /calendar), the cached provider and model lists for the background-model pickers (GET /models) and the bundled logos."""
 
 import importlib.util
 import json
@@ -585,6 +585,22 @@ def settings(selected_profile: str | None = None):
             "preferences": _project(snap), "next_brief": _next_brief(home_dir, snap), "fence": {**_fence.catalog(), "refused": _views.Views(home_dir).fence_refused(),
                       # the reads a `checks` entry may name (F11): what the patrol may use under the saved preferences
                       "reads": sorted(_fence.reads(snap["values"])) if snap.get("valid") else []}}
+
+
+@router.get("/models")
+def models(request: Request):
+    """Cached provider and model lists for ?profile=; token-gated, never touches the Store or the config."""
+    authorize(request)
+    if "selected_profile" in request.query_params:
+        fail(400, "invalid_argument", "this route addresses one profile with ?profile=; selected_profile is not accepted",
+             field="selected_profile")
+    write_home()
+    try:
+        found = _host.model_options()
+    except Exception:  # Hermes failure or over budget: the page falls back to free text
+        log.warning("Muse model list unavailable", exc_info=True)
+        return JSONResponse({"available": False, "providers": [], "main": None}, headers=NO_STORE)
+    return JSONResponse({"available": True, **found}, headers=NO_STORE)
 
 
 @router.put("/preferences")

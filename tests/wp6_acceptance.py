@@ -991,7 +991,7 @@ def part_views(home):
           and why_entity.get("shell", {}).get("id") == entity["id"]
           and why_packet.get("packet", {}).get("id") == packet["id"]
           and len(missing) == 3 and all(s == 404 for s in missing)
-          and "why" in features and {"/why", "/why/{object_id}", "/decisions"} <= paths and route_methods_ok(),
+          and "why" in features and {"/why", "/why/{object_id}", "/decisions", "/models"} <= paths and route_methods_ok(),
           {"entity": why_entity.get("shell", {}).get("id"), "packet": why_packet.get("packet", {}).get("id"),
            "missing": missing})
     check("dashboard: route allowlist is GET/HEAD plus the write routes in the allowed table (PUT /preferences and the POSTs, incl. goal cancel/done/reopen); /settings and /preferences exist and /preferences has no GET",

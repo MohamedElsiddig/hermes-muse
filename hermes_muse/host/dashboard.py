@@ -65,3 +65,41 @@ def home_for(selected_profile=None):
 def require_token(request):
     from hermes_cli.web_server import _require_token  # private: probe `symbols` reports when it moves
     _require_token(request)
+
+
+def _picker_payload():
+    from hermes_cli.inventory import build_models_payload, load_picker_context
+    # cache only: no live probe, no pricing/usage, so nothing is written to config.yaml
+    return build_models_payload(load_picker_context(), for_picker=True, non_blocking_catalogs=True,
+                                probe_custom_providers=False, probe_current_custom_provider=False)
+
+
+def _model_id(value):
+    # same rule as the background_model preference (common.check_preferences)
+    return isinstance(value, str) and 0 < len(value) <= 200 and value.isprintable() and not any(c.isspace() for c in value)
+
+
+def model_options(budget=3.0):
+    """Providers this profile is signed in to and their cached models, for the Hermes profile scope of the caller.
+
+    Returns {"providers": [{id, label, current, models, total}], "main": {provider, model}}. Only those named fields
+    leave: Hermes rows can also carry key_env, api_url, usage and e-mails. Raises on failure or when over budget."""
+    import concurrent.futures
+    import contextvars
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="muse-model-options")
+    try:  # copy_context keeps the request's profile scope (home and secrets) in the worker
+        payload = pool.submit(contextvars.copy_context().run, _picker_payload).result(timeout=budget)
+    finally:
+        pool.shutdown(wait=False)  # never wait on an abandoned probe
+    providers = []
+    for row in payload.get("providers") or []:
+        slug = str(row.get("slug") or "").strip()
+        if not slug:
+            continue
+        # shortcut: models capped at 1000 per provider, raise if a provider lists more
+        models = [m for m in row.get("models") or [] if _model_id(m)][:1000]
+        total = row.get("total_models")
+        providers.append({"id": slug, "label": str(row.get("name") or slug), "current": bool(row.get("is_current")),
+                          "models": models, "total": total if type(total) is int else len(models)})
+    return {"providers": providers,
+            "main": {"provider": str(payload.get("provider") or ""), "model": str(payload.get("model") or "")}}

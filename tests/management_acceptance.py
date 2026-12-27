@@ -633,6 +633,78 @@ def findings_part(base):
           [r.text for r in (done, again, resolved, wrong, missing, body)])
 
 
+def models_part(base):
+    """GET /models: token, profile, selected_profile, unavailable path, allowlisted fields, no Store."""
+    rows = {"provider": "alpha", "model": "m-main", "providers": [
+        {"slug": "alpha", "name": "Alpha", "is_current": True, "models": ["m-main", "bad id", "ctl\x07"], "total_models": 3,
+         "api_url": "http://secret.invalid/v1", "key_env": "ALPHA_KEY", "usage": {"x": 1}, "reauth_email": "a@b.invalid"},
+        {"slug": "beta", "name": "Beta", "models": [], "reauth_required": True, "limit": 5}]}
+    home = base / "models-home"
+    (home / "muse").mkdir(parents=True)
+    host = api._host
+    old = host.model_options, host._picker_payload
+    host._picker_payload = lambda: rows
+    seen = []
+
+    def fake_home(selected_profile=None):
+        seen.append(selected_profile)
+        return home
+
+    def bad_token(request):
+        raise HTTPException(401, "no token")
+
+    try:
+        host.model_options = old[0]
+        with host_home_for(fake_home), patched(authorize=lambda request: None):
+            ok = client.get("/models", params={"profile": "x"})
+            sel = client.get("/models", params={"profile": "x", "selected_profile": "y"})
+        with host_home_for(lambda selected_profile=None: (_ for _ in ()).throw(host.Unavailable("off"))), \
+                patched(authorize=lambda request: None):
+            off = client.get("/models")
+        old_require, host.require_token = host.require_token, bad_token
+        try:
+            denied = client.get("/models")
+        finally:
+            host.require_token = old_require
+
+        def boom():
+            raise RuntimeError("hermes moved")
+        host._picker_payload = boom
+        with host_home_for(fake_home), patched(authorize=lambda request: None):
+            down = client.get("/models")
+        host.model_options = lambda budget=3.0: (_ for _ in ()).throw(TimeoutError())
+        with host_home_for(fake_home), patched(authorize=lambda request: None):
+            slow = client.get("/models")
+    finally:
+        host.model_options, host._picker_payload = old
+    body = ok.json()
+    check("MM1 GET /models returns only the named fields (no api_url, key_env, usage, e-mail, limit), drops unsafe model ids, no-store",
+          ok.status_code == 200 and ok.headers.get("cache-control") == "no-store"
+          and body == {"available": True, "main": {"provider": "alpha", "model": "m-main"}, "providers": [
+              {"id": "alpha", "label": "Alpha", "current": True, "models": ["m-main"], "total": 3},
+              {"id": "beta", "label": "Beta", "current": False, "models": [], "total": 0}]}
+          and not any(w in ok.text for w in ("secret", "ALPHA_KEY", "invalid", "usage")), body)
+    check("MM2 selected_profile is 400, no token 401, Muse off in the profile 404, all no-store",
+          sel.status_code == 400 and detail(sel).get("field") == "selected_profile" and denied.status_code == 401
+          and off.status_code == 404 and all(r.headers.get("cache-control") == "no-store" for r in (sel, denied, off))
+          and seen[0] is None, [r.status_code for r in (sel, denied, off)])
+    check("MM3 a Hermes failure or timeout is 200 available:false (not an empty list), no-store",
+          all(r.status_code == 200 and r.json() == {"available": False, "providers": [], "main": None}
+              and r.headers.get("cache-control") == "no-store" for r in (down, slow)), [down.text, slow.text])
+    # the time limit: a picker that outlasts the budget raises within about budget + 0.5s
+    host._picker_payload = lambda: time.sleep(2) or rows
+    started = time.monotonic()
+    try:
+        host.model_options(budget=0.2)
+        raised = False
+    except Exception:
+        raised = True
+    finally:
+        host._picker_payload = old[1]
+    check("MM4 model_options raises when over budget, within budget + 0.5s; /models never created state-v2.db",
+          raised and time.monotonic() - started < 0.7 and not (home / "muse" / "state-v2.db").exists())
+
+
 def main(base):
     common = __import__(api._package + ".kernel.common", fromlist=["patch"])
     api_caps = api.capabilities(selected_profile="selected")
@@ -2525,6 +2597,7 @@ if HAVE_FASTAPI:
         goals_part(base)
         calendar_part(base)
         findings_part(base)
+        models_part(base)
         old_require, api._host.require_token = api._host.require_token, lambda request: None
         try:
             cards_part(base)
