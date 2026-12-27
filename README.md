@@ -77,7 +77,7 @@ On a new profile the assistant asks about five things once, in your first chat: 
 ## Cost control
 
 Muse's background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking notices, writing the Feed) use model tokens all day, whether or not they find anything to tell you. They run on the scheduler at their normal model cost. You can limit it on the Dashboard's Settings (How much), in chat, or in the plugin settings:
-- **Background model** (`background_model`, `background_provider`): use a smaller, cheaper model for the routine checks. Chat, nightly review, research and weekly summaries keep your main model. A weaker model may notice less, so compare for a few days; Health warns if the checks start failing.
+- **Background model** (`background_model`, `background_provider`): use a smaller, cheaper model for the routine checks. In Settings you pick the provider from the ones this profile is signed in to (or Same as chat), then search that provider's models; any id can still be typed. Chat, nightly review, research and weekly summaries keep your main model. A weaker model may notice less, so compare for a few days; Health warns if the checks start failing.
 - **Daily token cap** (`token_daily_max`): once Muse's background runs reach it for the day, its model jobs go quiet until local midnight; intake, the weekly digest and delivery keep running, so reminders still arrive.
 - **Source intervals** (`source_intervals` in the plugin settings, see Hermes configuration): how often each source is re-read; shorter costs more.
 

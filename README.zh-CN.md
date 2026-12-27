@@ -79,7 +79,7 @@ hermes plugins install MohamedElsiddig/hermes-muse --enable
 ## 成本控制
 
 Muse 的后台检查（查新邮件和消息、读聊天找提醒、准备检查、发送前复查、写 Feed）全天都在消耗模型 token，不管有没有东西要告诉你，按调度器以正常的模型费用运行。可以在 Dashboard 的 Settings（How much）、聊天或插件设置里限制：
-- **后台模型**（`background_model`、`background_provider`）：例行检查改用更小更便宜的模型；聊天、夜间复盘、研究和周报仍用主模型。较弱的模型可能漏掉更多，请对比几天；检查开始失败时 Health 会警告。
+- **后台模型**（`background_model`、`background_provider`）：例行检查改用更小更便宜的模型。在 Settings 里先从本 profile 已登录的 provider 中选择（或“与聊天相同”），再搜索该 provider 的模型；也仍可直接输入任意 id；聊天、夜间复盘、研究和周报仍用主模型。较弱的模型可能漏掉更多，请对比几天；检查开始失败时 Health 会警告。
 - **每日 token 上限**（`token_daily_max`）：当天后台运行达到上限后，模型类 job 保持安静到本地零点；intake、周报和投递照常，所以提醒仍会送达。
 - **来源间隔**（插件设置里的 `source_intervals`）：每个来源多久重读一次，越短越贵。
 
