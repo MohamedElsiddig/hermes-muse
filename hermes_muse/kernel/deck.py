@@ -211,12 +211,34 @@ def _hash(text):
     return hashlib.sha256(str(text).encode()).hexdigest()[:12]
 
 
-def grant(k, session_id, notice_id, now, question=""):
-    """The user picked "Send" in a clarify question about `notice_id` in this session: meta keeps {session hash, at, question hash}, no text."""
+ASK_QUESTION = 140  # ask_to_act takes a question of at most this many characters
+
+
+def question(draft):
+    """The question a tap card for this draft must carry, written by code so the user sees the channel, every recipient and the subject
+    (1.0.37): "Send by email to a@x.com? Subject: ...", the subject cut to fit ask_to_act's limit; None when the recipients alone do not fit."""
+    head = f'Send by {draft["channel"]} to {", ".join(redact(a) for a in draft["to"])}?'
+    subject = " ".join(redact(str(draft["subject"])).split())
+    room = ASK_QUESTION - len(head) - len(" Subject: ")
+    if not subject:
+        return head
+    return f"{head} Subject: {subject[:room]}" if room >= 20 else None
+
+
+def names(draft, text):
+    """Whether `text` (the question of an ask card) shows this draft's channel, every recipient and the start of its subject."""
+    text = " ".join(str(text).casefold().split())
+    subject = " ".join(redact(str(draft["subject"])).casefold().split())[:30]
+    return draft["channel"].casefold() in text and all(redact(a).casefold() in text for a in draft["to"]) and subject in text
+
+
+def grant(k, session_id, notice_id, now, question="", via="clarify"):
+    """The user picked "Send" in a clarify question or an ask_to_act card about `notice_id` in this session: meta keeps {session hash, at,
+    question hash, via}, no text."""
     from .recheck import HOOK_WAIT, live_key  # recheck imports notifier, which imports this module
     with k.store.atomic(wait=HOOK_WAIT, durable=False):
         marks = {i: m for i, m in (k.store.meta("draft_approvals") or {}).items() if now - m["at"] <= APPROVAL_LIFE}
-        k.store.set_meta("draft_approvals", {**marks, notice_id: {"s": live_key(session_id), "at": now, "h": _hash(question)}})
+        k.store.set_meta("draft_approvals", {**marks, notice_id: {"s": live_key(session_id), "at": now, "h": _hash(question), **({"via": via} if via != "clarify" else {})}})
 
 
 def _approved(k, notice_id, session_id, now):
@@ -227,7 +249,7 @@ def _approved(k, notice_id, session_id, now):
     marks = k.store.meta("draft_approvals") or {}
     if (m := marks.get(notice_id)) and m["s"] == live_key(session_id) and now - m["at"] <= APPROVAL_LIFE:
         k.store.set_meta("draft_approvals", {i: v for i, v in marks.items() if i != notice_id})
-        return "clarify", m.get("h")
+        return m.get("via", "clarify"), m.get("h")
     try:
         turn = k.adapter.sessions.latest_turn(session_id)
     except Exception as exc:  # fail closed: an unreadable session is not an approval

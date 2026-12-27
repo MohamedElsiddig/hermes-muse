@@ -13,7 +13,7 @@ import re
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, TAP, attachments, redact
-from . import brief, claims, commitments, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, style, subscriptions
+from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, style, subscriptions
 from .common import D, H, PACE, clip, one, preferences
 from .store import keys
 
@@ -256,9 +256,9 @@ def tapped(message):
     return (found.group(1), int(found.group(2))) if found else None
 
 
-def asked_choices(history, ask):
-    """The choices of the assistant's `ask_to_act` card whose result carried id `ask`; else those of the only such call in the recent turn; else
-    None. Read from the conversation Hermes hands the hook (assistant `tool_calls`, tool results); any other shape is None, never a guess."""
+def _ask_calls(history, ask):
+    """([(choices or None, question) of the `ask_to_act` calls whose result carried id `ask`], [(choices or None, question) of every such call]),
+    read from the conversation Hermes hands the hook (assistant `tool_calls`, tool results); any other shape is skipped, never guessed."""
     rows = [m for m in history or [] if isinstance(m, dict)][-40:]
     result, calls = set(), []
     for m in rows:
@@ -277,9 +277,16 @@ def asked_choices(history, ask):
                 except (TypeError, ValueError):
                     continue
                 choices = args.get("choices") if isinstance(args, dict) else None
-                calls.append((c.get("id"), [str(x) for x in choices] if isinstance(choices, list) and choices else None))
-    named = [choices for cid, choices in calls if cid in result]
-    found = named[0] if named else calls[0][1] if len(calls) == 1 else None
+                calls.append((c.get("id"), [str(x) for x in choices] if isinstance(choices, list) and choices else None,
+                              str(args.get("question") or "") if isinstance(args, dict) else ""))
+    return [(ch, q) for cid, ch, q in calls if cid in result], [(ch, q) for _, ch, q in calls]
+
+
+def asked_choices(history, ask):
+    """The choices of the assistant's `ask_to_act` card whose result carried id `ask`; else those of the only such call in the recent turn; else
+    None."""
+    named, calls = _ask_calls(history, ask)
+    found = named[0][0] if named else calls[0][0] if len(calls) == 1 else None
     return found if found is not None or not (named or len(calls) == 1) else ["Yes", "No"]  # a card without `choices` is Yes / No
 
 
@@ -303,6 +310,72 @@ def tap_rating(k, message, history, now):
             return None
         records.feedback(k, shown[0], value, now=now)
     return f"[Muse companion] Recorded the user's tap as {value} for the heads-up {shown[0]['id']}; do not record it again."
+
+
+def tap_label(k, message, history, now):
+    """A tap on the tap card of one delivered notice (cards.taps): the label the assistant offered as N (read from its call, else the stored
+    `Choices:` order). Where code can write it through the existing writer it does, with the hook's short Store wait, and says so; otherwise
+    the line gives the call to make. A label that is not one of the notice's own writes nothing (the assistant's own action offer is that case)."""
+    tap = tapped(message)
+    row = tap and answered(history, message)
+    if not row:
+        return None
+    shown = _shown(k, row, now)
+    stored = shown and notifier.choices_of(shown[0]["payload"])
+    if len(shown) != 1 or notifier.SEPARATOR in _delivery(row) or not stored:
+        return None
+    e = shown[0]
+    offered = asked_choices(history, tap[0]) or stored
+    label = offered[tap[1] - 1] if tap[1] <= len(offered) else None
+    if label not in stored or stored == [x for _, x in cards.RATINGS]:  # the ratings card is tap_rating's
+        return None
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        done = cards.tap(k, k.store.get(e["id"]), e["natural_key"], label, now)
+    if not done:
+        return None
+    what = {"recorded": f"Recorded the user's tap {label!r}: {done[1]}; do not record it again.",
+            "model": f"The user tapped {label!r} on the heads-up {e['id']}. Do it now with this call: {done[1]}. Never speak the id.",
+            "refused": f"The user tapped {label!r} but it could not be recorded ({done[1]}); tell them plainly."}[done[0]]
+    return f"[Muse companion] {what}"
+
+
+DRAFT_TAP = ("Send", "Edit", "Don't send")
+DRAFT_TAPS, DRAFT_TAPS_KEEP = "draft_taps", 50  # meta: {ask id: at}; an ask card is answered once
+
+
+def tap_draft(k, message, history, now, session_id):
+    """A tap on the assistant's ask_to_act card for a ready draft (Send, Edit, Don't send). It counts only when the card (found by the ask id in the
+    conversation, never guessed) offered exactly those three choices and its question shows exactly one live draft's channel, every recipient and
+    subject; only once per card; Send grants the approval `deck.send` needs and only for a draft that is still ready (not edited, declined,
+    expired or forgotten). Edit and Don't send write through deck as the chat words do. Anything else writes nothing."""
+    tap = tapped(message)
+    named = _ask_calls(history, tap[0])[0] if tap and session_id else []
+    if not named or named[0][0] != list(DRAFT_TAP) or tap[1] > len(DRAFT_TAP):
+        return None
+    label, question = DRAFT_TAP[tap[1] - 1], named[0][1]
+    drafts = [e for e in deck.live(k.store, now) if "draft" in e["payload"]["card"] and deck.names(e["payload"]["card"]["draft"], question)]
+    if len(drafts) != 1:
+        return None
+    e = drafts[0]
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        used = {a: t for a, t in (k.store.meta(DRAFT_TAPS) or {}).items() if now - t < 7 * D}
+        if tap[0] in used:
+            return "[Muse companion] That tap was already handled; do nothing more for it."
+        k.store.set_meta(DRAFT_TAPS, dict(sorted({**used, tap[0]: now}.items(), key=lambda r: r[1])[-DRAFT_TAPS_KEEP:]))
+        try:
+            if label == "Send":
+                deck._ready_draft(k, e["id"], now)
+                deck.grant(k, session_id, e["id"], now, question, via="tap")
+                via = e["payload"]["card"]["draft"]["channel"]
+                return (f"[Muse companion] The user tapped Send on the card for the draft {e['id']}: their approval is recorded. Call muse_manage "
+                        f"feedback(kind=notice, id={e['id']}, value=send) now, then send exactly the returned text to exactly the returned recipients, "
+                        f"once, with your own {via} tool. Never speak the id.")
+            if label == "Edit":
+                return f"[Muse companion] The user tapped Edit on the draft {e['id']}. {deck.edit(k, e['id'], now)['policy']}"
+            deck.hide(k, e["id"], now)
+            return f"[Muse companion] The user tapped Don't send on the draft {e['id']}: the draft is dropped. Send nothing."
+        except ValueError as exc:
+            return f"[Muse companion] The user's tap on the draft {e['id']} was not accepted ({exc}); nothing was sent. Tell them plainly."
 
 
 def numbered(k, message, now):
@@ -473,7 +546,8 @@ def _lines(k, message, history, now, taken, session_id):
     if not isinstance(message, str) or not message.strip():
         return []
     taken = "\n".join(taken)
-    reply = reply_line(k, message, history, now) or tap_rating(k, message, history, now)
+    reply = (tap_draft(k, message, history, now, session_id) or reply_line(k, message, history, now) or tap_rating(k, message, history, now)
+             or tap_label(k, message, history, now))
     out = [reply] if reply and len(taken) + len(reply) < BUDGET else []
     free = not out and "[Muse reply buttons]" not in taken  # the reply buttons already own this turn's clarify
     if free and (plan := plan_line(k, session_id, now, BUDGET - len(taken) - 1)):
