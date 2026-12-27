@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, offers, packs, recheck, replies, routines, subscriptions, suggestions, touch
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, offers, packs, recheck, replies, routines, subscriptions, suggestions, touch, wins
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -374,6 +374,8 @@ def forget_content(k, rel, expected_revision, *, now):
         with k.store.atomic():
             checkins.scrub(k, {goal}, now)
             k.store.set_meta("goal_undo", {s: m for s, m in k.store.meta("goal_undo", {}).items() if s != goal})
+    if goal:
+        wins.forget(k, f"goal:{goal}", now)
     page = rel.startswith(("memory/people/", "memory/groups/"))
     if page:
         claims.hide_page(k, rel)  # before the unlink: the page is what says these names are sensitive
