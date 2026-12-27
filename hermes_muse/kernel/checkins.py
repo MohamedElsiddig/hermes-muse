@@ -313,10 +313,12 @@ def tail_lines(k, sources, now):
 
 def restated(k, findings, refs, now):
     """The findings that do not repeat a follow-up this Briefing lists (`refs`, its numbered list): one that cites it (the ref's
-    last part, whatever prefix it was given) or shares two meaningful words with its title says it a second time, and the code part says it better."""
+    last part, whatever prefix it was given) or shares two meaningful words with its title says it a second time, and the code part says it better.
+    A `connection` finding is kept: it ties items of the day together (1.0.17), it does not restate one."""
     rows = {r["ref"].rpartition(":")[2]: r["title"] for r in followups.items(k, now) if r["ref"] in refs}
-    return [f for f in findings if not (f.get("ref") and f["ref"].rpartition(":")[2] in rows)
-            and not any(len(companion._topic_words(f["text"]) & companion._topic_words(t)) >= 2 for t in rows.values())]
+    again = lambda f: bool(f.get("ref") and f["ref"].rpartition(":")[2] in rows) or any(  # noqa: E731
+        len(companion._topic_words(f["text"]) & companion._topic_words(t)) >= 2 for t in rows.values())
+    return [f for f in findings if f.get("category") == "connection" or not again(f)]
 
 
 def plumbing(text, refs, found):

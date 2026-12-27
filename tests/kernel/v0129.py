@@ -109,6 +109,9 @@ def part_v0129(base):
     k2, c2, h2 = world(now=day + 7 * H)
     cm = commitments.add(k2, "chat:g:1", what="Pay the nursery invoice", due_at=day + 10 * H, now=day)["id"]
     keep = {"text": "Weather looks fine", "ref": "other-goal"}
+    check("1.0.29 findings: a `connection` finding (it ties the day together) is kept even when it cites a listed follow-up",
+          checkins.restated(k2, [{"text": "Pay the nursery invoice before you leave", "ref": cm, "category": "connection"}], [cm], day + 7 * H)
+          == [{"text": "Pay the nursery invoice before you leave", "ref": cm, "category": "connection"}], None)
     check("1.0.29 findings: a ref is compared by its last part, so one with the kind in front (or twice) is the same follow-up; a finding about something else stays",
           checkins.restated(k2, [{"text": "Something else entirely", "ref": f"commitment:{cm}"}, keep], [cm], day + 7 * H) == [keep], None)
 
