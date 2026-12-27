@@ -220,61 +220,63 @@ const MUSE_CSS = `
 .muse-stepper .muse-input{width:4.2rem;height:100%;border:0;border-inline:1px solid var(--muse-border);border-radius:0;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 .muse-unit{font-size:.875rem}
 /* 01 Limit choices become one connected segmented control (same look as Pace): equal segments, one fixed width for every row. */
-.muse-delivery div.muse-limit[role=radiogroup]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;width:16rem;max-width:100%;padding:2px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card)}
-.muse-delivery .muse-choice{justify-content:center;min-height:var(--muse-ctl);padding:0 8px;border:0;border-radius:var(--muse-radius);font-weight:500;white-space:nowrap}
-.muse-delivery .muse-choice::before{content:none}
-.muse-delivery .muse-choice:hover:not(:disabled):not([aria-checked=true]){background:var(--muse-hover)}
-.muse-delivery .muse-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+:is(.muse-delivery,.muse-advanced) div.muse-limit[role=radiogroup]{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;width:16rem;max-width:100%;padding:2px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card)}
+:is(.muse-delivery,.muse-advanced) .muse-choice{justify-content:center;min-height:var(--muse-ctl);padding:0 8px;border:0;border-radius:var(--muse-radius);font-weight:500;white-space:nowrap}
+:is(.muse-delivery,.muse-advanced) .muse-choice::before{content:none}
+:is(.muse-delivery,.muse-advanced) .muse-choice:hover:not(:disabled):not([aria-checked=true]){background:var(--muse-hover)}
+:is(.muse-delivery,.muse-advanced) .muse-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+/* a seg() radiogroup drawn as a limit bar (Advanced modes, Off | After) keeps the limit choices' padding so "Dry run" fits the 16rem column */
+:is(.muse-delivery,.muse-advanced) .muse-seg.muse-limit>button{padding:0 8px}
 /* 02 The value sits on the same line, right of the choices; the unit lives inside the stepper box: [ − | 3 a day | + ]. */
-.muse-delivery span.muse-limit{display:inline-flex;justify-self:start;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
-.muse-delivery span.muse-limit .muse-stepper{display:contents}
-.muse-delivery span.muse-limit .muse-stepper>button{order:1}
-.muse-delivery span.muse-limit .muse-stepper>.muse-input{order:2;width:3.5rem;padding:0 4px 0 6px;border:0;border-left:1px solid var(--muse-border);background:transparent;text-align:right}
-.muse-delivery span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;min-width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
-.muse-delivery span.muse-limit .muse-stepper>button:last-child{order:4}
+:is(.muse-delivery,.muse-advanced) span.muse-limit{display:inline-flex;justify-self:start;flex-wrap:nowrap;align-items:stretch;gap:0;height:calc(var(--muse-ctl) + 6px);border:1px solid var(--muse-border);border-radius:var(--muse-radius);overflow:hidden;background:var(--muse-card)}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper{display:contents}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>button{order:1}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>.muse-input{order:2;width:3.5rem;padding:0 4px 0 6px;border:0;border-left:1px solid var(--muse-border);background:transparent;text-align:right}
+:is(.muse-delivery,.muse-advanced) span.muse-limit>.muse-unit{order:3;display:flex;align-items:center;min-width:4rem;padding:0 8px 0 4px;border-right:1px solid var(--muse-border);color:var(--muse-soft);white-space:nowrap}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>button:last-child{order:4}
 /* the token cap's unit ("M tokens") is wider than "a day": a narrower box keeps its stepper the same width as the other rows' */
-.muse-delivery span.muse-limit .muse-stepper>#muse-pref-token_daily_max{width:2.75rem}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>#muse-pref-token_daily_max{width:2.75rem}
 /* the box clips overflow, so draw the focus ring inside the button or input */
-.muse-delivery span.muse-limit .muse-stepper>button,.muse-delivery span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
+:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>button,:is(.muse-delivery,.muse-advanced) span.muse-limit .muse-stepper>.muse-input{outline-offset:-2px}
 /* Chrome/Safari reserve room for the native spin arrows (they clipped "180"); − and + replace them, as -moz-appearance:textfield already does in Firefox. */
-.muse-delivery .muse-stepper .muse-input::-webkit-inner-spin-button,.muse-delivery .muse-stepper .muse-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+:is(.muse-delivery,.muse-advanced) .muse-stepper .muse-input::-webkit-inner-spin-button,:is(.muse-delivery,.muse-advanced) .muse-stepper .muse-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 /* 03 The stepper shows only while "Up to"/"After" is chosen. Desktop keeps its space so nothing moves; phone drops the line. */
-.muse-delivery .muse-idle{visibility:hidden}
-@media (max-width:760px){.muse-delivery .muse-idle{display:none}}
+:is(.muse-delivery,.muse-advanced) .muse-idle{visibility:hidden}
+@media (max-width:760px){:is(.muse-delivery,.muse-advanced) .muse-idle{display:none}}
 /* 04 One description per row (the label's). The encoding hint ("Blank = unlimited; 0 = off. Values 0–50.") stays for screen readers only. */
-.muse-delivery span.muse-field>.muse-field-hint{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+:is(.muse-delivery,.muse-advanced) span.muse-field>.muse-field-hint{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* 05 One locked grid: fixed control column, the label's first line centred on the 42 px control line, 16 px row padding. */
-.muse-delivery .muse-set{grid-template-columns:minmax(0,1fr) 29rem;column-gap:32px;padding:16px 0}
-.muse-delivery .muse-set>div:first-child{padding-top:calc((var(--muse-ctl) + 6px - 1.55em) / 2)}
-.muse-delivery .muse-set-ctl>.muse-seg{width:100%}
+:is(.muse-delivery,.muse-advanced) .muse-set{grid-template-columns:minmax(0,1fr) 29rem;column-gap:32px;padding:16px 0}
+:is(.muse-delivery,.muse-advanced) .muse-set>div:first-child{padding-top:calc((var(--muse-ctl) + 6px - 1.55em) / 2)}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>.muse-seg{width:100%}
 @media (max-width:760px){
-  .muse-delivery .muse-set{grid-template-columns:minmax(0,1fr);row-gap:10px}
-  .muse-delivery .muse-set>div:first-child{padding-top:0}
+  :is(.muse-delivery,.muse-advanced) .muse-set{grid-template-columns:minmax(0,1fr);row-gap:10px}
+  :is(.muse-delivery,.muse-advanced) .muse-set>div:first-child{padding-top:0}
 }
 /* 06A Choice bars at the far right: two fixed columns [stepper | bar]. The bar ends at the card's right content edge
    (Pace's right edge); the stepper sits right of center, in the column to the bar's left. Stepper-only rows reuse
    that stepper column, so every stepper lines up; the bar column stays empty in those rows. */
-.muse-delivery .muse-set-ctl{display:grid;grid-template-columns:minmax(0,1fr) 16rem;column-gap:12px;align-items:start}
-.muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{grid-column:2;grid-row:1;justify-self:stretch;width:auto}
-.muse-delivery .muse-set-ctl>span.muse-field{grid-column:1;grid-row:1;justify-self:end}
-.muse-delivery .muse-set-ctl>.muse-seg,.muse-delivery .muse-set-ctl>div.muse-field{grid-column:1/-1}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl{display:grid;grid-template-columns:minmax(0,1fr) 16rem;column-gap:12px;align-items:start}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>div.muse-limit[role=radiogroup]{grid-column:2;grid-row:1;justify-self:stretch;width:auto}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-field{grid-column:1;grid-row:1;justify-self:end}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>.muse-seg,:is(.muse-delivery,.muse-advanced) .muse-set-ctl>div.muse-field{grid-column:1/-1}
 @media (max-width:760px){
   /* phone: one column, bar full width, stepper under it (idle stepper already display:none from 03) */
-  .muse-delivery .muse-set-ctl{grid-template-columns:minmax(0,1fr);row-gap:8px}
-  .muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup],.muse-delivery .muse-set-ctl>span.muse-field{grid-column:1;grid-row:auto;justify-self:start}
-  .muse-delivery .muse-set-ctl>div.muse-limit[role=radiogroup]{justify-self:stretch}
+  :is(.muse-delivery,.muse-advanced) .muse-set-ctl{grid-template-columns:minmax(0,1fr);row-gap:8px}
+  :is(.muse-delivery,.muse-advanced) .muse-set-ctl>div.muse-limit[role=radiogroup],:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-field{grid-column:1;grid-row:auto;justify-self:start}
+  :is(.muse-delivery,.muse-advanced) .muse-set-ctl>div.muse-limit[role=radiogroup]{justify-self:stretch}
 }
 /* 06B = 06A plus: a row with only a stepper puts it at the far-right edge, so every row's control ends at one x. */
-.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:2}
-@media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field:only-child{grid-column:1}}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-field:only-child{grid-column:2}
+@media (max-width:760px){:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-field:only-child{grid-column:1}}
 /* 06C a text row (Background model): the box fills the control column, so it ends at the card's right content edge like the other controls. */
-.muse-delivery .muse-set-ctl>span.muse-text{grid-column:1/-1;justify-self:stretch}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-text{grid-column:1/-1;justify-self:stretch}
 .muse-text .muse-input{width:100%;min-width:0}
 /* the stepper comes first in the DOM (tab order = desktop visual order); the phone still stacks the bar above it */
-@media (max-width:760px){.muse-delivery .muse-set-ctl>span.muse-field{order:1}}
+@media (max-width:760px){:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-field{order:1}}
 /* 06D pickers: the provider <select> and the model combobox fill the control column (like 06C) on the 42 px control line (05) */
-.muse-delivery .muse-set-ctl>.muse-combo,.muse-delivery .muse-set-ctl>select.muse-select{grid-column:1/-1;justify-self:stretch;width:100%}
-.muse-delivery .muse-set-ctl>select.muse-select,.muse-combo>.muse-input{height:calc(var(--muse-ctl) + 6px)}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>.muse-combo,:is(.muse-delivery,.muse-advanced) .muse-set-ctl>select.muse-select{grid-column:1/-1;justify-self:stretch;width:100%}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>select.muse-select,.muse-combo>.muse-input{height:calc(var(--muse-ctl) + 6px)}
 .muse-combo{position:relative;min-width:0}
 .muse-combo>svg{position:absolute;left:12px;top:50%;width:16px;height:16px;margin-top:-8px;color:var(--muse-muted);pointer-events:none}
 .muse-combo>.muse-input{width:100%;min-width:0;padding:0 calc(var(--muse-ctl) + 4px) 0 36px}
@@ -291,9 +293,9 @@ const MUSE_CSS = `
 .muse-combo-id mark{background:none;color:inherit;font-weight:700}
 .muse-combo-id small{display:block;color:var(--muse-muted);font-size:.8rem;overflow:hidden;text-overflow:ellipsis}
 /* 06C fix: 06B's span.muse-field:only-child{grid-column:2} out-ranks 06C, so a lone text box sat in the 16rem column */
-.muse-delivery .muse-set-ctl>span.muse-text:only-child{grid-column:1/-1}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>span.muse-text:only-child{grid-column:1/-1}
 /* the "Model list unavailable" line under the fallback text box; after the box on phones too (06C's order:1) */
-.muse-delivery .muse-set-ctl>.muse-small{grid-column:1/-1;order:2;margin:0}
+:is(.muse-delivery,.muse-advanced) .muse-set-ctl>.muse-small{grid-column:1/-1;order:2;margin:0}
 .muse-combo-note{flex:none;margin:0;padding:8px 10px;color:var(--muse-muted);font-size:.875rem}
 /* 07 the hours row: one row. Two time steppers [− 07:30 +] to [− 22:00 +] end at the card's right content edge;
    one description (the row's); the 00–24 timeline stays full width underneath. */
@@ -335,8 +337,8 @@ const MUSE_CSS = `
 .muse-fence>.muse-toggle-row{border-top:0}
 /* 11 Permissions save bar: the note wraps instead of the buttons; both buttons stay together
    at the right edge, as in the delivery bar. */
-:is(.muse-fence,.muse-briefing,.muse-delivery) .muse-savebar{justify-content:flex-end}
-:is(.muse-fence,.muse-briefing,.muse-delivery) .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
+:is(.muse-fence,.muse-briefing,.muse-delivery,.muse-advanced) .muse-savebar{justify-content:flex-end}
+:is(.muse-fence,.muse-briefing,.muse-delivery,.muse-advanced) .muse-savebar>.muse-help{flex:1 1 16rem;min-width:0}
 /* 12 the added-commands and added-tools headings: the Add button sits at the right of its heading (actions top right). */
 .muse-fence-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:20px 0 4px}
 .muse-fence-head>h4{margin:0}
@@ -1132,10 +1134,11 @@ const MUSE_ADVANCED_MODES = [
   ['recheck', 'Check notices again before sending', 'Off: sent as written. Dry run: Muse only logs what the second check would do. On: a second check can hold, shorten or drop a notice.'],
   ['edition_editor', 'Edit each window before it goes', 'Needs the windows switch. Off: a window sends what it holds. Dry run: only logs. On: a model may drop, reorder or shorten, never add.']];
 const MUSE_ADVANCED_TEXT = [
-  ['deliver', 'Where notices go', 'The route of the delivery job, for example bot-chat or telegram. Applies from its next run. Blank keeps the job\'s current route.', 200],
-  ['fade_question', 'Wording of the quiet-goal question', 'Use {title}, {days} and {date}. Blank uses Muse\'s own wording.', 500],
-  ['goal_dormant_days', 'Days before Muse asks about a quiet goal', 'Days with no activity before Muse asks whether to keep a goal. Blank turns these questions off (Muse\'s own default is 3).', 365, true],
-  ['goal_fade_days', 'Days to answer before a goal is closed', 'Days after that question is delivered before Muse closes the goal if nothing happened. Blank means never close it (Muse\'s own default is 3).', 365, true]];
+  ['deliver', 'Where notices go', 'The route of the delivery job, for example bot-chat or telegram. Applies from its next run. Blank keeps the job\'s current route.', 200, 'Current route, e.g. bot-chat'],
+  ['fade_question', 'Wording of the quiet-goal question', 'Use {title}, {days} and {date}. Blank uses Muse\'s own wording.', 500, 'Muse\'s own wording'],
+  // the fifth entry is a text box's placeholder, or true for a day count: Off | After and a stepper (the How much "Up to" pattern), Off saves null
+  ['goal_dormant_days', 'Days before Muse asks about a quiet goal', 'Days with no activity before Muse asks whether to keep a goal. Off: Muse never asks (Muse\'s own default is 3).', 365, true],
+  ['goal_fade_days', 'Days to answer before a goal is closed', 'Days after that question is delivered before Muse closes the goal if nothing happened. Off: never close it (Muse\'s own default is 3).', 365, true]];
 const MUSE_ADVANCED_FIELDS = [...MUSE_ADVANCED, ...MUSE_ADVANCED_MODES, ...MUSE_ADVANCED_TEXT].map(f => f[0]);
 const MUSE_BRIEFING_DRAFTS = ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_days', 'briefing_weekly'];  // saved with the Briefing button
 const MUSE_BRIEFING_FIELDS = ['briefing', ...MUSE_BRIEFING_DRAFTS, 'briefing_live', 'briefing_all_clear', 'calendar_guard'];
@@ -3935,9 +3938,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 const av = mine ? Object.fromEntries(Object.entries(mine.values).filter(([n]) => same(mine.saved[n], museSavedText(prefs, n)))) : {};
                 const setAdv = patch => setAdvState(c => ({key: settingsCurrent.identity, saved: Object.fromEntries(texts.map(([n]) => [n, museSavedText(prefs, n)])), values: {...(c && c.key === settingsCurrent.identity ? c.values : av), ...patch}}));
                 const advChanges = {}, advBad = {};
-                for (const [name, , , max, whole] of texts) {
+                for (const [name, , , max, extra] of texts) {
+                  const whole = extra === true;
                   const raw = name in av ? av[name] : museSavedText(prefs, name), t = String(raw).trim();
-                  if (whole) { if (t !== '' && !(/^\d+$/.test(t) && +t >= 1 && +t <= max)) advBad[name] = 'A whole number from 1 to ' + max + ', or blank.'; }
+                  if (whole) { if (t !== '' && !(/^\d+$/.test(t) && +t >= 1 && +t <= max)) advBad[name] = 'A whole number from 1 to ' + max + ', or Off.'; }
                   else if (t.length > max) advBad[name] = 'At most ' + max + ' characters.';
                   if (t !== museSavedText(prefs, name)) advChanges[name] = t === '' ? null : whole ? +t : t;
                 }
@@ -3946,15 +3950,28 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 advancedCard = h('details', {className:'muse-disclose muse-card', open: folds.advanced !== undefined ? folds.advanced : advDirty,
                   onToggle: e => { if (e && e.currentTarget && e.target !== e.currentTarget) return; const o = Boolean(e && e.target && e.target.open); setFolds(f => f.advanced === o ? f : {...f, advanced: o}); }},
                   h('summary', null, icon([h('path', {key:'p', d:'M6 3l5 5-5 5'})]), h('span', {className:'muse-h3'}, 'Advanced')),
-                  h('div', {className:'muse-disclose-body'},
+                  h('div', {className:'muse-disclose-body muse-advanced'},
                     ...switches.map(([name, label, desc]) => toggleRow('muse-feature-' + name, name, label, desc, museSavedValue(prefs, name) === true)),
-                    ...modes.map(([name, label, desc]) => setRow(name, label, desc, seg(label, modeLabels, museSavedValue(prefs, name), v => saveSettings({[name]: v}), 'radio', disabled))),
-                    ...texts.map(([name, label, desc, max, whole]) => {
-                      const id = 'muse-pref-' + name, err = advBad[name];
-                      return setRow(name, label, desc, h('span', {className:'muse-field muse-text'}, h('input', {id, className:'muse-input', type:'text', inputMode: whole ? 'numeric' : undefined, maxLength: whole ? 3 : max + 50,
-                        value: name in av ? av[name] : museSavedText(prefs, name), disabled, autoComplete:'off', spellCheck: false, 'aria-label': label,
-                        'aria-invalid': err ? true : undefined, 'aria-describedby': err ? id + '-error' : undefined, onChange: e => setAdv({[name]: e.target.value})})),
-                        err && h('p', {id: id + '-error', role:'alert', className:'muse-field-error'}, err));
+                    ...modes.map(([name, label, desc]) => setRow(name, label, desc, seg(label, modeLabels, museSavedValue(prefs, name), v => saveSettings({[name]: v}), 'radio', disabled, {className:'muse-seg muse-limit'}))),
+                    ...texts.map(([name, label, desc, max, extra]) => {
+                      const id = 'muse-pref-' + name, err = advBad[name], raw = name in av ? av[name] : museSavedText(prefs, name);
+                      const attrs = {id, className:'muse-input', value: raw, disabled, 'aria-label': label, 'aria-invalid': err ? true : undefined,
+                        'aria-describedby': err ? id + '-error' : undefined, onChange: e => setAdv({[name]: e.target.value})};
+                      const errNode = err && h('p', {id: id + '-error', role:'alert', className:'muse-field-error'}, err);
+                      if (extra !== true) return setRow(name, label, desc, h('span', {className:'muse-field muse-text'},
+                        h('input', {...attrs, type:'text', maxLength: max + 50, placeholder: extra, autoComplete:'off', spellCheck: false})), errNode);
+                      // the How much limit row: an Off | After bar, then the stepper [− 3 days +] (kept in place, hidden, while Off)
+                      const off = String(raw).trim() === '', n = /^\d+$/.test(String(raw).trim()) ? +raw : null;
+                      const fallback = museSavedText(prefs, name) || String(Number((prefs.defaults || {})[name]) || 3);
+                      const bump = d => setAdv({[name]: String(Math.min(max, Math.max(1, (n === null ? +fallback : n) + d)))});
+                      return setRow(name, label, desc, [
+                        h('span', {key:'n', className:'muse-field' + (off ? ' muse-idle' : '')}, h('span', {className:'muse-limit'}, h('span', {className:'muse-stepper'},
+                          h('button', {type:'button', disabled: disabled || off || (n !== null && n <= 1), 'aria-label':'Decrease ' + label, onClick: () => bump(-1)}, '−'),
+                          h('input', {...attrs, type:'number', min: 1, max, step: 1, inputMode:'numeric', disabled: disabled || off}),
+                          h('button', {type:'button', disabled: disabled || off || (n !== null && n >= max), 'aria-label':'Increase ' + label, onClick: () => bump(1)}, '+')),
+                          h('span', {className:'muse-unit'}, 'days'))),
+                        h(React.Fragment, {key:'c'}, seg(label, [['off', 'Off'], ['after', 'After']], off ? 'off' : 'after',
+                          v => setAdv({[name]: v === 'off' ? '' : off ? fallback : raw}), 'radio', disabled, {className:'muse-seg muse-limit'}))], errNode);
                     }),
                     texts.length > 0 && h('div', {className:'muse-savebar' + (advDirty ? ' dirty' : '')},
                       h('span', {className:'muse-help'}, 'The route, wording and goal days save with this button. Switches save right away.'),
