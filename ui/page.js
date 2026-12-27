@@ -3940,8 +3940,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 const advChanges = {}, advBad = {};
                 for (const [name, , , max, extra] of texts) {
                   const whole = extra === true;
-                  const raw = name in av ? av[name] : museSavedText(prefs, name), t = String(raw).trim();
-                  if (whole) { if (t !== '' && !(/^\d+$/.test(t) && +t >= 1 && +t <= max)) advBad[name] = 'A whole number from 1 to ' + max + ', or Off.'; }
+                  const raw = name in av ? av[name] : museSavedText(prefs, name), t = raw === null ? '' : String(raw).trim();  // null: Off picked on the bar
+                  if (whole) { if (raw !== null && !(/^\d+$/.test(t) && +t >= 1 && +t <= max) && (name in av || t !== '')) advBad[name] = 'A whole number from 1 to ' + max + ', or Off.'; }
                   else if (t.length > max) advBad[name] = 'At most ' + max + ' characters.';
                   if (t !== museSavedText(prefs, name)) advChanges[name] = t === '' ? null : whole ? +t : t;
                 }
@@ -3961,17 +3961,17 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                       if (extra !== true) return setRow(name, label, desc, h('span', {className:'muse-field muse-text'},
                         h('input', {...attrs, type:'text', maxLength: max + 50, placeholder: extra, autoComplete:'off', spellCheck: false})), errNode);
                       // the How much limit row: an Off | After bar, then the stepper [− 3 days +] (kept in place, hidden, while Off)
-                      const off = String(raw).trim() === '', n = /^\d+$/.test(String(raw).trim()) ? +raw : null;
+                      const off = raw === null || !(name in av) && String(raw).trim() === '', n = /^\d+$/.test(String(raw).trim()) ? +raw : null;  // a cleared box is not Off: only the Off segment (null) or a saved Off is
                       const fallback = museSavedText(prefs, name) || String(Number((prefs.defaults || {})[name]) || 3);
                       const bump = d => setAdv({[name]: String(Math.min(max, Math.max(1, (n === null ? +fallback : n) + d)))});
                       return setRow(name, label, desc, [
                         h('span', {key:'n', className:'muse-field' + (off ? ' muse-idle' : '')}, h('span', {className:'muse-limit'}, h('span', {className:'muse-stepper'},
                           h('button', {type:'button', disabled: disabled || off || (n !== null && n <= 1), 'aria-label':'Decrease ' + label, onClick: () => bump(-1)}, '−'),
-                          h('input', {...attrs, type:'number', min: 1, max, step: 1, inputMode:'numeric', disabled: disabled || off}),
+                          h('input', {...attrs, value: raw === null ? '' : raw, type:'number', min: 1, max, step: 1, inputMode:'numeric', disabled: disabled || off}),
                           h('button', {type:'button', disabled: disabled || off || (n !== null && n >= max), 'aria-label':'Increase ' + label, onClick: () => bump(1)}, '+')),
                           h('span', {className:'muse-unit'}, 'days'))),
                         h(React.Fragment, {key:'c'}, seg(label, [['off', 'Off'], ['after', 'After']], off ? 'off' : 'after',
-                          v => setAdv({[name]: v === 'off' ? '' : off ? fallback : raw}), 'radio', disabled, {className:'muse-seg muse-limit'}))], errNode);
+                          v => setAdv({[name]: v === 'off' ? null : off ? fallback : raw}), 'radio', disabled, {className:'muse-seg muse-limit'}))], errNode);
                     }),
                     texts.length > 0 && h('div', {className:'muse-savebar' + (advDirty ? ' dirty' : '')},
                       h('span', {className:'muse-help'}, 'The route, wording and goal days save with this button. Switches save right away.'),

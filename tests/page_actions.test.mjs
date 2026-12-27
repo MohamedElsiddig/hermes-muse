@@ -4352,6 +4352,14 @@ test('Advanced group: every former chat-only field renders when listed and saves
   buttonIn(group(days), 'After').props.onClick();
   tree = await page.settle();
   assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.value, '3');
+  // a box cleared mid-edit stays After (only the Off segment is Off); saving is refused until it has a number again
+  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '');
+  tree = await page.settle();
+  assert.equal(buttonIn(group(days), 'After').props['aria-checked'], true, 'a cleared box is not Off');
+  assert.equal(inputById(tree, 'muse-pref-goal_dormant_days').props.disabled, false, 'the cleared box stays editable');
+  assert.equal(buttonIn(dormant(), 'Save').props.disabled, true, 'an empty After is refused');
+  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '3');
+  tree = await page.settle();
   changeInput(inputById(tree, 'muse-pref-goal_fade_days'), '0');
   tree = await page.settle();
   assert.equal(buttonIn(dormant(), 'Save').props.disabled, true, 'out of range is refused');
