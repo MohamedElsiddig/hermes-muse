@@ -189,6 +189,23 @@ def daily_cap(base):
           sent == [first["id"]] and held and w.deliver() == [second["id"]], w.reasons(second))
 
 
+def packed_day(base):
+    from hermes_muse.kernel import commitments
+    w = World(base, "packed", start_hour=0, end_hour=23)
+    for i in range(5):
+        commitments.add(w.k, f"chat:e{i}", kind="reminder", what=f"Errand {i}", due_at=w.now + (2 + i) * H, timed=True, now=w.now - D)
+    nice, alert, awaited = w.add(contract={"type": "delight"}), w.add(contract={"type": "alert"}), w.add(contract={"type": "awaited"})
+    sent = w.deliver()
+    check("eval a packed day keeps only the nice-to-know for tomorrow; an alert and awaited work still go",
+          set(sent) == {alert["id"], awaited["id"]} and w.reasons(nice)[-1:] == ["busy_day"], [sent, w.reasons(nice)])
+    w.now += D
+    check("eval and the next day delivers it", w.deliver() == [nice["id"]], w.reasons(nice))
+    w = World(base, "quiet-day", start_hour=0, end_hour=23)
+    commitments.add(w.k, "chat:e0", kind="reminder", what="Errand", due_at=w.now + 2 * H, timed=True, now=w.now - D)
+    nice = w.add(contract={"type": "delight"})
+    check("eval a light day holds nothing", w.deliver() == [nice["id"]], w.reasons(nice))
+
+
 def min_gap(base):
     w = World(base, "gap", min_gap_minutes=180)
     w.add()
@@ -303,7 +320,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="muse-eval-") as temporary:
         base = Path(temporary).resolve()
         for scenario in (already_handled, injection, restatement, stale_evidence, cooldowns, quiet_and_urgent, bundle,
-                         expiry, recheck_timeout, score_threshold, daily_cap, min_gap, active_user, stop_all,
+                         expiry, recheck_timeout, score_threshold, daily_cap, packed_day, min_gap, active_user, stop_all,
                          learned_quiet, shadow, edition_missed, edition_dst, edition_grace):
             scenario(base)
     print(f"RESULT {'FAIL ' + ','.join(FAILED) if FAILED else 'PASS'}")
