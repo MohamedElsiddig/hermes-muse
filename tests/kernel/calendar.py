@@ -169,15 +169,22 @@ def part_calendar(base):
 
 def part_logos():
     from hermes_muse import logos
-    cases = (("YouTube Premium", "youtube"), ("Google One", "google"), ("Paramount+", "paramountplus"), ("Proton VPN", "protonvpn"), ("Proton Mail", "proton"),
+    cases = (("YouTube Premium", "youtube"), ("Google One", "google"), ("Paramount+", "paramountplus"), ("Proton VPN", "protonvpn"), ("Proton Mail", "protonmail"),
              ("X Premium", "x"), ("Twitter", "x"), ("Max", "hbomax"), ("HBO", "hbomax"), ("iCloud+", "icloud"), ("Claude Pro", "claude"), ("NÉTFLIX", "netflix"),
-             ("Apple Music", "applemusic"), ("Xbox", None), ("Gym membership", None), ("Adobe Creative Cloud", None), ("", None), (None, None))
+             ("Apple Music", "applemusic"), ("Xbox", None), ("Gym membership", None), ("Adobe Creative Cloud", None), ("", None), (None, None),
+             # the live misses: a brand as a word, the most specific of several (icloud over apple), aliases, and brands Simple Icons does not carry
+             ("Anthropic Claude", "anthropic"), ("Claude Max", "claude"), ("OpenCode", "opencode"), ("Opencode Zen", "opencode"), ("Zoho", "zoho"), ("Zoho Mail", "zoho"),
+             ("Apple iCloud", "icloud"), ("Apple One", "apple"), ("Apple TV+", "appletv"), ("Google Drive 2TB", "googledrive"), ("Gemini Advanced", "googlegemini"),
+             ("PS Plus", "playstation"), ("Notion AI", "notion"), ("Cursor Pro", "cursor"), ("Amazon Prime", None), ("OpenAI", None), ("ChatGPT Plus", None),
+             ("Microsoft 365", None), ("Adobe", None), ("Canva", None), ("LinkedIn", None), ("Disney+", None), ("Prime Video", None), ("ChatGPT Max", None),
+             # false-positive guards: a key inside a longer word, and short keys, never match
+             ("Duplex rent", None), ("Spring water", None), ("Otherwise Ltd", None), ("Kickstarter", None), ("Xbox Game Pass", None), ("Maximum gym", None))
     got = [(n, logos.slug(n)) for n, _ in cases]
-    check("logos: exact slugs, aliases (googleone, max, hbo, twitter, xpremium), the longest prefix of 4+ characters wins (YouTube Premium, Proton Mail vs ProtonVPN), accents fold, and short names match exactly only (Xbox is not X)",
+    check("logos: exact slugs, aliases (googleone, max, hbo, twitter, xpremium), the longest key of 4+ characters that is a word, a start or (6+) inside the name wins (Anthropic Claude, Apple iCloud is icloud not apple), accents fold, short keys match the whole name only (Xbox is not X, Duplex is not plex), and brands Simple Icons lacks stay None",
           got == list(cases), [g for g, c in zip(got, cases) if g != c])
     data = logos.data()
-    check("logos: 42 bundled icons, each with a hex colour and a path; every alias and quick pick resolves to a bundled icon",
-          len(data["icons"]) == 42 and all(len(v["hex"]) == 6 and v["path"][:1] in ("M", "m") for v in data["icons"].values())
+    check("logos: 269 bundled icons, each with a hex colour and a path; every alias and quick pick resolves to a bundled icon",
+          len(data["icons"]) == 269 and all(len(v["hex"]) == 6 and v["path"][:1] in ("M", "m") for v in data["icons"].values())
           and all(a in data["icons"] for a in data["aliases"].values()) and all(logos.slug(p["name"]) in data["icons"] for p in data["picks"]), None)
     check("logos: every quick pick carries the slug the matcher gives its name, so the browser never matches names itself",
           all(p.get("slug") == logos.slug(p["name"]) for p in data["picks"]), [p["name"] for p in data["picks"] if p.get("slug") != logos.slug(p["name"])])

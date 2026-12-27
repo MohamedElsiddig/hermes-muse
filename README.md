@@ -239,4 +239,4 @@ MIT licensed.
 
 ## Notices
 
-Service logos in the Calendar come from [Simple Icons](https://simpleicons.org) 16.41.0 (CC0 1.0), bundled in `hermes_muse/data/logos.json`; nothing is fetched at run time. All product names and logos are trademarks of their owners; used only to identify the service. See `NOTICE`.
+Service logos in the Calendar come from [Simple Icons](https://simpleicons.org) 16.42.0 (CC0 1.0), bundled in `hermes_muse/data/logos.json`; nothing is fetched at run time. All product names and logos are trademarks of their owners; used only to identify the service. See `NOTICE`.

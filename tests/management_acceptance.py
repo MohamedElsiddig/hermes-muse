@@ -399,8 +399,8 @@ def calendar_part(base):
           and bad_month.json()["detail"]["field"] == "month" and listing.status_code == 200 and listing.json()["items"][0]["id"] == sid
           and listing.json()["summary"]["active"] == 1 and listing.json()["summary"]["monthly_equivalent"][0]["text"] == "USD 15.99", [cal.status_code, item])
     data = logos.json()
-    check("1.0.4 GET /logos.json: static and cacheable, 42 Simple Icons entries with hex and path, the alias table and the quick picks",
-          logos.status_code == 200 and "public" in logos.headers["cache-control"] and len(data["icons"]) == 42 and data["aliases"]["googleone"] == "google"
+    check("1.0.4 GET /logos.json: static and cacheable, 269 Simple Icons entries with hex and path, the alias table and the quick picks",
+          logos.status_code == 200 and "public" in logos.headers["cache-control"] and len(data["icons"]) == 269 and data["aliases"]["googleone"] == "google"
           and all(set(v) == {"hex", "path"} for v in data["icons"].values()) and len(data["picks"]) == 14 and "CC0" in data["source"], logos.status_code)
     home_n = make_home(base, "profile-cal-nodb", {"start_hour": 0, "end_hour": 24})
     with patched(write_home=lambda: home_n, home=lambda selected_profile=None: home_n, authorize=lambda request: None):
