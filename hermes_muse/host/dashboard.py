@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from . import PLUGIN
@@ -9,6 +10,7 @@ from . import PLUGIN
 # GET /models single flight per profile home: a request that times out, or arrives while a build runs, joins it.
 _flights = {}
 _flights_lock = threading.Lock()
+_STALE = 60.0  # a build older than this is presumed hung; the next request starts a fresh one
 
 
 class Unavailable(LookupError):
@@ -95,20 +97,27 @@ def model_options(home, budget=10.0):
     key = str(home)
     with _flights_lock:
         flight = _flights.get(key)
-        if flight is None:
-            flight = _flights[key] = {"done": threading.Event()}
+        if flight is None or time.monotonic() - flight["at"] > _STALE:
+            flight = _flights[key] = {"done": threading.Event(), "at": time.monotonic()}
             scope = contextvars.copy_context()  # the request's profile scope (home and secrets) reaches the worker
 
-            def build():
+            def build(flight=flight):
                 try:
                     flight["payload"] = scope.run(_picker_payload)
-                except BaseException as exc:  # handed to every waiter
+                except Exception as exc:  # handed to every waiter
                     flight["error"] = exc
+                except BaseException as exc:  # SystemExit and the like: still an unavailable list, never a 500
+                    flight["error"] = RuntimeError(f"Hermes model list stopped: {type(exc).__name__}")
                 finally:
                     with _flights_lock:
-                        _flights.pop(key, None)  # the next request builds afresh from the warmed caches
+                        if _flights.get(key) is flight:  # a late, replaced build never removes its replacement
+                            del _flights[key]  # the next request builds afresh from the warmed caches
                     flight["done"].set()
-            threading.Thread(target=build, name="muse-model-options", daemon=True).start()
+            try:
+                threading.Thread(target=build, name="muse-model-options", daemon=True).start()
+            except BaseException:
+                del _flights[key]  # no thread: nobody may join this flight
+                raise
     if not flight["done"].wait(budget):
         raise TimeoutError(f"Hermes model list took over {budget:g}s")
     if "error" in flight:

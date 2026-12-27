@@ -734,6 +734,65 @@ def models_part(base):
     check("MM5 one daemon build per home: a timed-out and two concurrent requests share it, a later request builds again",
           timed_out and during == 1 and len(answers) == 2 and answers[0] == answers[1] and after == 2 and daemons and all(daemons),
           [timed_out, during, len(answers), after, daemons])
+    # a hung build is replaced after _STALE; the late old build neither removes the new flight nor answers it
+    release, starts = threading.Event(), []
+
+    def hung():
+        starts.append(1)
+        if len(starts) == 1:
+            release.wait(5)
+            return {"provider": "old", "model": "m", "providers": []}
+        time.sleep(0.3)
+        return rows
+    host._picker_payload, old_stale, host._STALE = hung, host._STALE, 0.2
+    stale_home = base / "mm7-home"
+    try:
+        try:
+            host.model_options(stale_home, budget=0.1)
+        except TimeoutError:
+            pass
+        time.sleep(0.25)
+        fresh = threading.Thread(target=lambda: answers.append(host.model_options(stale_home, budget=5)))
+        fresh.start()
+        time.sleep(0.1)
+        release.set()  # the old build ends while the new one runs
+        time.sleep(0.05)
+        still = str(stale_home) in host._flights
+        fresh.join()
+        replaced = answers[-1]["main"]["provider"] == "alpha"
+    finally:
+        host._picker_payload, host._STALE = old[1], old_stale
+
+    # failures that are not Exception, and a thread that cannot start, give an error (the route says available:false)
+    def stop():
+        raise SystemExit(3)
+    host._picker_payload = stop
+    try:
+        host.model_options(base / "mm8-home", budget=5)
+        stopped = None
+    except RuntimeError as exc:
+        stopped = str(exc)
+    finally:
+        host._picker_payload = old[1]
+    old_thread = host.threading.Thread
+
+    class NoThread(old_thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    host.threading.Thread = NoThread
+    try:
+        try:
+            host.model_options(base / "mm9-home", budget=1)
+            start_failed = False
+        except RuntimeError:
+            start_failed = True
+    finally:
+        host.threading.Thread = old_thread
+    check("MM7 a build older than _STALE is replaced by a new thread; the late old build leaves the new flight alone",
+          len(starts) == 2 and still and replaced and str(stale_home) not in host._flights, [len(starts), still, replaced])
+    check("MM8 a SystemExit in the build is a RuntimeError, a thread that cannot start drops its flight and raises",
+          stopped == "Hermes model list stopped: SystemExit" and start_failed and str(base / "mm9-home") not in host._flights,
+          [stopped, start_failed])
     # the request's Hermes profile scope (set in the calling thread) is what the worker sees
     try:
         from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
