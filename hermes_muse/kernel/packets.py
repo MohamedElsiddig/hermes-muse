@@ -12,6 +12,7 @@ read/observe/submit accept only refs that belong to the packet (trust boundary).
 """
 import hashlib
 import json
+import re
 from datetime import datetime
 
 from .. import rules
@@ -24,7 +25,7 @@ from .store import keys, notice_key, paused
 
 EXCERPT_TOTAL = 24000
 READ_MAX, READ_TOTAL = 12000, 24000
-TURN_TAIL = 1500  # tail of the reply and later turns a goal proposal carries
+TURN_TAIL = 1500  # tail of each of the reply and later turns a goal proposal carries
 TURNS = 3  # the message's own turn and the next two: work often finishes a turn or two later
 OBSERVE_MAX = 50
 SOURCES_DUE = 8  # per patrol packet, least recently checked first, so a longer list rotates
@@ -432,11 +433,12 @@ def proposal_turn(k, pointer, ok):
     page = k.adapter.sessions.read(pointer, 0, READ_MAX, turn=True, turns=TURNS) if pointer else {}
     reply = (page.get("text") or "").partition("\n\nassistant: ")[2] if page.get("available") else ""
     if reply and page.get("more"):  # a long turn: its end is on a later page, which starts mid-reply
-        page = k.adapter.sessions.read(pointer, max(0, page["total"] - 2 * TURN_TAIL), READ_MAX, turn=True, turns=TURNS)
+        page = k.adapter.sessions.read(pointer, max(0, page["total"] - READ_MAX), READ_MAX, turn=True, turns=TURNS)
         reply = (page.get("text") or "") if page.get("available") else ""
     if not reply or claims.sensitive(reply) or ok({"payload": {"subject": reply, "private": None}}) is not True:
         return ""
-    return reply[-TURN_TAIL:]
+    # each turn keeps its own end: one shared tail would let a long later turn push out the line that says the work finished
+    return "\n\n".join(t[-TURN_TAIL:] for t in re.split(r"\n\n(?=(?:user|assistant): )", reply))
 
 
 def feed_items(k, n, now, offered):

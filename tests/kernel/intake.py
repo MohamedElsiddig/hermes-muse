@@ -1109,18 +1109,26 @@ def part_proposal_turn(base):
     long_reply = "Synthetic filler line. " * 120 + "Result: the synthetic cleanup finished and the output file is attached."
     done = host.add("chat", "user", "please run the synthetic cleanup", T0 - H)
     host.add("chat", "assistant", long_reply, T0 - H + 1)
+    chain = host.add("chat4", "user", "please sync the synthetic folder", T0 - H + 6)
+    host.add("chat4", "assistant", "Synthetic progress note. " * 90 + "I finished the sync.", T0 - H + 7)
+    host.add("chat4", "user", "thanks, " * 70, T0 - H + 8)
+    host.add("chat4", "assistant", "You are welcome. " * 35, T0 - H + 9)
+    host.add("chat4", "user", "one more thing, " * 40, T0 - H + 10)
+    host.add("chat4", "assistant", "Noted that. " * 50, T0 - H + 11)
     failed = host.add("chat2", "user", "please run the synthetic export", T0 - H + 2)
     host.add("chat2", "assistant", "The export failed with a timeout; I will retry later.", T0 - H + 3)
     hidden = host.add("chat3", "user", "please plan the synthetic audit", T0 - H + 4)
     host.add("chat3", "assistant", "The audit is finished.", T0 - H + 5)
     k.tick()
-    for ref in (done, failed, hidden):
+    for ref in (done, failed, hidden, chain):
         intake.dispose(k, ref, "saved", ["a task"], "new", T0)
     items = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
     turn = items[done].get("turn", "")
     check("N7 a goal proposal carries the tail of the reply that followed the message, not the user's own text",
           turn.endswith("the output file is attached.") and len(turn) == packets.TURN_TAIL and "please run" not in turn
           and "failed with a timeout" in items[failed]["turn"], {r: i.get("turn", "")[-60:] for r, i in items.items()})
+    check("N7 a long first reply keeps its own finishing line when two shorter turns follow it",
+          "I finished the sync." in items[chain]["turn"] and len(items[chain]["turn"]) <= packets.TURNS * 2 * packets.TURN_TAIL, items[chain]["turn"][-80:])
     page = {"available": False}
     k.adapter.sessions.read = lambda *a, **kw: page
     bare = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
@@ -1128,7 +1136,7 @@ def part_proposal_turn(base):
           set(bare) == set(items) and all("turn" not in i for i in bare.values()), list(bare.values())[0])
     page = {"available": True, "text": "user: x\n\nassistant: The result mentions a diagnosis in the attached file."}
     sensitive = {i["ref"]: i for i in packets.nightly_items(k, 10, T0, frozenset())[0] if i["kind"] == "signal"}
-    check("N7 a reply with sensitive wording is left out of the proposal", all("turn" not in i for i in sensitive.values()) and len(sensitive) == 3, None)
+    check("N7 a reply with sensitive wording is left out of the proposal", all("turn" not in i for i in sensitive.values()) and len(sensitive) == 4, None)
     k.adapter.sessions.read = host.read
     packet = k.build_packet("nightly")
     k.start_run("nightly", job_id="job-n", execution_id="turn1", packet_id=packet["id"])
