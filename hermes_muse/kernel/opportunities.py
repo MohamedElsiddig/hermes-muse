@@ -11,6 +11,7 @@ FINDING_MIN = 2       # recurring review findings of one fingerprint
 JOURNAL_MIN = 5       # noisy skipped or duplicate patrol candidates
 ASSIGNMENT_MIN = 2    # assignments that ended failed, stalled or lost
 MAX = 3               # opportunities offered per night
+OPEN_SCAN = 100       # open opportunities the weekly digest ranks (each expires after 30 days)
 EVIDENCE_MAX = 8
 SAMPLES_MAX = 3
 SAMPLE_MAX = 200
@@ -272,8 +273,10 @@ def propose(k, title, suggestion, evidence, *, origin, now):
 
 
 def open_list(store, limit=5):
-    """Newest open opportunities, summaries only, for the weekly digest."""
-    rows = store.query("opportunity", state="open", limit=limit)
+    """Open opportunities, most confident first and newest first within a confidence, summaries only, for the weekly digest (the ids are for
+    the assistant that delivers the note, who maps a tap on a title to `feedback kind=opportunity`; the note itself shows none)."""
+    rank = {"high": 0, "medium": 1}
+    rows = sorted(store.query("opportunity", state="open", limit=OPEN_SCAN), key=lambda e: rank.get(e["payload"].get("confidence"), 2))[:limit]  # stable
     return [{"id": e["id"], "title": e["payload"].get("title") or "", "area": e["payload"].get("area"),
              "benefit": e["payload"].get("benefit"), "effort": e["payload"].get("effort"),
              "confidence": e["payload"].get("confidence"),
