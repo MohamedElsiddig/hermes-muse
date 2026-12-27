@@ -106,7 +106,7 @@ connected the card stays. A delivery turn is an automation turn: clarify is decl
   `Choices:` (no "Not now": an untapped card writes nothing), the question in your own words and, in `then`, what you will
   record. The tap returns with no time limit as the user's own message `[Hermes HQ ask <id>: N]` (`other` means a typed
   answer): apply choice N with the matching call (Yes on a suggestion is `feedback` kind `suggestion` value `useful`, No
-  `not_useful`; Done and Drop on a reminder are `commitment_update` `state=done` and `state=dropped`; an ask's option is
+  `not_useful`; Done and Drop on a reminder are `commitment_update` `state=done` and `state=dropped`, but Done and Drop on an open loop are `feedback` kind `open_loop` value `useful` and `stop` (never `commitment_update`); an ask's option is
   `feedback` value `answered` with that `choice`). The tap line itself is not something to remember.
   `ask_to_act` takes two or three choices of at most 40 characters: the delivery shows a `Choices:` line only then; without one, ask in plain words (a delivery turn; for an offer of your own see below) or with clarify (the user's own turn), which takes any number.
 - Without it: say the question and leave it open. A `[Muse open question]` line (a delivered `kind=ask` still unanswered, at most
@@ -116,7 +116,8 @@ connected the card stays. A delivery turn is an automation turn: clarify is decl
 A news notice of a model category (not a question, not a code topic, not yet rated) in a text delivery of its own ends `Choices: Useful · Not useful · Stop`.
 With `ask_to_act`, ask it with exactly those choices (the line is the offer: say what you told them in your own words, no question about rating); the tap maps to
 `feedback` kind `notice` on that notice with value `useful`, `not_useful` or `stop`. Without the tool say nothing extra: never ask for a rating in plain words in a delivery turn.
-A message with several notices carries no rating line. A Start card notice has none either, and the `Choices:` line is the last line of the delivery.
+A message with several notices carries no rating line. The `Choices:` line is the last line of the delivery.
+A question, a goal or assignment notice, a deadline or runway nudge and a notice with its own tap table (below) never carries ratings.
 Code records a tap on the ratings card itself (the label you offered as N: Useful, Not useful or Stop) and tells you in a `[Muse companion] Recorded the user's tap` line: then do not record it again. Offer exactly those three choices in that order.
 
 An offer of your own in a delivery turn (a reminder before a meeting, after a Briefing or heads-up): when the delivery has no `Choices:` line and `ask_to_act`
@@ -125,6 +126,24 @@ of a plain-words question. Several independent offers (a reminder before the cli
 (identical questions would share one id), at most 3 cards in all per reply, most useful first; the rest in plain words or left for the next turn. If they are really one
 decision, one card ("Both" · "Just the call" · "Neither") will do. Never more than 3 tap cards in a delivery reply in total, ratings line included.
 The tap arrives as the user's own turn `[Hermes HQ ask <id>: N]`: map it by the ask id `ask_to_act` returned for that card and act on that item only, in that turn (`commitment_create`, the bare choice label as `quote`;
-Muse accepts it because the turn follows a delivered Briefing or heads-up). A delivery that already carries a `Choices:` line gets no extra offer; a tap on the last of two or more choices (the decline) is never an acceptance; without the tool, ask in plain words.
+Muse accepts it because the turn follows a delivered Briefing or heads-up). A tap on the last of two or more choices (the decline) is never an acceptance; without the tool, ask in plain words.
+**A concrete action of your own replaces the ratings card (1.0.37).** When the delivery ends with only the ratings line and you have an action to offer for it that you do with the user's own tools (mark the task done in their task app, set a reminder, reply), ask your own `ask_to_act` card for it ("Mark it done" · "Leave it") and leave the ratings line unused; ratings are for a delivery you have no action to offer for. A tap on your own card is the user's turn: do the action with your tools; Muse records no rating for it (code rates only a tap whose card offered the rating labels). Still at most 3 cards per reply. A delivery whose `Choices:` line is not the ratings (a question, a draft, the table below) is not replaced.
+
+**Tap table (1.0.37).** Some deliveries end with `Choices:` for these labels; ask `ask_to_act` with exactly them. Where code can write the tap it does and a `[Muse companion] Recorded the user's tap` line says so (do not repeat it); otherwise the line gives the call:
+- Offer labels (a Briefing's or heads-up's live reminders, After-event `All good` · `Need a follow-up`, `Not now`): code, `feedback` value `answered` with that choice (never `commitment_create`; it records which offer was taken).
+- `Keep it` · `I cancelled it` · `Pause it` (renewal): code, `subscription_update` state `cancelled` / `paused`; Keep writes nothing.
+- `Keep prepping these` · `Not important` (meeting prep): code, `feedback` kind `meeting` `useful` / `stop`.
+- `Keep` · `Stop` (annual date): code, Stop is `feedback` kind `annual_date` `stop`.
+- `Done` · `Drop` (open loop): code, `feedback` kind `open_loop` `useful` / `stop`.
+- `Done` · `Snooze 1 hour` · `Drop` (due reminder, three taps; the longer set is for clarify): code, done / due +1 hour / dropped.
+- `Still on it` · `Done` · `Cancel it` (fade): `Still on it` and `Cancel it` code; `Done` yours (ask for evidence, then `goal_update` status `done`).
+- `Done` · `Move the deadline` · `Cancel it` (deadline): `Cancel it` code; `Done` needs evidence and `Move the deadline` a date, both yours.
+- `On track` · `Need help` (runway): `On track` writes nothing; `Need help` yours: read the goal, offer one read-only check.
+- `Yes, it's done` · `Not yet` (suggested completion): code closes the goal with the question's own evidence (yours when the question carries none); `Not yet` answers it.
+- `Retry` · `Give up` (assignment held): `Give up` code (goal cancelled); `Retry` yours (relaunch with the rule's run template, `assignment_record`).
+- `Keep them coming` · `Stop the briefs` (research brief): Stop is code (`goal_update` research null); Keep writes nothing.
+- `Start` · `Hide` (Start card): code (Start returns what to prepare: do only that).
+- `Send` · `Edit` · `Don't send` (a ready draft): ask with the exact `Tap card question, word for word` line of the delivery (it names the channel, recipients and subject; an ask that names others is not accepted). Send is the user's approval of that card only, once, while the draft is ready; then call `feedback` value `send` and send exactly the returned text to exactly the returned recipients with your own tool. Edit: show the draft and revise it with them. Don't send: nothing is sent. Muse refuses a Send tap for another card, an edited, dropped, expired or forgotten draft, and a second tap.
+Patrol `options` are short (2-3, at most 40 characters) so they fit a tap card.
 
 An ask that timed out or was not delivered recorded nothing; the question is still open; never say it was dropped.
