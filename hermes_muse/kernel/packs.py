@@ -50,6 +50,13 @@ def rated(k, payload, value, now):
         k.store.set_meta(DEPTH, {**(k.store.meta(DEPTH) or {}), kind: now + REST})
 
 
+def unlearn(k, kind):
+    """"Not quite" to the monthly note's "packs of this kind work best short": back to full depth, and the ratings that stepped it down are forgotten."""
+    with k.store.atomic():
+        for name in (DEPTH, RATED):
+            k.store.set_meta(name, {x: v for x, v in (k.store.meta(name) or {}).items() if x != kind})
+
+
 def maps(k):
     return bool(MAPS.search(routes.tools_text(k.home)))
 

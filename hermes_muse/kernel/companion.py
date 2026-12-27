@@ -256,6 +256,10 @@ AFTER = ("[Muse follow-up question] They just read the question about an event t
          "reminder, never also commitment_create. After Need a follow-up, say in one sentence you will remind them tomorrow morning and ask what the "
          "follow-up is; when they say, rename it with commitment_update id=<the reminder in the result> what=<their words> (no quote needed). "
          "On All good or Not now just reply warmly in a few words.")
+LEARNED = ("[Muse learned note] They just read what Muse has picked up about them, as numbered lines. If their message already says one is off, act on it; otherwise ask "
+           'ONE native clarify call, one question per numbered line, choices exactly ["Yes", "Not quite"] (never typed as text; one plain question if clarify is unavailable). '
+           "Record each Not quite with muse_manage feedback kind=notice id={id} value=answered choice=<that line's label, from: {labels}> (ids are for tools, never spoken), "
+           "then record {keep} once for the lines they left as Yes; one tap undoes that one belief and never anything else. Reply warmly in a few words.")
 STRUCTURED = ('Its offers, by notice id (ids are for tools, never spoken): {id}: {labels}. Use exactly these as the choices (with "Not now" first); '
               "record a pick with feedback kind=notice id=<that id> value=answered choice=<the label>, which makes the reminder (never also commitment_create); "
               'record "Not now" with that choice only when they decline all of them.')
@@ -272,6 +276,7 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
     labels = [i["label"] for i in offers.live(found[0]["payload"], now)]
     top = found[0]["payload"]
     line = AFTER.format(id=found[0]["id"], labels=", ".join(json.dumps(i["label"]) for i in top["offer_items"])) if top.get("after") else \
+        LEARNED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels), keep=json.dumps(top["offer_items"][-1]["label"])) if top.get("learned") else \
         BRIEFING_OFFERS + (" " + STRUCTURED.format(id=found[0]["id"], labels=", ".join(json.dumps(x) for x in labels)) if labels else "")
     if len(line) >= room:
         return None
@@ -279,7 +284,7 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
         seen = {n: v for n, v in (k.store.meta(BRIEFING_ANCHORS) or {}).items() if now - v["at"] < OFFER_TTL}
         if found[0]["id"] in seen:
             return None
-        seen[found[0]["id"]] = {"at": now, "session": session_id, "used": BRIEFING_USES if top.get("after") else 0}  # an after-question is never a Briefing anchor
+        seen[found[0]["id"]] = {"at": now, "session": session_id, "used": BRIEFING_USES if top.get("after") or top.get("learned") else 0}  # an after-question or the learned note is never a Briefing anchor
         k.store.set_meta(BRIEFING_ANCHORS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
     return line
 

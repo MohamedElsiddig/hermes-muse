@@ -54,15 +54,16 @@ RESEARCH_TOPIC = "muse-research"
 CHECKIN_TOPIC = "checkin"  # check-ins (kernel.checkins): a code category for ratings and learned quieting, but still a model-text notice for every gate
 INGEST_TOPIC = "muse-ingest"  # pushed events nobody reviewed (kernel.detectors)
 DONE_TOPIC = "goal-done"  # every suggested completion (kernel.goals)
+LEARNED_TOPIC = "muse-learned"  # the monthly "what I've learned" note (kernel.learned): private code text, blockable, never quieted by ratings
 WINS_TOPIC = "muse-wins"  # a quiet win (kernel.wins): code text, but it learns from ratings and is paced like a model notice
 MEETING_TOPIC = "meeting"  # meeting prep (patrol, model text) and the after-event note (code text): paced like a check-in, not a code topic
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, SUBSCRIPTIONS_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC, WINS_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, SUBSCRIPTIONS_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC, WINS_TOPIC, LEARNED_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", SUBSCRIPTIONS_TOPIC: "subscription", COMMITMENT_TOPIC: "commitment", LOOP_TOPIC: "open_loop",
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest", CHECKIN_TOPIC: "checkin",
-                    MEETING_TOPIC: "meeting", WINS_TOPIC: "win"}
+                    MEETING_TOPIC: "meeting", WINS_TOPIC: "win", LEARNED_TOPIC: "learned"}
 CODE_CATEGORIES = tuple(c for c in TOPIC_CATEGORIES.values() if c != "win")  # a win is code text, yet ratings quiet it
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
 RESERVED_TOPICS = (*CODE_TOPICS, CHECKIN_TOPIC, MEETING_TOPIC)  # what a model-written notice may never use or supersede
@@ -186,7 +187,7 @@ def learned_summary(store, now):
     data = data if isinstance(data, dict) else {}
     out = {}
     rows, reset = candidates.history(store, now), store.meta(candidates.RESET_AT) or 0
-    paused = candidates.type_cooldowns(rows, now, reset)
+    paused = candidates.type_cooldowns(rows, now, reset, store.meta(candidates.IGNORE_RESET))
     for name in (*MODEL_CATEGORIES, *(c for c in (*CODE_CATEGORIES, "win") if c in data)):
         counts = {value: 0 for value in FEEDBACK_VALUES}
         entries = data.get(name, ()) or ()
@@ -228,7 +229,17 @@ def reset_learning(store, now):
         store.set_meta("hint_stats", {})
         store.set_meta("pack_rated", {})
         store.set_meta("pack_depth", {})
+        store.set_meta("learned_seen", {})
+        store.set_meta(candidates.IGNORE_RESET, {})
         store.set_meta(candidates.RESET_AT, now)
+
+
+def unlearn(store, name):
+    """The user said "Not quite" to a learned ceiling: forget the ratings of category `name` (the others and the ignore counts stay)."""
+    with store.atomic():
+        data = dict(store.meta("notice_feedback", {}) or {})
+        if data.pop(name, None) is not None:
+            store.set_meta("notice_feedback", data)
 
 
 def stopped(prefs, p):
@@ -410,7 +421,7 @@ def gates(k, p, deadline, now):
     rows = candidates.history(store, now)
     higher = LOOKBACK_OFFSET if category(p) == "lookback" else 0.0
     return candidates.precheck(p, deadline, now, offset=higher + candidates.learned_offset(store, now, category(p), rows),
-                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0,
+                               cooldown=candidates.cooling(rows, p, now, rule=rule, reset=store.meta(candidates.RESET_AT) or 0, resets=store.meta(candidates.IGNORE_RESET),
                                                            lifted=store.meta(candidates.ALLOWED)))
 
 
@@ -753,7 +764,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             if not pacing.code(p) and priority != "urgent" and paced >= prefs["bundle_max"]:
                 continue  # the next run gates it again; awaited work fills a bundle but is never held by the pacing below
             if not pacing.exempt(p) or p.get("due_soon") or pacing.nudge(p):  # a heads-up still answers to the user's rating of its topic
-                wait = None if pacing.nudge(p) else candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
+                wait = None if pacing.nudge(p) else candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted, resets=store.meta(candidates.IGNORE_RESET))
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     packed = False
                     if pacing.nice(p):  # a full day keeps the nice-to-know for tomorrow, unless that would be past its lifetime

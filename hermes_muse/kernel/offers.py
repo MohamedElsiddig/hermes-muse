@@ -16,6 +16,7 @@ from .common import patch
 ACTIONS = ("remind", "move")
 MAX_OFFERS = 3  # a card holds 4 buttons, Not now being one
 NOT_NOW = "Not now"
+ANSWERS = ("none", "keep")  # items that only record the answer: Not now / All good, and the learned note's All right (settles every live item)
 SUBJECT_MAX, LABEL_MAX, WHAT_MAX = 14, 40, 120
 NONE = {"label": NOT_NOW, "do": "none", "args": {}}
 ALL_GOOD = {"label": "All good", "do": "none", "args": {}}
@@ -135,15 +136,15 @@ def check(k, offer, refs, now, *, moves=True):
 def live(p, now):
     """The offers not yet taken whose time is still ahead (the ones a button can still do)."""
     done = {t["label"] for t in p.get("taken") or ()}
-    return [i for i in p.get("offer_items") or () if i["do"] != "none" and i["label"] not in done and (i.get("fixed") or i["args"]["due_at"] > now)]
+    return [i for i in p.get("offer_items") or () if i["do"] not in ANSWERS and i["label"] not in done and (i.get("fixed") or i["args"]["due_at"] > now)]
 
 
 def buttons(p, now, tz):
     """The card's buttons for this notice: each live offer, then Not now; none once nothing is left to answer. The words are worked out
     again for now ("tomorrow 6 PM" written last night reads "tonight 6 PM" today); the stored label is what a press sends."""
     items = live(p, now)
-    return [{"label": i["label"] if i["do"] == "none" or i.get("fixed") else _label(i, now, tz, " · " in i["label"]), "body": {"choice": i["label"]}}
-            for i in p.get("offer_items") or () if items and (i["do"] == "none" or i in items)]
+    return [{"label": i["label"] if i["do"] in ANSWERS or i.get("fixed") else _label(i, now, tz, " · " in i["label"]), "body": {"choice": i["label"]}}
+            for i in p.get("offer_items") or () if items and (i["do"] in ANSWERS or i in items)]
 
 
 def note(p, now, tz):
@@ -158,6 +159,12 @@ def note(p, now, tz):
         if t["result"] == "talked":
             out.append("Noted, I'll count that as in touch.")
             continue
+        if t["result"] == "unlearned":  # the learned note (1.0.28): what the answer did, in the words code stored with the button
+            out.append(items[t["label"]]["said"])
+            continue
+        if t["result"] == "kept":
+            out.append("Thanks \u2014 I'll keep the rest." if any(x["result"] == "unlearned" for x in p["taken"]) else "Thanks \u2014 I'll keep these.")
+            continue
         if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
         if t["result"] == "skipped":
@@ -167,7 +174,7 @@ def note(p, now, tz):
             out.append(said[t["result"]].format(when(t.get("due_at") or a["due_at"], t["at"], tz, plain=True)))
     done = {t["label"] for t in p.get("taken") or ()}
     out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz))} reminder." for l, i in items.items()
-            if i["do"] != "none" and l not in done and not i.get("fixed") and i["args"]["due_at"] <= now]
+            if i["do"] not in ANSWERS and l not in done and not i.get("fixed") and i["args"]["due_at"] <= now]
     return "\n".join(out) or None
 
 
@@ -175,6 +182,7 @@ def take(k, notice_id, label, now):
     """Answer the offer `label` of a sent notice: "recorded", or "unchanged" when it was taken before. Not now settles every live
     offer. The reminder is made or moved in the same transaction as `taken`; a refused one (too late, the reminder is closed)
     raises ValueError and writes nothing."""
+    from . import learned  # learned imports this module
     with k.store.atomic():
         e = k.store.get(notice_id)
         p = e["payload"]
@@ -185,11 +193,18 @@ def take(k, notice_id, label, now):
         if any(t["label"] == label for t in taken):
             return "unchanged"
         item, new = items[label], []
-        if item["do"] == "none":
-            new = [{"label": i["label"], "at": now, "result": "skipped"} for i in live(p, now)]
+        if item["do"] in ANSWERS:
+            rest = live(p, now)
+            new = [{"label": i["label"], "at": now, "result": "skipped"} for i in rest]
             if not new:
                 return "unchanged"
-            new.append({"label": label, "at": now, "result": "none"})
+            new.append({"label": label, "at": now, "result": "none" if item["do"] == "none" else "kept"})
+            if item["do"] == "keep":
+                learned.seen(k, [i["args"]["belief"] for i in rest], "keep", now)
+        elif item["do"] == "unlearn":  # the learned note's "Not quite": undo that belief with its own writer
+            learned.undo(k, item["args"]["belief"], now)
+            learned.seen(k, [item["args"]["belief"]], "unlearn", now)
+            new = [{"label": label, "at": now, "result": "unlearned"}]
         elif item["do"] == "touch":  # a people nudge's "We talked recently": a Done on that page (kernel.touch)
             from . import touch
             touch.apply(k, touch.META, None, item["args"]["page"], item["args"]["verb"], now, touch.SNOOZE_DAYS)

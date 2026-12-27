@@ -119,6 +119,10 @@ def touch_notice_key(page_hash, local_day):
     return f"touch:{page_hash}:{local_day}"
 
 
+def learned_notice_key(month):
+    return f"learned:{month}"
+
+
 def win_notice_key(ref, iso_week):
     return f"win:{ref}:{iso_week}"
 

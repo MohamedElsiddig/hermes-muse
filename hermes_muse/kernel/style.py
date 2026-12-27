@@ -36,13 +36,17 @@ def own_text(raw):
     return "\n".join(lines).strip()
 
 
-def hint(k, now):
-    """The write-like sentence for the user's last 30 days of private messages, or None (fewer than 10, nothing to say)."""
+OFF, PAUSE = "style_off", 30 * D  # meta: until when the length part is not matched ("Not quite" on the monthly note)
+
+
+def facts(k, now):
+    """(script part, length kind) of the user's last 30 days of private messages: each a sentence part or None, the kind "short", "long" or None
+    (fewer than 10 messages gives (None, None)). The length is read even while it is switched off, so the monthly note can tell the two apart."""
     since = max(now - WINDOW, k.store.meta(candidates.RESET_AT) or 0)
     texts = [t for e in k.store.query("signal", since=now - WINDOW, limit=ROWS)
              if (e["payload"].get("created") or 0) > since and (t := own_text(e["payload"].get("excerpt") or ""))]
     if len(texts) < MIN_MESSAGES:
-        return None
+        return None, None
     votes = Counter()  # each message votes once, for its own main script: a long pasted mail cannot outvote the user
     for t in texts:
         letters = Counter(name for ch in t if (name := script_of(ch)))
@@ -52,14 +56,32 @@ def hint(k, now):
     ranked = votes.most_common(2)
     top = ranked[0][0] if total and ranked[0][1] >= DOMINANT * total else None
     mixed = len(ranked) > 1 and ranked[1][1] >= SECOND * total
-    parts = []
+    script = None
     if top and top != "Latin" and not mixed:
         name = "Chinese, Japanese or Korean" if top == "CJK" else top
-        parts.append(f"reply in {name} script (they write mostly in {name})")
+        script = f"reply in {name} script (they write mostly in {name})"
     words = round(median(len(t.split()) for t in texts))
+    length = None
     if votes["CJK"] < SECOND * total:  # CJK has no word gaps, so any real share of it makes the count meaningless
-        if words < SHORT:
-            parts.append(f"keep it short (they write ~{words} words)")
-        elif words > LONG:
-            parts.append(f"fuller answers are fine (they write ~{words} words)")
+        length = ("short", f"keep it short (they write ~{words} words)") if words < SHORT else \
+            ("long", f"fuller answers are fine (they write ~{words} words)") if words > LONG else None
+    return script, length
+
+
+def hint(k, now):
+    """The write-like sentence for the user's last 30 days of private messages, or None (fewer than 10, nothing to say)."""
+    script, length = facts(k, now)
+    parts = [script, length and (k.store.meta(OFF) or 0) <= now and length[1]]
+    parts = [x for x in parts if x]
     return f"Write like them: {', '.join(parts)}, unless they ask otherwise." if parts else None
+
+
+def length_of(k, now):
+    """"short" or "long" while the length part is matched (what the monthly note may say), else None."""
+    length = facts(k, now)[1]
+    return length[0] if length and (k.store.meta(OFF) or 0) <= now else None
+
+
+def stop_matching(k, now):
+    """The user said "Not quite" to the length note: leave length alone for PAUSE (the script part stays)."""
+    k.store.set_meta(OFF, now + PAUSE)

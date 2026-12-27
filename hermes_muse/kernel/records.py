@@ -309,6 +309,7 @@ def forget(k, e, *, now):
         if kind == "claim":
             claims.forget(k, e, now)
             claims.scrub_packets(k, [e["id"]])
+            _forget_drawn(k, f"claim:{e['id']}", now)  # the monthly "what I've learned" note that named this guess
             return {"result": "forgotten", "id": e["id"]}
         if kind == "open_loop":
             _forget_loop(k, e, now)
@@ -340,6 +341,8 @@ def forget(k, e, *, now):
         if kind == "signal":
             lookback.forget(k, e["natural_key"], e["payload"].get("session_id"), now)
             stated = claims.forget_source(k, e["natural_key"], now)
+            for c in stated:
+                _forget_drawn(k, f"claim:{c}", now)
             claims.scrub_packets(k, stated, e["natural_key"], e["payload"].get("created"))
             drawn = []
             for derived in store.query("commitment"):

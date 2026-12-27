@@ -173,6 +173,7 @@ def learns(p):
     return unprompted(p) and bool(p.get("model_text"))
 
 
+IGNORE_RESET = "ignore_reset"  # meta {category: at}: what that category had ignored up to then no longer pauses it (the monthly note, kernel/learned.py)
 ALLOWED = "topic_allowed"  # meta {topic_key: at}: sends and ignored notices up to then no longer rest that topic (kernel/ops.py)
 
 
@@ -222,18 +223,20 @@ def topic_pause(times, rule):
                default=None)
 
 
-def type_cooldowns(rows, now, reset=0):
-    """{(category, type): end} of the pauses that repeated ignoring caused and that still run."""
+def type_cooldowns(rows, now, reset=0, resets=None):
+    """{(category, type): end} of the pauses that repeated ignoring caused and that still run; `resets` ({category: at}, meta IGNORE_RESET) ends the
+    counting of a category's ignored notices at `at`."""
     from .notifier import category
     groups = {}
     for e in rows:
-        if ignored(e, now, reset):
-            groups.setdefault((category(e["payload"]), e["payload"].get("type") or DEFAULT_TYPE), []).append(sent_at(e))
+        name = category(e["payload"])
+        if ignored(e, now, max(reset, (resets or {}).get(name, 0))):
+            groups.setdefault((name, e["payload"].get("type") or DEFAULT_TYPE), []).append(sent_at(e))
     ends = {key: max(times) + IGNORE_AFTER + IGNORES_AFTER for key, times in groups.items() if len(times) >= IGNORES}
     return {key: end for key, end in ends.items() if end > now}
 
 
-def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
+def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None, resets=None):
     """(reason, until) when notice `p` is in a cooldown against `rows` (see history), else None; the latest end wins.
     A rated topic also stops updates and urgent notices; `soft` adds the per-entity pause, which only holds. `lifted` ({topic:
     at}, meta ALLOWED) lets the topic's own sends and ignored notices up to `at` rest nothing; a rating and the category and
@@ -273,7 +276,7 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None):
     if end := topic_pause([t for t in unread if t > engaged], rule):  # what was ignored before the user last answered no longer counts
         found.append((end, "cooldown_active"))
     if loose and not free and p.get("kind") != "ask":  # a question was asked for (a rule's do=ask); ignored news does not pause it
-        end = type_cooldowns(rows, now, reset).get((category(p), p.get("type") or DEFAULT_TYPE))
+        end = type_cooldowns(rows, now, reset, resets).get((category(p), p.get("type") or DEFAULT_TYPE))
         if end:
             found.append((end, "cooldown_active"))
     live = [f for f in found if f[0] > now]

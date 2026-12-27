@@ -107,7 +107,7 @@ def topics(store, now, rule):
     for topic in sorted({e["payload"].get("topic_key") for e in rows} - {None, ""}):
         mine = [e for e in rows if e["payload"].get("topic_key") == topic]
         if hold := candidates.cooling(mine, {"topic_key": topic, "model_text": True, "priority": "ordinary"}, now,
-                                      rule=rule, reset=reset, lifted=lifted):
+                                      rule=rule, reset=reset, lifted=lifted, resets=store.meta(candidates.IGNORE_RESET)):
             out.append({"topic": topic[:TOPIC_MAX], "reason": hold[0], "until": hold[1], "rated": rated(mine, now, reset)})
     return sorted(out, key=lambda r: (r["until"], r["topic"]))
 

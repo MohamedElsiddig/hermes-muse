@@ -137,6 +137,13 @@ def reset(store):
         store.set_meta(name, None)
 
 
+def unhour(store):
+    """"Not quite" to the monthly note's learned hour: date-only reminders go back to 09:00, and the moves it was learned from are forgotten
+    (a pause or an answer already given stays)."""
+    for name in ("reminder_hour", "due_moves"):
+        store.set_meta(name, None)
+
+
 def duplicate(k, p):
     """The open reminder of the same name that is already a series, if a repeat offer would only make a second one."""
     return next((c for c in k.store.query("commitment", state="open") if "repeat" in p and c["payload"].get("repeat")
