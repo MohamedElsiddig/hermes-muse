@@ -3301,12 +3301,41 @@ test('notice card with offers: labels as buttons, a press posts the label, the c
   try {
     const again = card(async () => ({status: 'sent', text: 'T', actions: []}));
     await again.settle();
-    assert.ok(!added[0].textContent.includes('container-type'));
-    assert.ok(added[0].textContent.includes('@media (max-width:360px){.muse-notice-card .muse-offers .muse-btn{flex:1 1 auto}}'));
+    const css = added[0].textContent;  // 1.0.28: a grid that follows the card's own width, not the window's
+    assert.ok(css.includes('.muse-root.muse-notice-card{container-type:inline-size}'));
+    assert.ok(css.includes('@container (max-width:360px){.muse-notice-card .muse-offers{grid-template-columns:minmax(0,1fr)}}'));
+    assert.ok(css.includes('.muse-notice-card .muse-offers>.muse-btn:last-child:nth-child(odd){grid-column:1/-1}'));
+    assert.ok(!css.includes('@media (max-width:360px)'));
     again.unmount();
   } finally {
     delete globalThis.document;
   }
+});
+
+test('notice card: after a tap focus moves to the first button left, else to the status line', async () => {
+  let state = {status: 'sent', text: 'Learned', offers: true, actions: [{label: 'Not quite: Rent monthly', body: {choice: 'Not quite: Rent monthly'}}, {label: 'All right', body: {choice: 'All right'}}]};
+  const request = async (path, scope, options) => {
+    if (!options) return state;
+    state = {...state, actions: options.body.choice === 'All right' ? [] : [state.actions[1]]};
+    return {result: 'recorded'};
+  };
+  const page = card(request);
+  let tree = await page.settle();
+  const focused = [];
+  const fake = label => ({focus: () => focused.push(label)});
+  const wire = () => {
+    nodes(tree).find(n => n.props.role === 'group').props.ref.current = {querySelector: () => (state.actions.length ? fake('first button') : null)};
+    nodes(tree).find(n => n.props.role === 'status').props.ref.current = fake('status line');
+  };
+  wire();
+  await click(tree, 'Not quite: Rent monthly');
+  page.rerender(); tree = await page.settle();
+  assert.deepEqual(focused, ['first button']);
+  wire();
+  await click(tree, 'All right');
+  page.rerender(); tree = await page.settle();
+  assert.deepEqual(focused, ['first button', 'status line']);
+  page.unmount();
 });
 
 test('Open loops: the card lists them and Done, Snooze, Edit, Reopen and a confirmed Forget POST to /loops', async () => {

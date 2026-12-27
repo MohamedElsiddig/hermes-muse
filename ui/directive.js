@@ -5,7 +5,10 @@ const MUSE_CARD_CSS = `
 .muse-root.muse-notice-card{max-width:68ch;margin:0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card);--muse-ctl:44px}
 .muse-notice-card p{margin:0 0 8px;white-space:pre-wrap}
 .muse-notice-card .muse-btn{min-width:44px}
-@media (max-width:360px){.muse-notice-card .muse-offers .muse-btn{flex:1 1 auto}}
+.muse-root.muse-notice-card{container-type:inline-size}
+.muse-notice-card .muse-offers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.muse-notice-card .muse-offers>.muse-btn:last-child:nth-child(odd){grid-column:1/-1}
+@container (max-width:360px){.muse-notice-card .muse-offers{grid-template-columns:minmax(0,1fr)}}
 `;
 function museNoticeId(attrs) {
   const id = attrs && attrs.notice_id;
@@ -36,6 +39,7 @@ function makeMuseNoticeCard(React, useScope, request) {
     const pressing = React.useRef(false);
     const token = React.useRef(0);
     const looks = React.useRef(0);
+    const root = React.useRef(null), status = React.useRef(null), refocus = React.useRef(false);
     const own = attrs && typeof attrs.text === 'string' ? attrs.text : '';
     async function load() {
       const mine = ++token.current;
@@ -61,6 +65,14 @@ function makeMuseNoticeCard(React, useScope, request) {
       const timer = setTimeout(() => { looks.current++; load(); }, 3000);
       return () => clearTimeout(timer);
     }, [card, scope.key]);
+    // The pressed button is gone after a tap: keyboard focus goes to the first button left, else the status line.
+    React.useEffect(() => {
+      if (!refocus.current || busy) return;
+      refocus.current = false;
+      const next = root.current && root.current.querySelector('.muse-idea-actions .muse-btn');
+      const target = next || status.current;
+      if (target) target.focus();
+    });
     async function press(body) {
       if (pressing.current) return;
       pressing.current = true; setBusy(true); setMessage(''); setFailed('');
@@ -72,13 +84,13 @@ function makeMuseNoticeCard(React, useScope, request) {
         error = museErrorText(e);
       }
       await load();
-      pressing.current = false; setBusy(false); setMessage(note);
+      pressing.current = false; refocus.current = true; setBusy(false); setMessage(note);
       if (error) setFailed(error);
     }
     if (!id) return h('p', null, own || 'This Muse card is not readable here.');
     const shown = card && card.forgotten ? '' : (card && card.text) || own;  // the attribute copy may be clipped
     const line = (label, value) => value ? h('p', {className: 'muse-row-meta'}, label + ': ' + value) : null;
-    return h('div', {className: 'muse-root muse-notice-card', role: 'group', 'aria-label': 'Muse notice', 'aria-busy': busy || !card},
+    return h('div', {className: 'muse-root muse-notice-card', role: 'group', 'aria-label': 'Muse notice', 'aria-busy': busy || !card, ref: root},
       shown ? h('p', null, shown) : failed || card ? null : h('p', {role: 'status'}, 'Loading this notice…'),
       card && line('Recommended', card.recommendation),
       card && line('Your answer', card.answer),
@@ -87,7 +99,7 @@ function makeMuseNoticeCard(React, useScope, request) {
       card ? h('div', {className: card.offers ? 'muse-idea-actions muse-offers' : 'muse-idea-actions'}, museNoticeActions(card.actions).map(a =>
         h('button', {key: JSON.stringify(a.body), type: 'button', className: 'muse-btn secondary', disabled: busy,
           onClick: () => press(a.body)}, a.label))) : null,
-      h('p', {role: 'status', 'aria-live': 'polite'}, message),
+      h('p', {role: 'status', 'aria-live': 'polite', tabIndex: -1, ref: status}, message),
       failed ? h('p', {role: 'alert'}, failed) : null,
       !card && failed ? h('button', {type: 'button', className: 'muse-btn secondary', onClick: load}, 'Retry') : null);
   };
