@@ -281,6 +281,20 @@ def part_v0123(base):
     check("1.0.23 private reminders: the nightly maintenance and people ranking inputs leave it out",
           not any("appointment" in str(x) for x in people.evidence(k, clock[0])) and commitments.shared(other) and not commitments.shared(secret), None)
 
+    # the 7-day runway and a later prepared reminder copy `private` onto their notices, which a shared route withdraws
+    k, host = world(prefs={"runway": True})
+    pv = commitments.add(k, "chat:rw", kind="reminder", what="Leave for your 3 PM appointment", due_at=T0 + 9 * D, extra={"private": True}, now=T0)
+    clock[0] = T0 + 2 * D + 12 * H
+    commitments.runway(k, clock[0])
+    rw = notes(k, title="Coming up")
+    with k.store.atomic():
+        made = commitments._notify(k, k.store.get(pv["id"]), "Reminder text", True, clock[0])
+    check("1.0.23 private reminders: the runway notice and a _notify notice of a private commitment are private",
+          len(rw) == 1 and rw[0]["payload"].get("private") is True and k.store.get(made["id"])["payload"].get("private") is True, [rw and rw[0]["payload"], made])
+    notifier.claim(k, {"id": "job-deliver", "deliver": "room:team"}, "exec-rw", clock[0])
+    check("1.0.23 private reminders: the runway notice is withdrawn on a shared route, with the decision logged",
+          k.store.get(rw[0]["id"])["state"] == "withdrawn" and candidates.decisions_of(k.store, rw[0]["id"])[-1]["reason"] == "private_context_wrong_channel", None)
+
     # W3: a work event with a health-ish word that is neither in person nor important gets no heads-up
     k, host = world()
     see(k, [event("e1", "Diagnostics review", start, mins=20, recurring=True)])
