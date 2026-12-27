@@ -104,7 +104,8 @@ def _date_items(k, first, after):
     out = []
     for e in k.store.query("annual_date", state="active"):
         p = e["payload"]
-        if p.get("forgotten") or p.get("kind") not in dates.LEADS or type(p.get("month")) is not int or type(p.get("day")) is not int:
+        if (p.get("forgotten") or p.get("kind") not in dates.LEADS or type(p.get("month")) is not int or type(p.get("day")) is not int
+                or dates.stray(k, p)):  # a deadline of a done or cancelled goal is not an upcoming date
             continue
         for year in range(first.year, after.year + 1):  # a window may cross a year end
             day = dates.occurrence(year, p["month"], p["day"])

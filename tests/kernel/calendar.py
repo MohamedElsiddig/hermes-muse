@@ -85,6 +85,12 @@ def part_calendar(base):
     y = view(k)
     check("calendar merge: marking the goal done (or cancelling it) hides its flag", "Draft the Q1 plan" not in [i["title"] for i in y["items"]] and "Old goal" not in titles(y, y["upcoming"]), titles(y, y["upcoming"]))
 
+    # a deadline date that belongs to a cancelled goal is no upcoming date; one with no goal stays
+    dates.add(k, "chat:old", label="Old goal deadline", month=12, day=29, kind="deadline", now=clock[0])
+    dates.add(k, "chat:free", label="Visa form deadline", month=12, day=29, kind="deadline", now=clock[0])
+    t = [i["title"] for i in view(k)["items"] if i["kind"] == "date"]
+    check("calendar merge: a deadline date of a cancelled goal is not listed, one without a goal is", "Old goal deadline" not in t and "Visa form deadline" in t, t)
+
     # a reminder marked Done from the calendar goes; Undo brings it back
     followups.act(k, rent["id"], "done", clock[0])
     gone = "Pay rent" not in [i["title"] for i in view(k)["items"]]

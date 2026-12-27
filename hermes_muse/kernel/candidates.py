@@ -169,6 +169,13 @@ def same_event(p, live):
     return None
 
 
+def same_subject(p, q):
+    """False when both notices link to something and share none of it: two different items under one topic (used for awaited work). With a link on
+    only one side, or none, nothing tells them apart and they count as the same."""
+    mine, theirs = ({k for k in x.get("entity_keys") or () if k.startswith("ref:")} for x in (p, q))
+    return not (mine and theirs) or bool(mine & theirs)
+
+
 def unprompted(p):
     """Muse raised it on its own: not a code notice, and not about work the user is waiting for."""
     from .notifier import PACED, category
@@ -271,7 +278,8 @@ def cooling(rows, p, now, *, rule, reset=0, own=None, soft=False, lifted=None, r
         if same and sent_at(e) > lifted.get(topic, -1):
             if at := (q.get("card") or {}).get("hidden"):
                 hidden.append(at)
-            found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
+            if p.get("type") != "awaited" or same_subject(p, q):  # for awaited work another item under the same generic topic is not a repeat
+                found.append((sent_at(e) + TOPIC_AFTER, "cooldown_active"))
             engaged = max(engaged, (q.get("answer") or {}).get("at") or 0)  # E9: an answered question is the user engaging with this topic
             if ignored(e, now, reset, window=float("inf")):
                 unread.append(sent_at(e))

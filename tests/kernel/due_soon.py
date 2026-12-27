@@ -160,4 +160,24 @@ def part_due_soon(base):
     log = candidates.decisions_of(w.store, n["id"])
     check("DS12 held past its use: withdrawn at once with a logged reason, never a silent expiry",
           n["state"] == "withdrawn" and [d["reason"] for d in log] == ["expired"], [n["state"], log])
+
+    # DS13: awaited work under one generic topic rests per item, not per topic (the live case: two different tasks, one topic)
+    w, go = scene()
+    awaited = dict(priority="time_sensitive", topic="tasks-due-today", type="awaited")
+
+    def task_notice(n, day, uid):
+        item = {"upstream_id": uid, "title": f"Task {n}", "ts": None}
+        _, out = go(T0 + day * 24 * H, item, "send", text=f"Task {n}.", claim=f"task {n}", **awaited)
+        return w.store.get(out[0]["notice"])
+    first = task_notice(1, 0, "laundry-1")
+    mark_sent(w, first["id"], T0)
+    second = task_notice(2, 1, "laundry-2")
+    check("DS13 a different awaited task on the same topic the next day is drafted", second["state"] == "scheduled", second["state"])
+    now = T0 + 25 * H
+    probe = {**first["payload"], "priority": "time_sensitive"}
+    other = {**second["payload"], "priority": "time_sensitive"}
+    rule = candidates.topic_rule({"topic_pause_after": 0, "topic_pause_days": 14})
+    rest = candidates.cooling(candidates.history(w.store, now), probe, now, rule=rule)
+    check("DS13 the same task again is rested", rest is not None and rest[0] == "cooldown_active"
+          and candidates.cooling(candidates.history(w.store, now), other, now, rule=rule) is None, rest)
     return k
