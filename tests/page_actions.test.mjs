@@ -4819,7 +4819,8 @@ test('Background model: a plain-language row, blank saves null, spaces are refus
   changeInput(inputById(tree, 'muse-pref-background_model'), '');
   changeInput(inputById(tree, 'muse-pref-background_provider'), 'openrouter');
   tree = await page.settle();
-  assert.match(text(tree), /Set a background model first/);
+  assert.match(text(nodes(tree).find(n => n.props.role === 'group' && n.props['aria-labelledby'] === 'muse-set-background_model')),
+    /Pick an openrouter model, or set the provider back to Same as chat\./, 'the error sits on the model row (1.0.30)');
   changeInput(inputById(tree, 'muse-pref-background_model'), ' vendor/small-model ');
   tree = await page.settle();
   await click(tree, 'Save');
@@ -4855,7 +4856,7 @@ test('Background model: clearing a saved model sends null; an old server without
 });
 
 // v1.0.0 Daily token cap: a How much limit row after the background model, typed in millions, stored as raw tokens.
-test('Daily token cap: after Background provider, No limit / Up to, millions in the box, raw tokens saved', async () => {
+test('Daily token cap: after Background model, No limit / Up to, millions in the box, raw tokens saved', async () => {
   const schemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200},
     token_daily_max: {type: ['integer', 'null'], minimum: 0, maximum: 10000000}};
   const puts = [];
@@ -4868,7 +4869,8 @@ test('Daily token cap: after Background provider, No limit / Up to, millions in 
   await click(tree, 'Manage');
   tree = await page.settle();
   const order = nodes(tree).filter(n => n.props.className === 'muse-set').map(n => n.props['aria-labelledby']);
-  assert.equal(order.indexOf('muse-set-token_daily_max'), order.indexOf('muse-set-background_provider') + 1, 'right after Background provider');
+  assert.equal(order.indexOf('muse-set-background_model'), order.indexOf('muse-set-background_provider') + 1, 'provider first, then the model (1.0.30)');
+  assert.equal(order.indexOf('muse-set-token_daily_max'), order.indexOf('muse-set-background_model') + 1, 'right after Background model');
   const row = t => nodes(t).find(n => n.props.className === 'muse-set' && n.props['aria-labelledby'] === 'muse-set-token_daily_max');
   assert.match(text(row(tree)), /Daily token cap.*pause until midnight.*No limit to never pause.*Health warns/);
   assert.equal(text(nodes(row(tree)).find(n => n.props.className === 'muse-unit')), 'M tokens');
@@ -4911,6 +4913,189 @@ test('Daily token cap: after Background provider, No limit / Up to, millions in 
   t2 = await saved.settle();
   assert.equal(inputById(t2, 'muse-pref-token_daily_max').props.value, '0.0002', 'a small saved cap shows exactly and round-trips');
   saved.unmount();
+});
+
+// 1.0.30 model picker: provider select first, then the searchable model combobox, from GET /models (sample names).
+const MODELS = {available: true, main: {provider: 'openrouter', model: 'deepseek-v4.1'}, providers: [
+  {id: 'openrouter', label: 'OpenRouter', current: true, total: 312, models: ['deepseek-v4.1', 'deepseek-v4.1-flash', 'qwen-4-coder-flash', 'glm-5-air']},
+  {id: 'opencode-go', label: 'OpenCode Go', current: false, total: 3, models: ['kimi-k3-turbo', 'glm-5-air', 'flash-lite']},
+  {id: 'gone', label: 'Gone', current: false, total: 0, models: []}]};
+const bgSchemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200}};
+async function pickerPage(values = {}, models = async () => MODELS) {
+  const puts = [], gets = [];
+  const base = settingsFull({values: {background_model: null, background_provider: null, ...values}, fields: bgSchemas, writes: Object.keys(bgSchemas)});
+  const page = mount(async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); return {preferences: savedPrefs(base.preferences, opts.body, 'r2')}; }
+    if (path === '/models') { gets.push([path, scope.profile, opts]); return models(); }
+    return path === '/settings' ? base : api()(path);
+  }, null);
+  let tree = await page.settle();
+  await click(tree, 'Manage');
+  return {page, puts, gets, tree: await page.settle()};
+}
+const combo = tree => inputById(tree, 'muse-pref-background_model');
+const key = (tree, k, extra = {}) => combo(tree).props.onKeyDown({key: k, altKey: false, isComposing: false, preventDefault() {}, ...extra});
+const options = tree => { const list = nodes(tree).find(n => n.props.role === 'listbox'); return list ? nodes(list).filter(n => n.props.role === 'option') : []; };
+const modelRow = tree => nodes(tree).find(n => n.props.role === 'group' && n.props['aria-labelledby'] === 'muse-set-background_model');
+
+test('Model picker: provider select first from GET /models (profile, method GET), the combobox opens on the whole list', async () => {
+  const {page, gets, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  let tree = t0;
+  assert.deepEqual(gets, [['/models', 'p', {method: 'GET'}]], 'one GET with options, so the Dashboard addresses ?profile=X');
+  const order = nodes(tree).filter(n => n.props.className === 'muse-set').map(n => n.props['aria-labelledby']);
+  assert.equal(order.indexOf('muse-set-background_model'), order.indexOf('muse-set-background_provider') + 1);
+  const select = nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider');
+  assert.deepEqual(nodes(select).filter(n => n.tag === 'option').map(text), ['Same as chat (default)', 'OpenRouter (main)', 'OpenCode Go'], 'a provider with no models is left out');
+  assert.equal(select.props.value, '');
+  let box = combo(tree);
+  assert.equal(box.props.role, 'combobox');
+  assert.equal(box.props['aria-expanded'], false);
+  assert.equal(box.props['aria-controls'], 'muse-model-list');
+  assert.equal(box.props['aria-activedescendant'], undefined);
+  assert.equal(box.props.placeholder, 'Same as chat');
+  assert.equal(options(tree).length, 0, 'closed: no list');
+  key(tree, 'ArrowDown');
+  tree = await page.settle();
+  box = combo(tree);
+  assert.equal(box.props['aria-expanded'], true);
+  const rows = options(tree);
+  assert.deepEqual(rows.map(text), ['Same as chat (default)deepseek-v4.1 on openrouter', 'deepseek-v4.1Chat model', 'deepseek-v4.1-flash', 'qwen-4-coder-flash', 'glm-5-air'], 'the whole list even though the box has a value');
+  assert.deepEqual(rows.map(n => n.props['aria-selected']), [false, false, true, false, false], 'the current value is selected');
+  assert.equal(box.props['aria-activedescendant'], rows[2].props.id, 'and active');
+  assert.ok(nodes(rows[2]).some(n => n.tag === 'svg'), 'with a tick');
+  const list = nodes(tree).find(n => n.props.role === 'listbox');
+  assert.equal(list.props['aria-label'], 'Models on OpenRouter');
+  assert.ok(list.children.every(c => c.props.role === 'option'), 'the listbox holds only options');
+  assert.match(text(modelRow(tree)), /Showing 4 of 312\. Type any id to use another\./);
+  key(tree, 'ArrowDown'); tree = await page.settle();
+  assert.equal(combo(tree).props['aria-activedescendant'], 'muse-model-opt-3');
+  key(tree, 'Escape'); tree = await page.settle();
+  assert.equal(combo(tree).props['aria-expanded'], false, 'Escape closes and keeps the text');
+  assert.equal(combo(tree).props.value, 'deepseek-v4.1-flash');
+  page.unmount();
+});
+
+test('Model picker: typing filters (substring, prefix first, bold match) and Enter picks the first row', async () => {
+  const {page, puts, tree: t0} = await pickerPage();
+  let tree = t0;
+  changeInput(combo(tree), 'FLASH');
+  tree = await page.settle();
+  assert.deepEqual(options(tree).map(text), ['deepseek-v4.1-flash', 'qwen-4-coder-flash', 'Use “FLASH”Not in the list; Muse saves it as typed']);
+  assert.equal(text(nodes(options(tree)[0]).find(n => n.tag === 'mark')), 'flash', 'the match is bold');
+  assert.equal(combo(tree).props['aria-activedescendant'], 'muse-model-opt-0', 'the first row is active');
+  changeInput(combo(tree), 'glm');
+  tree = await page.settle();
+  assert.deepEqual(options(tree).map(text), ['glm-5-air', 'Use “glm”Not in the list; Muse saves it as typed'], 'prefix matches first');
+  key(tree, 'Enter'); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'glm-5-air');
+  assert.equal(combo(tree).props['aria-expanded'], false);
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'glm-5-air'}]);
+  page.unmount();
+});
+
+test('Model picker: an id not in the list is saved as typed; Escape when closed restores the value', async () => {
+  const {page, puts, tree: t0} = await pickerPage({background_model: 'glm-5-air'});
+  let tree = t0;
+  combo(tree).props.onFocus({target: {}});
+  changeInput(combo(tree), 'acme/custom-coder-7b');
+  tree = await page.settle();
+  assert.match(text(modelRow(tree)), /No OpenRouter model matches “acme\/custom-coder-7b”\./);
+  assert.deepEqual(options(tree).map(text), ['Use “acme/custom-coder-7b”Not in the list; Muse saves it as typed']);
+  key(tree, 'Escape'); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'acme/custom-coder-7b', 'open: Escape closes and keeps the text');
+  key(tree, 'Escape'); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'glm-5-air', 'closed: Escape puts back the value from focus');
+  changeInput(combo(tree), 'acme/custom-coder-7b'); tree = await page.settle();
+  key(tree, 'Enter'); tree = await page.settle();
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'acme/custom-coder-7b'}]);
+  page.unmount();
+});
+
+test('Model picker: a provider change clears a model the new one does not offer, the error moves to the model row and Save waits', async () => {
+  const {page, puts, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  let tree = t0;
+  const select = t => nodes(t).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider');
+  select(tree).props.onChange({target: {value: 'opencode-go'}});
+  tree = await page.settle();
+  assert.equal(combo(tree).props.value, '', 'an id from the old list is cleared');
+  assert.equal(combo(tree).props.placeholder, 'Pick a model');
+  assert.equal(combo(tree).props['aria-invalid'], true);
+  assert.equal(combo(tree).props['aria-describedby'], 'muse-pref-background_model-error');
+  assert.match(text(modelRow(tree)), /Pick an OpenCode Go model: deepseek-v4\.1-flash isn't in its list\. Or set the provider back to Same as chat\./);
+  assert.ok(saveButton(tree).props.disabled, 'Save is off until a model is picked');
+  key(tree, 'ArrowDown'); tree = await page.settle();
+  assert.equal(nodes(options(tree)[0]).find(n => n.tag === 'small') && text(nodes(options(tree)[0]).find(n => n.tag === 'small')), 'also sets the provider back');
+  assert.equal(combo(tree).props['aria-activedescendant'], 'muse-model-opt-1', 'a provider waiting for a model: the first model is active');
+  key(tree, 'Enter'); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'kimi-k3-turbo');
+  assert.ok(!saveButton(tree).props.disabled);
+  // a model both providers offer, and a typed id in neither list, are kept
+  changeInput(combo(tree), 'glm-5-air'); tree = await page.settle();
+  select(tree).props.onChange({target: {value: 'openrouter'}}); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'glm-5-air');
+  changeInput(combo(tree), 'my/own'); tree = await page.settle();
+  select(tree).props.onChange({target: {value: 'opencode-go'}}); tree = await page.settle();
+  assert.equal(combo(tree).props.value, 'my/own');
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'my/own', background_provider: 'opencode-go'}]);
+  page.unmount();
+});
+
+test('Model picker: "Same as chat" resets the provider too; a saved provider that is not listed shows "(not signed in)"', async () => {
+  const {page, puts, tree: t0} = await pickerPage({background_model: 'phi', background_provider: 'old-lab'});
+  let tree = t0;
+  const select = nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider');
+  assert.deepEqual(nodes(select).filter(n => n.tag === 'option').map(text).slice(-1), ['old-lab (not signed in)']);
+  assert.equal(select.props.value, 'old-lab');
+  key(tree, 'ArrowDown'); tree = await page.settle();
+  assert.equal(text(options(tree)[0]), 'Same as chat (default)also sets the provider back');
+  options(tree)[0].props.onClick(); tree = await page.settle();
+  assert.equal(combo(tree).props.value, '');
+  assert.equal(nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider').props.value, '');
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: null, background_provider: null}]);
+  page.unmount();
+});
+
+test('Model picker: unavailable falls back to text boxes with one hint; a 404 (older Muse) shows no hint; loading keeps the box usable', async () => {
+  for (const [models, hint] of [[async () => ({available: false, providers: [], main: null}), true],
+    [async () => { throw Object.assign(new Error('boom'), {status: 500}); }, true],
+    [async () => { throw Object.assign(new Error('Not Found'), {status: 404}); }, false]]) {
+    const {page, tree} = await pickerPage({}, models);
+    assert.equal(nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider'), undefined);
+    assert.equal(inputById(tree, 'muse-pref-background_provider').props.type, 'text');
+    assert.equal(combo(tree).props.role, undefined, 'today\'s plain box');
+    assert.equal(combo(tree).props['aria-describedby'], hint ? 'muse-pref-background_model-hint' : undefined);
+    assert.equal(/Model list unavailable; type the id\./.test(text(modelRow(tree))), hint);
+    assert.equal(nodes(tree).filter(n => n.tag === 'p' && /Model list unavailable/.test(text(n))).length, hint ? 1 : 0, 'one line, on the model row');
+    page.unmount();
+  }
+  const held = deferred();
+  const {page, puts, tree: t0} = await pickerPage({}, () => held.promise);
+  let tree = t0;
+  assert.equal(combo(tree).props.role, 'combobox');
+  assert.deepEqual(nodes(nodes(tree).find(n => n.tag === 'select')).filter(n => n.tag === 'option').map(text), ['Same as chat (default)']);
+  changeInput(combo(tree), 'vendor/small');
+  tree = await page.settle();
+  assert.match(text(modelRow(tree)), /Loading models from Hermes…/);
+  assert.deepEqual(options(tree).map(text), ['Use “vendor/small”Saves it as typed']);
+  key(tree, 'Enter'); tree = await page.settle();
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'vendor/small'}]);
+  held.resolve(MODELS);
+  page.unmount();
+});
+
+test('Dashboard request: an explicit GET goes to ?profile=X without selected_profile; plain reads keep selected_profile', async () => {
+  const dist = read('../dashboard/dist/index.js');
+  const urls = [];
+  const request = new Function('SDK', dist.slice(dist.indexOf('function request('), dist.indexOf('const profileAdmin')) + 'return request;')(
+    {fetchJSON: (url, opts) => { urls.push([url, opts && opts.method]); return Promise.resolve({}); }});
+  await request('/models', {profile: 'work'}, {method: 'GET'});
+  await request('/settings', {profile: 'work'});
+  assert.deepEqual(urls, [['/api/plugins/hermes-muse/models?profile=work', 'GET'], ['/api/plugins/hermes-muse/settings?profile=default&selected_profile=work', undefined]]);
 });
 
 test('How much save bar ends at the right edge like the Briefing and permissions bars', () => {
