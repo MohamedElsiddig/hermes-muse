@@ -277,18 +277,38 @@ DESCRIPTIONS = {
 }
 
 
+def union_data(actions):
+    """`data` for the provider: every field name any action takes. A field with one schema wherever it appears keeps it
+    (nested shapes stay visible); a field that differs per action gets only a description, so this union never raises an
+    error of its own and the if/then below names the failing field."""
+    seen = {}
+    for name, (_, _, schema) in actions.items():
+        for field, sub in schema.get("properties", {}).items():
+            seen.setdefault(field, []).append((name, sub))
+    props = {}
+    for field, uses in seen.items():
+        if all(sub == uses[0][1] for _, sub in uses):
+            props[field] = uses[0][1]
+        else:
+            note = next((sub["description"] for _, sub in uses if "description" in sub), "")
+            props[field] = {"description": f"{note} (used by {', '.join(n for n, _ in uses)})".strip()}
+    return {"type": "object", "properties": props}
+
+
 def tool_schema(tool):
-    """`data` is a plain object at the top and each action's schema sits in an if/then on `action`: Hermes's local
-    validator then names the failing field (data.kind is not one of ...) where an anyOf on `data` only said "not valid
-    under any of the given schemas". Hermes drops top-level allOf before sending to a provider (tools/schema_sanitizer),
-    so the model sees the required fields from the description, not a schema."""
+    """Each action's `data` schema sits in a top-level if/then on `action`: Hermes's local validator then names the
+    failing field (data.kind is not one of ...) where an anyOf on `data` only said "not valid under any of the given
+    schemas". Hermes drops top-level allOf before sending to a provider, so `data` itself carries the union of fields."""
     actions = TOOLS[tool]
-    lines = [f"{name}{' (data: ' + ', '.join(sc['required']) + ')' if sc.get('required') else ''}: {summary}"
-             for name, (_, summary, sc) in actions.items()]
+    lines = []
+    for name, (_, summary, sc) in actions.items():
+        required = sc.get("required", [])
+        optional = [f for f in sc.get("properties", {}) if f not in required]
+        fields = "; ".join(x for x in (", ".join(required), f"optional: {', '.join(optional)}" if optional else "") if x)
+        lines.append(f"{name}{f' (data: {fields})' if fields else ''}: {summary}")
     return {"name": tool, "description": DESCRIPTIONS[tool] + "\n" + "\n".join(lines), "parameters": {
         "type": "object", "required": ["action", "data"], "properties": {
-            "action": {"type": "string", "enum": list(actions)},
-            "data": {"type": "object", "description": "the action's arguments (fields per action in the tool description)"}},
+            "action": {"type": "string", "enum": list(actions)}, "data": union_data(actions)},
         "allOf": [{"if": {"properties": {"action": {"const": name}}, "required": ["action"]},
                    "then": {"properties": {"data": {**schema, "title": name}}}}
                   for name, (_, _, schema) in actions.items()]}}
@@ -344,9 +364,11 @@ def check(schema, value, path):
                 check(sub, value[name], f"{path}.{name}")
 
 
-def retry(code, message):
+def retry(code, message, field=None):
     """A weak model retries a refused call blindly; say once what to do."""
-    return f"{message.rstrip('.')}. Fix that field and retry once, or answer the user without Muse." if code == "invalid_argument" else message
+    if code != "invalid_argument":
+        return message
+    return f"{message.rstrip('.')}. Fix {'that field' if field else 'the problem above'} and retry once, or answer the user without Muse."
 
 
 def bad(path, problem):
@@ -458,9 +480,10 @@ class Surface:
         muse_job additionally needs a packet id of that run."""
         try:
             actions = TOOLS[tool]
-            if not isinstance(args, dict) or args.get("action") not in actions:
-                near = difflib.get_close_matches(str(args.get("action") if isinstance(args, dict) else ""), list(actions), 1)
-                raise bad("action", f"{json.dumps(args.get('action') if isinstance(args, dict) else None)[:80]} is not valid; use one of: {', '.join(actions)}"
+            given = args.get("action") if isinstance(args, dict) else None
+            if not isinstance(given, str) or given not in actions:  # a list or object is unhashable: never `in` the dict
+                near = difflib.get_close_matches(str(given or ""), list(actions), 1)
+                raise bad("action", f"{json.dumps(given)[:80]} is not valid; use one of: {', '.join(actions)}"
                           + (f" (did you mean {near[0]}?)" if near else ""))
             action, data = args["action"], args.get("data", {})
             schema = actions[action][2]
@@ -471,13 +494,13 @@ class Surface:
                 raise DomainError("host_unavailable", "Muse is installing or upgrading; try again in a minute")
             return {"ok": True, "result": clean(getattr(self, f"{tool}_{action}")(dict(data), caller))}
         except DomainError as exc:
-            return {"ok": False, "code": exc.code, "error": retry(exc.code, str(exc)), **exc.details}
+            return {"ok": False, "code": exc.code, "error": retry(exc.code, str(exc), exc.details.get("field")), **exc.details}
         except PermissionError as exc:
             return {"ok": False, "code": "permission_denied", "error": str(exc)}
         except KeyError as exc:
             return {"ok": False, "code": "not_found", "error": str(exc.args[0] if exc.args else exc)}
         except subscriptions.FieldError as exc:
-            return {"ok": False, "code": "invalid_argument", "error": retry("invalid_argument", str(exc)), "field": f"data.{exc.field}"}
+            return {"ok": False, "code": "invalid_argument", "error": retry("invalid_argument", str(exc), exc.field), "field": f"data.{exc.field}"}
         except ValueError as exc:
             return {"ok": False, "code": "invalid_argument", "error": retry("invalid_argument", str(exc))}
 

@@ -581,6 +581,9 @@ def main():
         registry.register(name="muse_manage", toolset="muse", schema=tool_schema("muse_manage"), handler=lambda a, **kw: "{}")
         assert validate_deferred_call_args("muse_manage", {"action": "read", "data": {"kind": "goal"}}) is None
         refused_kind = validate_deferred_call_args("muse_manage", {"action": "read", "data": {"kind": "review"}})
+        refused_nested = validate_deferred_call_args("muse_manage", {"action": "goal_create", "data": {"title": "t", "criteria": "c", "research": "weekly"}})
+        assert refused_nested and "arguments.data.research (type)" in refused_nested, refused_nested
+        assert validate_deferred_call_args("muse_manage", {"action": "goal_create", "data": {"title": "t", "criteria": "c", "research": {"weekday": 1}}}) is None
         assert refused_kind and "arguments.data.kind (enum)" in refused_kind and "'review' is not one of ['status'" in refused_kind, refused_kind
         read_from = {t_["session_id"] for t_ in host.sessions.user_turns(t + 19)}
         assert {"ok-discord", "ok-slack", "ok-matrix", "ok-cli", "ok-tui", "r-dm"} <= read_from \
