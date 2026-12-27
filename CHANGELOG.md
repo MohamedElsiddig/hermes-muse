@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.33 — Questions with tap buttons on the phone, receipt renewal dates, several subscriptions from one screenshot (2026-12-27)
+
 - Several subscriptions from one screenshot (fix): a bank-app screenshot of six recurring payments was refused six times because the price must be the user's typed words, and the assistant asked the user to type them. Now `subscription_create` takes `preview=true` with quote "image" (saves nothing): the assistant previews each item it read, asks ONE question with buttons (None / Add all / Pick some), and then saves the confirmed items with quote "image", but only after a later message of the user's or a clarify they answered (turn order is checked, not the tap; a same-turn save is refused). Previews last 2 hours and any forget clears them. The offered items (short name, amount, currency; bounded) are recorded in meta; only an offered name and amount can be saved, a tracked name comes back `duplicate`, and a create with no offer is refused with "offer first with buttons", never "type the price". The image offer line (`IMAGE_SUB`) and `skills/companion/references/subscriptions.md` say so.
 
 - A receipt charged today no longer says "next renewal today" (fix): a subscription suggested from a charge mail anchored on the charge date, and a charge dated today made the next renewal today. The next renewal is now the first one after today (a future renewal the mail states is kept), and accepting a suggestion left unanswered past that date rolls it forward the same way.
