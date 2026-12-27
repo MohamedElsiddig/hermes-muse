@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.26 — Writes like you: length and script (2026-12-27)
+
 - Style matching (feat, owner decisions Q5, D9): Muse now writes like you. From your own private messages of the last 30 days (at least 10; worked out on the fly, so forgetting a message or `reset_learning` takes effect at once) it takes only two things, how long you write (median words) and which script: patrol, check-in, ponder and Feed packets get one sentence in `context.write_like` and your own chat turns get a `[Muse style]` line, for example "Write like them: reply in Arabic script (they write mostly in Arabic), keep it short (they write ~8 words), unless they ask otherwise." Short is under 12 words, long over 40; a script is named only when it holds 60% of your letters and no second script has 20% or more, and for Latin script no language is ever claimed (English and French look alike). No tone, no emoji, no text and no numbers stored; Muse's own code-written texts stay English (the main session rewords them in Bot Chat). With fewer than 10 messages nothing changes. No new setting, job, schema or action; about 30 tokens per packet and 40 per chat turn.
 
 # 1.0.25 — People nudges that learn your rhythm (2026-12-27)
