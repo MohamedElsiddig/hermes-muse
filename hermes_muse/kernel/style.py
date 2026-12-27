@@ -4,11 +4,13 @@ Computed on the fly from signal excerpts (no text and no counts are stored, so f
 reflected at once). The answer is one sentence for a packet's `context.write_like` or the main session's `[Muse style]`
 line, or None when there is too little to go on. Only length and script: no tone, no emoji, and for Latin script no language
 claim (English and French look alike). Texts Muse writes in code stay English.
-shortcut: CJK has no word gaps, so its length is not judged; a tone or language model is not worth it for one hint line.
+shortcut: the hint is worked out on every call (one query of up to 150 rows), not cached, so forget and reset need no cache key; CJK has no word gaps, so its length is not judged; a tone or language model is not worth it for one hint line.
 """
+import re
+from collections import Counter
 from statistics import median
 
-from . import candidates
+from . import candidates, intake
 from .common import D
 
 WINDOW, ROWS, MIN_MESSAGES = 30 * D, 150, 10
@@ -24,20 +26,30 @@ def script_of(ch):
     return next((name for name, spans in SCRIPTS.items() if any(a <= o <= b for a, b in spans)), None)
 
 
+CLEAN = re.compile(r"\[REDACTED\]|https?://\S+|www\.\S+")
+
+
+def own_text(raw):
+    """The user's own words of one excerpt: no quoted or forwarded blocks (intake's rule), links, redaction marks or code."""
+    text = re.sub(r"```.*?(?:```|\Z)", " ", "\n".join(intake._own_blocks(raw)), flags=re.S)
+    lines = (ln for ln in CLEAN.sub(" ", text).splitlines() if not ln.startswith(("    ", "\t")) and not ln.rstrip().endswith((";", "{", "}")))
+    return "\n".join(lines).strip()
+
+
 def hint(k, now):
     """The write-like sentence for the user's last 30 days of private messages, or None (fewer than 10, nothing to say)."""
     since = max(now - WINDOW, k.store.meta(candidates.RESET_AT) or 0)
     texts = [t for e in k.store.query("signal", since=now - WINDOW, limit=ROWS)
-             if (e["payload"].get("created") or 0) > since and (t := e["payload"].get("excerpt"))]
+             if (e["payload"].get("created") or 0) > since and (t := own_text(e["payload"].get("excerpt") or ""))]
     if len(texts) < MIN_MESSAGES:
         return None
-    letters = {}
+    votes = Counter()  # each message votes once, for its own main script: a long pasted mail cannot outvote the user
     for t in texts:
-        for ch in t:
-            if name := script_of(ch):
-                letters[name] = letters.get(name, 0) + 1
-    total = sum(letters.values())
-    ranked = sorted(letters.items(), key=lambda kv: -kv[1])
+        letters = Counter(name for ch in t if (name := script_of(ch)))
+        if letters:
+            votes[letters.most_common(1)[0][0]] += 1
+    total = sum(votes.values())
+    ranked = votes.most_common(2)
     top = ranked[0][0] if total and ranked[0][1] >= DOMINANT * total else None
     mixed = len(ranked) > 1 and ranked[1][1] >= SECOND * total
     parts = []
@@ -45,7 +57,7 @@ def hint(k, now):
         name = "Chinese, Japanese or Korean" if top == "CJK" else top
         parts.append(f"reply in {name} script (they write mostly in {name})")
     words = round(median(len(t.split()) for t in texts))
-    if top != "CJK":
+    if votes["CJK"] < SECOND * total:  # CJK has no word gaps, so any real share of it makes the count meaningless
         if words < SHORT:
             parts.append(f"keep it short (they write ~{words} words)")
         elif words > LONG:
