@@ -10,6 +10,7 @@ function useScope() {
   return {key:value, profile, label:location.host + ' · ' + (profile || 'Serving profile'), current:()=>key()===value};
 }
 function request(path,scope,options) {
+ // any explicit method (writes, and the token-gated GET /models) addresses ?profile=X; plain reads keep selected_profile
  if (options && options.method)
   return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile),{method:options.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(options.body)});
  return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile));
@@ -1632,6 +1633,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         setSettings(s => s && s.identity === captured ? {...s, status: 'ready', data: {...s.data, preferences: next, ...(hasNextBrief ? {next_brief: value.next_brief} : {})}, saving: false, saveError: '', saveReload: false, stale: false, desired: null, fenceSaved: Object.keys(desired).some(museFenceField),
           drafts: deliverySave ? museInitialDrafts(next) : (s.drafts || museInitialDrafts(next))} : s);
         if (Object.keys(desired).some(museFenceField)) setFenceState(null);  // saved: the new revision is the baseline
+        if (deliverySave) setCombo(c => c.cleared ? {...c, cleared: null} : c);
         if (!deliverySave) {
           const key = Object.keys(desired)[0];
           setSavedFlash(key);
@@ -1686,6 +1688,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
         const cleared = museDeliveryDesired(s.desired) ? {saveError: '', saveReload: false, desired: null} : {};
         return {...s, drafts: museInitialDrafts(s.data.preferences), ...cleared};
       });
+      setCombo(c => c.cleared ? {...c, cleared: null} : c);
     }
     async function loadNotices(cursor) {
       const captured = manageIdentity, token = ++noticesToken.current;
@@ -2113,12 +2116,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       return () => clearTimeout(timer);
     }, [calAct]);
     // One GET when Settings can write either background field; a 404 is an older Muse (no hint), anything else not available says "type the id".
-    async function loadModels() {
+    // available:false (Hermes slow or failing) is asked once more after 3 s: a cold first build can outlast the server's wait.
+    async function loadModels(again) {
       const captured = manageIdentity;
-      setModels({identity: captured, status: 'loading', data: null});
+      if (!again) setModels({identity: captured, status: 'loading', data: null});
       try {
         const v = await request('/models', scope, {method: 'GET'});  // GET with options: the Dashboard then sends ?profile=X, not selected_profile
         if (manageActive.current !== captured || !scope.current()) return;
+        if (v && v.available === false && !again) { setTimeout(() => { if (manageActive.current === captured && scope.current()) loadModels(true); }, 3000); return; }
         const ok = Boolean(v && v.available === true && Array.isArray(v.providers) && v.main);
         setModels({identity: captured, status: ok ? 'ready' : 'off', data: ok ? v : null, hint: true});
       } catch (e) {
@@ -2135,6 +2140,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       const timer = setTimeout(() => setCombo(c => c.open && c.say !== comboSay.current ? {...c, say: comboSay.current} : c), 400);
       return () => clearTimeout(timer);
     }, [combo.open, combo.query, models && models.status]);
+    React.useEffect(() => setCombo(c => c.open || c.cleared ? {...c, open: false, query: null, active: -1, cleared: null} : c), [manageIdentity]);  // another profile
     React.useEffect(() => {
       const el = combo.open && combo.active >= 0 && typeof document !== 'undefined' && document.getElementById('muse-model-opt-' + combo.active);
       if (el && el.scrollIntoView) el.scrollIntoView({block: 'nearest'});
@@ -3645,8 +3651,10 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               const main = mData ? mData.main : {}, listProv = provider || main.provider || '', label = provLabel(listProv), loading = !mData;
               const open = combo.open && !disabled, q = open && combo.query !== null ? combo.query.trim() : '', lq = q.toLowerCase();
               const all = modelsOf(provider), hits = all.filter(m => m.toLowerCase().includes(lq)), p = provOf(provider);
+              // an exact id first (so "gpt-4" + Enter never takes gpt-4-turbo), then prefix matches, then Hermes's order
+              const rank = m => m.toLowerCase() === lq ? 0 : m.toLowerCase().startsWith(lq) ? 1 : 2;
               // shortcut: renders the first 100 matches, add virtualisation if a provider lists more
-              const shown = [...hits.filter(m => m.toLowerCase().startsWith(lq)), ...hits.filter(m => !m.toLowerCase().startsWith(lq))].slice(0, 100);
+              const shown = hits.sort((a, b) => rank(a) - rank(b)).slice(0, 100);  // sort is stable
               const rows = [...(!q && !loading ? [{kind: 'chat', id: ''}] : []), ...shown.map(id => ({kind: 'model', id})), ...(q && !all.includes(q) ? [{kind: 'use', id: q}] : [])];
               const selected = r => r.kind === 'chat' ? !current && !provider : r.kind === 'model' && r.id === current;
               const act = combo.active < rows.length ? combo.active : -1, last = rows.length - 1, sel = rows.findIndex(selected);
@@ -3675,7 +3683,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 else if (k === 'PageUp') move(act - 10);
                 else if (k === 'Enter') { e.preventDefault(); if (act >= 0) choose(rows[act]); else close(); }
               };
-              const keep = e => e.preventDefault();  // a row or the chevron never takes focus from the input
+              const keep = e => e.preventDefault();  // the list (rows, notes, padding, scrollbar) and the chevron never take focus from the input
               const chatSub = provider ? 'also sets the provider back' : main.model ? main.model + ' on ' + main.provider : '';
               const tick = icon([h('path', {key:'p', d:'M3 8.5l3 3 7-7'})]);
               return setRow('background_model', museFieldLabel('background_model'), MUSE_FIELD_HELP.background_model,
@@ -3696,14 +3704,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                   h('button', {type:'button', className:'muse-combo-btn', tabIndex: -1, 'aria-label':'Show models', 'aria-controls':'muse-model-list', 'aria-expanded': open, disabled,
                     onMouseDown: keep, onClick: () => { if (open) close(); else { openList(startAt); if (comboInput.current) comboInput.current.focus(); } }},
                     icon([h('path', {key:'p', d:'M4 6l4 4 4-4'})])),
-                  open && h('div', {className:'muse-combo-pop'},
+                  open && h('div', {className:'muse-combo-pop', onMouseDown: keep},
                     loading ? h('p', {className:'muse-combo-note'}, 'Loading models from Hermes…')
                       : q && !shown.length && h('p', {className:'muse-combo-note'}, 'No ' + label + ' model matches “' + q + '”.'),
                     h('ul', {id:'muse-model-list', className:'muse-combo-list', role:'listbox', 'aria-label': label ? 'Models on ' + label : 'Models'},
                       ...rows.map((r, i) => {
                         const at = r.kind === 'model' && lq ? r.id.toLowerCase().indexOf(lq) : -1;
                         return h('li', {key: r.kind + ':' + r.id, id:'muse-model-opt-' + i, role:'option', 'aria-selected': selected(r), className: i === act ? 'active' : undefined,
-                          onMouseDown: keep, onClick: () => choose(r)},
+                          onClick: () => choose(r)},
                           r.kind === 'chat' ? h('span', {className:'muse-combo-id'}, 'Same as chat (default)', chatSub && h('small', null, chatSub))
                             : r.kind === 'use' ? h('span', {className:'muse-combo-id'}, 'Use “' + r.id + '”', h('small', null, loading ? 'Saves it as typed' : 'Not in the list; Muse saves it as typed'))
                             : h('span', {className:'muse-combo-id'}, ...(at < 0 ? [r.id] : [r.id.slice(0, at), h('mark', {key:'m'}, r.id.slice(at, at + lq.length)), r.id.slice(at + lq.length)])),

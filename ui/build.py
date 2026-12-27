@@ -22,6 +22,7 @@ function useScope() {
   return {key:value, profile, label:location.host + ' · ' + (profile || 'Serving profile'), current:()=>key()===value};
 }
 function request(path,scope,options) {
+ // any explicit method (writes, and the token-gated GET /models) addresses ?profile=X; plain reads keep selected_profile
  if (options && options.method)
   return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile='+encodeURIComponent(scope.profile),{method:options.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(options.body)});
  return SDK.fetchJSON('/api/plugins/hermes-muse'+path+(path.includes('?')?'&':'?')+'profile=default&selected_profile='+encodeURIComponent(scope.profile));
