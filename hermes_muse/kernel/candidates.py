@@ -143,6 +143,7 @@ def extended(e, eligible):
     retry keep theirs, except a heads-up for a time (due_soon, whose life ends an hour after that time) that quiet hours
     or a gate held past it: it still gets DUE_GRACE to be claimed while it is no more than DUE_LATE late."""
     p = e["payload"]
+    # shortcut: nothing marks an explicit `expires` apart from the due_soon cap (both set fixed_expiry), so a due_soon notice with its own expires is also held to DUE_LATE; add a marker if one ever needs more
     if (p.get("due_soon") and p.get("observed_ts") and not p.get("retries") and e["deadline"] < eligible + DUE_GRACE
             and eligible + DUE_GRACE <= p["observed_ts"] + DUE_LATE):
         return eligible + DUE_GRACE
