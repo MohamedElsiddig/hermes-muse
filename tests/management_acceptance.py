@@ -1023,12 +1023,15 @@ def main(base):
         bad_enum = client.put("/preferences", json={"expected_revision": rev_mixed, "recheck": "maybe"})
         bad_days = client.put("/preferences", json={"expected_revision": rev_mixed, "goal_dormant_days": 0})
         bad_fade = client.put("/preferences", json={"expected_revision": rev_mixed, "fade_question": "About {nope}"})
+        bad_attr = client.put("/preferences", json={"expected_revision": rev_mixed, "fade_question": "About {title.x}"})
+        bad_index = client.put("/preferences", json={"expected_revision": rev_mixed, "fade_question": "In {days[0]}"})
         clear_route = client.put("/preferences", json={"expected_revision": rev_mixed, "deliver": None})
         check("M5c PUT /preferences round-trips the former chat-only fields (enum, int, null, text, switches) and refuses bad values by field",
               mixed_put.status_code == 200 and all(mixed_vals.get(k) == v for k, v in mixed.items())
               and bad_enum.status_code == 400 and detail(bad_enum).get("field") == "recheck"
               and bad_days.status_code == 400 and detail(bad_days).get("field") == "goal_dormant_days"
               and bad_fade.status_code == 400 and detail(bad_fade).get("field") == "fade_question"
+              and all(r.status_code == 400 and detail(r).get("field") == "fade_question" for r in (bad_attr, bad_index))
               and clear_route.status_code == 200 and clear_route.json()["preferences"]["values"]["deliver"] is None,
               {"mixed": mixed_put.status_code, "enum": detail(bad_enum), "days": detail(bad_days), "fade": detail(bad_fade)})
         rev1 = client.get("/settings").json()["preferences"]["revision"]

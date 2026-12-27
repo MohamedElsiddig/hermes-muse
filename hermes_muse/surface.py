@@ -380,7 +380,7 @@ def check_fade_question(text):
     if text:
         try:
             text.format(title="t", days=7, date="2026-01-01")
-        except (KeyError, IndexError, ValueError) as exc:
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError) as exc:
             raise ValueError(f"fade_question may use only {{title}}, {{days}} and {{date}}: {exc}") from None
 
 
