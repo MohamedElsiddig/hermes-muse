@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.27 — Quiet wins, once a week at most (2026-12-27)
+
 - Quiet wins (feat, owner decisions Q6, D10, Q3, D6): at most once a week Muse may say, in one plain line, that you kept a reminder going (a daily or weekdays one done 3 times in a week, a weekly one 4 weeks running, with no missed one between) or finished a goal that had been open two weeks or more ("That's "Gym" 3 times this week.", ""Paint the fence" is done. It had been open for 5 weeks."). Counted from Store rows and events only, no model run, no new setting. Private, sensitive, hidden-person and forgotten things are never named, and forgetting one blanks its note. One Stop or two Not useful pause wins for 30 days (`reset_learning` brings them back); nothing is drafted, so the week is not spent, while `proactive` is false, `shadow` is on or `muse-wins` is blocked; a packed day holds it for tomorrow. The Briefing is unchanged. Nothing happens when there is nothing to tell.
 
 # 1.0.26 — Writes like you: length and script (2026-12-27)
