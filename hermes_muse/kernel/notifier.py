@@ -661,7 +661,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
     message, and another model question waits while an earlier one is unanswered and open.
     `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt, as the id of
     the conversation they go to. `message` (a dict, empty at first) claims one notice per call for the same message."""
-    from . import artifacts, editions, native as ui, pacing, recheck
+    from . import artifacts, day, editions, native as ui, pacing, recheck
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -754,7 +754,13 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
             if not pacing.exempt(p) or p.get("due_soon"):  # a heads-up still answers to the user's rating of its topic
                 wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
-                    wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened,
+                    packed = False
+                    if pacing.nice(p):  # a full day keeps the nice-to-know for tomorrow, unless that would be past its lifetime
+                        m.setdefault("packed", day.load(k, now)["level"] == "packed")
+                        opens = pacing.tomorrow(now, tz).timestamp()
+                        opens = max(opens, gate(priority, item_prefs, opens, tz) or opens)
+                        packed = m["packed"] and (candidates.extended(e, opens) or e["deadline"]) > opens
+                    wait = pacing.hold(snap, p, prefs, now, tz, claimed=paced, opened=opened, packed=packed,
                                        presence=presence and p.get("presence_holds", 0) < pacing.PRESENCE_HOLDS)
                 if wait:
                     until = max(wait[1], gate(priority, item_prefs, wait[1], tz) or wait[1])

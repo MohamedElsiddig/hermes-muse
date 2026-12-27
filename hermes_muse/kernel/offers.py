@@ -20,6 +20,7 @@ SUBJECT_MAX, LABEL_MAX, WHAT_MAX = 14, 40, 120
 NONE = {"label": NOT_NOW, "do": "none", "args": {}}
 ALL_GOOD = {"label": "All good", "do": "none", "args": {}}
 FOLLOW_UP = "Need a follow-up"
+CLOSED = {"done": "Ticked off.", "dropped": "Okay, let that go.", "stopped": "Okay, let that go."}  # results of the quiet-day pick's buttons (1.0.24)
 
 
 def after(title, private=False):
@@ -58,9 +59,9 @@ def _subject(what):
 
 def _label(i, now, tz, named):
     a = i["args"]
-    same_day = i["do"] == "move" and datetime.fromtimestamp(a["was"], tz).date() == datetime.fromtimestamp(a["due_at"], tz).date()
+    same_day = i["do"] == "move" and a.get("was") is not None and datetime.fromtimestamp(a["was"], tz).date() == datetime.fromtimestamp(a["due_at"], tz).date()
     at = clock(datetime.fromtimestamp(a["due_at"], tz)) if same_day else when(a["due_at"], now, tz)
-    return f"{_subject(a['what'])} · {at}"[:LABEL_MAX] if named else (f"Remind me {at}" if i["do"] == "remind" else f"Move to {at}")[:LABEL_MAX]
+    return f"{_subject(a['what'])} · {at}"[:LABEL_MAX] if named else (f"Remind me {at}" if i["do"] == "remind" or a.get("was") is None else f"Move to {at}")[:LABEL_MAX]
 
 
 def labeled(found, now, tz):
@@ -71,6 +72,14 @@ def labeled(found, now, tz):
     for i, label in zip(found, plain):
         label = _label(i, now, tz, plain.count(label) > 1)
         out.setdefault(label, {**i, "label": label})
+    return [*list(out.values())[:MAX_OFFERS], NONE] if out else []
+
+
+def merge(*lists):
+    """One offer list from several (each as `labeled` or `after` made it): the live items of all, a repeated label once, at most MAX_OFFERS, then Not now."""
+    out = {}
+    for i in (i for found in lists for i in found if i["do"] != "none"):
+        out.setdefault(i["label"], i)
     return [*list(out.values())[:MAX_OFFERS], NONE] if out else []
 
 
@@ -136,10 +145,12 @@ def note(p, now, tz):
         a = items.get(t["label"], {"args": None})["args"]
         if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
-        if t["result"] == "skipped":
+        if t["result"] in CLOSED:
+            out.append(CLOSED[t["result"]])
+        elif t["result"] == "skipped":
             out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True)}." if items[t["label"]]["do"] == "remind"
                        else "Okay, leaving that reminder where it is.")
-        else:
+        elif t["result"] in said:
             out.append(said[t["result"]].format(when(t.get("due_at") or a["due_at"], t["at"], tz, plain=True)))
     done = {t["label"] for t in p.get("taken") or ()}
     out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz))} reminder." for l, i in items.items()
@@ -166,6 +177,15 @@ def take(k, notice_id, label, now):
             if not new:
                 return "unchanged"
             new.append({"label": label, "at": now, "result": "none"})
+        elif item["do"] in ("close", "stop"):  # the quiet-day pick (1.0.24): finish or drop the item it was about
+            a = item["args"]
+            if item["do"] == "close":
+                commitments.close(k, a["commitment"], a["state"], now)
+                new = [{"label": label, "at": now, "result": a["state"]}]
+            else:
+                from . import records  # records imports this module
+                records.feedback(k, k.store.get(a["id"]), "stop", now=now)
+                new = [{"label": label, "at": now, "result": "stopped"}]
         else:
             a = {**item["args"], "due_at": tomorrow(k, now), "timed": False} if item.get("fixed") else item["args"]
             if a["due_at"] <= now:

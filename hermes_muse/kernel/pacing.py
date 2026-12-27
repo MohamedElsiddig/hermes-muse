@@ -4,7 +4,8 @@ Model-category notices share a daily cap (`daily_max`, one kept back until RESER
 messages, a bundle size, and wait while the user is in a conversation. Urgent notices skip all of it within
 `urgent_per_day`; one sent past the cap borrows from tomorrow's (`meta.pacing_debt`). Code topics (reminders, dates,
 the brief, health) neither wait nor count. A scheduled check-in counts toward `daily_max` but is not held by it, by
-`min_gap_minutes` or by the evening reserve; only the typing delay still applies to it.
+`min_gap_minutes` or by the evening reserve; only the typing delay still applies to it. On a packed day (kernel.day.load) the
+nice-to-know ones (`nice`: delight, connection) wait for tomorrow, within their lifetime.
 """
 from datetime import datetime, timedelta
 
@@ -15,6 +16,7 @@ DEBT = "pacing_debt"  # {local day: model notices already borrowed from that day
 RESERVE_HOUR = 18
 ACTIVE, PRESENCE_DEFER = 600, 900
 PRESENCE_HOLDS = 4  # then presence no longer holds that notice: someone always at a client still hears it
+NICE = ("delight", "connection")  # the only types a packed day holds (1.0.24): nice to know, never needed today
 DELIVERED = (*notifier.SPENT, "closed_unknown")
 
 
@@ -34,6 +36,12 @@ def exempt(p):
     """Skips the daily cap, gap, reserve, typing delay and cooldowns. Awaited work still fills a bundle (`code` is the
     one that does not)."""
     return code(p) or awaited(p)
+
+
+def nice(p):
+    """A model notice that is only nice to know: type delight or connection, not urgent, not a scheduled check-in or meeting prep."""
+    return (not exempt(p) and bool(p.get("typed")) and p.get("type") in NICE and p.get("priority") != "urgent"
+            and notifier.category(p) != "checkin" and p.get("meeting") != "prep")
 
 
 def order(e):
@@ -63,10 +71,10 @@ def snapshot(store, prefs, now, tz):
             "signal": max((e["payload"].get("created") or 0 for e in signals), default=0)}
 
 
-def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
+def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False, packed=False):
     """(reason, until) when this notice must wait, else None. `claimed`: model notices already in this message; they
     count against the cap. `opened`: one of them was not urgent, so it already passed the presence, gap and active-user
-    holds for the message (an urgent one skips those and opens nothing)."""
+    holds for the message (an urgent one skips those and opens nothing). `packed`: today is a full day (kernel.day.load) and this is a `nice` one."""
     if exempt(p) or p.get("priority") == "urgent":
         return None
     scheduled = notifier.category(p) == "checkin" or p.get("meeting") == "prep"  # counted in daily_max, but its time is fixed (the user's check-in, the meeting): no cap, reserve or gap
@@ -78,6 +86,8 @@ def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False):
         # nothing is kept back for an evening outside the waking window
         if cap >= 2 and used >= cap - 1 and now < evening.timestamp() and notifier.awake(prefs, evening):
             return "reserve", evening.timestamp()
+    if packed:  # the caller checked `nice` and that tomorrow still falls inside its lifetime
+        return "busy_day", tomorrow(now, tz).timestamp()
     if opened:
         return None
     if presence:

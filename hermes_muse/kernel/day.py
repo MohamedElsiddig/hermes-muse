@@ -15,10 +15,12 @@ import json
 from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
-from . import calendar_view, claims, dated, goals, meetings, notifier
-from .common import D, H, patch
+from . import calendar_view, claims, commitments, dated, goals, meetings, notifier, offers, pacing
+from .common import D, H, local_midnight, patch
 
 ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
+PACKED_TIMED, PACKED_HOURS, LIGHT_TIMED, LIGHT_HOURS = 5, 4, 1, 1  # a packed day: 5 timed things or 4 h of meetings; a light one: at most 1, under 1 h, no payment
+PICK_AFTER, PICK_GAP, PICK_REPEAT, LIGHT = 7 * D, 3 * D, 30 * D, "light_day"  # a long-deferred item: waiting 7 days, one pick per 3 days, a ref once per 30
 LATE_HOUR, SHORT_GAP, SOON, DEADLINE, IDLE, TRIP = 21, 10 * H, 36 * H, 2, 7, 30 * D
 AWAY_KINDS = ("subscription", "renewal", "reminder", "meeting")  # what "falls while you are away" is about
 STATS, STAT_WINDOW, STAT_OFFERED, STAT_PAUSE = "hint_stats", 30 * D, 10, 30 * D
@@ -235,3 +237,81 @@ def cited(k, found, refs, now):
             s = stats.get(rule) or {"since": now, "offered": 0, "cited": 0}
             stats[rule] = {**s, "cited": s.get("cited", 0) + 1}
         k.store.set_meta(STATS, stats)
+
+
+def load(k, now):
+    """{level: packed|normal|light, timed, hours} of the local day (1.0.24): meetings, timed reminders due and departures, counted from Store rows
+    and never named, so private and Sensitive ones count as busy. packed: 5 timed things or 4 h of meetings; light: at most 1, under 1 h and no
+    payment. shortcut: a series counts by its current occurrence only and overlapping meetings add up, upgrade if packed fires too often."""
+    tz = k.tz()
+    lo = local_midnight(now, tz)
+    hi = pacing.tomorrow(now, tz).timestamp()
+    seen = [e["payload"] for e in k.store.query("meeting", state="upcoming") if lo <= e["payload"]["start"] < hi]
+    hours = sum(max(0, (p["end"] or p["start"]) - p["start"]) for p in seen) / H
+    due = [e for e in k.store.query("commitment", state="open")
+           if e["payload"].get("timed") and not e["payload"].get("forgotten") and lo <= (e["payload"].get("due_at") or -1) < hi]
+    day = datetime.fromtimestamp(lo, tz).date()
+    left = [t for t in calendar_view.travel_items(k, day, day + timedelta(days=1), now, tz) if t["travel"] == "departure"]
+    timed = len(seen) + len(due) + len(left)
+    money = any(i["kind"] in ("subscription", "renewal") for i in calendar_view.span(k, day, day + timedelta(days=1), now))
+    level = "packed" if timed >= PACKED_TIMED or hours >= PACKED_HOURS else "light" if timed <= LIGHT_TIMED and hours < LIGHT_HOURS and not money else "normal"
+    return {"level": level, "timed": timed, "hours": hours}
+
+
+def busy_line(found):
+    return f"Busy one today \u2014 {found['timed']} things on, so I'll keep the small stuff for tomorrow."
+
+
+def _next_hour(k, now, tz):
+    """The time offered on a quiet day: the next full hour at least 2 h ahead inside the waking window, or the learned hour when that is later
+    today; None when today has no such time left."""
+    from .common import preferences
+    prefs = preferences(k.home)
+    at = datetime.fromtimestamp(now + 2 * H, tz)
+    at = (at + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0) if at.minute or at.second else at.replace(microsecond=0)
+    learned = commitments.learned_hour(k)
+    if learned is not None and datetime.fromtimestamp(now, tz).hour < learned:
+        at = max(at, at.replace(hour=learned, minute=0))
+    if at.date() != datetime.fromtimestamp(now, tz).date() or not notifier.awake(prefs, at):
+        return None
+    return at.timestamp()
+
+
+def light_pick(k, now):
+    """On a light day, {line, items, ref} for the oldest open undated commitment (else the oldest active idea) that has waited 7 days:
+    a last chance, since these expire at 14. Not Sensitive, private or naming a hidden person; one pick per 3 days, a ref once per 30
+    (`meta.light_day`, written by `picked` once the Briefing exists). None when there is nothing to pick."""
+    memo = k.store.meta(LIGHT, {}) or {}
+    if now - memo.get("at", 0) < PICK_GAP:
+        return None
+    recent, ok, tz = {r for r, at in (memo.get("refs") or {}).items() if now - at < PICK_REPEAT}, claims.offerable(k), k.tz()
+
+    def pool(kind, state, field, undated=False):
+        rows = [e for e in k.store.query(kind, state=state) if e["id"] not in recent and not e["payload"].get("forgotten") and not e["payload"].get("private")
+                and now - e["payload"].get("created", now) >= PICK_AFTER and not (undated and e["payload"].get("due_at") is not None)
+                and not claims.sensitive(e["payload"].get(field) or "") and ok({"payload": {"subject": e["payload"].get(field) or ""}}) is True]
+        return sorted(rows, key=lambda e: (e["payload"]["created"], e["id"]))
+    for kind, state, field in (("commitment", "open", "what"), ("idea", "active", "title")):
+        for e in pool(kind, state, field, kind == "commitment")[:1]:
+            p, title = e["payload"], _line(e["payload"].get(field), 60)
+            days, at = int((now - p["created"]) // D), _next_hour(k, now, tz)
+            if not title:
+                continue
+            gone = {"label": "Let it go", "do": "close" if kind == "commitment" else "stop", "fixed": True,
+                    "args": {"commitment": e["id"], "state": "dropped"} if kind == "commitment" else {"id": e["id"]}}
+            items = [{"do": "move" if kind == "commitment" else "remind", "args": {"what": title, "due_at": at, "timed": True, **({"commitment": e["id"], "was": None} if kind == "commitment" else {})}}] if at else []
+            items = offers.labeled(items, now, tz)[:-1] if items else []
+            if kind == "commitment":
+                items.append({"label": "Done already", "do": "close", "fixed": True, "args": {"commitment": e["id"], "state": "done"}})
+            line = f'Quiet day today. "{title}" has been waiting {days} days.' + (" Want to get it done today?" if at else "")
+            return {"line": line, "items": [*items, gone, offers.NONE], "ref": e["id"]}
+    return None
+
+
+def picked(k, picks, now):
+    """The Briefing carrying these picks exists: remember them (the 3-day and 30-day rules)."""
+    if picks:
+        with k.store.atomic():
+            memo = k.store.meta(LIGHT, {}) or {}
+            refs = {r: at for r, at in (memo.get("refs") or {}).items() if now - at < PICK_REPEAT}
+            k.store.set_meta(LIGHT, {"at": now, "refs": {**refs, **{p["ref"]: now for p in picks}}})

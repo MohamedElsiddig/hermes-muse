@@ -20,7 +20,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import checks, common, followups, loops, meetings, notifier, replies, routes, subscriptions
+from . import checks, common, day as daymod, followups, loops, meetings, notifier, offers, replies, routes, subscriptions
 from .common import D, H, local_day, one
 from .store import keys
 
@@ -302,15 +302,23 @@ def _calendar(k, now, tz, slot):
     return [f"Calendar: {_label(line[0].upper() + line[1:], 400)}"] if line else []
 
 
-def sections(k, now, tz, slot, refs, since=0, weekday=None):
+def sections(k, now, tz, slot, refs, since=0, weekday=None, picks=None):
     """The Store's lines of one Briefing slot. Midday: follow-ups falling due within 4 hours (none past the last slot, none a
     detector, question or reminder has already told in the last 2 days); evening: tomorrow's follow-ups. The morning one adds
     the Week block when `weekday` (`briefing_weekly`) is set. With `calendar_guard`, one Calendar line (kernel.meetings.guard)
     ends the evening sections, or the morning ones when there is no evening slot. The morning ones end with the Checks line
-    (kernel.checks) when checks have readings."""
+    (kernel.checks) when checks have readings, then (1.0.24) the busy-day line on a packed day, or on a light one a single long-deferred
+    item whose buttons go into `picks` (a list; the caller adds them to the notice and calls `day.picked`)."""
     if slot == "morning":
         lines = _sections(k, now, tz, refs) + (week(k, now, tz, weekday) if weekday is not None else []) + _calendar(k, now, tz, slot) + subscriptions.brief_line(k, now, tz)
-        return lines + checks.line(k, now, bool(lines))
+        lines += checks.line(k, now, bool(lines))
+        found = daymod.load(k, now)
+        if found["level"] == "packed":
+            return lines + [daymod.busy_line(found)]
+        pick = daymod.light_pick(k, now) if found["level"] == "light" and picks is not None else None
+        if pick:
+            picks.append(pick)
+        return lines + ([pick["line"]] if pick else [])
     if slot == "evening":
         day = datetime.fromtimestamp(now, tz).date() + timedelta(days=1)
         return _numbered(k, now, tz, refs, lambda r: r["when"] is not None and datetime.fromtimestamp(r["when"], tz).date() == day) + _calendar(k, now, tz, slot)
@@ -429,8 +437,8 @@ def due(k, now):
             continue
         if prefs and _wants_live(k, prefs, now) and now < (row.get("offered_at") or start) + LIVE_WAIT:
             continue  # the live run has the slot; its answer (or the 20 minutes) decides
-        refs = []
-        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0, prefs and prefs["briefing_weekly"])
+        refs, picks = [], []
+        lines = sections(k, now, tz, name, refs, since_of(k, day) if name == "midday" else 0, prefs and prefs["briefing_weekly"], picks)
         if not lines and (name == "midday" or not (prefs and prefs["briefing_all_clear"])):
             continue
         if prefs is None:
@@ -441,8 +449,10 @@ def due(k, now):
             key = keys.briefing_notice_key(day, name)
             if one(k.store, "notice", key) is not None:
                 continue
-            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)]), refs, now, start)
+            e = draft(k, name, day, compose(name, day, lines or [NOTHING.format("today" if name == "morning" else "right now"), *routes.gaps(k, now)]), refs, now, start,
+                      extra=({"offers": True, "offer_items": offers.merge(*(p["items"] for p in picks))} if picks else None))
             if not e.get("existing"):
+                daymod.picked(k, picks, now)
                 n += 1
                 if rowkey in rows(k):  # a live slot that went out without its run
                     k.store.set_meta(META, {**rows(k), rowkey: {**row, "done_at": now, "fallback": True}})

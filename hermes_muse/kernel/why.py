@@ -30,6 +30,7 @@ SAY = {
     "budget": "Held{at}: today's limit for this kind of notice is reached", "cooldown": "Held{at}: a similar notice went out recently",
     "withdrawn": "Withdrawn before it was sent", "private_context_wrong_channel": "Not sent: it is private and this route is not a private chat",
     "daily_max": "Held{at}: today's limit of proactive notices is reached", "reserve": "Held{at}: the rest of today is kept for later",
+    "busy_day": "Held{at}: a full day, so this small one waits for tomorrow",
     "min_gap": "Held{at}: too soon after the last notice", "active_user": "Held{at}: you were typing",
     "presence_active": "Held{at}: you were busy in the app", "urgent_bypass": "Sent now: it was urgent",
     "cooldown_active": "Held{at}: this topic is resting after a recent notice", "already_offered_ignored": "Held{at}: a question on this topic is still unanswered",
