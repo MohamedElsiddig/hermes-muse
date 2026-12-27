@@ -13,7 +13,7 @@ import re
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, attachments, redact
-from . import brief, claims, commitments, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, subscriptions
+from . import brief, claims, commitments, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, style, subscriptions
 from .common import D, H, PACE, clip, one, preferences
 from .store import keys
 
@@ -365,7 +365,16 @@ def plan_anchor(k, session_id, now):
 
 
 def lines(k, message, history, now, taken, session_id=None):
-    """The companion's lines for one turn, within what `taken` (the other lines) leaves of BUDGET."""
+    """The companion's lines for one turn, within what `taken` (the other lines) leaves of BUDGET; the style line comes last."""
+    out = _lines(k, message, history, now, taken, session_id)
+    if isinstance(message, str) and message.strip() and (like := style.hint(k, now)):
+        line = f"[Muse style] {like}"
+        if len("\n".join([*taken, *out, line])) < BUDGET:
+            out = [*out, line]
+    return out
+
+
+def _lines(k, message, history, now, taken, session_id):
     if not isinstance(message, str) or not message.strip():
         return []
     taken = "\n".join(taken)

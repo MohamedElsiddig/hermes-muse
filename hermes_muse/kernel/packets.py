@@ -16,7 +16,7 @@ from datetime import datetime
 
 from .. import rules
 from ..host.sessions import redact
-from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, day, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, offers, opportunities, people, recheck, records, replies, research, review, routes, sources, subscriptions, suggestions, upkeep
+from . import artifacts, assignments, candidates, checkins, checks, claims, commitments, dated, dates, day, deck, detectors, editions, goals, intake, journal, lookback, loops, maintenance, meetings, notifier, offers, opportunities, people, recheck, records, replies, research, review, routes, sources, style, subscriptions, suggestions, upkeep
 from .common import D, H, local_day, local_midnight, one, patch, preferences
 from .common import clip as shorten
 from .pacing import tomorrow
@@ -662,6 +662,9 @@ def shadow_tick(k, now):
     return freed
 
 
+WRITES = {"patrol", "checkin", "ponder", "feed"}  # the packet jobs whose answers carry text for the user
+
+
 def build(k, job, now):
     if job not in JOBS:
         raise ValueError(f"job must be one of {', '.join(JOBS)}")
@@ -675,6 +678,8 @@ def build(k, job, now):
         return {"id": None, "type": spec["type"], "items": [], "schema": {}, "budget": budget}
     at = datetime.fromtimestamp(now, k.tz())  # every packet says what time it is; a job's own `now` (check-in) wins
     context = {"now": at.isoformat(timespec="minutes"), "tz": getattr(k.tz(), "key", None) or at.tzname(), **context}
+    if job in WRITES and (like := style.hint(k, now)):  # after the empty check: a hint alone never wakes a job
+        context = {**context, "write_like": like}
     if job == "intake" and (full := upkeep.full(k, now)):  # counts an ask, so only for a packet being issued
         context = {**context, "memory_full": full}
     size = len(json.dumps({"items": items, "context": context}, ensure_ascii=False, sort_keys=True,
