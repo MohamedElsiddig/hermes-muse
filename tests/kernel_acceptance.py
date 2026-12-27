@@ -106,6 +106,8 @@ from kernel.v0133 import part_v0133_chat, part_v0133_screenshot  # noqa: E402
 PARTS = (*PARTS, ("v0133_chat", part_v0133_chat), ("v0133_screenshot", part_v0133_screenshot))
 from kernel.v0136 import part_v0136_ratings  # noqa: E402
 PARTS = (*PARTS, ("v0136_ratings", part_v0136_ratings))
+from kernel.v0137 import part_v0137_taps  # noqa: E402
+PARTS = (*PARTS, ("v0137_taps", part_v0137_taps))
 
 
 def main(only=()):
