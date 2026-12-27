@@ -70,8 +70,8 @@ def part_v0119(base):
     got, out = answer(k, plain)
     note = morning(k)
     text = note["payload"]["text"]
-    check("1.0.19 notice: the plan Briefing is the Week block plus the run's words, no id or label in it, and the answered packet keeps refs only",
-          out.get("result") == "drafted" and "Focus (reply" in text and "bank call slipped" in text and not re.search(r"[0-9a-f]{12,}|commitment:|goal:", text)
+    check("1.0.19 notice: the plan Briefing is the Week block plus the run's words (1.0.29: not the one that only restates a listed follow-up), no id or label in it, and the answered packet keeps refs only",
+          out.get("result") == "drafted" and "Focus (reply" in text and "bank call slipped" not in text and "other thing hanging" in text and not re.search(r"[0-9a-f]{12,}|commitment:|goal:", text)
           and all(set(r) == {"ref"} for r in k.store.get(got["id"])["payload"]["context"].get("week", ())), (out, text))
 
     # -- other days and other settings: the packet is what it always was ------------------------------------------------------------------

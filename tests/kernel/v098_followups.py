@@ -197,7 +197,7 @@ def part_v098_followups(base):
     check("v098 brief: one numbered Follow-ups line replaces Commitments due and Dates; payload.followups holds the refs in number order; Goals due is unchanged",
           "On your list:\n1. Call the bank (overdue)\n2. Pay the invoice tomorrow\n3. Book the dentist in 3 days\n4. Reply from Pat in 3 days" in text and "Commitments due" not in text and "Dates:" not in text
           and "Goals due: Due goal" in text and listed[:3] == order and l1["id"] in listed and len(listed) == 4
-          and all(f"{n} " in text for n in range(1, 5)), [text, listed])
+          and all(f"{n}. " in text for n in range(1, 5)), [text, listed])
     many = Kernel(make_home(base / "many", {}), adapter=host, clock=lambda: clock[0])
     for n in range(12):
         commitments.add(many, f"chat:m:{n}", what=f"Synthetic thing {n}", due_at=T0 + n * H, now=T0)
