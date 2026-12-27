@@ -595,7 +595,7 @@ def part_deck(base):
 
     first = sent("Lease")
     check("K13-T28 a delivered card is ready and its plain-text message says what Start will do",
-          deck.state(first, clock[0]) == "ready" and 'Reply "start" and I will: Draft a short summary of the thread'
+          deck.state(first, clock[0]) == "ready" and 'Start: I will Draft a short summary of the thread'
           in notifier.message([first]), [card(first), notifier.message([first])])
     plain = notifier.message([first], deck=False)
     check("K13-T28 off a private route the Start line is left out (the instruction stays out of group and shared chats)",

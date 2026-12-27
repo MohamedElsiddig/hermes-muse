@@ -1170,7 +1170,7 @@ def part_v07_drafts(base):
           owner["kind"] == "user" and cron["kind"] == "cron" and len(lines[n["id"]]) == 1 and len(lines[start["id"]]) == 1
           and lines[n["id"]][0].index('"Not now"') < lines[n["id"]][0].index('"Send"') < lines[n["id"]][0].index('"Edit"')
           and "value=start" in lines[start["id"]][0] and "value=send" not in lines[start["id"]][0]
-          and 'Reply "send"' in on_route and 'Reply "start"' in on_route and 'Reply "send"' not in off_route and "ana@example.test" not in off_route
+          and ('Reply "send"' in on_route or "Send: I will send" in on_route) and ('Reply "start"' in on_route or "Start: I will" in on_route) and 'Reply "send"' not in off_route and "ana@example.test" not in off_route
           and denied["code"] == "permission_denied" and got["ok"] and got["result"]["result"] == "approved"
           and got["result"]["to"] == ["ana@example.test"] and again["code"] == "invalid_argument",
           {"owner": owner["kind"], "cron": cron["kind"], "hint": hint, "denied": denied, "got": got, "again": again})

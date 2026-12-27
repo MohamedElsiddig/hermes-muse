@@ -626,7 +626,7 @@ def part_v07_drafts(base):
           and deck.state(a, clock[0]) == "ready" and "prompt" not in card(a), card(a))
     text = notifier.message([a])
     check("v07 F14 the text route says what send does, to whom, for how long; off a private route the line and addresses stay out",
-          'Reply "send" and I will send this draft by email to ana@example.test, exactly as written, once' in text and '"edit"' in text
+          'Send: I will send this draft by email to ana@example.test, exactly as written, once' in text and "Edit changes it" in text
           and "ana@example.test" not in notifier.message([a], deck=False) and 'Reply "send"' not in notifier.message([a], deck=False), text)
     out, stranger = offer("Stranger", to=("ana@example.test",), result={**prepared, "send": {**send, "to": ["mallory@evil.test"]}})
     out2, partial = offer("Partial", result={**prepared, "send": {**send, "to": ["ana@example.test", "mallory@evil.test"]}})
@@ -951,7 +951,7 @@ def part_v07_drafts(base):
     # -- no regression: Start cards ------------------------------------------------------------
     s1 = sent("Trip", result={**prepared}, start="Draft a short summary of the thread")
     check("v07 F14 a Start card is unchanged: prompt only, its line, start returns the instruction once, hide and undo as before",
-          set(card(s1)) == {"prompt"} and 'Reply "start" and I will: Draft a short summary of the thread' in notifier.message([s1])
+          set(card(s1)) == {"prompt"} and 'Start: I will Draft a short summary of the thread' in notifier.message([s1])
           and chat(s1, "start")["result"] == "started" and refused(lambda: chat(s1, "start")), card(s1))
     return k
 
