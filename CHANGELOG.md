@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.35 — Every setting on the Settings page, including card delivery (2026-12-27)
+
 - Every preference on the Settings page (feat): the Dashboard now edits all stored preference fields. New: `native_ui` (switch Show Muse messages as cards: on = cards in Bot Chat, silent on the phone; off = a chat reply from your assistant, which sends a phone notification; turning it off applies at the next delivery run and ends the worker on its next 30 s poll, turning it on starts it on your next chat message), `proactive`, `weather_context`, `goal_dormant_days` and `goal_fade_days` (in Advanced; blank turns the question or the closing off), and a collapsed Advanced group with `shadow`, `editions`, `edition_editor`, `recheck`, `lookback`, `ingest` (needs a plugin or gateway reload), `usage_probe`, `deliver` (blank keeps the job's route) and `fade_question` (placeholders checked on both paths). `weather_context` now has a default (false) and is validated as a boolean. Only the `notes` body and the actions `pause_jobs` and `reset_learning` stay chat-only. No new route: still `PUT /preferences` with the host token.
 
 # 1.0.34 — Different tasks don't rest each other, no cancelled-goal deadlines in the Planner, 269 brand logos (2026-12-27)
