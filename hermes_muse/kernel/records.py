@@ -3,7 +3,7 @@ feedback, forget, Feed items and their files. surface maps tool arguments to the
 written only in kernel/ (goals, watches and notices live in their own modules)."""
 from ..content_io import DomainError, Files, revision
 from ..locks import file_lock
-from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, offers, packs, recheck, replies, routines, subscriptions, suggestions, touch, wins
+from . import artifacts, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, followups, lookback, loops, maintenance, meetings, notifier, offers, packs, recheck, replies, reviews, routines, subscriptions, suggestions, touch, wins
 from .common import D, one, patch
 from .store import keys, title_key
 
@@ -69,6 +69,14 @@ def feedback(k, e, value, note="", *, now, choice=None, session_id=None):
         return {"result": "recorded", "id": e["id"], "state": row["state"]}
     if e["kind"] == "meeting":
         return meetings.mark(k, e, value, now)
+    if e["kind"] == "dated":
+        if value not in ("useful", "not_useful", "stop"):
+            raise ValueError("value must be useful (handled), not_useful or stop (not relevant) for a dated item")
+        verb = "done" if value == "useful" else "drop"
+        if (e["payload"].get("handled") or {}).get("verb") == verb:
+            return {"result": "unchanged", "id": e["id"], "state": e["state"]}
+        dated.act(k, e["id"], verb, now)
+        return {"result": "recorded", "id": e["id"], "state": e["state"], "verb": verb}
     if e["kind"] == "open_loop":
         if value not in ("useful", "not_useful", "stop"):
             raise ValueError("value must be useful (it is done), not_useful or stop (drop it) for an open loop")

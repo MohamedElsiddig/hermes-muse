@@ -170,3 +170,19 @@ def undo(k, ref, now):
     if not touch.on(k, "decision_review"):
         raise ValueError("there is no such decision to review")
     return touch.revert(k, META, SUB, touch.hash_of(ref), now)
+
+
+VERBS = {"useful": "done", "not_useful": "snooze", "stop": "drop"}
+
+
+def respond(k, ref, value, now):
+    """feedback(kind=review): useful = still right, not_useful = revisit it (asked again in SNOOZE_DAYS), stop = stop asking. `ref` is the Follow-ups ref
+    (`decision:<h>`, the prefix may be left off). The same writer as a numbered reply; the same answer again is `unchanged`."""
+    if value not in VERBS:
+        raise ValueError("value must be useful (still right), not_useful (revisit it later) or stop (stop asking) for kind=review")
+    ref = ref if str(ref).startswith("decision:") else f"decision:{ref}"
+    row = touch.rows_of(k, META, SUB).get(touch.hash_of(ref)) or {}
+    if {"useful": bool(row.get("done_at")), "stop": bool(row.get("stopped")), "not_useful": (row.get("snooze_until") or 0) > now}[value]:
+        return {"result": "unchanged", "id": ref}
+    done = act(k, ref, VERBS[value], now)
+    return {"result": "recorded", "id": ref, "verb": VERBS[value], "title": done["title"], **({"until": done["until"]} if done.get("until") else {})}
