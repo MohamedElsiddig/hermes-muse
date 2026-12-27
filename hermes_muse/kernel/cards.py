@@ -97,6 +97,16 @@ def asks(store, p):
     return [o["label"] for o in _offered(store, p) if o["body"].get("action") not in dict(RATINGS)]
 
 
+ASK_TOOL_CHOICES, ASK_TOOL_LABEL = (2, 3), 40  # hermes-hq-push's ask_to_act: two or three choices of at most 40 characters
+
+
+def chat_choices(store, p):
+    """The labels to show as `Choices:` in a text delivery: the notice's asks when they fit a tap card (2-3, each short), else none and the
+    model asks in plain words or with clarify, which takes any number."""
+    labels = asks(store, p)
+    return labels if len(labels) in ASK_TOOL_CHOICES and all(len(label) <= ASK_TOOL_LABEL for label in labels) else []
+
+
 def _deck(e, now):
     """Hide while a Start card is ready (a draft card says "Don't send") and Undo for ten minutes after it; Start and Send
     are the user's own chat turn: a press is not a turn, so there is no Send button."""

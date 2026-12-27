@@ -200,18 +200,21 @@ ASKED, ASKED_AGE, ASKED_TIMES = "open_ask_shown", 3 * D, 2  # a delivered questi
 
 
 def open_asks(k, now):
-    """The question notices delivered as text (kernel.native.to_chat: no client drew card buttons, and a delivery turn cannot ask with
-    clarify) that are still unanswered, at most PER_MESSAGE, each counted so it is raised at most ASKED_TIMES more times."""
-    rows = [e for e in k.store.query("notice", state="sent", since=now - ASKED_AGE)
-            if e["payload"].get("chat_ask") and e["payload"].get("kind") == "ask" and not e["payload"].get("answer")
-            and not e["payload"].get("forgotten") and not notifier.replaced(k.store, e)]
+    """The question notices (kind=ask) delivered as text and still unanswered, at most PER_MESSAGE, that have been raised fewer than
+    ASKED_TIMES times. Reads only: `asked` counts the ones the hook really put in a turn."""
+    seen = k.store.meta(ASKED) or {}
+    return [e for e in k.store.query("notice", state="sent", since=now - ASKED_AGE)
+            if e["payload"].get("kind") == "ask" and not e["payload"].get("ui_claim") and not e["payload"].get("answer")
+            and not e["payload"].get("forgotten") and seen.get(e["id"], 0) < ASKED_TIMES and not notifier.replaced(k.store, e)][:notifier.PER_MESSAGE]
+
+
+def asked(k, ids):
+    """Count one raising of each of these questions."""
     with k.store.atomic(wait=recheck.HOOK_WAIT):
-        seen = {i: n for i, n in (k.store.meta(ASKED) or {}).items() if k.store.get(i) and n}
-        rows = [e for e in rows if seen.get(e["id"], 0) < ASKED_TIMES][:notifier.PER_MESSAGE]
-        if rows:
-            seen.update({e["id"]: seen.get(e["id"], 0) + 1 for e in rows})
-            k.store.set_meta(ASKED, dict(list(seen.items())[-OFFER_MAX:]))
-    return rows
+        seen = {i: n for i, n in (k.store.meta(ASKED) or {}).items() if k.store.get(i)}
+        for i in ids:
+            seen[i] = seen.get(i, 0) + 1
+        k.store.set_meta(ASKED, dict(list(seen.items())[-OFFER_MAX:]))
 
 
 def reply_line(k, message, history, now):
@@ -524,26 +527,42 @@ def subscription_offer(k, session_id, message, history, now, taken=()):
     return SUB_OFFER
 
 
-ITEMS, ITEMS_TTL, ITEMS_KEEP, ITEMS_MAX = "subscription_items", D, 20, 12  # a tap may come hours after the question (ask_to_act has no time limit)
+ITEMS, ITEMS_TTL, ITEMS_KEEP, ITEMS_MAX = "subscription_items", 2 * H, 20, 12  # shortcut: an ask_to_act tap later than this finds no offer, so the assistant offers again
 
 
-def offer_item(k, session_id, ref, p, now):
+def offer_item(k, session_id, ref, turn, p, now):
     """Record one subscription read from the image at `ref` in this conversation's offer (meta, no image text: a short redacted name,
-    minor-unit amount and currency); the user's yes to the listing lets subscription_create save exactly these. Returns the count."""
+    minor-unit amount and currency) and the ref of the user's latest message `turn`; a new preview forgets an earlier confirmation. The user's yes
+    to the listing, shown by a later message of theirs or a clarify they answered (`confirmed`), lets subscription_create save exactly these."""
     item = {"n": " ".join(redact(p["name"]).split())[:subscriptions.NAME_MAX], "a": p["amount_minor"], "c": p["currency"]}
     with k.store.atomic(wait=recheck.HOOK_WAIT):
         seen = {r: v for r, v in (k.store.meta(ITEMS) or {}).items() if now - v["at"] < ITEMS_TTL}
         row = seen.get(ref) or {"session": session_id, "items": []}
         row["items"] = [i for i in row["items"] if _name(i["n"]) != _name(item["n"])][-(ITEMS_MAX - 1):] + [item]
-        seen[ref] = {**row, "at": now}
+        seen[ref] = {**row, "at": now, "turn": turn, "asked": None}
         k.store.set_meta(ITEMS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-ITEMS_KEEP:]))
     return len(row["items"])
 
 
 def offered_items(k, session_id, now):
-    """The items previewed for the newest image offer of this conversation (within ITEMS_TTL), else None."""
+    """The newest image offer of this conversation within ITEMS_TTL: {items, turn, asked}, else None."""
     rows = [v for v in (k.store.meta(ITEMS) or {}).values() if v["session"] == session_id and 0 <= now - v["at"] < ITEMS_TTL]
-    return max(rows, key=lambda v: v["at"])["items"] if rows else None
+    return max(reversed(rows), key=lambda v: v["at"]) if rows else None  # a tie: the one stored last
+
+
+def confirmed(offer, live_ref):
+    """Whether the user can have answered the listing: a message of theirs came after the preview turn, or a clarify they answered did.
+    shortcut: turn order, not the tap itself, is what is checked; an ask_to_act tap is a later message, so it counts."""
+    return bool(offer["asked"] or live_ref and live_ref != offer["turn"])
+
+
+def item_asked(k, session_id, now):
+    """A clarify answered in this conversation after its newest preview: that answer may be the user's yes."""
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        rows = {r: v for r, v in (k.store.meta(ITEMS) or {}).items() if v["session"] == session_id and 0 <= now - v["at"] < ITEMS_TTL}
+        if rows:
+            ref = max(reversed(list(rows)), key=lambda r: rows[r]["at"])
+            k.store.set_meta(ITEMS, {**k.store.meta(ITEMS), ref: {**rows[ref], "asked": now}})
 
 
 def listed(items, p):
@@ -637,10 +656,12 @@ def expire(k, now):
 
 
 def forget(store):
-    """Any forget empties the queue: a sentence cannot be traced to what was forgotten, and it lives three days."""
+    """Any forget empties the queue and the image previews: a sentence cannot be traced to what was forgotten, and it lives three days."""
     with store.atomic():
         if store.meta(META):
             store.set_meta(META, [])
+        if store.meta(ITEMS):  # a forgotten subscription cannot be saved again from an old preview
+            store.set_meta(ITEMS, None)
 
 
 # -- first-run setup (R10): one [Muse setup] line on a fresh profile's first user turn, answered in chat -------------------

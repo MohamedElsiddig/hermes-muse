@@ -10,7 +10,7 @@ NOON = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
 
 
 def part_v0133_chat(base):
-    from hermes_muse.kernel import cards, commitments, native
+    from hermes_muse.kernel import cards, commitments, companion, native
     from hermes_muse.ui import Bridge
 
     class Surfaces:
@@ -50,8 +50,8 @@ def part_v0133_chat(base):
     ask, news = draft(k, 1, kind="ask", options=["Merge", "Wait"]), draft(k, 2)
     asyncio.run(bridge.step())
     a, n = k.store.get(ask), k.store.get(news)
-    check("1.0.33 chat: an ask with options is left to muse-deliver (flagged with its labels, no card); news is still a card",
-          a["payload"]["chat_ask"] and a["payload"]["choices"] == ["Merge", "Wait"] and a["state"] == "scheduled"
+    check("1.0.33 chat: an ask with options is left to muse-deliver (flagged, no card); news is still a card",
+          a["payload"]["chat_ask"] and a["state"] == "scheduled"
           and len(ui.posted) == 1 and ui.posted[0]["text"].startswith("Item 2") and n["state"] == "sent" and "chat_ask" not in n["payload"], (a, ui.posted))
     check("1.0.33 chat: muse-deliver is woken for a due one", host.woken == ["job-deliver"], host.woken)
     text = run_deliver(k, host)
@@ -63,13 +63,20 @@ def part_v0133_chat(base):
         host.receipts.setdefault(execution, {"status": "sent", "outcome": "delivered"})
     k.tick()
     h = hooks.Hooks(k)
-    lines = [h.open_ask_hint(NOON, []) for _ in range(3)]
+    lines = [h.open_ask_hint({"user_message": "hello"}, NOON, []) for _ in range(3)]
     check("1.0.33 chat: a delivered question still open is put to the user with clarify in their next own turns, twice at most, with its own options",
           k.store.get(ask)["state"] == "sent" and all("Merge" in lines[i][0] and "clarify" in lines[i][0] and "[Muse open question]" in lines[i][0] for i in (0, 1))
           and lines[2] == [], lines)
     k.store.set_meta("open_ask_shown", None)
+    tap = {"user_message": "[Hermes HQ ask a-1a2b3c4d: 1]\nMerge?"}
+    check("1.0.33 chat: a tap is the answer: no open-question line and nothing counted", h.open_ask_hint(tap, NOON, []) == [] and k.store.meta("open_ask_shown") is None, None)
+    full = ["x" * (companion.BUDGET - 10)]
+    check("1.0.33 chat: a line the budget drops does not spend one of the two raisings",
+          h.open_ask_hint({"user_message": "hi"}, NOON, full) == [] and k.store.meta("open_ask_shown") is None
+          and len(h.open_ask_hint({"user_message": "hi"}, NOON, [])) == 1, k.store.meta("open_ask_shown"))
+    k.store.set_meta("open_ask_shown", None)
     patch(k.store, ask, payload={"answer": {"choice": "Merge", "note": None, "at": NOON}}, now=NOON, reason="test")
-    check("1.0.33 chat: an answered question is not raised again", h.open_ask_hint(NOON, []) == [], None)
+    check("1.0.33 chat: an answered question is not raised again", h.open_ask_hint({"user_message": "hi"}, NOON, []) == [], None)
 
     # -- code notices: a reminder's Done/Drop and a suggestion's Yes/No, never only ratings ---------------------------------
     k, host, ui, bridge = world("code", False)
@@ -80,8 +87,9 @@ def part_v0133_chat(base):
           cards.asks(k.store, reminder["payload"]) == ["Done", "Drop"] and cards.asks(k.store, k.store.get(draft(k, 3))["payload"]) == [], cid)
     asyncio.run(bridge.step())
     flagged = k.store.get(reminder["id"])["payload"]
-    check("1.0.33 chat: the reminder is flagged for text with its two choices, no card posted for it",
-          flagged["chat_ask"] and flagged["choices"] == ["Done", "Drop"] and all("Call the vet" not in c["text"] for c in ui.posted), ui.posted)
+    said = run_deliver(k, host)
+    check("1.0.33 chat: the reminder is flagged for text, no card posted for it, and its delivery names the two choices",
+          flagged["chat_ask"] and all("Call the vet" not in c["text"] for c in ui.posted) and said.endswith("Choices: Done \u00b7 Drop"), said)
 
     # -- with a Desktop client connected, or when Hermes cannot say, nothing changes ----------------------------------------------------
     k, host, ui, bridge = world("without", True)
@@ -109,6 +117,23 @@ def part_v0133_chat(base):
           buttons([{"kind": "desktop"}, {"kind": "phone"}]) is True and buttons([{"kind": "phone"}, {"kind": None}]) is False
           and buttons([]) is False and buttons(OSError("no gateway")) is None, None)
 
+    # -- native_ui off: the same text delivery carries the choices; choices that do not fit a tap card are left out ------------------
+    (base / "off").mkdir()
+    host = FakeHost(lambda: NOON)
+    k = Kernel(make_home(base / "off", {"native_ui": False, "ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
+    cases = (("fits", ["Merge", "Wait"]), ("four", ["One", "Two", "Three", "Four"]), ("long", ["Yes please do that now", "A" * 41]))
+    for number, (label, options) in enumerate(cases, 1):
+        n = draft(k, number, kind="ask", options=options)
+        text = run_deliver(k, host)
+        check(f"1.0.33 chat: native_ui off, {label} options: the Choices line only when 2-3 choices of at most 40 characters",
+              ("Choices: Merge \u00b7 Wait" in text) == (label == "fits") and (label == "fits" or "Choices:" not in text), text)
+        for execution in host.delivered:
+            host.receipts.setdefault(execution, {"status": "sent", "outcome": "delivered"})
+        k.tick()
+        check(f"1.0.33 chat: the {label} ask is raised again in the user's next turn, with or without the line (clarify takes any number)",
+              [e["id"] for e in companion.open_asks(k, NOON)] == [n], [e["id"] for e in companion.open_asks(k, NOON)])
+        patch(k.store, n, payload={"answer": {"choice": "x", "note": None, "at": NOON}}, now=NOON, reason="test")  # a model question waits for the open one
+
     # -- the tap is the user's own message ---------------------------------------------------------------------------------
     tap = "[Hermes HQ ask a-1a2b3c4d: 1]\nQuestion: Call the vet?\nThen: mark it done"
     check("1.0.33 tap: a tap line is not machinery, so the user's caller kind holds",
@@ -134,7 +159,8 @@ def part_v0133_screenshot(base):
     (base / "w").mkdir()
     clock = [NOON]
     host = FakeHost(lambda: clock[0])
-    host.sessions.live_turn = lambda sid: {"ref": f"{sid}:7", "text": "", "image": True, "machinery": False}
+    turn = [7]  # the user's latest message id in the conversation
+    host.sessions.live_turn = lambda sid: {"ref": f"{sid}:{turn[0]}", "text": "", "image": True, "machinery": False}
     host.sessions.recent_image = lambda sid, since: None
     k = Kernel(make_home(base / "w", {"subscriptions": True, "start_hour": 0, "end_hour": 24}), adapter=host, clock=lambda: clock[0])
     ui, who = surface.Surface(k), {"kind": "user", "session_id": "shot"}
@@ -160,7 +186,13 @@ def part_v0133_screenshot(base):
           len(stored) == 1 and {i["n"] for v in stored.values() for i in v["items"]} == {n for n, _ in items}
           and all(set(i) == {"n", "a", "c"} for v in stored.values() for i in v["items"]), stored)
 
-    # add all: every offered item saves, with no quote kept
+    # the same turn that previewed cannot save: the user has not answered yet
+    same = call("Netflix", "15.49")
+    check("1.0.33 shot: a save in the turn that previewed is refused and says to ask first", not same["ok"] and "same turn" in same["error"]
+          and not k.store.query("subscription"), same)
+
+    # add all: after the user's next message every offered item saves, with no quote kept
+    turn[0] = 8
     done = [call(n, a) for n, a in items[:4]]
     rows = k.store.query("subscription")
     check("1.0.33 shot: after the tap each offered item saves once with quote 'image' (several calls, one image offer)",
@@ -180,13 +212,36 @@ def part_v0133_screenshot(base):
     pick = [call(n, a) for n, a in items[4:5]]
     check("1.0.33 shot: pick some: a later chosen item from the same offer still saves", pick[0]["ok"] and len(k.store.query("subscription")) == 5, pick)
 
-    # the offer lasts a day, belongs to its conversation, and a text message is no image
+    # a new preview forgets the earlier confirmation; a clarify the user answered counts as one, a cancelled one does not
+    turn[0] = 9
+    call("Zed", "1.00", preview=True)
+    host.caller = lambda session_id="", **kw: "user"
+    h = hooks.Hooks(k, clock=lambda: clock[0])
+    h.clarified({"questions": [{"question": "Add all?", "choices": ["None", "Add all"]}]}, json.dumps({"responses": [{"status": "cancelled"}]}), "shot", {"platform": "desktop"})
+    cancelled = call("Zed", "1.00")
+    h.clarified({"questions": [{"question": "Add all?", "choices": ["None", "Add all"]}]}, json.dumps({"responses": [{"status": "answered", "user_response": "Add all"}]}), "shot", {"platform": "desktop"})
+    answered = call("Zed", "1.00")
+    check("1.0.33 shot: in one turn a cancelled clarify confirms nothing, an answered one does (the tap is not read, turn order is)",
+          not cancelled["ok"] and "same turn" in cancelled["error"] and answered["ok"] and answered["result"]["result"] == "created", [cancelled, answered])
+
+    # forgetting anything drops the previews, so a forgotten subscription cannot be saved from an old one
+    from hermes_muse.kernel import records
+    call("Quux", "3.00", preview=True)
+    check("1.0.33 shot: a preview is on record", bool(k.store.meta("subscription_items")), None)
+    records.forget(k, k.store.query("subscription")[0], now=clock[0])
+    revived = call("Quux", "3.00")
+    check("1.0.33 shot: forget clears the previews and a save from one is refused", not k.store.meta("subscription_items") and not revived["ok"], revived)
+
+    # the offer lasts two hours, belongs to its conversation, and a text message is no image
     other = ui.handle("muse_manage", {"action": "subscription_create", "data": {"name": "Hulu", "amount": "7.99", "interval_count": 1,
                       "interval_unit": "month", "next_date": "2026-12-01", "quote": "image"}}, {"kind": "user", "session_id": "elsewhere"})
-    clock[0] += 2 * D
+    turn[0] = 12
+    call("News", "5.00", preview=True)
+    turn[0] = 13
+    clock[0] += 3 * H
     late = call("News", "5.00")
     host.sessions.live_turn = lambda sid: {"ref": f"{sid}:8", "text": "hello", "image": False, "machinery": False}
     plain = call("Zed", "1.00", preview=True)
-    check("1.0.33 shot: another conversation, an offer older than a day, and a preview with no image are all refused",
+    check("1.0.33 shot: another conversation, an offer older than two hours, and a preview with no image are all refused",
           not other["ok"] and not late["ok"] and "preview=true" in late["error"] and not plain["ok"] and plain.get("field") == "data.preview", [other, late, plain])
     return k

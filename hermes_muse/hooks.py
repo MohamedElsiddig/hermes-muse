@@ -28,7 +28,7 @@ from datetime import datetime
 from . import health
 from .host import ingress
 from .host.cron import key_of
-from .host.sessions import job_of_task, memory_result, redact, run_of
+from .host.sessions import TAP, job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
 from .kernel import cards, commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, subscriptions, suggestions, upkeep
 from .kernel import usage as kernel_usage
@@ -381,8 +381,6 @@ class Hooks:
         lines = [line for line in lines if line]
         numbered = self.numbered_hint(kwargs, now)  # a numbered reply is acted on; the reply buttons would only repeat it
         lines += numbered or self.reply_hint(kwargs, now, lines)
-        if not any(line.startswith("[Muse reply buttons]") for line in lines):  # that line already asks about the delivery just answered
-            lines += self.open_ask_hint(now, lines)
         lines += self.setup_hint(session_id, kwargs, now, lines)
         # the reminder offer has the room before the open-commitments line: with an offer that line shrinks to its rows
         short = self.commitment_hint(now, short=True)
@@ -390,8 +388,12 @@ class Hooks:
         if offer and commit:
             lines[lines.index(commit)] = short
         lines += offer
+        asking = offer
         if not offer:  # one clarify per turn: the reminder offer has the message first, then the subscription, then the goal check
-            lines += self.subscription_offer_hint(session_id, kwargs, now, lines) or self.goal_done_hint(session_id, kwargs, now, lines)
+            asking = self.subscription_offer_hint(session_id, kwargs, now, lines) or self.goal_done_hint(session_id, kwargs, now, lines)
+            lines += asking
+        if not asking and not any(line.startswith("[Muse reply buttons]") for line in lines):  # last: the open question that has waited
+            lines += self.open_ask_hint(kwargs, now, lines)
         lines += self.companion_hint(kwargs, now, lines, session_id)
         return {"context": "\n".join(lines)} if lines else None
 
@@ -423,15 +425,20 @@ class Hooks:
             log.warning("Muse reply buttons skipped: %s", type(exc).__name__)
             return []
 
-    def open_ask_hint(self, now, taken):
+    def open_ask_hint(self, turn, now, taken):
         """Choices for a question delivered as text and still open (companion.open_asks): clarify works in the user's own turn, not in
-        the delivery turn that showed it. Raised at most twice per question; a failure costs this line."""
+        the delivery turn that showed it. Counted (at most twice per question) only when the line is really added; not on a tap, which
+        is the answer; a failure costs this line."""
         try:
-            if migrating(self.k.home):
+            if migrating(self.k.home) or TAP.match(str(turn.get("user_message") or "")):
                 return []
-            items = [reply_item(self.k.store, e, now) for e in companion.open_asks(self.k, now)]
-            line = OPEN_ASK_HEAD + " ".join(f"({n}) {i}" for n, i in enumerate((i for i in items if i), 1))
-            return [line] if any(items) and len("\n".join(taken)) + len(line) < companion.BUDGET else []
+            rows = [(e, reply_item(self.k.store, e, now)) for e in companion.open_asks(self.k, now)]
+            rows = [(e, i) for e, i in rows if i]
+            line = OPEN_ASK_HEAD + " ".join(f"({n}) {i}" for n, (_, i) in enumerate(rows, 1))
+            if not rows or len("\n".join(taken)) + len(line) >= companion.BUDGET:
+                return []
+            companion.asked(self.k, [e["id"] for e, _ in rows])
+            return [line]
         except Exception as exc:
             log.warning("Muse open question skipped: %s", type(exc).__name__)
             return []
@@ -656,6 +663,8 @@ class Hooks:
             asked = (args or {}).get("questions")
             found = json.loads(result) if isinstance(result, str) else result
             now = self.clock()
+            if any(r.get("status") == "answered" for r in found["responses"]):
+                companion.item_asked(self.k, session_id, now)  # the user may just have said yes to a listed subscription offer
             drafts = {e["id"]: e["payload"]["card"]["draft"] for e in deck.live(self.k.store, now) if "draft" in e["payload"]["card"]}
             for q, r in zip(asked if isinstance(asked, list) else (), found["responses"]):
                 if r.get("status") == "answered" and str(r.get("user_response") or "").strip().casefold() == "send":

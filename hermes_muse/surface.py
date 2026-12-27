@@ -707,8 +707,8 @@ class Surface:
         """quote 'image': what the user said yes to is the listing shown for the image they sent, so the subscription must be one of
         its previewed items (name and amount); an image offered the older way (one item, no preview) still saves once, as before."""
         now = self.now()
-        items = companion.offered_items(self.k, call.get("session_id"), now)
-        if items is None:
+        offer = companion.offered_items(self.k, call.get("session_id"), now)
+        if offer is None:
             try:
                 if self.own_turn(call, "image", "quote", anchor=True).get("quote") is None:
                     return
@@ -716,7 +716,11 @@ class Surface:
                 if exc.code != "invalid_argument":
                     raise
             raise bad("data.quote", self.NO_OFFER)
-        if not companion.listed(items, self.sub_fields(d, now)):
+        live = self.k.adapter.sessions.live_turn(call.get("session_id"))
+        if not companion.confirmed(offer, live and live.get("ref")):
+            raise bad("data.quote", "was previewed in this same turn and the user has not answered the question yet: ask it now with buttons "
+                      "and save only after their answer (their next message or an answered clarify)")
+        if not companion.listed(offer["items"], self.sub_fields(d, now)):
             raise bad("data.name", "and amount were not in the offer the user saw: save only the items you previewed, with the same name and amount")
 
     def subscription_preview(self, d, call, now):
@@ -733,7 +737,7 @@ class Surface:
         if not pic:
             raise bad("data.preview", "needs an image the user sent in this chat; otherwise ask them for the price and use their own words as quote")
         p = self.sub_fields(d, now)
-        count = companion.offer_item(self.k, sid, pic["ref"], p, now)
+        count = companion.offer_item(self.k, sid, pic["ref"], turn and turn.get("ref"), p, now)
         today = subscriptions.today_of(self.k, now)
         facts = subscriptions.facts({**p, "anchor_day": subscriptions._anchor_day(p["anchor"], None)}, today)
         return {"result": "offered", "items": count, "already_tracked": bool(self.tracked(p["name"])),

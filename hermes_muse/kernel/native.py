@@ -49,15 +49,15 @@ def holds(store, prefs, job, now):
 def to_chat(k, job, now, buttons):
     """A notice that waits for an answer goes out as text when no connected client draws card buttons (`buttons` False; None, unknown,
     keeps cards): a card is plain text there and the model never replies to one, while the main session answers a delivery. Marks
-    them `chat_ask` with the labels the delivery line shows; muse-deliver sends them (the worker skips them) and is woken for a due one."""
+    them `chat_ask`; muse-deliver sends them (the worker skips them) and is woken for a due one. The `Choices:` line is set when it claims them."""
     if buttons is not False:
         return
     due = False
     for e in k.store.query("notice", state=("drafted", "scheduled")):  # claim schedules a drafted one and may take it in the same call
         p = e["payload"]
-        if p.get("chat_ask") or p.get("text_only") or not (labels := cards.asks(k.store, p)):
+        if p.get("chat_ask") or p.get("text_only") or not cards.asks(k.store, p):
             continue
-        patch(k.store, e["id"], expect=(e["state"],), reason="native:chat_ask", now=now, payload={"chat_ask": True, "choices": labels})
+        patch(k.store, e["id"], expect=(e["state"],), reason="native:chat_ask", now=now, payload={"chat_ask": True})
         due = due or e["state"] == "scheduled" and (p.get("next_eligible") or 0) <= now
     if due:
         k.adapter.cron.wake(job["id"])

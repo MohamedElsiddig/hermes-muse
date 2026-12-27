@@ -291,7 +291,7 @@ def text_of(p):
 
 def render(p):
     sources = [s for s in p.get("sources") or [] if s][:5]
-    choices = [c for c in p.get("choices") or [] if c] if p.get("chat_ask") else []
+    choices = [c for c in p.get("choices") or [] if c]  # set only when claimed for a text delivery
     return (text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "")
             + ("\n\nChoices: " + " \u00b7 ".join(choices) if len(choices) > 1 else ""))
 
@@ -678,7 +678,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
     message, and another model question waits while an earlier one is unanswered and open.
     `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt, as the id of
     the conversation they go to. `message` (a dict, empty at first) claims one notice per call for the same message."""
-    from . import artifacts, day, editions, native as ui, pacing, recheck, touch
+    from . import artifacts, cards, day, editions, native as ui, pacing, recheck, touch
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -796,7 +796,9 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                          "text": text_of(p)[:TEXT_MAX - len(artifacts.UNVERIFIED)] + artifacts.UNVERIFIED}
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
             if native:
-                extra.update(ui_claim=now, ui_chat=native, ui_card=2, expires_at=e["deadline"])
+                extra.update(ui_claim=now, ui_chat=native, ui_card=2, expires_at=e["deadline"], choices=None)
+            elif choices := cards.chat_choices(store, p):  # text delivery: the question carries its choices, whichever sender routed it
+                extra["choices"] = choices
             if hint and not claimed:
                 extra["reply_hint"] = True
             if not pacing.exempt(p) and priority == "urgent" and not p.get("borrowed"):  # a retry does not borrow again
