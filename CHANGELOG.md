@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.25 — People nudges that learn your rhythm (2026-12-27)
+
 - People nudges (feat, owner decisions Q7, D4, Q9, Q12): the `keep_in_touch` note now learns each person's usual rhythm from your own messages (a person page with no `Cadence:` line and at least 4 different days of mentions in 6 months: twice the median gap, 21 to 180 days, worked out on the fly, nothing but counts stored; a `Cadence:` line still wins) and nudges when it has been much longer: "You haven't mentioned Sara in about 5 weeks — usually it's every week or so — and Sara's birthday is in 2 weeks (Thu 12 Nov). Want a reminder to reach out on Saturday at 10 AM?" with [Remind me Sat 10 AM] [We talked recently] [Not now]. A birthday within 14 days ranks the person first; learned-rhythm notes are at most one a week and the page then rests for its whole rhythm; Follow-ups still list only pages with a `Cadence:` line, and the older `Cadence:` notes now carry the same question and buttons. The mention days must span at least 28 days (a trip's burst is not a rhythm). A packed day (1.0.24) holds the note until tomorrow (owner decision Q3 lists people nudges), and a held or late note is refreshed when sent so it never offers a time that has passed. Sensitive pages and pages naming hidden people are never used; forgetting a page clears its data, words and buttons. No new setting (the switch stays off by default), job, schema or action; token cost 0.
 
 # 1.0.24 — Reads the day: quieter on packed days, one nudge on quiet ones (2026-12-27)
