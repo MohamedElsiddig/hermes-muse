@@ -169,9 +169,9 @@ def part_due_soon(base):
         item = {"upstream_id": uid, "title": f"Task {n}", "ts": None}
         _, out = go(T0 + day * 24 * H, item, "send", text=f"Task {n}.", claim=f"task {n}", **awaited)
         return w.store.get(out[0]["notice"])
-    first = task_notice(1, 0, "laundry-1")
+    first = task_notice(1, 0, "parcel-1")
     mark_sent(w, first["id"], T0)
-    second = task_notice(2, 1, "laundry-2")
+    second = task_notice(2, 1, "parcel-2")
     check("DS13 a different awaited task on the same topic the next day is drafted", second["state"] == "scheduled", second["state"])
     now = T0 + 25 * H
     probe = {**first["payload"], "priority": "time_sensitive"}
