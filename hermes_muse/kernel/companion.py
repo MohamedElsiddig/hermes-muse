@@ -12,7 +12,7 @@ import json
 import re
 
 from ..host import HOST_ERROR
-from ..host.sessions import MIRROR, attachments, redact
+from ..host.sessions import MIRROR, TAP, attachments, redact
 from . import brief, claims, commitments, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, style, subscriptions
 from .common import D, H, PACE, clip, one, preferences
 from .store import keys
@@ -292,8 +292,9 @@ def offers_line(k, session_id, message, history, now, room=BUDGET):
     """The line for the first own turn after a delivered Briefing whose findings ended in offers (1.0.17), else None. It also marks the
     conversation (meta `briefing_offers`, ids and times only) so a bare yes or a clarify choice label can accept an offer for OFFER_REPLY.
     A notice with structured offers (1.0.21) lists its labels, and says nothing once the card (or chat) settled them all."""
-    found = [e for e in shown(k, message, history, now) if e["payload"].get("offers")
-             and (not e["payload"].get("offer_items") or offers.live(e["payload"], now))]
+    tap = TAP.match(message or "")  # a tap on the assistant's own offer after a Briefing or heads-up: that notice anchors a bare tap, though it carries no offers
+    found = [e for e in shown(k, message, history, now) if e["payload"].get("offers") and (not e["payload"].get("offer_items") or offers.live(e["payload"], now))
+             or tap and e["payload"].get("topic") == notifier.BRIEF_TOPIC]
     if not found or not session_id:
         return None
     labels = [i["label"] for i in offers.live(found[0]["payload"], now)]
