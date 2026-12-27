@@ -7,13 +7,19 @@ class Account(Part):
     def windows(self, provider, base_url=None):
         """{"windows": [{label, used_percent, reset_at}]}, {"unsupported": True} when Hermes has no usage source for
         this provider (not a failure), or {"error": <short cause>}. read_only: never rotates a credential to read."""
-        from agent.account_usage import fetch_account_usage
-        from agent.account_usage_cache import has_account_usage
-        if not has_account_usage(provider):
-            return {"unsupported": True}
+        import inspect
+        from agent import account_usage
         errors = []
         with self.scope():
-            found = fetch_account_usage(provider, base_url=base_url or None, read_only=True, on_error=errors.append)
+            try:  # an older Hermes has neither: unknown, so try the fetch, which then reports its own failure
+                from agent.account_usage_cache import has_account_usage
+                if not has_account_usage(provider):
+                    return {"unsupported": True}
+            except ImportError:
+                pass
+            fetch = account_usage.fetch_account_usage
+            extra = {"on_error": errors.append} if "on_error" in inspect.signature(fetch).parameters else {}
+            found = fetch(provider, base_url=base_url or None, read_only=True, **extra)
         if errors:
             return {"error": type(errors[0]).__name__}  # the class only: a message can carry a credential
         if found is None:

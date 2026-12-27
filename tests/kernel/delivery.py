@@ -304,6 +304,26 @@ def part_usage(base):
     check("S12 a provider Hermes has no usage source for is recorded as not available, with no failure and no windows",
           plain == {"at": clock[0], "available": False, "provider": "openrouter", "windows": []}, plain)
 
+    import sys
+    import types
+    from hermes_muse.host import HostAdapter
+    from hermes_muse.host.usage import Account
+    saved = {n: sys.modules.get(n) for n in ("agent", "agent.account_usage", "agent.account_usage_cache")}
+    old_fetch = types.ModuleType("agent.account_usage")  # an older Hermes: no has_account_usage, no on_error
+    old_fetch.fetch_account_usage = lambda provider, base_url=None, read_only=False: types.SimpleNamespace(
+        unavailable_reason=None, windows=[types.SimpleNamespace(label="5h", used_percent=7, reset_at=None)])
+    sys.modules.update({"agent": types.ModuleType("agent"), "agent.account_usage": old_fetch})
+    sys.modules.pop("agent.account_usage_cache", None)
+    try:
+        older = Account(HostAdapter(k.home)).windows("openrouter")
+    finally:
+        for n, m in saved.items():
+            sys.modules.pop(n, None)
+            if m:
+                sys.modules[n] = m
+    check("S12 an older Hermes without has_account_usage or on_error still reads the windows instead of a host_error",
+          older == {"windows": [{"label": "5h", "used_percent": 7, "reset_at": None}]}, older)
+
     raised, host.caller = [], lambda session_id="", **kw: "user"
     for sid in (5, b"x", ["a"]):
         try:
