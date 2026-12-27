@@ -6,7 +6,7 @@ A briefing the user asked for (daily or on demand) is built from reads:
   past its next check, or changed today;
 - `read(kind=notice)` for what Muse told the user recently or holds for later;
 - `read(kind=finding)` for open review findings;
-- `read(kind=annual_date)` for birthdays, anniversaries, renewals and deadlines the user stated;
+- `read(kind=annual_date)` for birthdays, anniversaries, renewals and deadlines the user stated (a goal's own deadline belongs to the goal, never a separate date; say it with the goal);
 - `read(kind=subscription)` for what the user pays for, with its code-made `summary` ([subscriptions](subscriptions.md));
 - `calendar_view` for the coming days.
 
@@ -18,7 +18,7 @@ source is stated as a gap, never as "all clear". A briefing reports; it does not
 With `briefing` on in preferences Muse sends one Briefing per slot, one message each: the morning one (`briefing_time`;
 null sends it once the waking hours have opened), an optional midday one (`briefing_midday`, only when something falls due
 within 4 hours) and an optional evening one about tomorrow (`briefing_evening`), on `briefing_days` (daily or weekdays). Code
-builds the text from the Store only (due and waiting goals, open questions, the numbered Follow-ups line of commitments, open loops,
+builds the text from the Store only (due and waiting goals, open questions, the numbered list ("On your list:", one follow-up a line) of commitments, open loops,
 annual dates and suggestions, a Renewals line for subscriptions renewing in the next 3 days, active assignments, and with `reply_debt` on the replies owed for 3 days or more). It is exempt from the ordinary daily budget; quiet
 hours and `blocked_topics` still apply. The Follow-ups line lets the user answer "1 done" or "2 snooze"
 ([goals](goals.md#follow-ups)); keep the numbers as written when you relay it.
@@ -28,7 +28,7 @@ The morning and evening Briefings connect the coming day and a half (the bills, 
 On a packed day (5 timed things, or 4 hours of meetings) the morning Briefing ends with one line, "Busy one today — N things on, so I'll keep the small stuff for tomorrow.", and Muse keeps only nice-to-know notices (`delight`, `connection`) for tomorrow; everything else is delivered. Do not repeat the line or promise more than that. On a light day it ends with one thing that has waited a week or more ("Quiet day today. "<title>" has been waiting 11 days.") and buttons Remind me / Not now (they only set or move a reminder; never offer to mark it done or drop it); when the user answers one in chat, use the offers line as for any Briefing offer. Never name a private or sensitive item.
 
 With `briefing_live` on (the default for a new Briefing; a user who only had the daily brief stays code-only) the
-`daily-checkin` job reads the user's live sources first and its findings follow the opener, then one line of what could not be checked ("Couldn't check: Mail (not connected)", written by code from the failing sources) and what it reported reading ("Checked: Home, Tasks"). Name sources the way the user does (their TOOLS.md headings), never `mail:work`. If it does
+`daily-checkin` job reads the user's live sources first and its findings follow the opener, then one line of what could not be checked ("I couldn't check Mail (not connected)", written by code from the failing sources) and what it reported reading ("I also checked Home and Tasks"). Name sources the way the user does (their TOOLS.md headings), never `mail:work`. If it does
 not answer in 20 minutes, or the job is off, the Store's part goes alone. Nothing needs the user: nothing is sent, unless
 `briefing_all_clear` is on. Change the times, days, slots, `briefing_live` and `briefing_all_clear` with `preferences` when the
 user asks; the old keys (`brief`, `checkin_*`, `midday_*`, `evening_*`) are read from older files until a Briefing setting is
@@ -59,3 +59,5 @@ already reads: two meetings that overlap by 5 minutes or more, three or more bac
 important meeting with less than 15 minutes free before it. These are suggestions to look at, such as "Two meetings overlap at
 14:30". Say so plainly when asked; do not offer to move anything: Muse never changes a calendar, and it keeps no locations, so it
 does not know travel time. A declined meeting is not counted. It needs a calendar source the patrol can read.
+
+A brief reads like a person: the weekday opener, one follow-up per line, each day said once. A finding that only restates a listed follow-up is dropped by code, so a live run adds what the list does not say.

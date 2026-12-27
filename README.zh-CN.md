@@ -130,7 +130,7 @@ Muse 不带连接器。patrol 只通过你的 Hermes 已有的工具读邮件、
 
 ### Briefing
 
-- **Briefing**（`briefing`，默认关）：每日简报和 check-in 合并为每个时段一条消息。早间的一条（`briefing_time`，或觉醒时段开始时）列出 Muse 记录里到期、在等和即将发生的事；可选的午间（`briefing_midday`，只在 4 小时内有事到期时）和晚间（`briefing_evening`，说明明天）随后。`briefing_live`（默认开）时，check-in job 先读你的邮件、日历和提醒，把发现直接放在开场白后（随后一行 “Couldn't check: Mail (not connected)” 写明在失败的来源，再一行 “Checked: Home, Tasks” 写它读了什么，用你的来源名而不是 id）；20 分钟内没回答就不带它发出。Manage 标签里的 **Brief me now** 立即生成一份。旧键（`brief`、`checkin_enabled` 等）在你保存 Briefing 设置前仍按新键读取。
+- **Briefing**（`briefing`，默认关）：每日简报和 check-in 合并为每个时段一条消息。早间的一条（`briefing_time`，或觉醒时段开始时）列出 Muse 记录里到期、在等和即将发生的事；可选的午间（`briefing_midday`，只在 4 小时内有事到期时）和晚间（`briefing_evening`，说明明天）随后。`briefing_live`（默认开）时，check-in job 先读你的邮件、日历和提醒，把发现直接放在开场白后（随后一行 “I couldn't check Mail (not connected)” 写明在失败的来源，再一行 “I also checked Home and Tasks” 写它读了什么（第一人称）；早间开场是 “Good morning. Here's your Thursday:”（只有星期，没有日期），待办每条一行并编号，用你的来源名而不是 id）；20 分钟内没回答就不带它发出。Manage 标签里的 **Brief me now** 立即生成一份。旧键（`brief`、`checkin_enabled` 等）在你保存 Briefing 设置前仍按新键读取。
 
 ### 助手与复盘
 
