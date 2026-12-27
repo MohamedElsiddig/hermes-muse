@@ -22,7 +22,7 @@ Judgment, by topic:
 - Conversation review findings: [review](references/review.md).
 - Feed and briefings: [Feed](references/feed.md), [briefings](references/briefings.md).
 - Project research tracks and cited briefs: [research](references/research.md).
-- How to write to the user, and answering "why did I (not) hear about this?": [communication](references/communication.md).
+- How to write to the user (as short, and in the script, they write: a `[Muse style]` line or `context.write_like`), and answering "why did I (not) hear about this?": [communication](references/communication.md).
 - What Muse does for the user, in plain words, including the background model setting: [help](references/help.md).
 
 Muse code owns the bookkeeping: signal intake watermarks, notice dedupe, quiet hours, budgets, delivery receipts,
