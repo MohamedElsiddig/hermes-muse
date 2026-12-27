@@ -38,9 +38,14 @@ def exempt(p):
     return code(p) or awaited(p)
 
 
+def nudge(p):
+    """A people nudge (kernel.touch): a code note, so no cap, gap or cooldown, but nice to know all the same."""
+    return bool(p.get("nudge")) and code(p) and p.get("priority") != "urgent"
+
+
 def nice(p):
-    """A model notice that is only nice to know: type delight or connection, not urgent, not a scheduled check-in or meeting prep."""
-    return (not exempt(p) and bool(p.get("typed")) and p.get("type") in NICE and p.get("priority") != "urgent"
+    """A notice that is only nice to know: a people nudge, or a model one of type delight or connection, not urgent, not a scheduled check-in or meeting prep."""
+    return nudge(p) or (not exempt(p) and bool(p.get("typed")) and p.get("type") in NICE and p.get("priority") != "urgent"
             and notifier.category(p) != "checkin" and p.get("meeting") != "prep")
 
 
@@ -75,8 +80,10 @@ def hold(snap, p, prefs, now, tz, *, claimed=0, opened=False, presence=False, pa
     """(reason, until) when this notice must wait, else None. `claimed`: model notices already in this message; they
     count against the cap. `opened`: one of them was not urgent, so it already passed the presence, gap and active-user
     holds for the message (an urgent one skips those and opens nothing). `packed`: today is a full day (kernel.day.load) and this is a `nice` one."""
-    if exempt(p) or p.get("priority") == "urgent":
+    if p.get("priority") == "urgent":
         return None
+    if exempt(p):  # code notices wait for nothing, but a nudge keeps a full day quiet
+        return ("busy_day", tomorrow(now, tz).timestamp()) if packed else None
     scheduled = notifier.category(p) == "checkin" or p.get("meeting") == "prep"  # counted in daily_max, but its time is fixed (the user's check-in, the meeting): no cap, reserve or gap
     cap, used = prefs["daily_max"], snap["count"] + claimed
     if cap and not scheduled:

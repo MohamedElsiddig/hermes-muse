@@ -751,8 +751,8 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 continue  # the recheck job answers, or recheck.timeouts decides
             if not pacing.code(p) and priority != "urgent" and paced >= prefs["bundle_max"]:
                 continue  # the next run gates it again; awaited work fills a bundle but is never held by the pacing below
-            if not pacing.exempt(p) or p.get("due_soon"):  # a heads-up still answers to the user's rating of its topic
-                wait = candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
+            if not pacing.exempt(p) or p.get("due_soon") or pacing.nudge(p):  # a heads-up still answers to the user's rating of its topic
+                wait = None if pacing.nudge(p) else candidates.cooling(told, p, now, rule=rule, reset=reset, own=e["id"], soft=True, lifted=lifted)
                 if not wait and not p.get("text_only"):  # one a card could not show passed pacing when it was claimed
                     packed = False
                     if pacing.nice(p):  # a full day keeps the nice-to-know for tomorrow, unless that would be past its lifetime

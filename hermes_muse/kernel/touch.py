@@ -5,19 +5,29 @@ with it off nothing here runs or is stored.
 Last contact is the newest of: the user's own private messages naming the page (searched back twice the cadence, at most 180 days),
 their "talked" tap, and the page file's last edit. Code reads no mail or calendar. Pages that are Sensitive, unreadable or name a
 hidden person are never used. State is `meta.touch[<page hash>] = {done_at, snooze_until, stopped, nudged_at, undo}`.
+People nudges (1.0.25): a page with no `Cadence:` line but at least INFER_DAYS distinct days of the user's own mentions in 180 days has a learned rhythm,
+twice the median gap between those days (21 to 180 days), computed on the fly (nothing is stored but the counts below); a `Cadence:` line always wins, and at
+most one learned-rhythm note goes out a week (`meta.touch_inferred`, an epoch). An active birthday of that person within 14 days ranks the page first and
+joins the text. The note carries buttons (offers): a reminder to reach out, "We talked recently" (a Done) and Not now. A packed day holds it for tomorrow
+(`pacing.nudge`). Follow-ups still list only the pages with a `Cadence:` line.
 shortcut: `nudged_at` rests a page for NUDGE_REST after a note so an ignored one is not repeated daily; tune it if people want a different pace."""
 import logging
+import statistics
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
+from ..calendar import local_boundary
 from ..host.sessions import redact
-from . import loops, notifier, people
-from .common import D, clip, local_day, preferences
+from . import dates, loops, notifier, offers, people
+from .common import D, H, clip, local_day, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
 
 META, SNOOZE_DAYS, NUDGE_REST, SIGNAL_DAYS, SIGNALS = "touch", 7, 7 * D, 180, 2000
 FIELDS = ("done_at", "snooze_until", "stopped")  # what a Done, Snooze or Drop changes, and Undo restores
+INFER_DAYS, INFER_MIN, INFER_MAX, INFERRED_WEEKLY, BIRTHDAY_AHEAD, INFERRED = 4, 21, 180, 7 * D, 14, "touch_inferred"
+TALKED = "We talked recently"
 NO_UNDO = "there is no change from the last 10 minutes to undo"
 
 
@@ -53,9 +63,9 @@ def rows_of(k, meta, sub):
     return data.get(sub, {}) if sub else data
 
 
-def resting(row, now):
+def resting(row, now, rest=NUDGE_REST):
     """Snoozed, stopped, answered or nudged lately: not offered again yet."""
-    return bool(row.get("stopped") or (row.get("snooze_until") or 0) > now or now - (row.get("nudged_at") or 0) < NUDGE_REST)
+    return bool(row.get("stopped") or (row.get("snooze_until") or 0) > now or now - (row.get("nudged_at") or 0) < rest)
 
 
 def hash_of(ref):
@@ -90,28 +100,56 @@ def revert(k, meta, sub, h, now):
     return edit(k, meta, sub, h, change)
 
 
-def overdue(k, now):
-    """Person pages with a cadence that are overdue, the most overdue first: {h, page, cadence, last, due, over}. Raises when the
-    people pages cannot be listed."""
-    mine = [(p, d) for p in people.pages(k) if p["kind"] == "person" and not p["private"] and (d := people.cadence(p["text"]))]
+def usual(days):
+    """Median gap in days between the distinct local days (ordinals) the user mentioned somebody, or None below INFER_DAYS days."""
+    days = sorted(set(days))
+    return statistics.median(b - a for a, b in zip(days, days[1:])) if len(days) >= INFER_DAYS else None
+
+
+def _birthdays(k, now, secret):
+    """(folded label, days ahead, date) of the active birthdays within BIRTHDAY_AHEAD days, not already Done, none naming a hidden person."""
+    today, out = datetime.fromtimestamp(now, k.tz()).date(), []
+    for e in k.store.query("annual_date", state="active"):
+        p = e["payload"]
+        occ = next((o for y in (today.year, today.year + 1) if (o := dates.occurrence(y, p["month"], p["day"])) >= today), None)
+        folded = people.fold(p.get("label") or "")
+        if p.get("kind") == "birthday" and occ and (occ - today).days <= BIRTHDAY_AHEAD and p.get("acked") != occ.year and not people.search(secret, folded):
+            out.append((folded, (occ - today).days, occ))
+    return out
+
+
+def overdue(k, now, *, learn=False):
+    """Person pages that are overdue, the most overdue first: {h, page, cadence, last, due, over, inferred, usual, birthday}. A page is on the list by
+    its `Cadence:` line, or (`learn`) by the rhythm of the user's own mentions. Raises when the people pages cannot be listed."""
+    found = people.pages(k)
+    mine = [(p, d) for p in found if p["kind"] == "person" and not p["private"] and ((d := people.cadence(p["text"])) or learn)]
     if not mine:
         return []
+    tz = k.tz()
     # shortcut: the SIGNALS newest by state_since stand for the newest by creation (a signal disposed late can rank higher), so one call
     # reads at most SIGNALS rows; upgrade to a per-tick cache in meta if that ordering ever matters.
     heard = sorted(((e["payload"]["created"], people.fold(e["payload"]["excerpt"])) for e in k.store.query("signal", since=now - SIGNAL_DAYS * D, limit=SIGNALS)
                     if e["payload"].get("excerpt") and (e["payload"].get("created") or 0) >= now - SIGNAL_DAYS * D), reverse=True)[:SIGNALS]
     saved, out = k.store.meta(META, {}), []
+    birthdays = _birthdays(k, now, people.hidden(found)) if learn else []
     for p, days in mine:
         h = keys.page_key(p["rel"])[5:]
         try:
             edited = (Path(k.home) / "muse" / p["rel"]).stat().st_mtime
         except OSError:
             continue
+        said = [at for at, folded in heard if people.search(p["names"], folded)]
+        rhythm = None
+        if not days:
+            rhythm = usual(datetime.fromtimestamp(at, tz).date().toordinal() for at in said)
+            if rhythm is None:
+                continue
+            days = min(max(round(2 * rhythm), INFER_MIN), INFER_MAX)
         since = now - min(2 * days, SIGNAL_DAYS) * D
-        said = max((at for at, folded in heard if at >= since and people.search(p["names"], folded)), default=0)
-        last = max(said, edited, (saved.get(h) or {}).get("done_at") or 0)
+        last = max(max((at for at in said if at >= since), default=0), edited, (saved.get(h) or {}).get("done_at") or 0)
         if now - last > days * D:
-            out.append({"h": h, "page": p, "cadence": days, "last": last, "due": last + days * D, "over": now - last - days * D})
+            out.append({"h": h, "page": p, "cadence": days, "last": last, "due": last + days * D, "over": now - last - days * D, "inferred": rhythm is not None,
+                        "usual": rhythm, "birthday": min(((lead, occ) for folded, lead, occ in birthdays if people.search(p["names"], folded)), default=None)})
     return sorted(out, key=lambda r: (-r["over"], r["page"]["rel"]))
 
 
@@ -123,34 +161,69 @@ def _title(r):
     return f"Keep in touch with {_name(r['page'])}"
 
 
-def _text(k, r):
-    page = r["page"]
+def _usual(days):
+    return ("most days" if days <= 2 else "every few days" if days <= 4 else "every week or so" if days <= 10 else "every couple of weeks" if days <= 19
+            else "about once a month" if days <= 45 else f"every {round(days / 30)} months or so")
+
+
+def reach_at(k, now, birthday):
+    """The time offered to reach out: the next Saturday or Sunday 10 AM at least 2 h ahead, or the birthday morning when that comes first."""
+    tz, today = k.tz(), datetime.fromtimestamp(now, k.tz()).date()
+    at = lambda d: local_boundary(datetime.combine(d, time(10)), tz).timestamp()
+    due = next(t for n in range(8) if (d := today + timedelta(days=n)).weekday() >= 5 and (t := at(d)) >= now + 2 * H)
+    return min(due, t) if birthday and (t := at(birthday[1])) >= now + 2 * H else due
+
+
+def _text(k, r, now, due):
+    page, tz, name = r["page"], k.tz(), _name(r["page"])
     visible = loops.shown(k)
     what = next((redact(e["payload"]["what"]) for e in loops.live(k) if (c := e["payload"].get("counterparty")) and people.mentions(page["names"], c)
                  and visible(e["payload"])), None)
-    return (f"It's been about {span(round((r['over'] + r['cadence'] * D) / D))} since you last mentioned {_name(page)} (you wanted every {span(r['cadence'])})."
-            + (f" Something to open with: {clip(what, 150)}." if what else ""))
+    gone, birthday = span(round((r["over"] + r["cadence"] * D) / D)), r["birthday"]
+    ahead = None if birthday is None else ("today" if birthday[0] == 0 else "tomorrow" if birthday[0] == 1 else f"in {span(birthday[0])}")
+    bday = f"{name}'s birthday is {ahead} ({birthday[1]:%a} {birthday[1].day} {birthday[1]:%b})" if birthday else ""
+    if r["inferred"]:
+        head = f"You haven't mentioned {name} in about {gone} \u2014 usually it's {_usual(r['usual'])}" + (f" \u2014 and {bday}" if bday else "") + "."
+    else:
+        head = f"It's been about {gone} since you last mentioned {name} (you wanted every {span(r['cadence'])})." + (f" {bday}." if bday else "")
+    when, day = datetime.fromtimestamp(due, tz), (datetime.fromtimestamp(due, tz).date() - datetime.fromtimestamp(now, tz).date()).days
+    return (head + (f" Something to open with: {clip(what, 150)}." if what else "")
+            + f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when)}?")
+
+
+def _items(r, now, tz, due):
+    """The buttons of the note: the reminder (labelled by code), "We talked recently" (a Done), then Not now."""
+    remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {_name(r['page'])}", "due_at": due, "timed": True}}], now, tz)
+    return [remind, {"label": TALKED, "do": "touch", "fixed": True, "args": {"page": r["h"], "verb": "done"}}, none]
 
 
 def tick(k, now):
-    """Draft the note for the most overdue page, once per local day. A page list that cannot be read leaves the day open for a retry."""
+    """Draft the note for the most overdue page (a birthday soon first), once per local day. A page list that cannot be read leaves the day open for a retry."""
     if not _on(k):
         return 0
     day = local_day(now, k.tz())
     if k.store.meta("touch_day") == day:
         return 0
     try:
-        found = overdue(k, now)
+        found = overdue(k, now, learn=True)
     except (OSError, ValueError) as exc:
         log.warning("Muse cannot keep in touch while the people pages cannot be read: %s", exc)
         return 0
     saved = k.store.meta(META, {})
     live = {ev for e in k.store.query("notice", state=("drafted", "scheduled", "sending")) for ev in e["payload"].get("evidence") or ()}
-    pick = next((r for r in found if not resting(saved.get(r["h"]) or {}, now) and f"touch:{r['h']}" not in live), None)
+    learned_ok = now - (k.store.meta(INFERRED) or 0) >= INFERRED_WEEKLY
+    found.sort(key=lambda r: (r["birthday"] is None, r["birthday"][0] if r["birthday"] else 0))  # stable: the most overdue first within each
+    # a learned rhythm rests a page for its whole cadence, a stated one for NUDGE_REST
+    pick = next((r for r in found if not resting(saved.get(r["h"]) or {}, now, r["cadence"] * D if r["inferred"] else NUDGE_REST)
+                 and f"touch:{r['h']}" not in live and (learned_ok or not r["inferred"])), None)
     if pick:
-        notifier.draft(k, text=_text(k, pick), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
-                       topic=notifier.LOOP_TOPIC, kind="tell", evidence=[f"touch:{pick['h']}"], now=now)
+        due = reach_at(k, now, pick["birthday"])
+        notifier.draft(k, text=_text(k, pick, now, due), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
+                       topic=notifier.LOOP_TOPIC, kind="tell", evidence=[f"touch:{pick['h']}"], now=now,
+                       extra={"offers": True, "offer_items": _items(pick, now, k.tz(), due), "nudge": True})
         edit(k, META, None, pick["h"], lambda row: row.update(nudged_at=now))
+        if pick["inferred"]:
+            k.store.set_meta(INFERRED, now)
     k.store.set_meta("touch_day", day)
     return int(bool(pick))
 

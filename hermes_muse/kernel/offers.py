@@ -155,6 +155,9 @@ def note(p, now, tz):
     out = []
     for t in p.get("taken") or ():
         a = items.get(t["label"], {"args": None})["args"]
+        if t["result"] == "talked":
+            out.append("Noted, I'll count that as in touch.")
+            continue
         if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
         if t["result"] == "skipped":
@@ -187,6 +190,10 @@ def take(k, notice_id, label, now):
             if not new:
                 return "unchanged"
             new.append({"label": label, "at": now, "result": "none"})
+        elif item["do"] == "touch":  # a people nudge's "We talked recently": a Done on that page (kernel.touch)
+            from . import touch
+            touch.apply(k, touch.META, None, item["args"]["page"], item["args"]["verb"], now, touch.SNOOZE_DAYS)
+            new = [{"label": label, "at": now, "result": "talked"}]
         else:
             a = {**item["args"], "due_at": tomorrow(k, now), "timed": False} if item.get("fixed") else item["args"]
             if a["due_at"] <= now:
