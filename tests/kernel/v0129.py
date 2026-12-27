@@ -68,9 +68,15 @@ def part_v0129(base):
           out2["state"] == "disposed" and "note_annual_date" not in out2 and out3["state"] == "disposed" and len(k.store.query("annual_date")) == 2, [out2, out3])
     goals.update(k, goal, {"status": "cancelled"}, by="user", now=T0)
     m4 = host.add("chat", "user", "Move the deadline of my goal to 12 January.", T0 + 1)
+    m6 = host.add("chat", "user", "The deadline of my other goal is 02-01.", T0 + 2)
     k.tick()
     out4 = intake.dispose(k, m4, "saved", annual_date={**a, "month_day": "01-12"}, now=T0 + 2)
-    check("1.0.29 intake: the goal is named in any state (a cancelled one too)", out4.get("note_annual_date_reason") == "goal_deadline" and len(k.store.query("annual_date")) == 2, out4)
+    check("1.0.29 intake: only an open goal owns its deadline: a cancelled one no longer refuses (the row is kept, and hidden as a stray)",
+          "note_annual_date" not in out4 and len(k.store.query("annual_date")) == 3, out4)
+    goals.create(k, title="Other goal", criteria="c", now=T0, by="user", session_id="s4")
+    out6 = intake.dispose(k, m6, "saved", annual_date={"label": "Other goal deadline", "month_day": "02-01", "kind": "deadline"}, now=T0 + 3)
+    check("1.0.29 intake: an active goal refuses", out6.get("note_annual_date_reason") == "goal_deadline" and out6.get("note_annual_date_goal") == "Other goal"
+          and len(k.store.query("annual_date")) == 3, out6)
 
     # -- a stray deadline row of a finished goal is neither shown nor reminded ----------------------------------------------------------------
     k, clock, host = world()
@@ -102,8 +108,8 @@ def part_v0129(base):
     out, got, refs = briefing([{"text": "Your Team sync is at 1:30 PM.", "category": "overdue", "ref": "@sync"}, {"text": "The synthetic report is ready.", "category": "goal"}])
     check("1.0.29 findings: one citing a follow-up the brief lists is dropped, the other stays; the text keeps the code part",
           refs and out["result"] == "drafted" and "Team sync" in got and "1:30" not in got and "- The synthetic report is ready." in got and "On your list:" in got, [out, got, refs])
-    out, got, refs = briefing([{"text": "Heads up: the team sync with Google Meet moved.", "category": "goal"}, {"text": "The synthetic report is ready.", "category": "goal"}])
-    check("1.0.29 findings: one sharing two meaningful words with a follow-up title is dropped too", "moved" not in got and "- The synthetic report is ready." in got, got)
+    out, got, refs = briefing([{"text": "Heads up: the team sync with Google Meet is on.", "category": "goal"}, {"text": "The synthetic report is ready.", "category": "goal"}])
+    check("1.0.29 findings: one sharing two meaningful words with a follow-up title is dropped too", "is on" not in got and "- The synthetic report is ready." in got, got)
     real = routes.gaps
     routes.gaps = lambda k, now: ["I couldn't check Mail (not connected)."]
     try:
@@ -112,7 +118,7 @@ def part_v0129(base):
         routes.gaps = real
     why = [e["payload"] for e in briefing.k.store.query("decision") if e["payload"]["reason"] == "restated"]
     check("1.0.29 findings: a failing source is still said when every finding was dropped, and the drop is in the decision log (ids only)",
-          "I couldn't check Mail (not connected)." in got and "I also checked" not in got and len(why) == 1 and why[0]["stage"] == "gate" and why[0]["subject"].startswith("notice:")
+          "I couldn't check Mail (not connected)." in got and "I also checked" not in got and len(why) == 1 and why[0]["stage"] == "gate" and why[0]["verdict"] == "duplicate" and why[0]["subject"].startswith("notice:")
           and "1:30" not in json.dumps(why), [got, why])
     check("1.0.29 findings: when every finding is dropped the brief is the code part alone, with no `I also checked` line",
           out["result"] == "drafted" and "1:30" not in got and "I also checked" not in got and got.startswith("Good morning. Here's your Thursday:\nOn your list:\n1. Team sync"), [out, got])
@@ -168,8 +174,8 @@ def part_v0129(base):
     k3, c3, h3 = world(now=day + 7 * H)
     sync = commitments.add(k3, "chat:h:1", what="Team sync with Google Meet on Friday", due_at=day + D + 10 * H, timed=True, now=day)["id"]
     f = lambda text, **kw: {"text": text, "category": "goal", **kw}  # noqa: E731
-    got = checkins.restated(k3, [f("The meet link moved"), f("Passport photo due Friday"), f("Team sync moved to 3 PM"), f("Team sync with Google Meet moved"),
+    got = checkins.restated(k3, [f("The meet link moved"), f("Passport photo due Friday"), f("Team sync moved to 3 PM"), f("Team sync with Google Meet is happening"), f("Google today tomorrow tonight"), f("Team sync with Google Meet was cancelled"),
                                  f("Something new", ref=sync)], [sync], day + 7 * H)
     check("1.0.29 findings: with a ref it is a repeat; with none only two shared words apart from date words and no new number make it one (news survives)",
-          [x["text"] for x in got] == ["The meet link moved", "Passport photo due Friday", "Team sync moved to 3 PM"], [x["text"] for x in got])
+          [x["text"] for x in got] == ["The meet link moved", "Passport photo due Friday", "Team sync moved to 3 PM", "Google today tomorrow tonight", "Team sync with Google Meet was cancelled"], [x["text"] for x in got])
     return k

@@ -312,7 +312,8 @@ def tail_lines(k, sources, now):
 
 
 DATE_WORDS = frozenset("monday tuesday wednesday thursday friday saturday sunday tues thurs sept march april june july august september october "
-                       "november december tonight reminder due".split())  # words that say when, never what: not evidence of a repeat
+                       "november december today tomorrow tonight reminder due".split())  # words that say when, never what: not evidence of a repeat
+NEWS = re.compile(r"\b(?:moved|cancel+ed|delayed|changed|rescheduled|postponed|updated|new link)\b", re.I)  # shortcut: English only; a finding saying one is news
 
 
 def _what(text):
@@ -323,7 +324,7 @@ def restated(k, findings, refs, now):
     """The findings that do not repeat a follow-up this Briefing lists (`refs`, its numbered list). One that cites a listed follow-up
     (the ref's last part, whatever prefix it was given) says it a second time and the code part says it better. One with no ref is a repeat only
     when it shares two words, apart from the words that say when, with the follow-up's own `what` and holds no number or time that the
-    follow-up lacks (a new time or amount is news). A `connection` finding is kept: it ties items of the day together (1.0.17)."""
+    follow-up lacks and says no news word (moved, cancelled, delayed...): news is never a repeat. A `connection` finding is kept: it ties items of the day together (1.0.17)."""
     rows = {}
     for r in followups.items(k, now):
         if r["ref"] in refs:
@@ -334,6 +335,8 @@ def restated(k, findings, refs, now):
     def again(f):
         if f.get("ref"):
             return f["ref"].rpartition(":")[2] in rows
+        if NEWS.search(f["text"]):
+            return False
         said, numbers = _what(f["text"]), set(re.findall(r"\d+", f["text"]))
         return any(len(said & _what(t)) >= 2 and numbers <= set(re.findall(r"\d+", t)) for t in rows.values())
     return [f for f in findings if f.get("category") == "connection" or not again(f)]
@@ -413,7 +416,7 @@ def submit(k, i, r, now):
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
                         offers=bool(findings and slot in DAY_SLOTS or found_offers), hint_rules=rules, offer_items=found_offers)
             if out["result"] == "drafted" and left:
-                candidates.record_decision(k.store, k.store.get(out["notice"]), stage="gate", reason="restated", verdict="withdrawn", now=now, tz=k.tz())
+                candidates.record_decision(k.store, k.store.get(out["notice"]), stage="gate", reason="restated", verdict="duplicate", now=now, tz=k.tz())
             if out["result"] == "drafted":
                 daymod.picked(k, picks or [], now)
             if out["result"] == "drafted" and rules:
