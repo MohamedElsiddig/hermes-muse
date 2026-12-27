@@ -143,7 +143,7 @@ def part_v0124(base):
     check("1.0.24 Briefing: Not now only records the answer; the commitment stays open", skipped == "recorded" and k.store.get(one)["state"] == "open", k.store.get(one)["state"])
     check("1.0.24 pick: only one pick in 3 days; after that the next one, never the same ref within 30 days",
           day.light_pick(k, T0 + 2 * D) is None and day.light_pick(k, T0 + 4 * D)["ref"] == two
-          and not (k.store.set_meta("light_day", {"at": 0, "refs": {two: T0}}) or day.light_pick(k, T0 + 4 * D)), None)
+          and not (k.store.set_meta("light_day", {"at": 0, "refs": {one: T0, two: T0}}) or day.light_pick(k, T0 + 4 * D)), None)
 
     # -- the pick never uses what is private, Sensitive, too young, or hidden --------------------------------------------------------------------------------------
     sensitive = next(w for w in ("Refill my prescription", "Call my therapist", "Book a doctor appointment") if claims.sensitive(w))
