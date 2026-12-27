@@ -4326,13 +4326,23 @@ test('Advanced group: every former chat-only field renders when listed and saves
   buttonIn(adv, 'Save').props.onClick();
   tree = await page.settle();
   assert.deepEqual(puts.pop(), {expected_revision: 'r3', deliver: 'telegram', fade_question: 'Still on {title}?'});
-  // a number goes with the delivery Save button
-  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '7');
+  // goal days sit in Advanced and save with its button; blank is null and the help says it turns the question off
+  const dormant = () => nodes(tree).find(n => n.tag === 'details' && /Advanced/.test(text(n)));
+  assert.match(text(nodes(tree).find(n => n.props.id === inputById(tree, 'muse-pref-goal_dormant_days').props['aria-describedby']) || dormant()), /./);
+  assert.match(text(dormant()), /Blank turns these questions off/);
+  assert.match(text(dormant()), /Blank means never close it/);
+  changeInput(inputById(tree, 'muse-pref-goal_dormant_days'), '');
+  changeInput(inputById(tree, 'muse-pref-goal_fade_days'), '7');
   tree = await page.settle();
-  const delivery = nodes(tree).find(n => n.tag === 'section' && n.props['aria-label'] === 'Proactive delivery');
-  buttonIn(delivery, 'Save').props.onClick();
+  buttonIn(dormant(), 'Save').props.onClick();
   tree = await page.settle();
-  assert.deepEqual(puts.pop(), {expected_revision: 'r4', goal_dormant_days: 7});
+  const goalPut = puts.pop();  // the mock never stores values, so the earlier text drafts ride along
+  assert.equal(goalPut.goal_dormant_days, null);
+  assert.equal(goalPut.goal_fade_days, 7);
+  assert.equal(goalPut.expected_revision, 'r4');
+  changeInput(inputById(tree, 'muse-pref-goal_fade_days'), '0');
+  tree = await page.settle();
+  assert.equal(buttonIn(dormant(), 'Save').props.disabled, true, 'out of range is refused');
   page.unmount();
 });
 
