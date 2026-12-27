@@ -20,7 +20,9 @@ CONST = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 PATH = re.compile(r"^[\w./-]+\.py$")
 FILES = re.compile(r"\.(lock|json|md|db|js|mjs|yml)$")  # file names such as `install.lock`, not code
 # Not Muse code: Hermes config keys and source paths, and read-command entry names (`fence.COMMANDS` keys).
-NOT_CODE = {"cron.allow_agent_scheduling", "cron.wrap_response", "cron/scheduler_delivery.py"}
+NOT_CODE = {"cron.allow_agent_scheduling", "cron.wrap_response", "cron/scheduler_delivery.py",
+            "tools/deferral.py", "tools/schema_sanitizer.py",  # Hermes source files
+            "MUSE_CARD_CSS"}  # a JS constant in ui/directive.js; this script only indexes Python
 NOT_CODE_PREFIX = ("google.", "himalaya.", "reminders.")
 
 
