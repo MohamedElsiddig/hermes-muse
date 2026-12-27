@@ -392,9 +392,9 @@ class Hooks:
         if not offer:  # one clarify per turn: the reminder offer has the message first, then the subscription, then the goal check
             asking = self.subscription_offer_hint(session_id, kwargs, now, lines) or self.goal_done_hint(session_id, kwargs, now, lines)
             lines += asking
-        if not asking and not any(line.startswith("[Muse reply buttons]") for line in lines):  # last: the open question that has waited
-            lines += self.open_ask_hint(kwargs, now, lines)
         lines += self.companion_hint(kwargs, now, lines, session_id)
+        if not asking and not any(line.startswith("[Muse reply buttons]") for line in lines):  # last: the open question that has waited, in what room is left
+            lines += self.open_ask_hint(kwargs, now, lines)
         return {"context": "\n".join(lines)} if lines else None
 
     def numbered_hint(self, turn, now):
