@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.29 — The brief reads like a person (2026-12-27)
+
 - The brief opens "Good morning. Here's your Sunday:" ("afternoon" from 12, "evening" from 17, by the local hour it is written at; the weekday of that local day, no ISO date; the notice title stays "Daily brief" and its key is unchanged). The other slots keep their openers.
 - Follow-ups are one numbered line each under "On your list:", so "1 done" still maps to the same rows. A title that already names the day it is due (its weekday, "Dec 28", today, tomorrow) gets no second "tomorrow"; overdue ones still say so. Annual dates no longer repeat their kind ("Sam's birthday tomorrow", "Passport form — due Sun 10 Jan (in 14 days)" instead of "…deadline: deadline in 14 days").
 - A goal owns its deadline (fix): a deadline row belongs to a goal only when its label without the trailing kind word (deadline, due date, renewal...) is the goal's own words (not a substring, so a goal "Rent" does not eat "Parent-teacher deadline"). Intake no longer keeps such a date (an open goal; the signal is still handled and the answer says `goal_deadline` and names the goal), and a stray deadline row of a done or cancelled goal is no longer listed or reminded (the row stays).
