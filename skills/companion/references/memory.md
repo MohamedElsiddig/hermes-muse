@@ -52,6 +52,10 @@ Two helpers the user can turn on; both only read what the user wrote and each se
   not read). When the user has not mentioned that person, tapped "talked", or edited the page for longer than that, Muse nudges once and offers an open loop
   with them as a way in. Add or change the line with `content_write` in the user's own turn. A Sensitive page is never used. "Talked", Snooze and Drop
   in the follow-ups list tell Muse how it went; do not ask the user to repeat that.
+  Without a `Cadence:` line, someone the user mentions often (4 different days in 6 months) gets their usual rhythm learned from the user's own messages; when it has
+  been much longer (at most one such note a week) the note says so in words, mentions a birthday within 14 days, and has buttons: a reminder to reach out (set on
+  tap), "We talked recently" and "Not now". In chat put exactly those labels to the user (see the briefing offers line) and record the pick with feedback
+  `answered`; never explain the rhythm or say "cadence". Nothing about people is ever stored beyond counts and times.
 - **Decision review** (`decision_review`): an entry in DECISIONS.md with a `Review: YYYY-MM-DD` line is asked about on that day ("Still right?"). With the
   switch on, a decision written afterwards is also asked about 30 days after its date; older entries never are. When the user says it still holds, nothing
   changes; when it does not, update DECISIONS.md yourself through `content_write kind=decisions`, in the user's words, never from a job run. When you record

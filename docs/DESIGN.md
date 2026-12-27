@@ -1329,7 +1329,14 @@ prep gives either note one read-only check. **Keep in touch** (`keep_in_touch`, 
 at most 180 days and 2000 signals), their "talked" tap and the page file's last edit is older than the cadence; code reads no mail or calendar.
 The most overdue page that is not Sensitive, unreadable, snoozed, stopped, already waiting in a note or nudged in the last 7 days gets
 `It's been about 3 weeks since you last mentioned Ana (you wanted every 2 weeks). Something to open with: <open loop with that counterparty>.`
-(key `touch:<page hash>:<day>`). **Decision review** (`decision_review`, `kernel/reviews.py`): an entry of DECISIONS.md (a list item, or a `##` block
+(key `touch:<page hash>:<day>`).
+**People nudges** (1.0.25, same switch, no default flip): a person page with no `Cadence:` line but at least 4 distinct days of the user's own private mentions in 180 days has a learned
+rhythm, twice the median gap between those days (21 to 180 days), computed on the fly (nothing but counts and times is stored; a `Cadence:` line always wins; Follow-ups still list
+only pages with a line). At most one learned-rhythm note a week (`meta.touch_inferred`) and the page then rests for its whole cadence. An active birthday of that person within 14
+days (label names the page, names no hidden person) ranks the page first and joins the words: `You haven't mentioned Sara in about 5 weeks — usually it's every week or so — and Sara's
+birthday is in 2 weeks (Thu 12 Nov). Want a reminder to reach out on Saturday at 10 AM?` The note carries buttons ([Remind me Sat 10 AM] [We talked recently] [Not now], 12-hour; the reminder is
+the next Saturday or Sunday 10 AM at least 2 h ahead, or the birthday morning when sooner; "We talked recently" is the Done verb, result `talked`) and `nudge: true`: still a code notice, but on a
+packed day (`day.load`) `pacing.nudge` holds it for tomorrow (`busy_day`). Forgetting the page clears its row, words and buttons; no mail, calendar or text is read or stored. **Decision review** (`decision_review`, `kernel/reviews.py`): an entry of DECISIONS.md (a list item, or a `##` block
 with no list) is due on its `Review: YYYY-MM-DD` line, or 30 days after its first date when that date is on or after the day the switch was first seen on
 (`meta.reviews.since`), so old entries are never asked all at once; the oldest due entry that is not Sensitive gets
 `On 2026-11-20 you decided: "<first 160 characters>". Still right?` (key `decision:<hash>:<day>`; an edited entry is a new hash). The file is never edited.
@@ -1675,7 +1682,7 @@ in the same commit.
 
 ### M8 流程 1 · 保持联系
 
-- 保持联系（v0.9.8，F7，`kernel/touch.py`，偏好 `keep_in_touch`，默认关，关闭时什么都不跑不存）：用户人物页里的 `Cadence: every N days/weeks/months`（或 weekly/monthly，3–365 天，`people.cadence`；群组页不读）。上次联系取最新者：用户私聊消息里提到该页（`people.search`，回看 `min(2×节奏, 180 天)`、最多 2000 条）、用户的“talked”（`meta.touch[<页哈希>].done_at`）、页面文件的最后修改；从不读邮件或日历。tick 步骤 `touch`（`loops` 之后，每本地日一次，`meta.touch_day`）最多为最逾期的一页起草一条代码 `tell`（topic `muse-loops`，键 `touch:<页哈希>:<本地日>`，evidence `touch:<页哈希>`，文本 `It's been about 3 weeks since you last mentioned Ana (you wanted every 2 weeks). Something to open with: <对方是她的开放事项>.`）；`Sensitive`、读不了或提到隐藏人物的页不用，推迟、停止、已有未发通知、7 天内提过（`nudged_at`）的页跳过；页面目录列不出时什么都不做且不记当天。Follow-ups 的 `touch:` 行：Done=联系了、Snooze 7 天、Drop=停止该页，撤销快照写在 `meta.touch[h].undo`（10 分钟内）。遗忘该页（`records.forget_content`）清 `meta.touch[h]` 并清空 evidence 为 `touch:<h>` 的通知。
+- 保持联系（v0.9.8，F7，`kernel/touch.py`，偏好 `keep_in_touch`，默认关，关闭时什么都不跑不存）：用户人物页里的 `Cadence: every N days/weeks/months`（或 weekly/monthly，3–365 天，`people.cadence`；群组页不读）。上次联系取最新者：用户私聊消息里提到该页（`people.search`，回看 `min(2×节奏, 180 天)`、最多 2000 条）、用户的“talked”（`meta.touch[<页哈希>].done_at`）、页面文件的最后修改；从不读邮件或日历。tick 步骤 `touch`（`loops` 之后，每本地日一次，`meta.touch_day`）最多为最逾期的一页起草一条代码 `tell`（topic `muse-loops`，键 `touch:<页哈希>:<本地日>`，evidence `touch:<页哈希>`，文本 `It's been about 3 weeks since you last mentioned Ana (you wanted every 2 weeks). Something to open with: <对方是她的开放事项>.`）；`Sensitive`、读不了或提到隐藏人物的页不用，推迟、停止、已有未发通知、7 天内提过（`nudged_at`）的页跳过；页面目录列不出时什么都不做且不记当天。Follow-ups 的 `touch:` 行：Done=联系了、Snooze 7 天、Drop=停止该页，撤销快照写在 `meta.touch[h].undo`（10 分钟内）。遗忘该页（`records.forget_content`）清 `meta.touch[h]` 并清空 evidence 为 `touch:<h>` 的通知。**人物提醒（1.0.25，同一开关，不翻默认值）**：没有 `Cadence:` 行、但近 180 天用户私聊里提到该页的不同日期 ≥4 天的人物页有学来的节奏（2×相邻日期间隔中位数，夹在 21–180 天，现算、只存计数与时间；`Cadence:` 行优先；Follow-ups 仍只列有行的页）；学来的提醒每周最多 1 条（`meta.touch_inferred`），该页休息整个节奏周期；14 天内的 active 生日（label 提到页名、不提隐藏人物）使该页排最前并把日期写进文字（`You haven't mentioned Sara in about 5 weeks — usually it's every week or so — and Sara's birthday is in 2 weeks (Thu 12 Nov). Want a reminder to reach out on Saturday at 10 AM?`）；通知带按钮 [Remind me Sat 10 AM] [We talked recently] [Not now]（12 小时制；提醒为周六/周日 10 点起至少提前 2 小时，生日更早则取生日上午）与 `nudge: true`：仍是代码通知，但忙碌日由 `pacing.nudge` 扣到明天（`busy_day`）。
 
 ### M9 流程 1 · 决定复盘
 
