@@ -217,10 +217,22 @@ def _date_items(k, now):
     for e in k.store.query("annual_date", state="active"):
         p = e["payload"]
         occ = None if p.get("forgotten") or p.get("kind") not in dates.LEADS else _occurrence(p, today)
-        if occ is None or (occ - today).days > DATE_WINDOW // D or p.get("acked") == occ.year:
+        if occ is None or (occ - today).days > DATE_WINDOW // D or p.get("acked") == occ.year or dates.stray(k, p):
             continue
-        rows.append(_row(e, f"{p.get('label') or ''}: {p['kind']}", datetime.combine(occ, time.min, tzinfo=tz).timestamp()))
+        title, own = _date_title(p, occ)
+        rows.append({**_row(e, title, datetime.combine(occ, time.min, tzinfo=tz).timestamp()), **({"own_date": True} if own else {})})
     return rows
+
+
+def _date_title(p, occ):
+    """(title, carries its own date): "Sam's birthday", or "<label> — due Sun 10 Jan" for a deadline or renewal; never the kind said twice."""
+    label, kind = p.get("label") or "", p["kind"]
+    base = re.sub(rf"[\s:,\u2013\u2014-]*\b{kind}s?\W*$", "", label, flags=re.I).strip() or label
+    if kind in ("deadline", "renewal"):
+        return f"{base} \u2014 {'due' if kind == 'deadline' else 'renews'} {occ:%a} {occ.day} {occ:%b}", True
+    if re.search(rf"\b{kind}\b", label, re.I):
+        return label, False
+    return f"{label}'{'' if label.endswith('s') else 's'} {kind}", False
 
 
 def _date_act(k, ref, verb, now):

@@ -10,6 +10,7 @@ Feb 28 in non-leap years; local dates wrap across years), key `annual_date:<id>:
 `muse-dates`, evidence `annual_date:<id>`, with deterministic English text; there is no missed-day catch-up, one
 notice per lead per occurrence year, and blocked_topics withdraws the draft like any other code notice.
 """
+import re
 from datetime import date, datetime
 
 from ..host.sessions import redact
@@ -80,6 +81,25 @@ def occurrence(year, month, day):
         raise
 
 
+def names_goal(k, label, states=None):
+    """Whether `label` names a goal (in `states`, default any): the goal's title appears in the label, or the label (without a trailing
+    "deadline") in the title, both folded as people and claims are matched. A goal owns its deadline, so no annual date is kept for it."""
+    from . import people  # people imports this module
+    said = people.fold(label)
+    short = re.sub(r"\s*\bdeadline\W*$", "", said)
+    for g in k.store.query("goal", state=states):
+        title = people.fold(g["payload"].get("title") or "")
+        if len(title) >= 4 and (title in said or len(short) >= 4 and short in title):
+            return True
+    return False
+
+
+def stray(k, p):
+    """A deadline row whose label names only goals that are done or cancelled: it stays in the Store but is no longer shown or reminded."""
+    return (p.get("kind") == "deadline" and names_goal(k, p.get("label") or "", ("done", "cancelled"))
+            and not names_goal(k, p.get("label") or "", ("active", "waiting")))
+
+
 def _notice_text(label, kind, lead, occ):
     when = "today" if lead == 0 else "tomorrow" if lead == 1 else f"in {lead} days"
     return f"{label}: {kind} {when} ({occ.isoformat()})"[:notifier.TEXT_MAX]
@@ -92,7 +112,7 @@ def due(k, now):
     for e in k.store.query("annual_date", state="active"):
         p = e["payload"]
         leads = LEADS.get(p.get("kind"))
-        if leads is None:
+        if leads is None or stray(k, p):
             continue
         for year in (today.year, today.year + 1):
             occ = occurrence(year, p["month"], p["day"])

@@ -491,6 +491,9 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
             noted.update(subscription="skipped", subscription_reason="offered_in_turn")  # the live turn already asked about this message
             subscription_values = None
         annual_values = _prepare_annual_date(e, annual_date) if annual_date is not None else None
+        if annual_values and annual_values["kind"] == "deadline" and dates.names_goal(k, annual_values["label"]):
+            noted.update(annual_date="skipped", annual_date_reason="goal_deadline")  # the goal owns its deadline (as with open loops)
+            annual_values = None
         claim_values = _prepare_claim(e, claim) if claim is not None else None
         loop_values = (None if open_loop is None else _prepare_loop(
             k, e, open_loop, None if allowed_loops is None else set(allowed_loops), now))
