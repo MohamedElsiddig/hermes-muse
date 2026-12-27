@@ -42,7 +42,7 @@ Muse sends proactive notices by itself, as plain text or, in Hermes Desktop with
   - **"snooze 1h"** (or another time) moves it later.
   - **"stop"** turns off that reminder or date.
   - **"What can Muse do?"** explains what Muse can do.
-- Muse keeps quiet hours and daily limits so it does not overwhelm you. Waking hours can start and end on the quarter hour (for example 07:30 to 22:45). Rarely (once a week at most) it says, in one plain line, that you kept a reminder going or finished a long-open goal; rate it like any notice.
+- Muse keeps quiet hours and daily limits so it does not overwhelm you. Waking hours can start and end on the quarter hour (for example 07:30 to 22:45). Rarely (once a week at most) it says, in one plain line, that you kept a reminder going or finished a long-open goal; rate it like any notice. About once a month it also lists what it has picked up about you, each with a Not quite button.
 - Ask "why did I get this?" or "why didn't I hear about...?" and Muse answers from its log, kept for 90 days, in one plain sentence per decision (for example "Held until 18:00: today's limit of proactive notices is reached").
 
 ## Cards in Bot Chat (optional)
