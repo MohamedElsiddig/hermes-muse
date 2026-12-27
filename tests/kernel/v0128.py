@@ -9,7 +9,7 @@ from kernel._common import *  # noqa: E402,F401,F403
 
 def part_v0128(base):
     from hermes_muse.content_io import DomainError
-    from hermes_muse.kernel import brief, candidates, cards, claims, commitments, companion, learned, notifier, offers, ops, packs, records, style, suggestions
+    from hermes_muse.kernel import brief, candidates, cards, claims, commitments, companion, learned, notifier, offers, ops, packets, packs, records, style, suggestions
     from hermes_muse.kernel.common import preferences as common_preferences
     from hermes_muse.kernel.store import keys
 
@@ -24,6 +24,8 @@ def part_v0128(base):
         host = FakeHost(lambda: clock[0])
         host.sessions.user_source_of = lambda sid: {"bot": "desktop"}.get(sid, "other")
         host.sessions.source_of = lambda sid: "desktop"
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "deliver": "bot-chat"}
+        world.host = host
         home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
                                              "min_gap_minutes": 0, "interactive": False, **(prefs or {})})
         k = Kernel(home, adapter=host, clock=lambda: clock[0])
@@ -196,8 +198,8 @@ def part_v0128(base):
     check("1.0.28 belief style: a short writer is told their replies are kept short; the hint line itself is unchanged",
           [b["key"] for b in found] == ["style:length"] and found[0]["line"] == "I'm keeping my replies short, like yours." and "keep it short" in (style.hint(k, T0) or ""), found)
     learned.undo(k, "style:length", T0)
-    check("1.0.28 undo style: the length part is off for 30 days (the hint is gone, no belief) and the reading itself is kept", style.hint(k, T0) is None and not learned.beliefs(k, T0, prefs)
-          and k.store.meta(style.OFF) == T0 + 30 * D and style.facts(k, T0)[1][0] == "short", style.hint(k, T0))
+    check("1.0.28 undo style: the length part is off for 180 days (the hint is gone, no belief) and the reading itself is kept", style.hint(k, T0) is None and not learned.beliefs(k, T0, prefs)
+          and k.store.meta(style.OFF) == T0 + 180 * D and style.facts(k, T0)[1][0] == "short", style.hint(k, T0))
 
     # -- labels ---------------------------------------------------------------------------------------------------------------------------------------------------
     pick = lambda *pairs: [{"head": h, "tail": t} for h, t in pairs]  # noqa: E731
@@ -217,8 +219,8 @@ def part_v0128(base):
     check("1.0.28 gate: one belief is not worth a note, and the hour is not spent (the next tick tries again)", learned.tick(k, T0) == 0 and note(k) is None
           and not (k.store.meta("learned") or {}).get("last"), None)
     rated(k, "i1", "stop", 2)
-    check("1.0.28 gate: not twice in the same hour", learned.tick(k, T0 + 60) == 0, None)
-    check("1.0.28 gate: two beliefs make one note, next hour on", learned.tick(k, T0 + H + 1) == 1 and note(k) is not None, None)
+    check("1.0.28 gate: a belief that turns up the same day waits (fewer than two are not recomputed hourly)", learned.tick(k, T0 + H + 1) == 0 and note(k) is None, None)
+    check("1.0.28 gate: two beliefs make one note, the next day", learned.tick(k, T0 + D + H) == 1 and note(k) is not None, None)
     e = note(k)
     p = e["payload"]
     check("1.0.28 note: private code text of topic muse-learned, key learned:<month>, offers on, 3 days to live, not paced, and a Not quite per line with All right last",
@@ -365,4 +367,72 @@ def part_v0128(base):
     e = note(k)
     check("1.0.28 privacy: the note is private (private routes only at delivery) and a job run's view of it keeps ids only",
           e["payload"]["private"] is True and claims.veil(k)(e)["payload"].get("hidden") is True, None)
+
+    # -- review fixes: a stale Not quite, a guess blanked at once, private route only, a feed deleted, few beliefs, style reset ---------------------------------------
+    k, home = world()
+    two(k)
+    learned.tick(k, T0 + H)
+    nid = sent(k, note(k))
+    hour(k, 20, T0 + 2 * H)  # the learned hour changed after the note went out
+    stale = next(i["label"] for i in note(k)["payload"]["offer_items"] if i["args"].get("belief") == "hour:18")
+    check("1.0.28 stale: a Not quite for an hour that changed since leaves the new hour alone and says so",
+          press(k, nid, stale) == "recorded" and commitments.learned_hour(k) == 20 and view(k, home, nid)["note"] == "That's already changed since, so I left it."
+          and k.store.meta("learned_seen")["hour:18"]["verdict"] == "shown", view(k, home, nid)["note"])
+    rated_label = next(i["label"] for i in note(k)["payload"]["offer_items"] if i["args"].get("belief") == "quiet:feed")
+    notifier.unlearn(k.store, "feed")
+    press(k, nid, rated_label)
+    check("1.0.28 stale: a category already back to normal is left alone too; nothing is marked undone", view(k, home, nid)["note"].count("already changed") == 2
+          and all(v["verdict"] == "shown" for v in k.store.meta("learned_seen").values()), view(k, home, nid)["note"])
+    k, home = world()
+    packs.rated(k, {"pack": "trip"}, "not_useful", T0 - 3 * D)
+    packs.rated(k, {"pack": "trip"}, "stop", T0 - 2 * D)
+    check("1.0.28 stale: pack depth and the style pause answer the same way", learned.undo(k, "depth:trip", T0) is None and learned.undo(k, "depth:trip", T0) == learned.STALE
+          and learned.undo(k, "style:length", T0) == learned.STALE and learned.undo(k, "pause:patrol", T0) == learned.STALE, None)
+    k, home = world()
+    model_notice(k, "Project alpha updates", T0 - 12 * D - 3600)
+    model_notice(k, "Project alpha updates", T0 - 5 * D)
+    learned.undo(k, "rest:project alpha updates", T0)
+    k.store.set_meta(candidates.ALLOWED, {})
+    check("1.0.28 undo rest: a refused allow_again says so instead of claiming it worked", learned.undo(k, "rest:nothing here", T0) == learned.REFUSED, None)
+
+    k, home = world()
+    made = guess(k)
+    rated(k, "i1", "stop", 2)
+    learned.tick(k, T0 + H)
+    nid = sent(k, note(k))
+    lab = next(i["label"] for i in note(k)["payload"]["offer_items"] if i["args"]["belief"].startswith("claim:"))
+    check("1.0.28 guess: Not quite on a guess forgets it and blanks its line, label and evidence in the same note, keeping the other line and button",
+          press(k, nid, lab) == "recorded" and "Fridays" not in json.dumps(k.store.get(nid)["payload"]) and k.store.get(made["id"])["payload"]["forgotten"]
+          and "I've forgotten that guess." in k.store.get(nid)["payload"]["text"] and "feed articles" in k.store.get(nid)["payload"]["text"]
+          and [a["label"] for a in view(k, home, nid)["actions"]][-1] == "All right" and len(view(k, home, nid)["actions"]) == 2
+          and view(k, home, nid)["note"] == "Got it, I've forgotten that guess.", json.dumps(k.store.get(nid)["payload"])[:300])
+
+    k, home = world()
+    interest = records.remember(k, "interest", "River towns", now=T0)
+    feed = packets.feed_result(k, {"ref": interest["id"], "kind": "interest"}, {"article": {"title": "River towns", "body": "Many row on the river.", "source_refs": ["https://example.com/a"]}}, T0)["feed"]
+    claims.assert_(k, {"subject": "user", "predicate": "hobby", "value": "likes rowing"}, feed, T0 - D, T0 - D, "model_inferred")
+    rated(k, "i1", "stop", 2)
+    learned.tick(k, T0 + H)
+    nid = note(k)["id"]
+    records.delete_feed(k, k.store.get(feed), now=T0 + 2 * H)
+    check("1.0.28 forget: deleting the article a guess came from blanks the note that named it", "rowing" not in json.dumps(k.store.get(nid)["payload"]) and k.store.get(nid)["payload"]["text"] == "",
+          k.store.get(nid)["payload"].get("text"))
+
+    k, home = world()
+    two(k)
+    world.host.private["bot-chat"] = False
+    check("1.0.28 route: on a shared deliver route nothing is drafted and neither the month nor the beliefs are spent", learned.tick(k, T0 + H) == 0 and note(k) is None
+          and not (k.store.meta("learned") or {}).get("month") and not k.store.meta("learned_seen"), None)
+    world.host.private["bot-chat"] = True
+    check("1.0.28 route: once the route is private the note comes", learned.tick(k, T0 + 2 * H) == 1 and note(k) is not None, None)
+    k, home = world()
+    hour(k, 18, T0 - 5 * D)
+    learned.tick(k, T0 + H)
+    rated(k, "i1", "stop", 2)
+    check("1.0.28 few: with fewer than two beliefs the day is not recomputed hourly (a new one waits for tomorrow), and tomorrow it is",
+          learned.tick(k, T0 + 2 * H) == 0 and (k.store.meta("learned") or {}).get("few") == "2026-10-29" and learned.tick(k, T0 + D + H) == 1, k.store.meta("learned"))
+    k, home = world(texts=["see you at five", "call me later today", "ok sounds good thanks"] * 4)
+    learned.undo(k, "style:length", T0)
+    records.reset_learning(k)
+    check("1.0.28 reset_learning: clears the style pause too", k.store.meta(style.OFF) is None, k.store.meta(style.OFF))
     return k

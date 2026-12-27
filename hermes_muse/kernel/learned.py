@@ -4,14 +4,15 @@ Code only, no model run and no tokens. The beliefs are read from what Muse alrea
 a learned reminder hour (`routines.unhour`), an accepted routine (the series ends, the next reminder stays), a notice category the user's ratings have
 quieted or capped (`notifier.unlearn`), one that ignoring paused (`meta.ignore_reset`), a topic resting after ignored notices (`ops.allow_again`),
 a pack kind stepped down to light (`packs.unlearn`), a guessed claim (forgotten, so it is not inferred again), and the length of replies matched to the
-user's own (`style.stop_matching`). Only a claim is worded as a guess.
+user's own (`style.stop_matching`, 180 days). Only a claim is worded as a guess.
 
 The note is code text of topic `muse-learned` (category `learned`, a code category: ratings never quiet it, `blocked_topics` stops it), `private`, key
 `learned:<YYYY-MM>`, and written only on a full tick (step `learned`, after `routines`) in the waking hours when 30 days have passed since the last one,
 none was drafted this local month, `proactive` is on, `shadow` is off and at least two beliefs are unseen. It lists at most 4, newest first. Its offers
 (`kernel.offers`) are one "Not quite: <short>" per item in line order, then "All right" last, which keeps everything still open. `meta.learned_seen[key]
 = {at, verdict, n}`: kept or undone, a belief is not shown again for 180 days; one shown and left unanswered may come back once.
-shortcut: a topic resting for under 7 days is not told, and a hidden card (not only ignoring) can rest a topic; upgrade if either confuses someone."""
+shortcut: a topic resting for under 7 days is not told, and a hidden card (not only ignoring) can rest a topic; upgrade if either confuses someone.
+A "Not quite" is checked against what holds now: a belief that changed since the note was sent is left alone and the answer says so."""
 from collections import defaultdict
 from datetime import datetime
 
@@ -199,35 +200,65 @@ def seen(k, belief_keys, verdict, now):
         k.store.set_meta(SEEN, data)
 
 
+STALE, REFUSED = "That's already changed since, so I left it.", "That didn't go through, so I left it."
+
+
 def undo(k, belief, now):
-    """"Not quite" to one belief: its own writer, quietly nothing when it is already gone. Called inside offers.take's transaction.
-    shortcut: a guessed claim is forgotten here without blanking the note that named it (the card text is never rewritten); forgetting the claim again does."""
+    """"Not quite" to one belief, called inside offers.take's transaction: its own writer, but only while the belief still holds as the card described
+    it (a hour, category or pack depth that changed since is not touched). None when it was undone, else the sentence that says nothing was changed."""
     kind, _, rest = belief.partition(":")
     store = k.store
     if kind == "hour":
+        if str((store.meta("reminder_hour") or {}).get("hour")) != rest:
+            return STALE
         routines.unhour(store)
     elif kind == "routine":
         c = store.get(rest)
-        if c and c["state"] == "open" and c["payload"].get("repeat"):
-            commitments.update(k, rest, repeat="none", now=now)
+        if not (c and c["state"] == "open" and c["payload"].get("repeat")):
+            return STALE
+        commitments.update(k, rest, repeat="none", now=now)
     elif kind == "quiet":
+        if not notifier.learned(store, now, rest):
+            return STALE
         notifier.unlearn(store, rest)
     elif kind == "pause":
+        rows = candidates.history(store, now)
+        if rest not in {c for c, _ in candidates.type_cooldowns(rows, now, store.meta(candidates.RESET_AT) or 0, store.meta(candidates.IGNORE_RESET))}:
+            return STALE
         store.set_meta(candidates.IGNORE_RESET, {**(store.meta(candidates.IGNORE_RESET) or {}), rest: now})
     elif kind == "rest":
         try:
             ops.allow_again(k, rest, now)
         except (KeyError, ValueError):  # nothing recent on it any more, or the user's own rating holds it
-            pass
+            return REFUSED
     elif kind == "depth":
+        if packs.depth(k, rest, now) != "light":
+            return STALE
         packs.unlearn(k, rest)
     elif kind == "claim":
         e = store.get(rest)
-        if e and e["kind"] == "claim" and e["state"] == "active" and not e["payload"].get("forgotten"):
-            claims.forget(k, e, now)
-            claims.scrub_packets(k, [e["id"]])
+        if not (e and e["kind"] == "claim" and e["state"] == "active" and not e["payload"].get("forgotten")):
+            return STALE
+        claims.forget(k, e, now)
+        claims.scrub_packets(k, [e["id"]])
     elif kind == "style":
+        if not style.length_of(k, now):
+            return STALE
         style.stop_matching(k, now)
+    return None
+
+
+def blank(p, label, belief):
+    """(new label, payload fields) for a note whose guess was just forgotten: that line and its button no longer carry the guess's words, so the
+    note is as forgotten as records.forget leaves it, for that line. The other lines and buttons stay.
+    shortcut: a guess retracted by claims.expire or the nightly maintenance (not by "Not quite" or a forget) keeps its words in an earlier note."""
+    items = p["offer_items"]
+    n = [i["label"] for i in items if i["do"] == "unlearn"].index(label)
+    new = f"Not quite: {n + 1} \u00b7 forgotten"
+    lines = p["text"].split("\n")
+    lines[n + 1] = f"{n + 1}. I've forgotten that guess."
+    return new, {"text": "\n".join(lines), "offer_items": [{**i, "label": new} if i["label"] == label else i for i in items],
+                 "evidence": [r for r in p.get("evidence") or () if r != belief]}
 
 
 def tick(k, now):
@@ -240,14 +271,19 @@ def tick(k, now):
     except ValueError:  # Health reports invalid preferences; guess nothing
         return 0
     local = datetime.fromtimestamp(now, k.tz())
-    month = f"{local:%Y-%m}"
+    month, day = f"{local:%Y-%m}", f"{local:%Y-%m-%d}"
+    if memo.get("few") == day:  # fewer than two beliefs today: they do not change by the hour
+        return 0
     if prefs["shadow"] or not prefs["proactive"] or notifier.LEARNED_TOPIC in prefs["blocked_topics"] or memo.get("month") == month or not notifier.awake(prefs, local):
+        return 0
+    job = k.adapter.cron.job("deliver")  # a note about the user goes only where it can be delivered: a shared route would withdraw it and spend the month
+    if not job or k.adapter.cron.private_route(job) is not True:
         return 0
     data = k.store.meta(SEEN) or {}
     picks = [b for b in beliefs(k, now, prefs) if not hidden(data.get(b["key"]), now)][:MAX_ITEMS]
     memo = {**memo, "at": now}
     if len(picks) < 2:  # a note about one thing is not worth a month
-        k.store.set_meta(META, memo)
+        k.store.set_meta(META, {**memo, "few": day})
         return 0
     items = [{"label": label, "do": "unlearn", "fixed": True, "args": {"belief": b["key"]}, "said": b["said"]} for b, label in zip(picks, labels(picks))]
     items.append({"label": KEEP, "do": "keep", "fixed": True, "args": {}})
@@ -255,6 +291,9 @@ def tick(k, now):
     made = notifier.draft(k, text=text, priority="ordinary", title="What I've learned", topic=notifier.LEARNED_TOPIC, kind="tell",
                           evidence=[r for b in picks for r in b["refs"]], notice_key=keys.learned_notice_key(month), now=now,
                           extra={"private": True, "offers": True, "learned": True, "offer_items": items})
+    if made["state"] == "withdrawn":  # a gate took it (a blocked topic, a wrong channel): the month and the beliefs are not spent
+        k.store.set_meta(META, memo)
+        return 0
     if not made.get("existing"):
         seen(k, [b["key"] for b in picks], "shown", now)
     k.store.set_meta(META, {**memo, "last": now, "month": month})

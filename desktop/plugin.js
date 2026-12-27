@@ -4083,7 +4083,7 @@ const MUSE_CARD_CSS = `
 .muse-root.muse-notice-card{max-width:68ch;margin:0;padding:12px 16px;border:1px solid var(--muse-border);border-radius:calc(var(--muse-radius) + 2px);background:var(--muse-card);--muse-ctl:44px}
 .muse-notice-card p{margin:0 0 8px;white-space:pre-wrap}
 .muse-notice-card .muse-btn{min-width:44px}
-.muse-root.muse-notice-card{container-type:inline-size}
+.muse-root.muse-notice-card:has(.muse-offers){container-type:inline-size}
 .muse-notice-card .muse-offers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .muse-notice-card .muse-offers>.muse-btn:last-child:nth-child(odd){grid-column:1/-1}
 @container (max-width:360px){.muse-notice-card .muse-offers{grid-template-columns:minmax(0,1fr)}}
@@ -4148,7 +4148,7 @@ function makeMuseNoticeCard(React, useScope, request) {
       if (!refocus.current || busy) return;
       refocus.current = false;
       const next = root.current && root.current.querySelector('.muse-idea-actions .muse-btn');
-      const target = next || status.current;
+      const target = next || (message ? status.current : null);  // the status line only when it has something to say
       if (target) target.focus();
     });
     async function press(body) {
@@ -4162,7 +4162,7 @@ function makeMuseNoticeCard(React, useScope, request) {
         error = museErrorText(e);
       }
       await load();
-      pressing.current = false; refocus.current = true; setBusy(false); setMessage(note);
+      pressing.current = false; refocus.current = !error; setBusy(false); setMessage(note);
       if (error) setFailed(error);
     }
     if (!id) return h('p', null, own || 'This Muse card is not readable here.');

@@ -3302,7 +3302,7 @@ test('notice card with offers: labels as buttons, a press posts the label, the c
     const again = card(async () => ({status: 'sent', text: 'T', actions: []}));
     await again.settle();
     const css = added[0].textContent;  // 1.0.28: a grid that follows the card's own width, not the window's
-    assert.ok(css.includes('.muse-root.muse-notice-card{container-type:inline-size}'));
+    assert.ok(css.includes('.muse-root.muse-notice-card:has(.muse-offers){container-type:inline-size}'));  // only cards with buttons, so other cards keep their own width
     assert.ok(css.includes('@container (max-width:360px){.muse-notice-card .muse-offers{grid-template-columns:minmax(0,1fr)}}'));
     assert.ok(css.includes('.muse-notice-card .muse-offers>.muse-btn:last-child:nth-child(odd){grid-column:1/-1}'));
     assert.ok(!css.includes('@media (max-width:360px)'));

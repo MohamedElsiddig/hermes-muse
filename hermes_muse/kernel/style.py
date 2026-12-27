@@ -36,7 +36,7 @@ def own_text(raw):
     return "\n".join(lines).strip()
 
 
-OFF, PAUSE = "style_off", 30 * D  # meta: until when the length part is not matched ("Not quite" on the monthly note)
+OFF, PAUSE = "style_off", 180 * D  # meta: until when the length part is not matched ("Not quite" on the monthly note: as long as the belief stays hidden; reset_learning clears it)
 
 
 def facts(k, now):

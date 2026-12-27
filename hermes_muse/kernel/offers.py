@@ -159,6 +159,9 @@ def note(p, now, tz):
         if t["result"] == "talked":
             out.append("Noted, I'll count that as in touch.")
             continue
+        if t["result"] == "left":
+            out.append(t["said"])
+            continue
         if t["result"] == "unlearned":  # the learned note (1.0.28): what the answer did, in the words code stored with the button
             out.append(items[t["label"]]["said"])
             continue
@@ -192,7 +195,7 @@ def take(k, notice_id, label, now):
         taken = p.get("taken") or []
         if any(t["label"] == label for t in taken):
             return "unchanged"
-        item, new = items[label], []
+        item, new, more = items[label], [], {}
         if item["do"] in ANSWERS:
             rest = live(p, now)
             new = [{"label": i["label"], "at": now, "result": "skipped"} for i in rest]
@@ -202,9 +205,17 @@ def take(k, notice_id, label, now):
             if item["do"] == "keep":
                 learned.seen(k, [i["args"]["belief"] for i in rest], "keep", now)
         elif item["do"] == "unlearn":  # the learned note's "Not quite": undo that belief with its own writer
-            learned.undo(k, item["args"]["belief"], now)
-            learned.seen(k, [item["args"]["belief"]], "unlearn", now)
-            new = [{"label": label, "at": now, "result": "unlearned"}]
+            belief = item["args"]["belief"]
+            left = learned.undo(k, belief, now)
+            if left:  # it no longer holds as the card said, or the writer refused: nothing was changed, and the answer says so
+                new = [{"label": label, "at": now, "result": "left", "said": left}]
+            else:
+                learned.seen(k, [belief], "unlearn", now)
+                new = [{"label": label, "at": now, "result": "unlearned"}]
+                if belief.startswith("claim:"):  # the guess is forgotten: its words leave this note too, not only the Store
+                    label, fields = learned.blank(p, label, belief)
+                    new[0]["label"] = label
+                    more = fields
         elif item["do"] == "touch":  # a people nudge's "We talked recently": a Done on that page (kernel.touch)
             from . import touch
             touch.apply(k, touch.META, None, item["args"]["page"], item["args"]["verb"], now, touch.SNOOZE_DAYS)
@@ -227,5 +238,5 @@ def take(k, notice_id, label, now):
                 commitments.update(k, c["id"], due_at=a["due_at"], timed=a["timed"], now=now)
                 result = "moved"
             new = [{"label": label, "at": now, "result": result, **({"due_at": a["due_at"], "commitment": made["id"]} if item["do"] == "remind" else {})}]
-        patch(k.store, notice_id, reason="offer:taken", payload={"taken": [*taken, *new]}, now=now)
+        patch(k.store, notice_id, reason="offer:taken", payload={"taken": [*taken, *new], **more}, now=now)
         return "recorded"

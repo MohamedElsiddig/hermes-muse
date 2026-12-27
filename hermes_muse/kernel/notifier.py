@@ -230,6 +230,7 @@ def reset_learning(store, now):
         store.set_meta("pack_rated", {})
         store.set_meta("pack_depth", {})
         store.set_meta("learned_seen", {})
+        store.set_meta("style_off", None)
         store.set_meta(candidates.IGNORE_RESET, {})
         store.set_meta(candidates.RESET_AT, now)
 

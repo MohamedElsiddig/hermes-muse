@@ -414,7 +414,10 @@ def delete_feed(k, e, *, now):
             pass
         patch(k.store, e["id"], "deleted", expect=("published",), reason="user_delete", now=now)
     with k.store.atomic():
-        claims.scrub_packets(k, claims.forget_source(k, e["id"], now))
+        gone = claims.forget_source(k, e["id"], now)
+        claims.scrub_packets(k, gone)
+        for c in gone:
+            _forget_drawn(k, f"claim:{c}", now)  # the monthly note that named a guess taken from this article
 
 
 def write_feed(k, e, article):
