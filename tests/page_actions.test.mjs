@@ -5059,9 +5059,8 @@ test('Model picker: "Same as chat" resets the provider too; a saved provider tha
   page.unmount();
 });
 
-test('Model picker: unavailable falls back to text boxes with one hint; a 404 (older Muse) shows no hint; loading keeps the box usable', async () => {
-  for (const [models, hint] of [[async () => ({available: false, providers: [], main: null}), true],
-    [async () => { throw Object.assign(new Error('boom'), {status: 500}); }, true],
+test('Model picker: a failed request falls back to text boxes with one hint; a 404 (older Muse) shows no hint; loading keeps the box usable', async () => {
+  for (const [models, hint] of [[async () => { throw Object.assign(new Error('boom'), {status: 500}); }, true],
     [async () => { throw Object.assign(new Error('Not Found'), {status: 404}); }, false]]) {
     const {page, tree} = await pickerPage({}, models);
     assert.equal(nodes(tree).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider'), undefined);
@@ -5085,6 +5084,45 @@ test('Model picker: unavailable falls back to text boxes with one hint; a 404 (o
   await click(tree, 'Save'); await page.settle();
   assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'vendor/small'}]);
   held.resolve(MODELS);
+  page.unmount();
+});
+
+test('Model picker: available:false is asked once more after 3 s (box usable meanwhile); a second no falls back', async () => {
+  for (const second of [MODELS, {available: false, providers: [], main: null}]) {
+    let calls = 0;
+    const {page, tree: t0} = await pickerPage({}, async () => ++calls === 1 ? {available: false, providers: [], main: null} : second);
+    let tree = t0;
+    assert.equal(calls, 1);
+    assert.equal(combo(tree).props.role, 'combobox', 'still loading: the box works');
+    await new Promise(resolve => setTimeout(resolve, 3100));
+    tree = await page.settle();
+    assert.equal(calls, 2, 'one retry, never more');
+    assert.equal(nodes(tree).some(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider'), second.available === true);
+    assert.equal(/Model list unavailable; type the id\./.test(text(modelRow(tree))), second.available === false);
+    page.unmount();
+  }
+});
+
+test('Model picker: an exact id ranks first even when the list has a longer match before it, so Enter saves what was typed', async () => {
+  const listed = {...MODELS, providers: [{id: 'openrouter', label: 'OpenRouter', current: true, total: 3, models: ['gpt-4-turbo', 'gpt-4o', 'GPT-4']}]};
+  const {page, puts, tree: t0} = await pickerPage({}, async () => listed);
+  let tree = t0;
+  changeInput(combo(tree), 'gpt-4');
+  tree = await page.settle();
+  assert.deepEqual(options(tree).map(text).slice(0, 3), ['GPT-4', 'gpt-4-turbo', 'gpt-4o'], 'case-insensitive exact match first, then Hermes order');
+  key(tree, 'Enter'); tree = await page.settle();
+  await click(tree, 'Save'); await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', background_model: 'GPT-4'}]);
+  page.unmount();
+});
+
+test('Model picker: the open list keeps focus on any click (padding, notes, scrollbar), not only on rows', async () => {
+  const {page, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  let tree = t0;
+  key(tree, 'ArrowDown'); tree = await page.settle();
+  let prevented = 0;
+  nodes(tree).find(n => n.props.className === 'muse-combo-pop').props.onMouseDown({preventDefault() { prevented++; }});
+  assert.equal(prevented, 1);
   page.unmount();
 });
 

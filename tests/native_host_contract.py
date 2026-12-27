@@ -685,7 +685,7 @@ def models_contract():
     seen = {}
     with mock.patch("hermes_cli.inventory.build_models_payload", lambda ctx, **kw: seen.update(kw) or {
             "providers": [{"slug": "p", "name": "P", "models": ["m"], "total_models": 1, "api_url": "x"}], "provider": "p", "model": "m"}):
-        out = dashboard.model_options()
+        out = dashboard.model_options("native-contract-home")
     assert seen == {"for_picker": True, "non_blocking_catalogs": True, "probe_custom_providers": False,
                     "probe_current_custom_provider": False}, seen
     assert out == {"providers": [{"id": "p", "label": "P", "current": False, "models": ["m"], "total": 1}],

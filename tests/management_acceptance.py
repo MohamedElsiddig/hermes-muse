@@ -638,7 +638,8 @@ def models_part(base):
     rows = {"provider": "alpha", "model": "m-main", "providers": [
         {"slug": "alpha", "name": "Alpha", "is_current": True, "models": ["m-main", "bad id", "ctl\x07"], "total_models": 3,
          "api_url": "http://secret.invalid/v1", "key_env": "ALPHA_KEY", "usage": {"x": 1}, "reauth_email": "a@b.invalid"},
-        {"slug": "beta", "name": "Beta", "models": [], "reauth_required": True, "limit": 5}]}
+        {"slug": "beta", "name": "Beta", "models": [], "reauth_required": True, "limit": 5},
+        {"slug": "alpha", "name": "Alpha again", "models": ["m-dup"]}]}  # a repeated slug is dropped
     home = base / "models-home"
     (home / "muse").mkdir(parents=True)
     host = api._host
@@ -672,13 +673,13 @@ def models_part(base):
         host._picker_payload = boom
         with host_home_for(fake_home), patched(authorize=lambda request: None):
             down = client.get("/models")
-        host.model_options = lambda budget=3.0: (_ for _ in ()).throw(TimeoutError())
+        host.model_options = lambda home, budget=10.0: (_ for _ in ()).throw(TimeoutError())
         with host_home_for(fake_home), patched(authorize=lambda request: None):
             slow = client.get("/models")
     finally:
         host.model_options, host._picker_payload = old
     body = ok.json()
-    check("MM1 GET /models returns only the named fields (no api_url, key_env, usage, e-mail, limit), drops unsafe model ids, no-store",
+    check("MM1 GET /models returns only the named fields (no api_url, key_env, usage, e-mail, limit), drops unsafe model ids and repeated slugs, no-store",
           ok.status_code == 200 and ok.headers.get("cache-control") == "no-store"
           and body == {"available": True, "main": {"provider": "alpha", "model": "m-main"}, "providers": [
               {"id": "alpha", "label": "Alpha", "current": True, "models": ["m-main"], "total": 3},
@@ -695,7 +696,7 @@ def models_part(base):
     host._picker_payload = lambda: time.sleep(2) or rows
     started = time.monotonic()
     try:
-        host.model_options(budget=0.2)
+        host.model_options(base / "mm4-home", budget=0.2)
         raised = False
     except Exception:
         raised = True
@@ -703,6 +704,53 @@ def models_part(base):
         host._picker_payload = old[1]
     check("MM4 model_options raises when over budget, within budget + 0.5s; /models never created state-v2.db",
           raised and time.monotonic() - started < 0.7 and not (home / "muse" / "state-v2.db").exists())
+    # single flight: a timed-out request and two concurrent ones all join one daemon build; the next request builds afresh
+    import threading
+    builds, daemons = [], []
+
+    def slow():
+        builds.append(1)
+        daemons.extend(t.daemon for t in threading.enumerate() if t.name == "muse-model-options")
+        time.sleep(0.6)
+        return rows
+    host._picker_payload = slow
+    flight_home, answers = base / "mm5-home", []
+    try:
+        try:
+            host.model_options(flight_home, budget=0.1)
+            timed_out = False
+        except TimeoutError:
+            timed_out = True
+        joiners = [threading.Thread(target=lambda: answers.append(host.model_options(flight_home, budget=5))) for _ in range(2)]
+        for t in joiners:
+            t.start()
+        for t in joiners:
+            t.join()
+        during = len(builds)
+        host.model_options(flight_home, budget=5)
+        after = len(builds)
+    finally:
+        host._picker_payload = old[1]
+    check("MM5 one daemon build per home: a timed-out and two concurrent requests share it, a later request builds again",
+          timed_out and during == 1 and len(answers) == 2 and answers[0] == answers[1] and after == 2 and daemons and all(daemons),
+          [timed_out, during, len(answers), after, daemons])
+    # the request's Hermes profile scope (set in the calling thread) is what the worker sees
+    try:
+        from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
+    except ImportError:
+        print("SKIP MM6 no Hermes on the path")
+        return
+    scoped = base / "mm6-profile"
+    scoped.mkdir()
+    host._picker_payload = lambda: {"provider": str(get_hermes_home()), "model": "m", "providers": []}
+    token = set_hermes_home_override(str(scoped))
+    try:
+        seen_home = host.model_options(scoped, budget=5)["main"]["provider"]
+    finally:
+        reset_hermes_home_override(token)
+        host._picker_payload = old[1]
+    check("MM6 the worker reads the requested profile's Hermes home (the scope crosses into the build thread)",
+          Path(seen_home).resolve() == scoped.resolve(), seen_home)
 
 
 def main(base):
