@@ -45,7 +45,7 @@ def found(k, now):
     for e in k.store.query("commitment", state="open"):
         p = e["payload"]
         if p.get("repeat") and commitments.shared(e) and not p.get("forgotten") and fit(p.get("what") or "") and (n := streak(k, e, now)):
-            tail = "done 4 weeks running." if p["repeat"]["every"] == "week" else f"done {n} times this week."
+            tail = "4 weeks running." if p["repeat"]["every"] == "week" else f"{n} times this week."
             series.append((n, e["id"], f"commitment:{e['id']}", f'That\'s "{_name(p["what"])}" {tail}'))
     return out + [s[1:] for s in sorted(series, key=lambda s: (-s[0], s[1]))]
 
