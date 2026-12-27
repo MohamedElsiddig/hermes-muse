@@ -13,7 +13,7 @@ joins the text. The note carries buttons (offers): a reminder to reach out, "We 
 shortcut: `nudged_at` rests a page for NUDGE_REST after a note so an ignored one is not repeated daily; tune it if people want a different pace."""
 import logging
 import statistics
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from ..calendar import local_boundary
@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 META, SNOOZE_DAYS, NUDGE_REST, SIGNAL_DAYS, SIGNALS = "touch", 7, 7 * D, 180, 2000
 FIELDS = ("done_at", "snooze_until", "stopped")  # what a Done, Snooze or Drop changes, and Undo restores
-INFER_DAYS, INFER_MIN, INFER_MAX, INFERRED_WEEKLY, BIRTHDAY_AHEAD, INFERRED = 4, 21, 180, 7 * D, 14, "touch_inferred"
+INFER_DAYS, INFER_SPAN, MARGIN, INFER_MIN, INFER_MAX, INFERRED_WEEKLY, BIRTHDAY_AHEAD, INFERRED = 4, 28 * D, 4 * H, 21, 180, 7 * D, 14, "touch_inferred"
 TALKED = "We talked recently"
 NO_UNDO = "there is no change from the last 10 minutes to undo"
 
@@ -101,9 +101,10 @@ def revert(k, meta, sub, h, now):
 
 
 def usual(days):
-    """Median gap in days between the distinct local days (ordinals) the user mentioned somebody, or None below INFER_DAYS days."""
+    """Median gap in days between the distinct local days (ordinals) the user mentioned somebody, or None below INFER_DAYS days or when they
+    span under INFER_SPAN (a burst, like a trip, is not a rhythm)."""
     days = sorted(set(days))
-    return statistics.median(b - a for a, b in zip(days, days[1:])) if len(days) >= INFER_DAYS else None
+    return statistics.median(b - a for a, b in zip(days, days[1:])) if len(days) >= INFER_DAYS and (days[-1] - days[0]) * D >= INFER_SPAN else None
 
 
 def _birthdays(k, now, secret):
@@ -167,15 +168,15 @@ def _usual(days):
 
 
 def reach_at(k, now, birthday):
-    """The time offered to reach out: the next Saturday or Sunday 10 AM at least 2 h ahead, or the birthday morning when that comes first."""
+    """The time offered to reach out: the next Saturday or Sunday 10 AM at least MARGIN ahead, or the birthday morning when that comes first."""
     tz, today = k.tz(), datetime.fromtimestamp(now, k.tz()).date()
     at = lambda d: local_boundary(datetime.combine(d, time(10)), tz).timestamp()
-    due = next(t for n in range(8) if (d := today + timedelta(days=n)).weekday() >= 5 and (t := at(d)) >= now + 2 * H)
-    return min(due, t) if birthday and (t := at(birthday[1])) >= now + 2 * H else due
+    due = next(t for n in range(8) if (d := today + timedelta(days=n)).weekday() >= 5 and (t := at(d)) >= now + MARGIN)
+    return min(due, t) if birthday and (t := at(birthday[1])) >= now + MARGIN else due
 
 
-def _text(k, r, now, due):
-    page, tz, name = r["page"], k.tz(), _name(r["page"])
+def _head(k, r):
+    page, name = r["page"], _name(r["page"])
     visible = loops.shown(k)
     what = next((redact(e["payload"]["what"]) for e in loops.live(k) if (c := e["payload"].get("counterparty")) and people.mentions(page["names"], c)
                  and visible(e["payload"])), None)
@@ -186,15 +187,29 @@ def _text(k, r, now, due):
         head = f"You haven't mentioned {name} in about {gone} \u2014 usually it's {_usual(r['usual'])}" + (f" \u2014 and {bday}" if bday else "") + "."
     else:
         head = f"It's been about {gone} since you last mentioned {name} (you wanted every {span(r['cadence'])})." + (f" {bday}." if bday else "")
+    return head + (f" Something to open with: {clip(what, 150)}." if what else "")
+
+
+def _ask(tz, now, due):
     when, day = datetime.fromtimestamp(due, tz), (datetime.fromtimestamp(due, tz).date() - datetime.fromtimestamp(now, tz).date()).days
-    return (head + (f" Something to open with: {clip(what, 150)}." if what else "")
-            + f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when)}?")
+    return f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when)}?"
 
 
-def _items(r, now, tz, due):
+def _items(h, name, now, tz, due):
     """The buttons of the note: the reminder (labelled by code), "We talked recently" (a Done), then Not now."""
-    remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {_name(r['page'])}", "due_at": due, "timed": True}}], now, tz)
-    return [remind, {"label": TALKED, "do": "touch", "fixed": True, "args": {"page": r["h"], "verb": "done"}}, none]
+    remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {name}", "due_at": due, "timed": True}}], now, tz)
+    return [remind, {"label": TALKED, "do": "touch", "fixed": True, "args": {"page": h, "verb": "done"}}, none]
+
+
+def refreshed(k, p, now):
+    """The payload fields of a nudge whose offered time is within MARGIN or past when it is sent (held to tomorrow, delivered late): the next slot, its
+    words and buttons; {} when it is still good."""
+    c = p.get("nudge_ctx")
+    if not c or c["reach"] >= now + MARGIN:
+        return {}
+    tz = k.tz()
+    due = reach_at(k, now, c["birthday"] and (0, date.fromordinal(c["birthday"])))
+    return {"text": c["head"] + _ask(tz, now, due), "offer_items": _items(c["h"], c["name"], now, tz, due), "nudge_ctx": {**c, "reach": due}}
 
 
 def tick(k, now):
@@ -217,10 +232,11 @@ def tick(k, now):
     pick = next((r for r in found if not resting(saved.get(r["h"]) or {}, now, r["cadence"] * D if r["inferred"] else NUDGE_REST)
                  and f"touch:{r['h']}" not in live and (learned_ok or not r["inferred"])), None)
     if pick:
-        due = reach_at(k, now, pick["birthday"])
-        notifier.draft(k, text=_text(k, pick, now, due), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
+        due, head, name = reach_at(k, now, pick["birthday"]), _head(k, pick), _name(pick["page"])
+        notifier.draft(k, text=head + _ask(k.tz(), now, due), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
                        topic=notifier.LOOP_TOPIC, kind="tell", evidence=[f"touch:{pick['h']}"], now=now,
-                       extra={"offers": True, "offer_items": _items(pick, now, k.tz(), due), "nudge": True})
+                       extra={"offers": True, "offer_items": _items(pick["h"], name, now, k.tz(), due), "nudge": True,
+                      "nudge_ctx": {"h": pick["h"], "name": name, "head": head, "reach": due, "birthday": pick["birthday"] and pick["birthday"][1].toordinal()}})
         edit(k, META, None, pick["h"], lambda row: row.update(nudged_at=now))
         if pick["inferred"]:
             k.store.set_meta(INFERRED, now)

@@ -661,7 +661,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
     message, and another model question waits while an earlier one is unanswered and open.
     `native`: the claim of the gateway's UI worker (kernel.native), whose cards have no execution receipt, as the id of
     the conversation they go to. `message` (a dict, empty at first) claims one notice per call for the same message."""
-    from . import artifacts, day, editions, native as ui, pacing, recheck
+    from . import artifacts, day, editions, native as ui, pacing, recheck, touch
     store = k.store
     for e in reversed(store.query("notice", state="drafted")):
         schedule(k, e, now)
@@ -769,7 +769,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                               {"presence_holds": p.get("presence_holds", 0) + 1} if wait[0] == "presence_active" else {})
                     hold_until(k, e, wait[0], until, now, **record)
                     continue
-            extra = {}
+            extra = touch.refreshed(k, p, now) if pacing.nudge(p) else {}  # a held or late nudge must not offer a time that has passed
             made = p.get("artifact")
             if made and p.get("attachment") == made.get("path") and not artifacts.intact(k.home, made):
                 # never announced as ready: the notice still goes, without the file and saying so
