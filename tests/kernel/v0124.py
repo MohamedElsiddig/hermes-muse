@@ -25,9 +25,9 @@ def part_v0124(base):
             commitments.add(k, f"chat:t{i}", kind="reminder", what=f"Errand {i}", due_at=T0 + (start + i) * H, timed=True,
                             extra={"private": True} if private else None, now=T0 - D)
 
-    def add(k, kind="delight", *, model=True, topic=None, **extra):
+    def add(k, kind="delight", *, model=True, topic=None, freshness=None, **extra):
         count[0] += 1
-        contract = {"type": kind, "urgent_reason": "synthetic harm", "decision_needed": "choose"}
+        contract = {"type": kind, "urgent_reason": "synthetic harm", "decision_needed": "choose", **({"freshness": freshness} if freshness else {})}
         return notifier.draft(k, text=f"Notice {count[0]}", title=f"N{count[0]}", notice_key=f"src:load-{count[0]}", topic=topic or f"topic-{count[0]}",
                               **({"contract": contract, "origin": {"packet_id": "packet:synthetic", "item_ref": "o1"}, "evidence": ["o1"]} if model else {"evidence": []}),
                               now=clock[0], **extra)["id"]
@@ -162,7 +162,7 @@ def part_v0124(base):
     commitments.add(k2, "chat:o", what="Plain old item", now=T0 - 11 * D)
     got2 = day.light_pick(k2, T0)
     check("1.0.24 pick: a plain one is picked and its line never carries a private title", got2 and "Plain old item" in got2["line"] and "private" not in got2["line"].lower(), got2)
-    k3, host3 = world(prefs={"briefing_live": True, "briefing_time": "10:00", "interactive": False})
+    k3, host3 = world(prefs={"briefing_all_clear": True, "briefing_live": True, "briefing_time": "10:00", "interactive": False})
     host3.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
     k3.store.create("idea", "old-idea", {"title": "Learn pottery", "created": T0 - 9 * D}, now=T0 - 9 * D)
     k3.tick()
@@ -181,9 +181,106 @@ def part_v0124(base):
     made = k3.store.query("commitment", state="open")
     check("1.0.24 pick: Remind me on an idea sets a reminder with its title; the idea itself is untouched",
           [c["payload"]["what"] for c in made] == ["Learn pottery"] and k3.store.query("idea")[0]["state"] == "active", made)
-    k4, _ = world()
+    k4, _ = world(prefs={"briefing_all_clear": True})
     timed(k4, 5, private=True)
     brief.due(k4, T0)
     t4 = next(e["payload"]["text"] for e in k4.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC)
     check("1.0.24 privacy: private reminders count toward a packed day but the Briefing names none of them", "Busy one today" in t4 and "Errand" not in t4, t4)
+    # -- review round: once per claim, fail open, merge rules, whole-day load, no lone line, bounded lifetime, DST --------------------------------------------------
+    from zoneinfo import ZoneInfo
+    k, _ = world()
+    timed(k, 5)
+    first, second = add(k, "delight"), add(k, "connection")
+    calls, real = [0], day.load
+    day.load = lambda *a, **kw: calls.__setitem__(0, calls[0] + 1) or real(*a, **kw)
+    try:
+        claim(k, T0)
+    finally:
+        day.load = real
+    check("1.0.24 claim: the day load is computed once for a whole claim, however many nice-to-know notices wait", calls[0] == 1, calls)
+
+    k, _ = world()
+    timed(k, 5)
+    early = add(k, "delight")
+    day.load = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("calendar read failed"))
+    try:
+        sent = claim(k, T0)
+        lines = brief.sections(k, T0, k.tz(), "morning", [], 0, None, [], True)
+    finally:
+        day.load = real
+    check("1.0.24 fail open: a day load that raises delivers the notice (not packed) and leaves the Briefing without a busy or quiet line",
+          sent == [early] and not any("Busy one" in l or "Quiet day" in l for l in lines), [sent, lines])
+
+    tz = UTC
+    def item(what, at):
+        return {"do": "remind", "args": {"what": what, "due_at": at, "timed": True}}
+    model = offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz)
+    pick = offers.labeled([item("Sort the boxes", T0 + 2 * H)], T0, tz)
+    both = offers.merge(T0, tz, model, pick)
+    same = offers.merge(T0, tz, model, offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz))
+    full = offers.labeled([item("A one", T0 + 2 * H), item("B two", T0 + 3 * H), item("C three", T0 + 4 * H)], T0, tz)
+    crowded = offers.merge(T0, tz, full, pick)
+    check("1.0.24 merge: the same label with other args gets the subject on both; identical offers are one; a pick that would make a fourth button is left out",
+          [i["label"] for i in both] == ["Pay the rent \u00b7 today 12 PM", "Sort the boxes \u00b7 today 12 PM", "Not now"]
+          and [i["label"] for i in same] == ["Remind me today 12 PM", "Not now"]
+          and [i["label"] for i in crowded] == [i["label"] for i in full], [both, same, crowded])
+
+    k, _ = world()
+    for i, (a, b) in enumerate(((T0 - 6 * H, T0 - 4 * H), (T0 - 3 * H, T0 - H))):  # two meetings already over today, one of them done
+        e = k.store.create("meeting", f"over{i}", {"title": f"Review {i}", "start": a, "end": b, "response": "accepted", "attendees": 2, "external": 0,
+                                                   "prep_notice": None}, deadline=b + 3 * H, now=T0 - 7 * H)
+    patch(k.store, e["id"], "done", reason="test", now=T0)
+    check("1.0.24 load: meetings already over count (the whole day), the done one too", day.load(k, T0)["level"] == "packed" and day.load(k, T0)["timed"] == 2, day.load(k, T0))
+
+    k, _ = world()
+    mid = T0 - 10 * H
+    k.store.create("meeting", "allday", {"title": "Offsite", "start": mid, "end": mid + D, "response": "accepted", "attendees": 2, "external": 0,
+                                         "prep_notice": None}, deadline=mid + 2 * D, now=T0)
+    found = day.load(k, T0)
+    check("1.0.24 load: an all-day event adds neither hours nor a timed thing (the day stays light)", found["level"] == "light" and found["hours"] == 0 and found["timed"] == 0, found)
+
+    k, _ = world()
+    timed(k, 4, start=3)
+    k.store.create("meeting", "pack", {"title": "Planning", "start": T0 + 6 * H, "end": T0 + 7 * H, "response": "accepted", "attendees": 2, "external": 0,
+                                       "prep_notice": None}, deadline=T0 + 9 * H, now=T0)
+    commitments.add(k, "offer:n:0", kind="reminder", what="Leave for Planning", due_at=T0 + 5 * H, timed=True, origin="offer", now=T0 - D)
+    found = day.load(k, T0)
+    check("1.0.24 load: a reminder made from a meeting's own offer is that meeting, not a sixth thing", found["timed"] == 5, found)
+
+    k, _ = world()
+    k.store.create("idea", "old-idea", {"title": "Learn pottery", "created": T0 - 9 * D}, now=T0 - 9 * D)
+    lone = brief.due(k, T0)
+    k5, _ = world(prefs={"briefing_all_clear": True})
+    k5.store.create("idea", "old-idea", {"title": "Learn pottery", "created": T0 - 9 * D}, now=T0 - 9 * D)
+    kept = brief.due(k5, T0)
+    check("1.0.24 Briefing: a quiet-day pick alone never creates a Briefing; with the all-clear on it may", lone == 0 and not k.store.query("notice") and kept == 1, [lone, kept])
+    k, _ = world()
+    k.store.create("idea", "old-idea", {"title": "Learn pottery", "created": T0 - 9 * D}, now=T0 - 9 * D)
+    now_lines = brief.sections(k, T0, k.tz(), "morning", [], 0, None, None, True)
+    check("1.0.24 Briefing: Brief me now (no picks) adds no pick and burns no pick memory", not any("Quiet day" in l for l in now_lines) and k.store.meta("light_day") is None, now_lines)
+
+    k, _ = world()
+    for d in range(4):  # packed on Thursday to Sunday
+        for i in range(5):
+            commitments.add(k, f"chat:d{d}-{i}", kind="reminder", what=f"Errand {d}-{i}", due_at=T0 - 10 * H + d * D + (2 + i) * H, timed=True, now=T0 - D)
+    held = add(k, "delight", freshness="research")
+    sent_at = None
+    for at in (T0, T0 + 3 * H, T0 + D, T0 + 2 * D, T0 + 2 * D + 5 * H, T0 + 3 * D - 9 * H):
+        if claim(k, at) == [held]:
+            sent_at = at
+            break
+    nights = [d for d in candidates.decisions_of(k.store, held) if d["reason"] == "busy_day"]
+    check("1.0.24 hold: packed day after packed day, one busy_day decision per day, and once tomorrow would pass its 3-day lifetime it is sent, not lost",
+          sent_at == T0 + 3 * D - 9 * H and len(nights) == 3 and k.store.get(held)["state"] in ("sent", "sending"), [sent_at, len(nights), k.store.get(held)["state"]])
+
+    ny = ZoneInfo("America/New_York")
+    k, host = world()
+    noon = datetime(2026, 11, 1, 12, tzinfo=ny).timestamp()  # the 25-hour day
+    host.now = lambda: datetime.fromtimestamp(noon, ny)
+    for i, hour in enumerate((10, 11, 13, 14)):
+        commitments.add(k, f"chat:n{i}", kind="reminder", what=f"Errand {i}", due_at=datetime(2026, 11, 1, hour, tzinfo=ny).timestamp(), timed=True, now=noon - D)
+    commitments.add(k, "chat:after", kind="reminder", what="After midnight", due_at=datetime(2026, 11, 2, 0, 30, tzinfo=ny).timestamp(), timed=True, now=noon - D)
+    before = day.load(k, noon)["level"]
+    commitments.add(k, "chat:late", kind="reminder", what="Last hour", due_at=datetime(2026, 11, 1, 23, 30, tzinfo=ny).timestamp(), timed=True, now=noon - D)
+    check("1.0.24 load: on a clock-change day the day runs to local midnight (23:30 counts, 00:30 the next day does not)", before == "normal" and day.load(k, noon)["level"] == "packed", [before, day.load(k, noon)])
     return k
