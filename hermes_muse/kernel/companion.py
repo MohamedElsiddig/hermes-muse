@@ -194,6 +194,24 @@ def shown(k, message, history, now):
     return _shown(k, row, now)[:notifier.PER_MESSAGE] if row else []
 
 
+ASKED, ASKED_AGE, ASKED_TIMES = "open_ask_shown", 3 * D, 2  # a delivered question left open is put to the user at most twice, within 3 days
+
+
+def open_asks(k, now):
+    """The question notices delivered as text (kernel.native.to_chat: no client drew card buttons, and a delivery turn cannot ask with
+    clarify) that are still unanswered, at most PER_MESSAGE, each counted so it is raised at most ASKED_TIMES more times."""
+    rows = [e for e in k.store.query("notice", state="sent", since=now - ASKED_AGE)
+            if e["payload"].get("chat_ask") and e["payload"].get("kind") == "ask" and not e["payload"].get("answer")
+            and not e["payload"].get("forgotten") and not notifier.replaced(k.store, e)]
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        seen = {i: n for i, n in (k.store.meta(ASKED) or {}).items() if k.store.get(i) and n}
+        rows = [e for e in rows if seen.get(e["id"], 0) < ASKED_TIMES][:notifier.PER_MESSAGE]
+        if rows:
+            seen.update({e["id"]: seen.get(e["id"], 0) + 1 for e in rows})
+            k.store.set_meta(ASKED, dict(list(seen.items())[-OFFER_MAX:]))
+    return rows
+
+
 def reply_line(k, message, history, now):
     """"not this" and friends: recorded by code only when the delivery being answered showed exactly one heads-up and
     it is still unrated; otherwise the model is given the ids and, to ask which, their titles."""
@@ -502,6 +520,32 @@ def subscription_offer(k, session_id, message, history, now, taken=()):
         seen[ref] = {"at": now}
         k.store.set_meta(SUB_OFFERS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-OFFER_MAX:]))
     return SUB_OFFER
+
+
+ITEMS, ITEMS_TTL, ITEMS_KEEP, ITEMS_MAX = "subscription_items", D, 20, 12  # a tap may come hours after the question (ask_to_act has no time limit)
+
+
+def offer_item(k, session_id, ref, p, now):
+    """Record one subscription read from the image at `ref` in this conversation's offer (meta, no image text: a short redacted name,
+    minor-unit amount and currency); the user's yes to the listing lets subscription_create save exactly these. Returns the count."""
+    item = {"n": " ".join(redact(p["name"]).split())[:subscriptions.NAME_MAX], "a": p["amount_minor"], "c": p["currency"]}
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        seen = {r: v for r, v in (k.store.meta(ITEMS) or {}).items() if now - v["at"] < ITEMS_TTL}
+        row = seen.get(ref) or {"session": session_id, "items": []}
+        row["items"] = [i for i in row["items"] if _name(i["n"]) != _name(item["n"])][-(ITEMS_MAX - 1):] + [item]
+        seen[ref] = {**row, "at": now}
+        k.store.set_meta(ITEMS, dict(sorted(seen.items(), key=lambda r: r[1]["at"])[-ITEMS_KEEP:]))
+    return len(row["items"])
+
+
+def offered_items(k, session_id, now):
+    """The items previewed for the newest image offer of this conversation (within ITEMS_TTL), else None."""
+    rows = [v for v in (k.store.meta(ITEMS) or {}).values() if v["session"] == session_id and 0 <= now - v["at"] < ITEMS_TTL]
+    return max(rows, key=lambda v: v["at"])["items"] if rows else None
+
+
+def _name(text):
+    return " ".join(str(text).casefold().split())
 
 
 def goal_done_offer(k, session_id, message, history, now, taken=()):

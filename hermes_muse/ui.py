@@ -163,7 +163,7 @@ class Bridge:
         k = self.kernel
         if self.delay == POLL:  # a failing worker holds nothing back from muse-deliver
             native.beat(k.store, self.owner, k.clock())  # before claiming, so muse-deliver leaves these alone
-        native.to_chat(k, job, now)
+        native.to_chat(k, job, now, self.ui.card_buttons())
         return notifier.claim(k, job, None, now, presence=presence, native=chat_id, message=message)
 
     def _record(self, notice_id, answer):

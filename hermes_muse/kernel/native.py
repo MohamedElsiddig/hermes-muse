@@ -21,7 +21,6 @@ CLAIM_KEPT = 2 * H         # a released notice keeps at least this much life for
 ROUTE = "bot-chat"
 CARD_MAX = 2000            # gateway/plugin_cards.py TEXT_MAX
 ATTRS_MAX = 2048           # gateway/plugin_cards.py ATTRS_MAX_CHARS, over json.dumps(attrs, ensure_ascii=False)
-ASK_TOOL = "ask_to_act"    # hermes-hq-push: a tap card in the phone app whose answer comes back as a chat message
 PROBES = 5                 # re-posts of one card without a known outcome
 # Result codes of ctx.apost_card that mean nothing was shown (hermes_cli/plugin_cards.py, gateway/plugin_cards.py).
 # Anything else that is not ok or rate_limited may have landed.
@@ -47,11 +46,11 @@ def holds(store, prefs, job, now):
     return bool(prefs["native_ui"] and seen and abs(now - seen["at"]) < STALE and job.get("deliver") == ROUTE)
 
 
-def to_chat(k, job, now):
-    """A notice that waits for an answer goes out as text when this profile has the tap-card tool: a card on the phone
-    is plain text, but the main session answers the delivery turn and can ask with buttons. Marks them `chat_ask` with
-    the labels the delivery line shows; muse-deliver sends them (the worker skips them) and is woken for a due one."""
-    if not k.adapter.tool_info.available(ASK_TOOL):
+def to_chat(k, job, now, buttons):
+    """A notice that waits for an answer goes out as text when no connected client draws card buttons (`buttons` False; None, unknown,
+    keeps cards): a card is plain text there and the model never replies to one, while the main session answers a delivery. Marks
+    them `chat_ask` with the labels the delivery line shows; muse-deliver sends them (the worker skips them) and is woken for a due one."""
+    if buttons is not False:
         return
     due = False
     for e in k.store.query("notice", state=("drafted", "scheduled")):  # claim schedules a drafted one and may take it in the same call

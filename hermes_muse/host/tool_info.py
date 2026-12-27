@@ -33,10 +33,3 @@ class ToolInfo(Part):
         with self.scope():
             found = registry.get_toolset_for_tool(str(name))
         return found if isinstance(found, str) else None
-
-    @tolerant(lambda: False)
-    def available(self, name):
-        """Whether `name` is a tool this profile can call now (registered, and its own check passes); False when unknown."""
-        registry = importlib.import_module("tools.registry").registry
-        with self.scope():
-            return bool(registry.get_definitions({str(name)}, quiet=True))

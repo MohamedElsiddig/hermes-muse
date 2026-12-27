@@ -14,8 +14,8 @@ def part_v0133_chat(base):
     from hermes_muse.ui import Bridge
 
     class Surfaces:
-        def __init__(self):
-            self.posted = []
+        def __init__(self, buttons):
+            self.posted, self.buttons = [], buttons
 
         def capable(self):
             return True
@@ -23,28 +23,30 @@ def part_v0133_chat(base):
         def present(self):
             return False
 
+        def card_buttons(self):
+            return self.buttons
+
         async def card(self, card, session_key):
             self.posted.append(card)
             return {"ok": True, "card_id": card["id"], "status": "queued"}
 
-    def world(name, tool):
+    def world(name, buttons):
         (base / name).mkdir()
         host = FakeHost(lambda: NOON)
         host.chats = [{"id": "bot", "session_key": "agent:local:bot"}]
         host.sessions.bot_chats = lambda: host.chats
         host.sessions.user_source_of = lambda sid: "desktop"
         host.config = SimpleNamespace(get=lambda: {}, enabled=lambda: True)
-        host.tool_info = SimpleNamespace(available=lambda name: tool and name == "ask_to_act")
         k = Kernel(make_home(base / name, {"native_ui": True, "ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}),
                    adapter=host, clock=lambda: NOON)
-        ui = Surfaces()
+        ui = Surfaces(buttons)
         return k, host, ui, Bridge(k, ui)
 
     def draft(k, n, **extra):
         return notifier.draft(k, text=f"Item {n}", upstream_id=f"gmail:message:chat{n}", title=f"T{n}", now=NOON, **extra)["id"]
 
-    # -- a question goes to chat when the tool exists --------------------------------------------------------------------
-    k, host, ui, bridge = world("with", True)
+    # -- a question goes to chat when no client draws card buttons --------------------------------------------------------------------
+    k, host, ui, bridge = world("with", False)
     ask, news = draft(k, 1, kind="ask", options=["Merge", "Wait"]), draft(k, 2)
     asyncio.run(bridge.step())
     a, n = k.store.get(ask), k.store.get(news)
@@ -57,8 +59,20 @@ def part_v0133_chat(base):
           text.startswith("Item 1") and text.endswith("Choices: Merge \u00b7 Wait") and text.count("Choices:") == 1, text)
     check("1.0.33 chat: the worker never posts it afterwards", asyncio.run(bridge.step()) is True and len(ui.posted) == 1, ui.posted)
 
+    for execution in host.delivered:
+        host.receipts.setdefault(execution, {"status": "sent", "outcome": "delivered"})
+    k.tick()
+    h = hooks.Hooks(k)
+    lines = [h.open_ask_hint(NOON, []) for _ in range(3)]
+    check("1.0.33 chat: a delivered question still open is put to the user with clarify in their next own turns, twice at most, with its own options",
+          k.store.get(ask)["state"] == "sent" and all("Merge" in lines[i][0] and "clarify" in lines[i][0] and "[Muse open question]" in lines[i][0] for i in (0, 1))
+          and lines[2] == [], lines)
+    k.store.set_meta("open_ask_shown", None)
+    patch(k.store, ask, payload={"answer": {"choice": "Merge", "note": None, "at": NOON}}, now=NOON, reason="test")
+    check("1.0.33 chat: an answered question is not raised again", h.open_ask_hint(NOON, []) == [], None)
+
     # -- code notices: a reminder's Done/Drop and a suggestion's Yes/No, never only ratings ---------------------------------
-    k, host, ui, bridge = world("code", True)
+    k, host, ui, bridge = world("code", False)
     cid = commitments.add(k, "chat:a:1", what="Call the vet", due_at=NOON - 60, now=NOON - D)["id"]
     commitments.due(k, NOON)
     reminder = next(e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.COMMITMENT_TOPIC)
@@ -69,13 +83,32 @@ def part_v0133_chat(base):
     check("1.0.33 chat: the reminder is flagged for text with its two choices, no card posted for it",
           flagged["chat_ask"] and flagged["choices"] == ["Done", "Drop"] and all("Call the vet" not in c["text"] for c in ui.posted), ui.posted)
 
-    # -- without the tool, or when the host cannot say, nothing changes ----------------------------------------------------
-    k, host, ui, bridge = world("without", False)
+    # -- with a Desktop client connected, or when Hermes cannot say, nothing changes ----------------------------------------------------
+    k, host, ui, bridge = world("without", True)
     ask = draft(k, 1, kind="ask", options=["Merge", "Wait"])
     asyncio.run(bridge.step())
     p = k.store.get(ask)["payload"]
-    check("1.0.33 chat: no ask_to_act: the question is a card as before, no flag, no Choices line",
+    check("1.0.33 chat: a Desktop client draws card buttons: the question is a card as before, no flag, no Choices line",
           len(ui.posted) == 1 and "chat_ask" not in p and "Choices:" not in notifier.message([k.store.get(ask)]), p)
+    k, host, ui, bridge = world("unknown", None)
+    unknown = draft(k, 1, kind="ask", options=["Merge", "Wait"])
+    asyncio.run(bridge.step())
+    check("1.0.33 chat: when Hermes cannot say who is connected the question stays a card",
+          len(ui.posted) == 1 and "chat_ask" not in k.store.get(unknown)["payload"], ui.posted)
+
+    from hermes_muse.host.ui import UI
+
+    def buttons(clients):
+        def listed():
+            if isinstance(clients, Exception):
+                raise clients
+            return clients
+        return UI(SimpleNamespace(active_clients=listed), base).card_buttons()
+
+    check("1.0.33 chat: card buttons are drawn only while a desktop client is connected (a phone or browser alone is not one; unreadable is unknown)",
+          buttons([{"kind": "desktop"}, {"kind": "phone"}]) is True and buttons([{"kind": "phone"}, {"kind": None}]) is False
+          and buttons([]) is False and buttons(OSError("no gateway")) is None, None)
+
     # -- the tap is the user's own message ---------------------------------------------------------------------------------
     tap = "[Hermes HQ ask a-1a2b3c4d: 1]\nQuestion: Call the vet?\nThen: mark it done"
     check("1.0.33 tap: a tap line is not machinery, so the user's caller kind holds",
