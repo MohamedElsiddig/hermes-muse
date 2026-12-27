@@ -332,7 +332,7 @@ def part_fence(base):
           and "work" not in json.dumps(rows), rows)
     listed = sh("ls", run="u3")["message"]
     check("K13-T25b the refusal lists the user entry for its job only",
-          "/usr/local/bin/mailtool inbox count --account" in listed and "/usr/local/bin/mailtool" not in sh("ls", "j-watch", "u3")["message"], listed)
+          "mailtool inbox count --account" in listed and "/usr/local/bin" not in listed and "mailtool" not in sh("ls", "j-watch", "u3")["message"], listed)
     health = invariants.fence_commands(k.home)
     check("K13-T25b Health lists a user entry by name and job, never its arguments",
           health["level"] == "low" and "mail.count (patrol)" in health["detail"] and "/usr/local/bin/mailtool" not in health["detail"], health)
