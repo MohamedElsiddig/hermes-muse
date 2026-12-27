@@ -8,7 +8,7 @@ import time
 
 from ..content_io import DomainError
 from ..host.sessions import clean
-from . import commitments, deck, goals, meetings, notifier, offers, records, subscriptions, suggestions
+from . import commitments, deck, followups, goals, meetings, notifier, offers, records, reviews, subscriptions, suggestions
 from .store import keys
 
 NOTE_MAX = 2000
@@ -191,8 +191,44 @@ def _rule_deck(store, p, key, now):
     return ("draft", None, ["Send", "Edit", "Don't send"]) if "draft" in card else ("start", None, ["Start", "Hide"])
 
 
+def _rule_decision(store, p, key, now):  # the decision review's "Still right?": the row is the Follow-ups ref, there is no entity
+    ref = next((str(r) for r in p.get("evidence") or () if str(r).startswith("decision:")), "")
+    saved = ((store.meta(reviews.META, {}) or {}).get(reviews.SUB) or {}).get(ref.partition(":")[2]) or {}
+    if p.get("topic") != notifier.LOOP_TOPIC or not ref or saved.get("done_at") or saved.get("stopped") or (saved.get("snooze_until") or 0) > now:
+        return None
+    return "decision", {"id": ref}, ["Still right", "Revisit it", "Stop asking"]
+
+
+def _rule_dated(store, p, key, now):  # a trip or renewal found in mail; dated.act offers done and drop only
+    row = _evidence_row(store, p, "dated") if p.get("topic") == notifier.DATES_TOPIC and p.get("kind") != "ask" else None
+    return ("dated", row, ["Handled", "Not relevant"]) if row and row["state"] == "upcoming" and not row["payload"].get("handled") else None
+
+
+ROUTINES_MAX = 3  # more routine rows than one tap card holds stay in the numbered Follow-ups list
+
+
+def _routine_label(p):
+    """"Make "Pay rent" monthly" for a repeat offer, "Use 08:00 for date-only" for an hour offer; the reminder's words are cut to fit 40 characters."""
+    if "hour" in p:
+        return f"Use {p['hour']:02d}:00 for date-only"
+    every = p["repeat"]["every"]
+    word = "monthly" if every == "month" else "weekly" if every == "week" else f"every {p['repeat']['n']} days"
+    what = " ".join(str(p.get("what") or "").split())
+    room = ASK_TOOL_LABEL - len(f'Make "" {word}')
+    return f'Make "{what if len(what) <= room else what[:room - 1] + chr(0x2026)}" {word}'
+
+
+def _rule_routines(store, p, key, now):
+    """The routine offers (suggestions of kind routine) a Briefing lists in its numbered Follow-ups, as taps: one label per row (and Not now when
+    there is room), at most ROUTINES_MAX rows; {label: row} is the subject."""
+    rows = [r for ref in p.get("followups") or () if (r := store.get(str(ref))) and r["kind"] == "suggestion" and r["state"] == "pending"
+            and r["payload"].get("kind") == "routine" and not r["payload"].get("forgotten")]
+    labels = {_routine_label(r["payload"]): r for r in rows}
+    return ("routines", labels, [*labels, "Not now"]) if rows and len(rows) <= ROUTINES_MAX and len(labels) == len(rows) else None
+
+
 RULES = (_rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop, _rule_commitment, _rule_goal, _rule_assignment, _rule_research,
-         _rule_deck)
+         _rule_deck, _rule_decision, _rule_dated, _rule_routines)
 
 
 def taps(store, p, key="", now=None):
@@ -256,6 +292,14 @@ def _not_yet(k, e, row, label, now):
     return "the question is answered, the goal stays open"
 
 
+def _followup(verb, said):
+    """A tap that is a Follow-ups verb (`followups.act`, the writer a numbered reply uses): a decision review, a trip or renewal, a routine offer."""
+    def call(k, e, row, label, now):
+        followups.act(k, row["id"], verb, now)
+        return said
+    return call
+
+
 def _start(k, e, row, label, now):
     got = deck.start(k, e["id"], now)
     return f"Start is taken. Now only prepare this, send and change nothing: {got['prompt']} ({got['policy']})"
@@ -298,20 +342,33 @@ HANDLERS = {
                    "Give up": (_goal({"status": "cancelled"}, "the goal is cancelled"), ANSWER + "goal_update id={goal} status=cancelled")},
     "research": {"Keep them coming": (_nothing, "write nothing"),
                  "Stop the briefs": (_goal({"research": None}, "the weekly briefs are stopped"), "goal_update id={goal} research=null")},
+    "decision": {"Still right": (_followup("done", "the decision stands and is not asked again"), "feedback kind=review id={row} value=useful"),
+                 "Revisit it": (_followup("snooze", "the decision comes back for review in 30 days"), "feedback kind=review id={row} value=not_useful"),
+                 "Stop asking": (_followup("drop", "the decision is not asked about again"), "feedback kind=review id={row} value=stop")},
+    "dated": {"Handled": (_followup("done", "the item is marked handled"), "feedback kind=dated id={row} value=useful"),
+              "Not relevant": (_followup("drop", "the item is dropped"), "feedback kind=dated id={row} value=stop")},
+    "routines": {"Not now": (_nothing, "write nothing"),
+                 "*": (_followup("done", "the routine is accepted"), "feedback kind=suggestion id={row} value=useful")},
     "start": {"Start": (_start, "feedback kind=notice id={id} value=start, then only prepare what it returns"),
               "Hide": (_hide, "feedback kind=notice id={id} value=hide")},
 }
+
+
+def _subject_of(found, label):
+    """The row a label of this tap card is about: one row, or (routines) the row of that label."""
+    return found[1].get(label) if found[0] == "routines" else found[1]
 
 
 def _then(handler, e, row):
     return handler[1].format(id=e["id"], row=row["id"] if row else "", goal=e["payload"].get("goal_id") or "")
 
 
-def then_map(k, e, key, now):
+def then_map(store, e, key, now):
     """What each label of this notice's tap card means as a call, for a tap code could not map: "Done: ...; Cancel it: ..." ('' when none)."""
-    found = taps(k.store, e["payload"], key, now)
+    found = taps(store, e["payload"], key, now)
     group = HANDLERS.get(found[0], {}) if found else {}
-    return "; ".join(f"{label}: {_then(group[label] if label in group else group['*'], e, found[1])}" for label in found[2] if label in group or "*" in group) if found else ""
+    return "; ".join(f"{label}: {_then(group[label] if label in group else group['*'], e, _subject_of(found, label))}"
+                     for label in found[2] if label in group or "*" in group) if found else ""
 
 
 def tap(k, e, key, label, now):
@@ -321,7 +378,7 @@ def tap(k, e, key, label, now):
     handler = found and label in found[2] and HANDLERS.get(found[0], {}).get(label, HANDLERS.get(found[0], {}).get("*"))
     if not handler:
         return None
-    row = found[1]
+    row = _subject_of(found, label)
     then = _then(handler, e, row)
     if handler[0] is None:
         return "model", then

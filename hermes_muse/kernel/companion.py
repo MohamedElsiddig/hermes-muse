@@ -358,7 +358,7 @@ def tap_label(k, message, history, now):
         named = _ask_calls(history, tap[0], after=row)[0]
         if named and named[0][0] and named[0][0] != list(stored):
             return None  # a card of the assistant's own
-        mapped = cards.then_map(k, e, e["natural_key"], now)
+        mapped = cards.then_map(k.store, e, e["natural_key"], now)
         return mapped and (f"[Muse companion] The user tapped choice {tap[1]} of a card for the heads-up {e['id']}, but Muse could not tell which choices it offered, so nothing was "
                            f"recorded. If your card offered Muse's own choices, make the matching call: {mapped}. Never speak the id.")
     label = offered[tap[1] - 1] if tap[1] <= len(offered) else None
@@ -372,7 +372,7 @@ def tap_label(k, message, history, now):
             if done and done[0] == "recorded":
                 claim_ask(k, tap[0], now)
     except sqlite3.OperationalError:  # a busy writer: nothing was recorded
-        done = ("busy", cards.then_map(k, e, e["natural_key"], now))
+        done = ("busy", cards.then_map(k.store, e, e["natural_key"], now))
     if not done:
         return None
     what = {"recorded": f"Recorded the user's tap {label!r}: {done[1]}; do not record it again.",
