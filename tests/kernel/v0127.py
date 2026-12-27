@@ -58,20 +58,19 @@ def part_v0127(base):
     got = wins.tick(k, T0)
     e = notes(k)[0] if notes(k) else None
     p = e and e["payload"]
-    check("1.0.27 win: one low-key line, a tell, ordinary, topic muse-wins, category win, evidence the commitment, two days of life",
-          got == 1 and len(notes(k)) == 1 and p["text"] == 'That\'s "Gym" done 3 times this week. Nice going.' and p["kind"] == "tell" and p["priority"] == "ordinary"
+    check("1.0.27 win: one plain line, a tell, ordinary, topic muse-wins, category win, evidence the commitment, two days of life",
+          got == 1 and len(notes(k)) == 1 and p["text"] == 'That\'s "Gym" done 3 times this week.' and p["kind"] == "tell" and p["priority"] == "ordinary"
           and notifier.category(p) == "win" and p["evidence"] == [f"commitment:{cid}"] and abs(e["deadline"] - (T0 + 2 * D)) < 1 and not p.get("offers"), p and p["text"])
     check("1.0.27 win: it is rateable (the usual Useful / Not useful / Stop) and no button of its own",
           notifier.category(p) not in notifier.CODE_CATEGORIES, None)
     check("1.0.27 win: it never reaches patrol (a code topic: not in `notified`, not a due item)",
           not notifier.recent(k.store, T0) and not notifier.due_items(k, T0 + 3 * D), None)
-    cid_gym = f"{cid}"
     check("1.0.27 rarity: the same hour, and the next days, draft nothing more", wins.tick(k, T0 + 60) == 0 and wins.tick(k, T0 + 3 * D) == 0 and len(notes(k)) == 1, None)
     other = series(k, "Stretch", ref="chat:t", first=3)
     done(k, other, 3)
     check("1.0.27 rarity: a second finished series inside the week still waits", wins.tick(k, T0 + 6 * D) == 0 and len(notes(k)) == 1, None)
     check("1.0.27 rarity: after 7 days another subject may be told, the first one not for 30 days",
-          wins.tick(k, T0 + 8 * D) == 1 and len(notes(k)) == 2 and cid_gym in k.store.meta("wins")["subjects"], notes(k) and [x["payload"]["text"] for x in notes(k)])
+          wins.tick(k, T0 + 8 * D) == 1 and len(notes(k)) == 2 and cid in k.store.meta("wins")["subjects"], notes(k) and [x["payload"]["text"] for x in notes(k)])
 
     # -- a miss in between, too few, and the weekly series ---------------------------------------------------------------------------------------------------------
     k = world()
@@ -90,7 +89,7 @@ def part_v0127(base):
     cid = series(k, "Piano", every="week", first=-24)
     done(k, cid, 4, 7 * D)
     got = wins.tick(k, clock[0])
-    check("1.0.27 weekly: four weeks running is a win in its own words", got == 1 and notes(k)[0]["payload"]["text"] == 'That\'s "Piano" done 4 weeks running. Nice going.', notes(k) and notes(k)[0]["payload"]["text"])
+    check("1.0.27 weekly: four weeks running is a win in its own words", got == 1 and notes(k)[0]["payload"]["text"] == 'That\'s "Piano" done 4 weeks running.', notes(k) and notes(k)[0]["payload"]["text"])
     k = world()
     cid = series(k, "Piano", every="week", first=-17)
     done(k, cid, 3, 7 * D)
@@ -106,7 +105,7 @@ def part_v0127(base):
     goals.update(k, slug, {"status": "done", "evidence": "https://example.invalid/receipt"}, by="user", now=T0)
     got = wins.tick(k, T0)
     check("1.0.27 goal: done today after five weeks open is a win, said plainly",
-          got == 1 and notes(k)[0]["payload"]["text"] == '"Paint the fence" is done, and it had been open for 5 weeks. Well done.' and notes(k)[0]["payload"]["evidence"] == [f"goal:{slug}"],
+          got == 1 and notes(k)[0]["payload"]["text"] == '"Paint the fence" is done. It had been open for 5 weeks.' and notes(k)[0]["payload"]["evidence"] == [f"goal:{slug}"],
           notes(k) and notes(k)[0]["payload"]["text"])
     k = world()
     slug = goals.create(k, title="Quick one", criteria="Done", by="user", session_id="chat", now=T0 - 5 * D)["goal_id"]
@@ -171,33 +170,29 @@ def part_v0127(base):
     clock[0] = T0 + D
     check("1.0.27 packed day: tomorrow, on an ordinary day, it is delivered", claim(k, T0 + D + H) == [e["id"]], k.store.get(e["id"])["state"])
 
-    # -- ratings and proactive ---------------------------------------------------------------------------------------------------------------------------------------------
+    # -- ratings, proactive, shadow, blocked: nothing is drafted, so the week is not spent -----------------------------------------------------------------------------------
     k = with_win()
     e = notes(k)[0]
     claim(k, T0)
     records.feedback(k, k.store.get(e["id"]), "stop", now=T0 + 60)
     summary = notifier.learned_summary(k.store, T0 + 61)
-    check("1.0.27 learning: a Stop is counted under `win` and quiets it (a cap at least; the next win is withdrawn as learned_quiet)",
-          summary.get("win", {}).get("stop") == 1 and notifier.learned(k.store, T0 + 61, "win") == "cap", summary.get("win"))
+    other = series(k, "Stretch", ref="chat:t2", first=3)
+    done(k, other, 3)
+    check("1.0.27 learning: one Stop is counted under `win` and no new win comes for the 30 days (the next week too)",
+          summary.get("win", {}).get("stop") == 1 and wins.tick(k, T0 + 8 * D) == 0 and len(notes(k)) == 1, summary.get("win"))
+    records.reset_learning(k)
+    check("1.0.27 learning: reset_learning brings wins back", wins.tick(k, T0 + 8 * D + 1) == 1 and len(notes(k)) == 2, len(notes(k)))
     k = world()
     cid = series(k, "Gym", ref="chat:w")
     done(k, cid, 3)
-    for v in ("not_useful", "not_useful", "not_useful"):
+    for v in ("not_useful", "not_useful"):
         notifier.record_feedback(k.store, {"topic": "muse-wins"}, v, T0 - D)
     clock[0] = T0
-    wins.tick(k, T0)
-    check("1.0.27 learning: after enough Not useful the next win is withdrawn at once (learned_quiet)",
-          notes(k) and notes(k)[0]["state"] == "withdrawn" and "learned_quiet" in [d["reason"] for d in candidates.decisions_of(k.store, notes(k)[0]["id"])] , notes(k) and notes(k)[0]["state"])
-    k = world({"proactive": False})
-    cid = series(k, "Gym", ref="chat:w")
-    done(k, cid, 3)
-    clock[0] = T0
-    wins.tick(k, T0)
-    check("1.0.27 proactive: off, the win is withdrawn (proactive_off) and nothing is sent", notes(k) and notes(k)[0]["state"] == "withdrawn" and claim(k, T0 + 60) == [], notes(k) and notes(k)[0]["state"])
-    k = world({"blocked_topics": ["muse-wins"]})
-    cid = series(k, "Gym", ref="chat:w")
-    done(k, cid, 3)
-    clock[0] = T0
-    wins.tick(k, T0)
-    check("1.0.27 blocked_topics: muse-wins can be blocked like any topic", notes(k) and notes(k)[0]["state"] == "withdrawn", notes(k) and notes(k)[0]["state"])
+    check("1.0.27 learning: two Not useful pause wins too", wins.tick(k, T0) == 0 and not notes(k), None)
+    for name, prefs in (("proactive off", {"proactive": False}), ("shadow", {"shadow": True}), ("blocked_topics", {"blocked_topics": ["muse-wins"]})):
+        k = world(prefs)
+        cid = series(k, "Gym", ref="chat:w")
+        done(k, cid, 3)
+        clock[0] = T0
+        check(f"1.0.27 {name}: no win is drafted and the week is not spent", wins.tick(k, T0) == 0 and not notes(k) and not (k.store.meta("wins") or {}).get("last"), None)
     return k
