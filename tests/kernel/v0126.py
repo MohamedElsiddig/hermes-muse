@@ -10,12 +10,12 @@ def part_v0126(base):
     host = FakeHost(lambda: clock[0])
     n = [0]
 
-    def world(texts):
+    def world(texts, prefs=None):
         n[0] += 1
         clock[0] = T0
         (base / f"w{n[0]}").mkdir()
         host.rows = []
-        k = Kernel(make_home(base / f"w{n[0]}"), adapter=host, clock=lambda: clock[0])
+        k = Kernel(make_home(base / f"w{n[0]}", prefs), adapter=host, clock=lambda: clock[0])
         for i, text in enumerate(texts):
             host.add("chat", "user", text, T0 - (i + 1) * H)
         k.store.set_meta("intake_since", T0 - 40 * D)
@@ -45,6 +45,24 @@ def part_v0126(base):
     k = world([" ".join(["word"] * 20)] * 12)
     check("1.0.26 style: a middling length in Latin script says nothing", style.hint(k, T0) is None, style.hint(k, T0))
 
+    # -- only the user's own words; CJK length ------------------------------------------------------------------------
+    email = "\n".join(["Dear team, please find the quarterly numbers attached and review them before the meeting on Monday morning."] * 8)
+    pasted = [f"{a}\n---------- Forwarded message ---------\nFrom: Bob\nSent: Monday\n{email}" for a in arabic[:2]]
+    k = world([*arabic[:10], *pasted])
+    like = style.hint(k, T0)
+    check("1.0.26 own words: a forwarded English email after the user's Arabic line changes neither the script nor the length",
+          like and "reply in Arabic script" in like and "keep it short (they write ~4 words)" in like, like)
+    noisy = ["مرحبا كيف حالك\nhttps://example.com/a/very/long/path/that/goes/on [REDACTED] [REDACTED]\n    def f(x): return x;\n```\nlong english code block here more words\n```"] * 12
+    k = world(noisy)
+    like = style.hint(k, T0)
+    check("1.0.26 own words: links, redaction marks, indented lines and code fences are not the user's words",
+          like and "reply in Arabic script" in like and "~3 words" in like, like)
+    k = world(["see you at five", "call me later", "ok thanks a lot"] * 3 + ["我们明天下午三点见面好吗"] * 3)
+    check("1.0.26 CJK: a fifth of the messages in CJK means no length claim (and Latin claims no language)", style.hint(k, T0) is None, style.hint(k, T0))
+    k = world(["我们明天下午三点见面好吗"] * 12)
+    like = style.hint(k, T0)
+    check("1.0.26 CJK: mostly CJK names the script and judges no length", like and "Chinese, Japanese or Korean" in like and "words" not in like, like)
+
     # -- packets carry it; thin data changes nothing -------------------------------------------------------------------
     k = world(arabic)
     ctx = k.build_packet("patrol")["context"]
@@ -66,6 +84,9 @@ def part_v0126(base):
     check("1.0.26 chat: the user's turn gets one [Muse style] line within the budget; a blank message and a full budget get none",
           [l for l in out if l.startswith("[Muse style]")] == [f"[Muse style] {style.hint(k, T0)}"]
           and not companion.lines(k, "  ", [], T0, []) and not companion.lines(k, "hi", [], T0, ["x" * companion.BUDGET]), out)
+    k = world(arabic, {"proactive": False})
+    check("1.0.26 chat: the style line does not depend on `proactive` (it is not proactive output)",
+          any(l.startswith("[Muse style]") for l in companion.lines(k, "hello there", [], T0, [])), None)
 
     # -- forget and reset ----------------------------------------------------------------------------------------------
     k = world(arabic)
