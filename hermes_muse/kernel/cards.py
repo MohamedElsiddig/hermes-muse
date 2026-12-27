@@ -92,6 +92,11 @@ def _offered(store, p):
     return out + [{"label": label, "body": {"action": action}} for action, label in actions]
 
 
+def asks(store, p):
+    """The labels of the buttons a notice offers besides ratings: what it waits for the user to answer."""
+    return [o["label"] for o in _offered(store, p) if o["body"].get("action") not in dict(RATINGS)]
+
+
 def _deck(e, now):
     """Hide while a Start card is ready (a draft card says "Don't send") and Undo for ten minutes after it; Start and Send
     are the user's own chat turn: a press is not a turn, so there is no Send button."""

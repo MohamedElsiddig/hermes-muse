@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 from ..host.sessions import clean
-from . import candidates, notifier
+from . import candidates, cards, notifier
 from .common import H, patch, preferences
 from .store import keys
 
@@ -21,6 +21,7 @@ CLAIM_KEPT = 2 * H         # a released notice keeps at least this much life for
 ROUTE = "bot-chat"
 CARD_MAX = 2000            # gateway/plugin_cards.py TEXT_MAX
 ATTRS_MAX = 2048           # gateway/plugin_cards.py ATTRS_MAX_CHARS, over json.dumps(attrs, ensure_ascii=False)
+ASK_TOOL = "ask_to_act"    # hermes-hq-push: a tap card in the phone app whose answer comes back as a chat message
 PROBES = 5                 # re-posts of one card without a known outcome
 # Result codes of ctx.apost_card that mean nothing was shown (hermes_cli/plugin_cards.py, gateway/plugin_cards.py).
 # Anything else that is not ok or rate_limited may have landed.
@@ -44,6 +45,23 @@ def holds(store, prefs, job, now):
     hold delivery until the clock catches up."""
     seen = store.meta(WORKER)
     return bool(prefs["native_ui"] and seen and abs(now - seen["at"]) < STALE and job.get("deliver") == ROUTE)
+
+
+def to_chat(k, job, now):
+    """A notice that waits for an answer goes out as text when this profile has the tap-card tool: a card on the phone
+    is plain text, but the main session answers the delivery turn and can ask with buttons. Marks them `chat_ask` with
+    the labels the delivery line shows; muse-deliver sends them (the worker skips them) and is woken for a due one."""
+    if not k.adapter.tool_info.available(ASK_TOOL):
+        return
+    due = False
+    for e in k.store.query("notice", state=("drafted", "scheduled")):  # claim schedules a drafted one and may take it in the same call
+        p = e["payload"]
+        if p.get("chat_ask") or p.get("text_only") or not (labels := cards.asks(k.store, p)):
+            continue
+        patch(k.store, e["id"], expect=(e["state"],), reason="native:chat_ask", now=now, payload={"chat_ask": True, "choices": labels})
+        due = due or e["state"] == "scheduled" and (p.get("next_eligible") or 0) <= now
+    if due:
+        k.adapter.cron.wake(job["id"])
 
 
 def result(k, notice_id, answer, now):

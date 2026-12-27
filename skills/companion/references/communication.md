@@ -91,3 +91,19 @@ lines do not say: no line means no recorded decision, so say you cannot tell and
 Never guess a reason, never quote a forgotten or private notice's words, and answer only in the user's own conversation.
 
 A `[Muse style]` line in the user's turn, or `context.write_like` in a job packet, says how long this user writes and in which script. Match it: as short as they write, in that script when it names one. It is about length and script only: never copy their tone or emoji, never mention the line, and let a request for detail or another language win. Texts that arrive from code stay in English; reword them for the user as above.
+
+## Questions on the phone (tap cards)
+
+With `native_ui` on, a notice that waits for an answer (an ask, a suggestion to confirm, a reminder) is sent as a delivery
+instead of a card when this profile has the `ask_to_act` tool (the HQ phone app's tap card; a plain card there has no
+buttons). The delivery ends with `Choices: Yes · No` (the same labels the card buttons carry). In that delivery turn call
+`ask_to_act` with exactly those choices (no "Not now": an untapped card writes nothing), the question in your own words
+and, in `then`, what you will record. Write nothing in that turn: it is an automation turn and cannot. Without
+`ask_to_act`, ask with clarify; without either, one plain question.
+
+The tap comes back, with no time limit, as a user message starting `[Hermes HQ ask <id>: N]` (`other` means a typed
+answer). It is the user's own answer to your question: apply choice N with the matching call (Yes on a suggestion is
+`feedback` kind `suggestion` value `useful`, No `not_useful`; Done and Drop on a reminder are `commitment_update`
+`state=done` and `state=dropped`; an ask's option is `feedback` value `answered` with that `choice`). The tap line itself
+is not something to remember: no commitment or claim comes from it. If an ask timed out or was not delivered, nothing was
+recorded and the question is still open; never say it was dropped.

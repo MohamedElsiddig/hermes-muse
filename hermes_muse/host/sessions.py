@@ -29,6 +29,9 @@ HIDDEN_KINDS = ("hidden", "process_complete", "async_delegation_complete")
 BACKGROUND = ('[Cronjob "', "[ASYNC DELEGATION ", "[IMPORTANT:", "[Hermes Muse ", "[Cron delivery: ")
 # How Hermes heads a delivery it mirrors into a platform chat (a job with attach_to_session), as a plain user-role row.
 MIRROR = "[Cron delivery: muse-deliver]"
+# hermes-hq-push: a tap on an ask_to_act card comes back as the user's own message, its first line this marker and then the
+# question and the bot's own `then`; a typed answer ("other") keeps the user's words, so only a numbered tap is skipped
+TAP = re.compile(r"^\s*\[Hermes HQ ask a-[0-9a-f]{8}: [1-3]( send)?\]")
 # A refused `other` caller; Health's main_session finds it among the main session's tool results.
 UNRECOGNIZED = "Muse could not confirm this turn as the user's own private conversation"
 LIVE_ROW = "(m.active = 1 OR m.compacted = 1) AND m.content IS NOT NULL AND m.content != ''"
@@ -505,8 +508,8 @@ class Sessions(Part):
                 text = as_text(row["content"])
                 if row["message_uid"] in seen or text.strip() == "[SILENT]":
                     continue  # compression copies share the original's uid
-                if row["role"] == "user" and machinery(row["display_kind"], text):
-                    continue
+                if row["role"] == "user" and (machinery(row["display_kind"], text) or TAP.match(text)):
+                    continue  # not the user's words to capture (a tap's body is the bot's own question)
                 if row["message_uid"]:
                     seen.add(row["message_uid"])
                 clean = redact(text)

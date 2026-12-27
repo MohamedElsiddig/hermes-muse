@@ -62,6 +62,7 @@ class FakeHost:
         self.memory = SimpleNamespace(stores=lambda: self.stores)
         self.owners = SimpleNamespace(status=lambda handle: {"state": self.owner.get(handle, "unknown")})
         self.config = SimpleNamespace(get=lambda: {})
+        self.tool_info = SimpleNamespace(available=lambda name: False)  # no phone tap-card tool unless a test says so
 
     def now(self):
         return datetime.fromtimestamp(self.clock(), UTC)

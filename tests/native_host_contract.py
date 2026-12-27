@@ -740,6 +740,7 @@ def fence_contract():
         with mock.patch.object(_policy_module(), "_untrusted", lambda server: True):
             assert adapter.tool_info.read_only(name) is False, "an untrusted server's hint proves nothing"
     assert adapter.tool_info.read_only("mcp__unknown__tool") is False and adapter.tool_info.read_only("terminal") is False
+    assert adapter.tool_info.available("no_such_tool_xyz") is False, "an unregistered tool is not available"
     assert tool_fence(adapter)["status"] == "ok", tool_fence(adapter)
 
 

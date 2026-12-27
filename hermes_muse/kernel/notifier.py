@@ -291,7 +291,9 @@ def text_of(p):
 
 def render(p):
     sources = [s for s in p.get("sources") or [] if s][:5]
-    return text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "")
+    choices = [c for c in p.get("choices") or [] if c] if p.get("chat_ask") else []
+    return (text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "")
+            + ("\n\nChoices: " + " \u00b7 ".join(choices) if len(choices) > 1 else ""))
 
 
 def stale(p, now):
@@ -536,7 +538,7 @@ def supersede(k, old_id, *, text, evidence, now, origin=None, contract=None, exp
         if old["state"] in ("sending", "unknown"):
             raise ValueError("the previous notice is still being delivered; decide after its receipt")
         drop = {"delivery_key", "job_id", "execution_id", "dispatched_at", "sent_at", "receipt", "target", "next_eligible", "message", "origin", "answer", "feedback", "attachment", "artifact", "bundle_key", "fixed_expiry", "borrowed",
-                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "card", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason", "due_soon", "due_soon_late"}
+                "ui_claim", "ui_chat", "ui_card", "ui_probes", "ui_receipt", "text_only", "chat_ask", "choices", "presence_holds", "expires_at", "recheck", "recheck_offered_at", "recheck_packet", "recheck_defers", "recheck_busy", "recheck_parked", "recheck_freed_at", "card", "edition", "edition_hold", "edition_edit", "topic_rule", "claim", "rationale", "novelty_basis", "decision_needed", "components", "score", "evidence_refs", "urgent_reason", "due_soon", "due_soon_late"}
         payload = {**{f: v for f, v in old["payload"].items() if f not in drop}, "text": check_text(text),
                    "evidence": list(evidence)[:20], "generation": max(e["payload"].get("generation", 0) for e in history) + 1,
                    "supersedes": old_id, "verified_at": now}
@@ -702,7 +704,8 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
         held = not native and ui.holds(store, prefs, job, now)
         for e in editions.reorder(sorted(store.query("notice", state="scheduled"), key=pacing.order), slot, prefs):
             p = e["payload"]
-            if p.get("text_only") if native else held and not p.get("text_only"):
+            own = p.get("text_only") or p.get("chat_ask")  # muse-deliver's, not the card worker's
+            if own if native else held and not own:
                 continue  # the other sender's
             stale_hold = p.get("topic_rule") not in (None, rule) or p.get("edition_hold") and not prefs["editions"]
             if stale_hold and (p.get("next_eligible") or 0) > now:

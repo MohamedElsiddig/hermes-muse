@@ -102,6 +102,8 @@ from kernel.v0128 import part_v0128  # noqa: E402
 PARTS = (*PARTS, ("v0128", part_v0128))
 from kernel.v0129 import part_v0129  # noqa: E402
 PARTS = (*PARTS, ("v0129", part_v0129))
+from kernel.v0133 import part_v0133_chat  # noqa: E402
+PARTS = (*PARTS, ("v0133_chat", part_v0133_chat))
 
 
 def main(only=()):
