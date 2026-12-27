@@ -257,7 +257,7 @@ def scrub(k, refs, now):
     refs = set(refs)
     for e in k.store.query("packet"):
         context = e["payload"].get("context") or {}
-        if e["payload"].get("job") == "checkin" and any(i["kind"] == "reminder" and f"commitment:{i['commitment']}" in refs
+        if e["payload"].get("job") == "checkin" and any(i["kind"] == "reminder" and f"commitment:{i.get('commitment')}" in refs
                                                          for i in e["payload"].get("items") or ()):
             patch(k.store, e["id"], reason="forget", now=now, payload={"items": clipped_items(e["payload"])})
         if e["payload"].get("job") == "patrol" and any(r.get("ref") in refs for r in (context.get("pack") or {}).get("day", ())):
