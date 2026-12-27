@@ -289,11 +289,18 @@ def text_of(p):
     return p.get("text") or p.get("message") or ""  # v1 notices carry `message`
 
 
-def render(p):
+def choices_of(p):
+    return [c for c in p.get("choices") or [] if c]  # set only when claimed for a text delivery
+
+
+def choices_line(choices):
+    return "Choices: " + " \u00b7 ".join(choices) if len(choices) > 1 else ""
+
+
+def render(p, choices=True):
     sources = [s for s in p.get("sources") or [] if s][:5]
-    choices = [c for c in p.get("choices") or [] if c]  # set only when claimed for a text delivery
-    return (text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "")
-            + ("\n\nChoices: " + " \u00b7 ".join(choices) if len(choices) > 1 else ""))
+    line = choices_line(choices_of(p)) if choices else ""
+    return text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "") + ("\n\n" + line if line else "")
 
 
 def stale(p, now):
@@ -929,7 +936,9 @@ def message(notices, *, home=None, media_ok=False, deck=True):
     File: line elsewhere. `deck` False (the route is not the user's private surface) leaves out the Start card's reply line.
     shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
     root; the File: fallback covers bot-chat and any route not known to accept media."""
-    text = SEPARATOR.join(render(e["payload"]) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES else "")
+    last = [choices_line(choices_of(e["payload"])) for e in notices if choices_line(choices_of(e["payload"]))]
+    last = last[0] if len(last) == 1 else ""  # one tap set closes the message (after the hint and any file line); several stay with their notices
+    text = SEPARATOR.join(render(e["payload"], choices=not last) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES else "")
                           + (_card_line(e["payload"]) if deck else "") for e in notices)
     if not text:
         return ""
@@ -939,6 +948,7 @@ def message(notices, *, home=None, media_ok=False, deck=True):
              for att in (e["payload"].get("attachment") for e in notices) if att]
     if lines:
         text += "\n\n" + "\n".join(lines)
+    text += "\n\n" + last if last else ""
     return text + ("\n\n—" if text.rstrip().rsplit("\n", 1)[-1].lstrip().startswith("{") else "")
 
 

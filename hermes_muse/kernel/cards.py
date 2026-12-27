@@ -108,8 +108,8 @@ def chat_choices(store, p):
 
 
 def chat_ratings(store, p):
-    """`Choices:` for a model-category notice that waits for no answer: the rating labels (what `_offered` draws on a card). A question never gets them."""
-    return [] if p.get("kind") == "ask" or asks(store, p) else [o["label"] for o in _offered(store, p)]
+    """`Choices:` for a model-category notice that waits for no answer: the rating labels (what `_offered` draws on a card). A question never gets them, nor does a Start card (it has its own Start/Hide reply)."""
+    return [] if p.get("kind") == "ask" or p.get("card") or asks(store, p) else [o["label"] for o in _offered(store, p)]
 
 
 def _deck(e, now):

@@ -2326,8 +2326,8 @@ def part_research_job(base):
     med_text, med_n, med_k = deliver_text("research_entry_media", "telegram:123")
     file_text, file_n, file_k = deliver_text("research_entry_file", "bot-chat")
     check("T28b entry.deliver passes home and media route: platform route emits MEDIA:<home>/muse/<rel>, bot-chat emits File: <rel>; claimed notice is sending",
-          med_text == "Entry research body\n\nChoices: Useful \u00b7 Not useful \u00b7 Stop\n\n" + notifier.REPLY_HINT + "\n\nMEDIA:" + str(Path(med_k.home) / "muse" / valid_rel)
-          and file_text == "Entry research body\n\nChoices: Useful \u00b7 Not useful \u00b7 Stop\n\n" + notifier.REPLY_HINT + "\n\nFile: " + valid_rel
+          med_text == "Entry research body\n\n" + notifier.REPLY_HINT + "\n\nMEDIA:" + str(Path(med_k.home) / "muse" / valid_rel) + "\n\nChoices: Useful \u00b7 Not useful \u00b7 Stop"
+          and file_text == "Entry research body\n\n" + notifier.REPLY_HINT + "\n\nFile: " + valid_rel + "\n\nChoices: Useful \u00b7 Not useful \u00b7 Stop"
           and med_k.store.get(med_n["id"])["state"] == "sending"
           and file_k.store.get(file_n["id"])["state"] == "sending",
           {"media": med_text, "file": file_text})
