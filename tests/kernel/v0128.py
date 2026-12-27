@@ -407,6 +407,10 @@ def part_v0128(base):
           and [a["label"] for a in view(k, home, nid)["actions"]][-1] == "All right" and len(view(k, home, nid)["actions"]) == 2
           and view(k, home, nid)["note"] == "Got it, I've forgotten that guess.", json.dumps(k.store.get(nid)["payload"])[:300])
 
+    check("1.0.28 guess: the old label of the blanked button is already answered (unchanged), by card press and by chat",
+          press(k, nid, lab) == "unchanged" and records.feedback(k, k.store.get(nid), "answered", choice=lab, now=clock[0])["result"] == "unchanged"
+          and len(k.store.get(nid)["payload"]["taken"]) == 1, press(k, nid, lab))
+
     k, home = world()
     interest = records.remember(k, "interest", "River towns", now=T0)
     feed = packets.feed_result(k, {"ref": interest["id"], "kind": "interest"}, {"article": {"title": "River towns", "body": "Many row on the river.", "source_refs": ["https://example.com/a"]}}, T0)["feed"]
@@ -425,6 +429,19 @@ def part_v0128(base):
           and not (k.store.meta("learned") or {}).get("month") and not k.store.meta("learned_seen"), None)
     world.host.private["bot-chat"] = True
     check("1.0.28 route: once the route is private the note comes", learned.tick(k, T0 + 2 * H) == 1 and note(k) is not None, None)
+    k2, _ = world({"blocked_topics": []})
+    two(k2)
+    from hermes_muse.kernel import notifier as _n
+    real = _n.draft
+    _n.draft = lambda *a, **kw: {**real(*a, **kw), "state": "withdrawn"}
+    try:
+        first = learned.tick(k2, T0 + H)
+        second = learned.tick(k2, T0 + 2 * H)
+    finally:
+        _n.draft = real
+    check("1.0.28 withdrawn: a draft a gate took spends no month and no beliefs, and the next hour does not redraft it",
+          first == 0 and second == 0 and (k2.store.meta("learned") or {}).get("few") == "2026-10-29" and not (k2.store.meta("learned") or {}).get("month")
+          and not k2.store.meta("learned_seen") and len(k2.store.query("notice")) == 1, k2.store.meta("learned"))
     k, home = world()
     hour(k, 18, T0 - 5 * D)
     learned.tick(k, T0 + H)

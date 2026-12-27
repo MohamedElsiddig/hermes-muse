@@ -292,7 +292,7 @@ def tick(k, now):
                           evidence=[r for b in picks for r in b["refs"]], notice_key=keys.learned_notice_key(month), now=now,
                           extra={"private": True, "offers": True, "learned": True, "offer_items": items})
     if made["state"] == "withdrawn":  # a gate took it (a blocked topic, a wrong channel): the month and the beliefs are not spent
-        k.store.set_meta(META, memo)
+        k.store.set_meta(META, {**memo, "few": day})  # once a day, so the next hourly tick does not redraft the same key
         return 0
     if not made.get("existing"):
         seen(k, [b["key"] for b in picks], "shown", now)

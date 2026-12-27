@@ -6,6 +6,7 @@ button or in chat (`feedback value=answered choice=<label>`); both come to `take
 (commitments.add / commitments.update) and records `taken` in the same transaction. Offers only create or move reminders:
 never done, drop, send, book or pay. Nothing here reads or writes a file.
 """
+import hashlib
 from datetime import datetime, time
 
 from ..calendar import local_boundary
@@ -181,6 +182,10 @@ def note(p, now, tz):
     return "\n".join(out) or None
 
 
+def _hash(label):
+    return hashlib.sha256(label.encode("utf-8")).hexdigest()[:16]
+
+
 def take(k, notice_id, label, now):
     """Answer the offer `label` of a sent notice: "recorded", or "unchanged" when it was taken before. Not now settles every live
     offer. The reminder is made or moved in the same transaction as `taken`; a refused one (too late, the reminder is closed)
@@ -190,6 +195,8 @@ def take(k, notice_id, label, now):
         e = k.store.get(notice_id)
         p = e["payload"]
         items = {i["label"]: i for i in p.get("offer_items") or ()}
+        if any(t.get("was") == _hash(label) for t in p.get("taken") or ()):  # the button's old name, before its words were blanked: already answered
+            return "unchanged"
         if label not in items:
             raise DomainError("invalid_argument", f"choice must be one of this notice's offers: {', '.join(items)}", field="choice")
         taken = p.get("taken") or []
@@ -213,6 +220,7 @@ def take(k, notice_id, label, now):
                 learned.seen(k, [belief], "unlearn", now)
                 new = [{"label": label, "at": now, "result": "unlearned"}]
                 if belief.startswith("claim:"):  # the guess is forgotten: its words leave this note too, not only the Store
+                    new[0]["was"] = _hash(label)  # a hash: the old label carries the guess's words
                     label, fields = learned.blank(p, label, belief)
                     new[0]["label"] = label
                     more = fields
