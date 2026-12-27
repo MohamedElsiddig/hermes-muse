@@ -119,9 +119,9 @@ def part_v0124(base):
     e = next(e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC)
     p = e["payload"]
     labels = [i["label"] for i in p.get("offer_items") or ()]
-    check("1.0.24 Briefing: a light day names one long-deferred item, with Remind me / Done already / Let it go / Not now",
+    check("1.0.24 Briefing: a light day names one long-deferred item, with only Remind me and Not now (it never offers to close or drop anything)",
           'Quiet day today. "Reorganise the bookshelf" has been waiting 11 days. Want to get it done today?' in p["text"] and p["offers"] is True
-          and labels == ["Remind me today 12 PM", "Done already", "Let it go", "Not now"], [p["text"], labels])
+          and labels == ["Remind me today 12 PM", "Not now"], [p["text"], labels])
     nid = e["id"]
     patch(k.store, nid, "scheduled", reason="test", now=T0)
     patch(k.store, nid, "sending", reason="test", payload={"ui_chat": "bot"}, now=T0)
@@ -139,21 +139,11 @@ def part_v0124(base):
     patch(k.store, nid, "scheduled", reason="test", now=T0)
     patch(k.store, nid, "sending", reason="test", payload={"ui_chat": "bot"}, now=T0)
     patch(k.store, nid, "sent", reason="test", payload={"sent_at": T0}, now=T0)
-    done = offers.take(k, nid, "Done already", T0)
-    check("1.0.24 Briefing: Done already closes the commitment", done == "recorded" and k.store.get(one)["state"] == "done", k.store.get(one)["state"])
+    skipped = offers.take(k, nid, "Not now", T0)
+    check("1.0.24 Briefing: Not now only records the answer; the commitment stays open", skipped == "recorded" and k.store.get(one)["state"] == "open", k.store.get(one)["state"])
     check("1.0.24 pick: only one pick in 3 days; after that the next one, never the same ref within 30 days",
           day.light_pick(k, T0 + 2 * D) is None and day.light_pick(k, T0 + 4 * D)["ref"] == two
           and not (k.store.set_meta("light_day", {"at": 0, "refs": {two: T0}}) or day.light_pick(k, T0 + 4 * D)), None)
-
-    k, _ = world()
-    gone = commitments.add(k, "chat:a", what="Let the rest go", now=T0 - 11 * D)["id"]
-    brief.due(k, T0)
-    nid = next(e["id"] for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC)
-    patch(k.store, nid, "scheduled", reason="test", now=T0)
-    patch(k.store, nid, "sending", reason="test", payload={"ui_chat": "bot"}, now=T0)
-    patch(k.store, nid, "sent", reason="test", payload={"sent_at": T0}, now=T0)
-    offers.take(k, nid, "Let it go", T0)
-    check("1.0.24 Briefing: Let it go drops it", k.store.get(gone)["state"] == "dropped" and "let that go" in offers.note(k.store.get(nid)["payload"], T0, k.tz()), k.store.get(gone)["state"])
 
     # -- the pick never uses what is private, Sensitive, too young, or hidden --------------------------------------------------------------------------------------
     sensitive = next(w for w in ("Refill my prescription", "Call my therapist", "Book a doctor appointment") if claims.sensitive(w))
@@ -166,7 +156,7 @@ def part_v0124(base):
     k.store.create("idea", "old-idea", {"title": "Learn pottery", "created": T0 - 9 * D}, now=T0 - 9 * D)
     got = day.light_pick(k, T0)
     check("1.0.24 pick: with no commitment to pick, the oldest active idea is (remind and let go)",
-          got and '"Learn pottery"' in got["line"] and [i["label"] for i in got["items"]] == ["Remind me today 12 PM", "Let it go", "Not now"], got)
+          got and '"Learn pottery"' in got["line"] and [i["label"] for i in got["items"]] == ["Remind me today 12 PM", "Not now"], got)
     k2, _ = world()
     commitments.add(k2, "chat:p", what="Quiet private thing", extra={"private": True}, now=T0 - 11 * D)
     commitments.add(k2, "chat:o", what="Plain old item", now=T0 - 11 * D)
@@ -182,14 +172,15 @@ def part_v0124(base):
     out = k3.submit(pk["id"], [{"slot_ref": pk["items"][0]["ref"], "verdict": "nothing"}])[0] if pk.get("items") else {}
     p3 = k3.store.get(out["notice"])["payload"] if out.get("notice") else {}
     check("1.0.24 live Briefing: the run's own answer still carries the quiet-day pick and its buttons (verdict nothing from the model)",
-          out.get("result") == "drafted" and "Learn pottery" in p3.get("text", "") and [i["label"] for i in p3["offer_items"]] == ["Remind me today 1 PM", "Let it go", "Not now"],
+          out.get("result") == "drafted" and "Learn pottery" in p3.get("text", "") and [i["label"] for i in p3["offer_items"]] == ["Remind me today 1 PM", "Not now"],
           [out, p3.get("text"), p3.get("offer_items")])
     nid = out["notice"]
     for to, extra in (("scheduled", {}), ("sending", {"ui_chat": "bot"}), ("sent", {"sent_at": T0})):
         patch(k3.store, nid, to, reason="test", payload=extra, now=T0)
-    idea = k3.store.query("idea")[0]["id"]
-    offers.take(k3, nid, "Let it go", T0)
-    check("1.0.24 pick: Let it go on an idea stops it", k3.store.get(idea)["state"] == "stopped", k3.store.get(idea)["state"])
+    offers.take(k3, nid, "Remind me today 1 PM", T0 + 60)
+    made = k3.store.query("commitment", state="open")
+    check("1.0.24 pick: Remind me on an idea sets a reminder with its title; the idea itself is untouched",
+          [c["payload"]["what"] for c in made] == ["Learn pottery"] and k3.store.query("idea")[0]["state"] == "active", made)
     k4, _ = world()
     timed(k4, 5, private=True)
     brief.due(k4, T0)
