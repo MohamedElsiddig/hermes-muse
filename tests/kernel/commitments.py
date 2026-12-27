@@ -2229,7 +2229,7 @@ def part_brief(base):
     field_rows = k.store.query("notice", natural_key=store_keys.brief_notice_key(day))
     field_text = field_rows[0]["payload"]["text"] if field_rows else ""
     check("K4 Goals due filters on the Goal deadline payload field (deadline <= now), not next_check; overdue appears despite a future next_check",
-          field_due == 1 and field_text == "Daily brief — 2026-12-20\nGoals due: Overdue B; Due A"
+          field_due == 1 and field_text == "Good morning. Here's your Sunday:\nGoals due: Overdue B; Due A"
           and "Future deadline C" not in field_text and "No deadline D" not in field_text,
           {"drafted": field_due, "text": field_text})
 
@@ -2295,13 +2295,13 @@ def part_brief(base):
     b = rows[0] if rows else {}
     p = b.get("payload", {})
     expected_text = "\n".join([
-        "Daily brief — 2026-12-20",
+        "Good morning. Here's your Sunday:",
         "Goals due: Ship report password: [REDACTED]",
         "Waiting on you: Wait on legal",
         'Open questions: "Recent A" (sent 2026-12-17); "Recent B" (sent 2026-12-18); "Recent C" (sent 2026-12-19)',
         # v0.9.8 R14: one numbered line from followups.items replaces "Commitments due" and "Dates" (a date within 14 days is listed, not only a lead day)
-        "Follow-ups: 1 Send overdue report (overdue); 2 Renew badge token: [REDACTED] today; 3 Tomorrow task tomorrow; "
-        "4 Synthetic holiday: birthday in 5 days; 5 Synthetic birthday: birthday in 14 days",
+        "On your list:", "1. Send overdue report (overdue)", "2. Renew badge token: [REDACTED] today", "3. Tomorrow task",
+        "4. Synthetic holiday's birthday in 5 days", "5. Synthetic birthday in 14 days",
         'Assignments: agent for "Work goal" (running); agent for "Wait goal" (waiting)',
     ])
     check("K4 brief with data drafts one scheduled ordinary tell notice with all sections, redacted deterministic text and ordinary_per_day=0 exemption",
@@ -2371,7 +2371,7 @@ def part_brief(base):
     check("K4 outside the waking window drafts nothing; inside the next day's window drafts its own local-day brief",
           quiet == 0 and not k.store.query("notice", natural_key=store_keys.brief_notice_key("2026-12-20"))
           and woke == 1 and len(wrow) == 1 and wrow[0]["state"] == "scheduled"
-          and "Daily brief — 2026-12-21" in wrow[0]["payload"]["text"],
+          and "Good morning. Here's your Monday:" in wrow[0]["payload"]["text"],
           {"quiet": quiet, "woke": woke, "key": wrow[0]["natural_key"] if wrow else None})
 
     # cross-midnight window [22, 6)

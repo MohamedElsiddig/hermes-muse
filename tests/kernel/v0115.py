@@ -140,17 +140,17 @@ def part_v0115(base):
             k.submit(e["id"], [], T0)
     line = routes.gaps(k, T0)
     check("1.0.15 X3 a failing source row becomes one plain line grouped by reason, with friendly names and no ids or raw errors; a source TOOLS.md no longer names is left out",
-          len(line) == 1 and line[0].startswith("Couldn't check: ") and "Work mail (not connected)" in line[0] and "Calendar (phone offline)" in line[0]
+          len(line) == 1 and line[0].startswith("I couldn't check ") and "Work mail (not connected)" in line[0] and "Calendar (phone offline)" in line[0]
           and "Tasks (rate limited)" in line[0] and "Reminders (not responding)" in line[0] and "mail:work" not in line[0] and "login" not in line[0]
           and "Gone" not in line[0], line)
     check("1.0.15 X3 a failing row last tried over 7 days ago is not failing right now", routes.gaps(k, T0 + 8 * D) == [], routes.gaps(k, T0 + 8 * D))
     from hermes_muse.kernel import brief, checkins
-    check("1.0.15 X3 openers: a natural line per slot, the daily brief keeps its dated heading",
+    check("1.0.15 X3 openers: a natural line per slot, the morning one names the weekday, not the date",
           brief.heading("now", "d") == "Here's your check-in:" and brief.heading("evening", "d") == "Evening check-in:"
-          and brief.heading("midday", "d") == "Midday check-in:" and brief.heading("morning", "2026-11-05") == "Daily brief — 2026-11-05", None)
+          and brief.heading("midday", "d") == "Midday check-in:" and brief.heading("morning", "2026-11-05") == "Good morning. Here's your Thursday:", None)
     check("1.0.15 X3 the live part: findings, then the gap line, then `Checked:` in friendly names",
-          checkins.live_lines(k, [{"text": "All quiet."}], ["home:assistant", "tasks:opentodo"], T0)[-1] == "Checked: Home, Tasks."
-          and checkins.live_lines(k, [{"text": "All quiet."}], [], T0)[1].startswith("Couldn't check:") and checkins.live_lines(k, [], ["x:y"], T0) == [], None)
+          checkins.live_lines(k, [{"text": "All quiet."}], ["home:assistant", "tasks:opentodo"], T0)[-1] == "I also checked Home and Tasks."
+          and checkins.live_lines(k, [{"text": "All quiet."}], [], T0)[1].startswith("I couldn't check") and checkins.live_lines(k, [], ["x:y"], T0) == [], None)
 
     # -- forgetting still scrubs a patrol's recent message now that it is told by local ISO time ----------------------------------------------
     k = world()

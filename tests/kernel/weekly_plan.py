@@ -54,7 +54,7 @@ def part_v099_weekly(base):
     meta = k.store.meta("week_focus")
     titles = [brief.live_focus(k, r)[1] for r in meta["cands"]]
     check("v099 weekly: the plan day's morning Briefing has the Week block after the Store's sections, one notice, no model run",
-          text.startswith("Daily brief — 2026-11-05\n") and len([e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC]) == 1 and k.build_packet("checkin")["id"] is None
+          text.startswith("Good morning. Here's your Thursday:\n") and len([e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC]) == 1 and k.build_packet("checkin")["id"] is None
           and "\nDone in the last 7 days: 1 (Pay the synthetic rent)\n" in text and "\nSlipped: 2 (Call the synthetic bank; Late synthetic goal)\n" in text
           and "\nNext 7 days: " in text and "Fri 06 Nov: Book the synthetic dentist" in text, text)
     check("v099 weekly: up to 5 candidates in the design order (overdue commitment, goal deadlines, waiting goal, open loop); the first 3 are pre-picked and starred",
@@ -102,8 +102,8 @@ def part_v099_weekly(base):
         fill(o)
         at(o, oclock, 8)
         got = morning(o, 0)
-        check(f"v099 weekly {name}: the morning Briefing is the Store's sections only and no plan is kept", got.startswith("Daily brief — 2026-11-05\n")
-              and "Follow-ups:" in got and "Next 7 days" not in got and "Focus" not in got and o.store.meta("week_focus") is None, got)
+        check(f"v099 weekly {name}: the morning Briefing is the Store's sections only and no plan is kept", got.startswith("Good morning. Here's your Thursday:\n")
+              and "On your list:" in got and "Next 7 days" not in got and "Focus" not in got and o.store.meta("week_focus") is None, got)
 
     # -- the live run: focus in its context, the Week block in the answered notice -------------------------------------------------
     lv, lclock, lhost = world("live", {"briefing_weekly": 3, "briefing_live": True, "briefing_time": "08:00"}, job=True)
@@ -115,7 +115,7 @@ def part_v099_weekly(base):
     note = lv.store.query("notice", natural_key="brief:2026-11-05")
     lv_text = note[0]["payload"]["text"] if note else ""
     check("v099 weekly live: the answered Briefing carries the Week block before the live part, once", len(note) == 1 and "\nNext 7 days: " in lv_text
-          and lv_text.index("Focus (reply") < lv_text.index("Checked:") and lv_text.count("Focus (reply") == 1, lv_text)
+          and lv_text.index("Focus (reply") < lv_text.index("I also checked") and lv_text.count("Focus (reply") == 1, lv_text)
     lclock[0] = day + 1 * D + 8 * H
     lv.tick()
     nxt = lv.build_packet("checkin")

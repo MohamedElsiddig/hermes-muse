@@ -195,15 +195,15 @@ def part_v098_followups(base):
     text, listed = note["payload"]["text"], note["payload"].get("followups")
     order = [c1["id"], c2["id"], c3["id"]]
     check("v098 brief: one numbered Follow-ups line replaces Commitments due and Dates; payload.followups holds the refs in number order; Goals due is unchanged",
-          "Follow-ups: 1 Call the bank (overdue); 2 Pay the invoice tomorrow; 3 Book the dentist in 3 days" in text and "Commitments due" not in text and "Dates:" not in text
+          "On your list:\n1. Call the bank (overdue)\n2. Pay the invoice tomorrow\n3. Book the dentist in 3 days\n4. Reply from Pat in 3 days" in text and "Commitments due" not in text and "Dates:" not in text
           and "Goals due: Due goal" in text and listed[:3] == order and l1["id"] in listed and len(listed) == 4
           and all(f"{n} " in text for n in range(1, 5)), [text, listed])
     many = Kernel(make_home(base / "many", {}), adapter=host, clock=lambda: clock[0])
     for n in range(12):
         commitments.add(many, f"chat:m:{n}", what=f"Synthetic thing {n}", due_at=T0 + n * H, now=T0)
     refs_many = []
-    line = [ln for ln in brief._sections(many, T0, many.tz(), refs_many) if ln.startswith("Follow-ups")][0]
-    check("v098 brief: at most 9 numbered rows, ordered by time", len(refs_many) == 9 and line.count(";") == 8 and "Synthetic thing 0 today" in line, line)
+    line = "\n".join(brief._sections(many, T0, many.tz(), refs_many))
+    check("v098 brief: at most 9 numbered rows, ordered by time", len(refs_many) == 9 and "\n9. " in line and "\n10. " not in line and "\n1. Synthetic thing 0 today" in line, line)
 
     def say(message, session="s1", kernel=None, hook=None):
         out = (hook or fresh_hk).pre_turn(session_id=session, user_message=message, conversation_history=[{"role": "user", "content": message}])

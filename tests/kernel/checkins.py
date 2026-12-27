@@ -55,15 +55,15 @@ def part_checkins(base):
     p = note["payload"]
     check("K13-T26 send drafts one code-category notice (topic muse-brief, the day's brief key, evidence, no model-notice contract) naming its sources",
           sent["result"] == "drafted" and not p.get("model_text") and p["topic"] == notifier.BRIEF_TOPIC and note["natural_key"] == "brief:2026-11-05"
-          and p["evidence"][0] == "briefing:2026-11-05:morning" and "Checked: Mail." in p["text"] and "- " in p["text"] and "mail:work" not in p["text"]
-          and p["text"].startswith("Daily brief — 2026-11-05") and p["priority"] == "ordinary", p)
+          and p["evidence"][0] == "briefing:2026-11-05:morning" and "I also checked Mail." in p["text"] and "- " in p["text"] and "mail:work" not in p["text"]
+          and p["text"].startswith("Good morning. Here's your Thursday:") and p["priority"] == "ordinary", p)
     replay = answer(k, pk, item)
     at(k, clock, 8, 40)
     at(k, clock, 12, 0)
     check("K13-T26 once per local day: a repeat answer is existing, and no later period offers the morning again",
           replay["result"] == "existing" and packet(k)[0]["id"] is None and len(notes(k)) == 1, replay)
     text = run_deliver(k, host)
-    check("K13-T26 the notice is delivered by muse-deliver like any other", "Daily brief — 2026-11-05" in text and "Checked: Mail." in text, text)
+    check("K13-T26 the notice is delivered by muse-deliver like any other", "Good morning. Here's your Thursday:" in text and "I also checked Mail." in text, text)
     at(k, clock, 8, 5, 1)
     check("K13-T26 the next day is offered again", packet(k)[1] is not None and packet(k)[1]["key"] == "2026-11-06:morning", None)
 
@@ -71,7 +71,7 @@ def part_checkins(base):
     at(k, clock, 8, 5)
     pk, item = packet(k)
     k.submit(pk["id"], [{"slot_ref": item["ref"], "verdict": "send", "findings": [{"text": "Something is due.", "category": "goal"}]}])
-    check("K13-T26 with no source named, no source line and no id is shown", "Checked" not in notes(k)[0]["payload"]["text"] and "No live source" not in notes(k)[0]["payload"]["text"], notes(k)[0]["payload"]["text"])
+    check("K13-T26 with no source named, no source line and no id is shown", "I also checked" not in notes(k)[0]["payload"]["text"] and "No live source" not in notes(k)[0]["payload"]["text"], notes(k)[0]["payload"]["text"])
 
     # -- all-clear is opt-in -----------------------------------------------------------------------------
     k, clock, host = world("quiet")
@@ -85,7 +85,7 @@ def part_checkins(base):
     pk, item = packet(k)
     out = answer(k, pk, item, "nothing", sources=["calendar:home"])
     check("K13-T26 checkin_all_clear sends one short note", out["result"] == "drafted" and "Nothing needs you" in notes(k)[0]["payload"]["text"]
-          and "Checked: Calendar." in notes(k)[0]["payload"]["text"], out)
+          and "I also checked Calendar." in notes(k)[0]["payload"]["text"], out)
 
     # -- active days and the night before ----------------------------------------------------------------
     k, clock, host = world("days", checkin_days="weekdays", evening_lookahead=True)
@@ -134,7 +134,7 @@ def part_checkins(base):
     at(k, clock, 20, 50)
     third = run_deliver(k, host)
     check("K13-T26 Briefings are code notices: delivered past daily_max, and they do not use the allowance of other model notices",
-          "Daily brief" in first and "Evening check-in:" in second and "Road closed" in third, [first, second, third])
+          "Good morning" in first and "Evening check-in:" in second and "Road closed" in third, [first, second, third])
 
     k, clock, host = world("lapse", evening_lookahead=True)
     at(k, clock, 8, 5)
@@ -201,7 +201,7 @@ def part_checkins(base):
     answer(k, pk, item)
     n = notes(k)[0]
     check("K13-T26 a Briefing is exempt from ordinary_per_day (even 0), like the daily brief it replaced, and is delivered",
-          n["state"] == "scheduled" and "Daily brief" in run_deliver(k, host), n["state"])
+          n["state"] == "scheduled" and "Good morning" in run_deliver(k, host), n["state"])
     k, clock, host = world("gate_shadow", shadow=True)
     at(k, clock, 8, 5)
     pk, item = packet(k)
@@ -255,7 +255,7 @@ def part_checkins(base):
     brief_notes = [e for e in k.store.query("notice") if e["payload"].get("topic") == notifier.BRIEF_TOPIC]
     check("K13-T26 a brief and a check-in on together are ONE message: the Store's sections, then the live findings",
           len(brief_notes) == 1 and "Goals due: Brief goal" in brief_notes[0]["payload"]["text"]
-          and "Checked:" in brief_notes[0]["payload"]["text"] and item["slot"] == "morning", [len(brief_notes), brief_notes[0]["payload"]["text"]])
+          and "I also checked" in brief_notes[0]["payload"]["text"] and item["slot"] == "morning", [len(brief_notes), brief_notes[0]["payload"]["text"]])
 
     # -- Check In Now --------------------------------------------------------------------------------------------------
     k, clock, host = world("now", checkin_enabled=False)
@@ -407,7 +407,7 @@ def part_checkins(base):
         body = notes(k2)[0]["payload"]["text"] if notes(k2) else ""
         cases.append((out.get("result"), body))
     check("K13-T26 model text keeps no attachment directive, link or absolute path the packet did not hold",
-          all(r == "drafted" and not any(x in b.lower() for x in ("media:", "id_rsa", "evil.example", "/home/", "/etc/")) and "Checked: Mail." in b
+          all(r == "drafted" and not any(x in b.lower() for x in ("media:", "id_rsa", "evil.example", "/home/", "/etc/")) and "I also checked Mail." in b
               for r, b in cases), cases)
 
     k, clock, host = world("category", urgent_per_day=1)
