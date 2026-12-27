@@ -184,8 +184,8 @@ MAIN = {  # action: (kind, summary, data schema)
                           obj(["what", "quote"], what=text(commitments.WHAT_MAX), quote=text(commitments.QUOTE_MAX, "the user's own words from their current message"),
                               due_at=TIME, kind=enum(*commitments.KINDS), prepare=text(commitments.PREPARE_MAX),
                               repeat=enum(*commitments.REPEATS), every_days=count(*commitments.EVERY_DAYS), output=enum(*commitments.OUTPUTS))),
-    "subscription_create": ("write", "Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price; after an image offer for an image they sent, quote may be exactly 'image', the price and dates then being what you read and they confirmed): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.",
-                             obj(["name", "amount", "interval_count", "interval_unit", "next_date", "quote"], quote=QUOTE, **SUBSCRIPTION)),
+    "subscription_create": ("write", "Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price; for an image they sent, preview every item read first, ask once with buttons, then quote may be exactly 'image' for the confirmed items only, the price and dates being what you read and they confirmed): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.",
+                             obj(["name", "amount", "interval_count", "interval_unit", "next_date", "quote"], quote=QUOTE, preview={**BOOL, "description": "true with quote 'image': save nothing, add this item to the offer for the image the user sent; call it once per item read, then ask ONE question listing the returned lines (several: Add all, Pick some, None; one: Yes, No) and save only the confirmed ones with quote 'image'"}, **SUBSCRIPTION)),
     "subscription_update": ("write", "Change a subscription for the user: any of the create fields, or state alone (active, paused or cancelled; active moves a passed renewal date forward). Forget it with forget. Same rules as subscription_create.",
                             obj(["id"], id=ID, state=enum(*subscriptions.STATES), quote={**QUOTE, "description": "needed with amount: " + QUOTE["description"]}, **SUBSCRIPTION)),
     "forget": ("write", "Delete what the user asked Muse to forget; content kinds need expected_revision.",
@@ -653,8 +653,13 @@ class Surface:
         now = self.now()
         if commitments.answer_like(d.get("name")):
             raise bad("data.name", "must name the subscription (e.g. 'Streaming service'), not the user's answer")
+        if d.get("preview"):
+            return self.subscription_preview(d, call, now)
         self.own_amount(call, d, bare=True)
-        e, result = subscriptions.add(self.k, {f: v for f, v in d.items() if f != "quote"}, source="chat", now=now)
+        if d["quote"].strip().casefold() == "image" and (twin := self.tracked(d["name"])):
+            return {"result": "duplicate", "id": twin["id"], **self.subscription_view(twin, now),
+                    "note": "this one is already tracked, so nothing was added; tell the user in your own words (never show ids)"}
+        e, result = subscriptions.add(self.k, {f: v for f, v in d.items() if f not in ("quote", "preview")}, source="chat", now=now)
         return {"result": result, "id": e["id"], "state": e["state"], **self.subscription_view(e, now), "tell_user": TELL}
 
     def muse_manage_subscription_update(self, d, call):
@@ -677,12 +682,64 @@ class Surface:
         just the number, and only as the answer to a mail suggestion that is waiting for its price, in the profile's own currency."""
         if not d.get("quote"):
             raise bad("data.quote", "is required: the user's own words that state the price")
-        if bare and self.own_turn(call, d["quote"], "quote", anchor=True).get("quote") is None and d["quote"].strip().casefold() == "image":
-            return  # the image they sent and confirmed in the offer: the price is what the model read and repeated, no quote kept
+        if bare and d["quote"].strip().casefold() == "image":
+            return self.image_listed(call, d)
         self.own_turn(call, d["quote"], "quote")
         if not subscriptions.amount_in(d["quote"], d.get("amount")) and not (
                 bare and subscriptions.bare_number(d["quote"], d.get("amount")) and suggestions.awaiting_price(self.k, d.get("name"), d.get("currency"))):
             raise bad("data.amount", "must be a number the user wrote in quote")
+
+    NO_OFFER = ("no offer for an image is recorded, so nothing is saved: do not ask the user to type the price. Offer first: call "
+                "subscription_create with preview=true and quote 'image' once per item you read in the image they sent (name, amount, "
+                "how often, next date), then ask ONE question with buttons listing the returned lines (several: Add all, Pick some, "
+                "None; one: Yes, No), and save the confirmed ones with quote 'image'")
+
+    def tracked(self, name):
+        """The active subscription this name is already, else None."""
+        return next((e for e in subscriptions.active(self.k) if subscriptions.related(name, e["payload"]["name"])), None)
+
+    def sub_fields(self, d, now):
+        raw = {f: v for f, v in d.items() if f not in ("quote", "preview")}
+        default = None if "currency" in raw else read_preferences(self.k.home)["subscription_currency"]
+        return subscriptions.check(raw, subscriptions.today_of(self.k, now), default)
+
+    def image_listed(self, call, d):
+        """quote 'image': what the user said yes to is the listing shown for the image they sent, so the subscription must be one of
+        its previewed items (name and amount); an image offered the older way (one item, no preview) still saves once, as before."""
+        now = self.now()
+        items = companion.offered_items(self.k, call.get("session_id"), now)
+        if items is None:
+            try:
+                if self.own_turn(call, "image", "quote", anchor=True).get("quote") is None:
+                    return
+            except DomainError as exc:
+                if exc.code != "invalid_argument":
+                    raise
+            raise bad("data.quote", self.NO_OFFER)
+        if not companion.listed(items, self.sub_fields(d, now)):
+            raise bad("data.name", "and amount were not in the offer the user saw: save only the items you previewed, with the same name and amount")
+
+    def subscription_preview(self, d, call, now):
+        """Record one subscription read from the user's image in the offer (nothing is saved) and return the line to show them."""
+        sid, sessions = call.get("session_id"), self.k.adapter.sessions
+        if d["quote"].strip().casefold() != "image":
+            raise bad("data.quote", "must be exactly 'image' with preview")
+        turn = sessions.live_turn(sid)
+        if turn and turn.get("status") == HOST_ERROR:
+            raise DomainError("host_unavailable", "Muse could not read this conversation's latest message; try again")
+        if turn and turn["machinery"]:
+            raise PermissionError("this turn is not the user's own message")
+        pic = turn if turn and turn.get("image") else sessions.recent_image(sid, now - companion.EARLIER_IMAGE_AGE)
+        if not pic:
+            raise bad("data.preview", "needs an image the user sent in this chat; otherwise ask them for the price and use their own words as quote")
+        p = self.sub_fields(d, now)
+        count = companion.offer_item(self.k, sid, pic["ref"], p, now)
+        today = subscriptions.today_of(self.k, now)
+        facts = subscriptions.facts({**p, "anchor_day": subscriptions._anchor_day(p["anchor"], None)}, today)
+        return {"result": "offered", "items": count, "already_tracked": bool(self.tracked(p["name"])),
+                "line": f"{p['name']}: {facts['price']} {facts['every']}, next on {subscriptions.plain_day(facts['next'], today)}",
+                "note": "nothing is saved. Preview every item first, leave out the already tracked ones, then ask ONE question listing the lines "
+                        "(several: Add all, Pick some, None; one: Yes, No) and save the confirmed ones with quote 'image'"}
 
     def subscription_view(self, e, now):
         """What the model repeats of a saved subscription: code-made price and next renewal."""

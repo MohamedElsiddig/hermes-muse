@@ -126,3 +126,67 @@ def part_v0133_chat(base):
     check("1.0.33 tap: intake never sees a numbered tap (the bot's own question), but a typed answer and plain words stay",
           kept == ["[Hermes HQ ask a-1a2b3c4d: other]\nremind me on Friday", "plain words"], kept)
     return k
+
+
+def part_v0133_screenshot(base):
+    from hermes_muse import surface
+
+    (base / "w").mkdir()
+    clock = [NOON]
+    host = FakeHost(lambda: clock[0])
+    host.sessions.live_turn = lambda sid: {"ref": f"{sid}:7", "text": "", "image": True, "machinery": False}
+    host.sessions.recent_image = lambda sid, since: None
+    k = Kernel(make_home(base / "w", {"subscriptions": True, "start_hour": 0, "end_hour": 24}), adapter=host, clock=lambda: clock[0])
+    ui, who = surface.Surface(k), {"kind": "user", "session_id": "shot"}
+    items = [("Netflix", "15.49"), ("Spotify", "10.99"), ("Gym", "40.00"), ("iCloud", "2.99"), ("Hulu", "7.99"), ("News", "5.00")]
+
+    def call(name, amount, **extra):
+        data = {"name": name, "amount": amount, "interval_count": 1, "interval_unit": "month", "next_date": "2026-12-01", "quote": "image", **extra}
+        return ui.handle("muse_manage", {"action": "subscription_create", "data": data}, who)
+
+    # no offer: the refusal says how to offer with buttons and never to ask for typed prices
+    refused = call("Netflix", "15.49")
+    check("1.0.33 shot: create with no offer is refused with what to do (preview, buttons, then save), never 'type the price'",
+          not refused["ok"] and refused["code"] == "invalid_argument" and "preview=true" in refused["error"] and "buttons" in refused["error"]
+          and "do not ask the user to type" in refused["error"] and not k.store.query("subscription"), refused)
+
+    # one offer listing everything read; nothing is saved by it
+    lines = [call(n, a, preview=True) for n, a in items]
+    check("1.0.33 shot: preview saves nothing and returns the code-made line of each item",
+          all(r["ok"] and r["result"]["result"] == "offered" for r in lines) and lines[0]["result"]["line"].startswith("Netflix: ")
+          and lines[-1]["result"]["items"] == 6 and not k.store.query("subscription"), lines[0])
+    stored = k.store.meta("subscription_items")
+    check("1.0.33 shot: the offer holds ids, minor-unit numbers and short names only",
+          len(stored) == 1 and {i["n"] for v in stored.values() for i in v["items"]} == {n for n, _ in items}
+          and all(set(i) == {"n", "a", "c"} for v in stored.values() for i in v["items"]), stored)
+
+    # add all: every offered item saves, with no quote kept
+    done = [call(n, a) for n, a in items[:4]]
+    rows = k.store.query("subscription")
+    check("1.0.33 shot: after the tap each offered item saves once with quote 'image' (several calls, one image offer)",
+          all(r["ok"] and r["result"]["result"] == "created" for r in done) and len(rows) == 4 and not any(r["payload"].get("quote") for r in rows), done[-1])
+
+    # pick some: only the chosen ones; an item not in the offer, or with another amount, is refused
+    extra = call("Disney", "9.99")
+    price = call("Hulu", "1.00")
+    check("1.0.33 shot: an item that was not in the offer, or whose amount differs from the offer, is refused and saves nothing",
+          not extra["ok"] and not price["ok"] and "not in the offer" in extra["error"] and len(k.store.query("subscription")) == 4, [extra, price])
+
+    # an already tracked name is a duplicate, not a second row
+    again = call("Netflix Premium", "15.49")  # a related name, not previewed: refused first
+    typed = call("Netflix", "15.49")
+    check("1.0.33 shot: a name already tracked is reported as a duplicate and not added again",
+          typed["ok"] and typed["result"]["result"] == "duplicate" and len(k.store.query("subscription")) == 4 and not again["ok"], [typed, again])
+    pick = [call(n, a) for n, a in items[4:5]]
+    check("1.0.33 shot: pick some: a later chosen item from the same offer still saves", pick[0]["ok"] and len(k.store.query("subscription")) == 5, pick)
+
+    # the offer lasts a day, belongs to its conversation, and a text message is no image
+    other = ui.handle("muse_manage", {"action": "subscription_create", "data": {"name": "Hulu", "amount": "7.99", "interval_count": 1,
+                      "interval_unit": "month", "next_date": "2026-12-01", "quote": "image"}}, {"kind": "user", "session_id": "elsewhere"})
+    clock[0] += 2 * D
+    late = call("News", "5.00")
+    host.sessions.live_turn = lambda sid: {"ref": f"{sid}:8", "text": "hello", "image": False, "machinery": False}
+    plain = call("Zed", "1.00", preview=True)
+    check("1.0.33 shot: another conversation, an offer older than a day, and a preview with no image are all refused",
+          not other["ok"] and not late["ok"] and "preview=true" in late["error"] and not plain["ok"] and plain.get("field") == "data.preview", [other, late, plain])
+    return k

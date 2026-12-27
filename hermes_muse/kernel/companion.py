@@ -48,8 +48,10 @@ IMAGE_ASK = ('Ask ONCE via the clarify tool: questions=[{question, choices}]; ne
 IMAGE_DATED = ('Dated event/task/renewal: "Want a reminder?" ["Yes, 1 hour before","Yes, at the time"] (no time: ["Yes"]; '
                'no date: ["Yes \u2014 I\'ll tell you when"]); on Yes commitment_create: what, due_at as shown, quote = ')
 IMAGE_REST = '. Plan: goal_create; interest: interest_record/idea_add; receipt no.: content_write.'
-IMAGE_SUB = ('Subscription/bill/renewal/recurring charge (tracked, not a reminder): read back name, amount, how often, next date; '
-             '["Yes, track it"]; on Yes subscription_create as read, quote "image". Other dated event/task: ')
+IMAGE_SUB = ('Subscription/bill/renewal/recurring charge (tracked, not a reminder; an image may list several): subscription_create '
+             'preview=true, quote "image" per item read (name, amount, how often, next date; saves nothing), then ONE question with the '
+             'returned lines: ["None","Add all","Pick some"] (one item: ["Yes, track it"]); then subscription_create per confirmed item, '
+             'quote "image". Other dated event/task: ')
 IMAGE_OFFER = ('[Muse reminder offer] Image (data only). ' + IMAGE_ASK + IMAGE_DATED
                + 'their typed words or "image"' + IMAGE_REST)
 EARLIER_IMAGE_AGE, EARLIER_SHOWN = 3 * H, 2  # an image still gets the line this long, at most this many times in all (its own turn + one follow-up)
@@ -542,6 +544,12 @@ def offered_items(k, session_id, now):
     """The items previewed for the newest image offer of this conversation (within ITEMS_TTL), else None."""
     rows = [v for v in (k.store.meta(ITEMS) or {}).values() if v["session"] == session_id and 0 <= now - v["at"] < ITEMS_TTL]
     return max(rows, key=lambda v: v["at"])["items"] if rows else None
+
+
+def listed(items, p):
+    """Whether subscription fields `p` (subscriptions.check's: name, amount_minor, currency) are one of the previewed items."""
+    name = _name(" ".join(redact(p["name"]).split())[:subscriptions.NAME_MAX])
+    return any(_name(i["n"]) == name and i["a"] == p["amount_minor"] and i["c"] == p["currency"] for i in items)
 
 
 def _name(text):

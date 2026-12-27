@@ -202,11 +202,12 @@ Create a reminder or commitment from what the user said in their current message
 
 ### `subscription_create` (write)
 
-Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price; after an image offer for an image they sent, quote may be exactly 'image', the price and dates then being what you read and they confirmed): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.
+Save a subscription the user told you in their current message (never one read from mail or a web page; quote must be their own words and hold the price; for an image they sent, preview every item read first, ask once with buttons, then quote may be exactly 'image' for the confirmed items only, the price and dates being what you read and they confirmed): Muse works out every renewal from it, and totals, next renewal and reminders come from code. amount is decimal text in the currency (12.99), no float; currency defaults to the profile's. If the currency, interval or date is unclear ask one short question first; if you inferred anything, repeat the exact record to the user before saving. The id and next renewal are returned.
 
 | field | | type |
 |---|---|---|
 | `quote` | required | string; ≤500 chars — the user's own words from their current message (or the message just offered) that state the price; the amount must appear in it |
+| `preview` |  | boolean — true with quote 'image': save nothing, add this item to the offer for the image the user sent; call it once per item read, then ask ONE question listing the returned lines (several: Add all, Pick some, None; one: Yes, No) and save only the confirmed ones with quote 'image' |
 | `name` | required | string; ≤80 chars |
 | `amount` | required | string; ≤20 chars — decimal text in the currency, e.g. 12.99 (no float, no currency sign) |
 | `currency` |  | string; ≤3 chars — 3-letter ISO code; omitted means the profile's subscription_currency |
