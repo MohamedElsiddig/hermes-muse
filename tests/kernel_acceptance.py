@@ -117,6 +117,9 @@ PARTS = (*PARTS, ("appended_sections", part_appended_sections))
 from kernel.v0141 import part_v0141_buttons, part_v0141_promises, part_v0141_recap  # noqa: E402
 PARTS = (*PARTS, ("v0141_buttons", part_v0141_buttons), ("v0141_promises", part_v0141_promises), ("v0141_recap", part_v0141_recap))
 
+from kernel.v0141_subs import part_v0141_logos, part_v0141_price  # noqa: E402
+PARTS = (*PARTS, ("v0141_logos", part_v0141_logos), ("v0141_price", part_v0141_price))
+
 
 def main(only=()):
     unknown = [n for n in only if n not in dict(PARTS)]

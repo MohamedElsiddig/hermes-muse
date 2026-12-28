@@ -219,6 +219,8 @@ class HostAdapter:
         self.owners, self.config, self.memory = Owners(self), Config(self), Memory(self)
         from .usage import Account
         self.account = Account(self)
+        from .logos import Logos
+        self.logos = Logos(self)
         from .tool_info import ToolInfo
         self.tool_info = ToolInfo(self)
 

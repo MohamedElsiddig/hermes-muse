@@ -923,6 +923,7 @@ TEMPLATE_REVISIONS = (
     "c6549be02bb55b70742ba43056970d38862d0d0546356d96482e526f785e18be",  # 1.0.5 (subscription_discovery)
     "6dd8ec6644709974cd448456abaf58821239f8066a24cc13bcd0fafb8df5f8ef",  # 1.0.20 (routines)
     "54b8b2f65e639208296ded1373e754ea4357ddde418d2cc0ca71b10ae385bcea",  # 1.0.22 (after-event question wording)
+    "66ed0eebb6487253ddc1f96807b21d108f8214100bd417341b1119c3819da6c7",  # 1.0.41 (logo_fetch)
 )
 
 

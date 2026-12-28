@@ -233,4 +233,4 @@ MIT 许可。
 
 ## 声明
 
-Calendar 里的服务 logo 来自 [Simple Icons](https://simpleicons.org) 16.42.0（CC0 1.0），打包在 `hermes_muse/data/logos.json`，运行时不抓取任何外部资源。All product names and logos are trademarks of their owners; used only to identify the service.（所有产品名称和标志均为其所有者的商标，仅用于标识该服务。）详见 `NOTICE`。
+Calendar 里的服务 logo 来自 [Simple Icons](https://simpleicons.org) 16.42.0（CC0 1.0），打包在 `hermes_muse/data/logos.json`，对 Simple Icons 没有收录的服务（Amazon、OpenAI、Microsoft 365、Adobe 等），Muse 会向该服务自己的官网请求图标（每天少量、仅 https、从不使用第三方 logo 服务）并保存在本机；`logo_fetch: false` 可关闭，改为字母方块。All product names and logos are trademarks of their owners; used only to identify the service.（所有产品名称和标志均为其所有者的商标，仅用于标识该服务。）详见 `NOTICE`。

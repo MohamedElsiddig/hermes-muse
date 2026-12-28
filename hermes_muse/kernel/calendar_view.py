@@ -11,11 +11,12 @@ the month never has items except open goals past their deadline, which the curre
 """
 import re
 from calendar import monthrange
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, timedelta
 
 from .. import logos
-from . import dated, dates, goals, loops, meetings, subscriptions
-from .common import preferences
+from . import dated, dates, goals, logofetch, loops, meetings, subscriptions
+from .common import D, preferences
 from .commitments import next_due
 
 RANK = {"subscription": 0, "renewal": 1, "goal": 2, "reminder": 3, "date": 4}  # which item a busy day shows first
@@ -42,8 +43,14 @@ def _lines(by, currencies, default):
     return [{"currency": c, "minor": by.get(c, 0), "text": subscriptions.money(by.get(c, 0), c)} for c in order]
 
 
+def _file(cache, name):
+    """{"logo_file": name} when an icon fetched from the service's own site is on this device, else nothing (the item keeps its old shape)."""
+    found = logofetch.file_for(cache, name)
+    return {"logo_file": found} if found else {}
+
+
 def _subscription_items(k, ps_rows, first, after, today):
-    out = []
+    out, cache = [], logofetch.files(k.store)
     for e in ps_rows:
         p = e["payload"]
         for day in subscriptions.occurrences(p, first, after):
@@ -51,7 +58,7 @@ def _subscription_items(k, ps_rows, first, after, today):
                         "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]), "amount_minor": p["amount_minor"],
                         "currency": p["currency"], "price": subscriptions.money(p["amount_minor"], p["currency"]), "state": e["state"],
                         "paid": day < today, "overdue": False, "logo": logos.slug(p["name"]), "color": p["color"] or None,
-                        "category": p["category"] or None, "actions": ["edit"]})
+                        "category": p["category"] or None, "actions": ["edit"], **_file(cache, p["name"])})
     return out
 
 
@@ -217,12 +224,12 @@ def month(k, text, now):
 def subscription_list(k, now):
     """The Manage sheet: every subscription that was not forgotten (active first), with its code-made facts and logo, and the summary."""
     today, default = subscriptions.today_of(k, now), preferences(k.home)["subscription_currency"]
-    out = []
+    out, cache = [], logofetch.files(k.store)
     for e in k.store.query("subscription"):
         p = e["payload"]
         if p.get("forgotten"):
             continue
-        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
+        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), **_file(cache, p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
                **{f: p[f] for f in ("name", "amount_minor", "currency", "interval_count", "interval_unit", "category", "color", "payment_label",
                                     "notes", "auto_renew", "heads_up_days", "source")}}
         out.append({**row, **subscriptions.facts(p, today)} if e["state"] == "active" else {**row, "price": subscriptions.money(p["amount_minor"], p["currency"])})
@@ -233,3 +240,31 @@ def subscription_list(k, now):
     for m in summary["next_12_months"]:
         m["totals"].sort(key=lambda line: line["currency"] != default)
     return {"items": out, "summary": {**summary, "active": sum(r["state"] == "active" for r in out)}}
+
+
+SPEND_DAYS = 30
+
+
+def spend(k, now):
+    """The Calendar's spend card: the monthly equivalent (as `month` gives it, the profile's currency first), the renewals of the next
+    SPEND_DAYS days with their sum per currency, and the price changes a mail showed in the last 30 days that still wait for the user's tap (each with
+    the tracked and the mail's price). Read only; amounts are the code's own formatting."""
+    today, rows = subscriptions.today_of(k, now), subscriptions.active(k)
+    ps, default = [e["payload"] for e in rows], preferences(k.home)["subscription_currency"]
+    currencies, by, coming, cache = {p["currency"] for p in ps} or {default}, Counter(), [], logofetch.files(k.store)
+    for e in rows:
+        p = e["payload"]
+        for day in subscriptions.occurrences(p, today, today + timedelta(days=SPEND_DAYS)):
+            by[p["currency"]] += p["amount_minor"]
+            coming.append({"id": f"{e['id']}@{day}", "ref": e["id"], "name": p["name"], "date": day.isoformat(), "price": subscriptions.money(p["amount_minor"], p["currency"]),
+                           "logo": logos.slug(p["name"]), **_file(cache, p["name"])})
+    coming.sort(key=lambda i: (i["date"], i["name"].casefold(), i["id"]))
+    names, changes = {e["id"]: e for e in rows}, {}
+    for n in k.store.query("notice", state=("drafted", "scheduled", "sending", "sent"), since=now - 30 * D, contains='"price_change": {'):
+        c = n["payload"].get("price_change") or {}
+        e = names.get(c.get("sub")) if not c.get("answer") else None
+        if e and c.get("amount_minor") != e["payload"]["amount_minor"] and c.get("currency") == e["payload"]["currency"]:
+            changes[e["id"]] = {"ref": e["id"], "name": e["payload"]["name"], "tracked": subscriptions.money(e["payload"]["amount_minor"], e["payload"]["currency"]),
+                                "email": subscriptions.money(c["amount_minor"], c["currency"])}
+    return {"monthly_equivalent": _lines(subscriptions.monthly_equivalent(ps), currencies, default), "days": SPEND_DAYS,
+            "next": {"items": coming, "totals": _lines(by, currencies, default)}, "price_changes": sorted(changes.values(), key=lambda c: c["name"].casefold())}

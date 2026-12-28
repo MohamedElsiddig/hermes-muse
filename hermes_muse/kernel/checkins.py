@@ -589,7 +589,7 @@ def prep_tick(k, now):
     for e in scheduled:
         p = e["payload"]
         if (p.get("topic") not in PREP_TOPICS or p.get("kind") != "tell" or p.get("prep") or p.get("prepared") is not None
-                or p.get("forgotten") or p.get("private") or (p.get("next_eligible") or 0) > now + PREP_NEAR):
+                or p.get("forgotten") or p.get("private") or p.get("price_change") or (p.get("next_eligible") or 0) > now + PREP_NEAR):
             continue
         with k.store.atomic():
             cur = k.store.get(e["id"])

@@ -353,6 +353,7 @@ def from_mail(k, hint, ts, now):
     """One pending suggestion for a service a charge, receipt or renewal mail names (`hint` is subscriptions.capture's result, `ts` the
     mail's time): None unless it is new. Skipped when the user already tracks that service (any state), it was forgotten, asked about
     before (one ask per name, ever, whatever the answer), another mail suggestion is pending or PENDING_MAX are. The price, when the mail had one, is only proposed: the subscription gets it when the user says yes."""
+    subscriptions.price_change(k, hint, now)  # a tracked service whose mail shows another price: one question, never a new suggestion
     at = hint["on"] if hint["on"] is not None else ts
     if at is None:
         return None

@@ -73,6 +73,8 @@ def _needs_price(suggestion):
 
 def _offered(store, p):
     """The request bodies the card's buttons send, with their labels."""
+    if p.get("price_change"):  # its own two buttons (the answer body is a choice, like a question's), none once answered
+        return [{"label": x, "body": {"choice": x}} for x in (_rule_price(store, p, "", 0) or (0, 0, []))[2]]
     out = []
     if p.get("kind") == "ask" and not p.get("answer"):
         out += [{"label": str(o), "body": {"choice": str(o)}} for o in p.get("options") or () if str(o)]
@@ -132,8 +134,15 @@ def _rule_offers(store, p, key, now):
     return "offers", None, [i["label"] for i in p["offer_items"] if i["label"] not in taken and (i["do"] in offers.ANSWERS or i in live)]
 
 
+def _rule_price(store, p, key, now):
+    """A price a mail showed for a tracked subscription (1.0.41): Update it writes the mail's amount, Keep mine nothing; once answered, no card."""
+    c = p.get("price_change")
+    row = store.get(c["sub"]) if c and not c.get("answer") else None
+    return ("price", row, list(subscriptions.PRICE_LABELS)) if row and row["kind"] == "subscription" and row["state"] == "active" else None
+
+
 def _rule_subscription(store, p, key, now):
-    row = _evidence_row(store, p, "subscription") if p.get("topic") == notifier.SUBSCRIPTIONS_TOPIC and p.get("kind") != "ask" else None
+    row = _evidence_row(store, p, "subscription") if p.get("topic") == notifier.SUBSCRIPTIONS_TOPIC and p.get("kind") != "ask" and not p.get("price_change") else None
     return ("subscription", row, ["Keep it", "I cancelled it", "Pause it"]) if row and row["state"] == "active" else None
 
 
@@ -232,7 +241,7 @@ def _rule_promise(store, p, key, now):  # the assistant's own promise coming bac
     return ("promise", {"id": ref}, ["Do it now", "Drop"]) if ref and promises.open_row(store, ref, now) else None
 
 
-RULES = (_rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop, _rule_commitment, _rule_goal, _rule_assignment, _rule_research,
+RULES = (_rule_price, _rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop, _rule_commitment, _rule_goal, _rule_assignment, _rule_research,
          _rule_deck, _rule_decision, _rule_dated, _rule_routines, _rule_promise)
 
 
@@ -272,6 +281,11 @@ def _rate(value, said):
 
 def _sub(state):
     return lambda k, e, row, label, now: subscriptions.set_state(k, row["id"], state, now) and f"the subscription is now {state}"
+
+
+def _price(k, e, row, label, now):
+    done = subscriptions.answer_price(k, e["id"], label, now)
+    return None if done == "unchanged" else "the subscription now has the email's price" if label == subscriptions.PRICE_LABELS[0] else "the tracked price stays"
 
 
 def _commit(state):
@@ -329,6 +343,8 @@ HANDLERS = {
     "subscription": {"Keep it": (_nothing, "write nothing"),
                      "I cancelled it": (_sub("cancelled"), "subscription_update id={row} state=cancelled"),
                      "Pause it": (_sub("paused"), "subscription_update id={row} state=paused")},
+    "price": {"Update it": (_price, "ask the user to say the new price in their own words (the notice shows it), then subscription_update id={row} amount=<their price>"),
+              "Keep mine": (_price, "write nothing")},
     "meeting": {"Keep prepping these": (_rate("useful", "meetings of this kind keep being prepared"), "feedback kind=meeting id={row} value=useful"),
                 "Not important": (_rate("stop", "meetings of this kind are no longer prepared"), "feedback kind=meeting id={row} value=stop")},
     "date": {"Keep": (_nothing, "write nothing"), "Stop": (_rate("stop", "the date is removed"), "feedback kind=annual_date id={row} value=stop")},
@@ -533,6 +549,15 @@ def press(k, card, *, action=None, choice=None, note=None, now):
             try:
                 return done if offers.take(k, e["id"], choice, now) == "recorded" else unchanged
             except ValueError as exc:
+                raise Refused(str(exc)) from exc
+        if choice and not note and p.get("price_change"):
+            if {"choice": choice} not in offered:  # answered, or the subscription is gone
+                if (p["price_change"].get("answer")) == choice:
+                    return unchanged
+                raise Refused("This card does not offer that.")
+            try:
+                return done if subscriptions.answer_price(k, e["id"], choice, now) != "unchanged" else unchanged
+            except (ValueError, KeyError) as exc:
                 raise Refused(str(exc)) from exc
         given = p.get("answer")
         if given:

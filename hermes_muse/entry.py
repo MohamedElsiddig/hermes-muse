@@ -94,7 +94,7 @@ def run(home, key, now=None):
 
 def output(k, key, now=None):
     now = k.clock() if now is None else now
-    k.tick(now)
+    k.tick(now, logos=JOBS.get(key, ("",))[0] == "intake")  # the one run that may fetch service icons (the hourly intake)
     # the budget keeps a new agent turn from starting; a running one and users' own turns are never touched
     if JOBS.get(key, ("watch",))[0] not in usage.EXEMPT and usage.over(k, now):
         return silent("daily token budget reached")

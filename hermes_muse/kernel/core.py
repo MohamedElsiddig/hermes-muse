@@ -4,12 +4,12 @@ import time
 
 from ..host import resolve_home
 from .common import D
-from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, lookback, loops, meetings, notifier, packets, ponder, promises, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
+from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, logofetch, lookback, loops, meetings, notifier, packets, ponder, promises, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
 from .store import Store
 
 log = logging.getLogger(__name__)
 FULL_TICK, FULL_EVERY = "last_full_tick", 60  # a tick within this many seconds of a full one skips the heavy steps
-HEAVY = {"artifacts", "journal", "packet_clips", "retention", "funnel"}
+HEAVY = {"artifacts", "journal", "packet_clips", "retention", "funnel", "logos"}
 
 
 class Kernel:
@@ -57,18 +57,19 @@ class Kernel:
         return runs.start(self, job, job_id=job_id, execution_id=execution_id, packet_id=packet_id, now=self._now(now))
 
     # -- clock ---------------------------------------------------------------------------------------
-    def tick(self, now=None):
-        """One tick (see _tick) over a single read connection."""
+    def tick(self, now=None, *, logos=False):
+        """One tick (see _tick) over a single read connection. `logos` lets this tick fetch missing subscription icons from the
+        services' own websites: only the hourly intake run passes it, never delivery, hooks or the Dashboard."""
         with self.store.reading():
-            return self._tick(now)
+            return self._tick(now, logos)
 
-    def _tick(self, now):
+    def _tick(self, now, logos=False):
         """Every due business exit once, in dependency order; idempotent and safe from concurrent processes.
 
         Receipts are read before store TTLs move `sending` to `unknown`; watches renew before they expire.
         Nothing is sent here: only the muse-deliver run claims and prints notices (entry.deliver).
         One failing step is reported and does not stop the others. The steps that read the history (packet clips, journal,
-        artifacts, retention, funnel) run only when no full tick ran in the last FULL_EVERY seconds: every cron
+        artifacts, retention, funnel, logos) run only when no full tick ran in the last FULL_EVERY seconds: every cron
         run ticks, and several start together. Receipts, deadlines, reminders and detectors run every time.
         """
         now = self._now(now)
@@ -104,6 +105,8 @@ class Kernel:
         heavy("cards", lambda: deck.sweep(self, now))
         heavy("routines", lambda: routines.tick(self, now))
         heavy("learned", lambda: learned.tick(self, now))
+        if logos:  # a network wait belongs in one regular background run, not in every tick
+            heavy("logos", lambda: logofetch.tick(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
         heavy("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))
