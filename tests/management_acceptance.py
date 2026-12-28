@@ -6,6 +6,7 @@ homes and a token stub. Synthetic Store v2 rows are created through the package'
 Hermes data, no live server.
 Usage: PYTHONPATH=<hermes-agent> <venv python> tests/management_acceptance.py
 """
+import base64
 import asyncio
 import importlib.util
 import json
@@ -402,6 +403,17 @@ def calendar_part(base):
     check("1.0.4 GET /logos.json: static and cacheable, 269 Simple Icons entries with hex and path, the alias table and the quick picks",
           logos.status_code == 200 and "public" in logos.headers["cache-control"] and len(data["icons"]) == 269 and data["aliases"]["googleone"] == "google"
           and all(set(v) == {"hex", "path"} for v in data["icons"].values()) and len(data["picks"]) == 14 and "CC0" in data["source"], logos.status_code)
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 24
+    name = "0123456789abcdef.png"
+    (home / "muse" / "logos").mkdir()
+    (home / "muse" / "logos" / name).write_bytes(png)
+    with patched(home=lambda selected_profile=None: home):
+        img, b64, missing_logo, odd, dotdot = (client.get(f"/logos/{name}"), client.get(f"/logos/{name}", params={"encoding": "base64"}), client.get("/logos/ffffffffffffffff.png"),
+                                               client.get("/logos/notalogo.png"), client.get("/logos/..%2FPROACTIVE_PREFERENCES.md"))
+    check("1.0.41 GET /logos/{key}: the cached image with its type, nosniff and a private cache header; encoding=base64 gives {type, data}; a missing file or a name that is not a cache file name is 404",
+          img.status_code == 200 and img.content == png and img.headers["content-type"] == "image/png" and img.headers["x-content-type-options"] == "nosniff"
+          and "private" in img.headers["cache-control"] and b64.json() == {"type": "image/png", "data": base64.b64encode(png).decode()}
+          and missing_logo.status_code == 404 and odd.status_code == 404 and dotdot.status_code == 404, [img.status_code, missing_logo.status_code, odd.status_code, dotdot.status_code])
     home_n = make_home(base, "profile-cal-nodb", {"start_hour": 0, "end_hour": 24})
     with patched(write_home=lambda: home_n, home=lambda selected_profile=None: home_n, authorize=lambda request: None):
         empty_cal, empty_list, post_nodb, state_nodb, forget_nodb = (client.get("/calendar", params={"month": month}), client.get("/subscriptions"),

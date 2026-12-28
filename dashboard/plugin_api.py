@@ -1,8 +1,9 @@
 """Host-authenticated Muse views and settings: Feed, ideas, goals, recent runs, open findings, the last health check,
 shared preferences settings (GET /settings), sent notices, commitments, candidate journal, assignments, watches,
 sources, interests, annual dates, one notice card (GET /notices/{id}) and narrow writes (PUT /preferences, notice
-feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions add/update/state/forget, CSV import and export), the merged calendar (GET /calendar), the cached provider and model lists for the background-model pickers (GET /models) and the bundled logos."""
+feedback, a notice card's button, a follow-up's Done/Snooze/Drop/Undo, commitment close/update/forget, open loop update/forget, idea dismiss, learning reset, subscriptions add/update/state/forget, CSV import and export), the merged calendar (GET /calendar), the cached provider and model lists for the background-model pickers (GET /models) the bundled logos and the icons fetched from services' own websites."""
 
+import base64
 import importlib.util
 import json
 import logging
@@ -46,6 +47,7 @@ _brief = __import__(_package + ".kernel.brief", fromlist=["next_brief"])
 _subscriptions = __import__(_package + ".kernel.subscriptions", fromlist=["import_csv"])
 _calendar_view = __import__(_package + ".kernel.calendar_view", fromlist=["parse_month"])
 _logos = __import__(_package + ".logos", fromlist=["PATH"])
+_logofetch = __import__(_package + ".kernel.logofetch", fromlist=["read"])
 _adapter = __import__(_package + ".host", fromlist=["HostAdapter"])
 _kernel_mod = __import__(_package + ".kernel", fromlist=["Kernel"])
 router = APIRouter()
@@ -802,6 +804,19 @@ def calendar(month: str | None = None, selected_profile: str | None = None):
 @router.get("/subscriptions")
 def subscriptions_list(selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).subscriptions), headers=NO_STORE)
+
+
+@router.get("/logos/{key}")
+def logo(key: str, selected_profile: str | None = None, encoding: str | None = None):
+    """A cached service icon (fetched by the tick from the service's own site), as the image; `encoding=base64` gives {type, data} for a page
+    that can only read JSON. Reads the file only: no Store, no state-v2.db."""
+    found = _logofetch.read(home(selected_profile), key)
+    if found is None:
+        fail(404, "not_found", "no such logo")
+    raw, kind = found
+    if encoding == "base64":
+        return JSONResponse({"type": kind, "data": base64.b64encode(raw).decode()}, headers=NO_STORE)
+    return Response(raw, media_type=kind, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400"})
 
 
 @router.get("/logos.json")
