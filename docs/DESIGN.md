@@ -1383,8 +1383,8 @@ in the bot-chat lane: a producer card kind for cron results, rendered as a notic
 So the assistant's voice is the main session's reply to that turn. The system prompt section and the communication
 reference treat a `muse-*` delivery as something the assistant just found out: for a notice, a watch result or the
 weekly digest it tells the user in one or two first-person sentences tied to the conversation, then any decision or
-action; for a Health problem it says what is affected and who does what next; it answers exactly `[SILENT]`
-(Hermes drops a bare silence marker on internal turns) only when nothing is new to the user, such as a recovery they
+action; for a Health problem it says what is affected and who does what next; on a `muse-*` turn (this rule covers Muse turns only) it answers exactly `[SILENT]`
+(Hermes drops a bare silence marker on internal turns) when nothing is new to the user, such as a recovery they
 never heard about, a patrol run's own output, or something already said in the conversation. It never reviews the
 delivery, mentions checking it or looking at data, calls it a duplicate or a repeat, or names a job, a sender or Muse. Notices themselves are written in the assistant's
 voice and carry no Muse signature, so the delivered text also reads as the assistant's.

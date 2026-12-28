@@ -1759,6 +1759,12 @@ def part_image_offer(base):
         check("image offer: system.md carries the any-source offer sentence, stays within 5000 characters",
               "holds something Muse can track" in prompt and len(prompt) <= 5000,
               len(prompt))
+        check("system.md scopes [SILENT] to muse-… turns, adds no instruction for other jobs",
+              "For a muse-… turn, answer exactly [SILENT]" in prompt
+              and "answer exactly [SILENT]" not in prompt.replace("For a muse-… turn, answer exactly [SILENT]", "")
+              and "other job" not in prompt
+              and len(prompt.encode("utf-8")) <= 5000,
+              len(prompt.encode("utf-8")))
     finally:
         os.environ.update(saved)
 
