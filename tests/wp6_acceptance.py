@@ -800,7 +800,9 @@ def part_hooks(home, ids):
               and "passive notices stay plain text with no buttons" in comm_f
               and "passive notices stay plain text with no buttons" in proc_f
               and "never use `/muse`" in comm_f and "never needs `/muse`" in proc_f
-              and "/muse" not in sys_f,
+              and "/muse" not in sys_f
+              and "ends with Choices: or asks a question is never [SILENT]" in sys_f and "never mentioning cards, buttons or where it is" in sys_f
+              and "is never [SILENT]: ask it" in comm_f,
               {"prompt_lines": prompt_counts, "labels": {t: [x for x in labels16 if x not in v]
                                                          for t, v in (("comm", comm_f), ("proc", proc_f), ("sys", sys_f))}})
     finally:

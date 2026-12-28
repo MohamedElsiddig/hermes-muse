@@ -6,11 +6,13 @@ shortcut: English wording only and conservative (an open question like "what tim
 """
 import re
 
-from . import companion, recheck
+from . import cards, companion, recheck
 from .common import D
 
 META, WINDOW, MAX, BUTTONS = "buttons", 30 * D, 300, ("clarify", "ask_to_act")
 HEAD = "[Muse buttons] Your last reply asked a question with clear answers in plain words; next time use buttons: "
+SILENT = "[SILENT]"
+SILENT_HEAD = "[Muse unanswered] You answered [SILENT] to a delivery that asked the user something; ask it now with clarify (plain words if it is unavailable): "
 USE = {"clarify": "clarify here", "ask_to_act": "ask_to_act in a delivery turn"}  # worded for the tools this Hermes really has
 YES_NO = re.compile(r"(?:(?:so|ok|okay|also|and)[, ]+)?(?:want me to|shall i|should i|would you like me to|do you want me to)\b", re.I)
 WH = re.compile(r"\b(?:what|when|where|which|who|whom|whose|why|how)\b", re.I)
@@ -71,6 +73,8 @@ def record(k, response, history, turn_id, now, who="user"):
     if who == "automation" and not (last and companion._delivery(last)):
         return
     used = button_calls(history)
+    if who == "automation" and not used and str(response or "").strip() == SILENT:
+        return _silent(k, last, turn_id, now)
     tools = available(k, history) if not used and clear_answers(last_question(response)) else []
     plain = bool(tools)
     if not (used or plain):
@@ -81,6 +85,29 @@ def record(k, response, history, turn_id, now, who="user"):
         k.store.set_meta(META, [*[r for r in k.store.meta(META) or [] if now - r["at"] < WINDOW], row][-MAX:])
 
 
+def _silent(k, last, turn_id, now):
+    """A delivery that asked something (a Choices line, kind=ask) answered with a bare [SILENT] drops the question: record the notice ids (no text)
+    as a miss; `line` has the next user turn ask it."""
+    ids = [e["id"] for e in companion._shown(k, last, now, ("sending", "sent")) if e["payload"].get("kind") == "ask" or last_question(e["payload"].get("text"))
+           or set(e["payload"].get("choices") or ()) - {label for _, label in cards.RATINGS}]
+    if not ids:
+        return
+    row = {"at": now, "turn": str(turn_id or "")[:40], "buttons": [], "plain": 1, "silent": True, "notice": ids[:5]}
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        k.store.set_meta(META, [*[r for r in k.store.meta(META) or [] if now - r["at"] < WINDOW], row][-MAX:])
+
+
+def _unanswered(k, rows):
+    """The questions of the silenced deliveries in `rows`, from their notices' own text (a notice since forgotten has none)."""
+    out = []
+    for r in rows:
+        for i in r["notice"]:
+            e = k.store.get(i)
+            q = e and not e["payload"].get("forgotten") and not e["payload"].get("answer") and last_question(e["payload"].get("text"))
+            out += [q[:200]] if q else []
+    return out
+
+
 def line(k, now, room):
     """The one-time nudge for the plain-words misses of the last day, when `room` characters are left; marks them told only when it is shown."""
     miss = lambda r: r["plain"] and not r.get("told") and now - r["at"] < D  # noqa: E731
@@ -89,12 +116,16 @@ def line(k, now, room):
     with k.store.atomic(wait=recheck.HOOK_WAIT):
         rows = k.store.meta(META) or []
         tools = [t for t in BUTTONS if any(miss(r) and t in r.get("tools", ()) for r in rows)]
+        silent = _unanswered(k, [r for r in rows if miss(r) and r.get("silent")])
         for r in rows:
             if miss(r):
                 r["told"] = True
-        if tools:
+        if tools or silent:
             k.store.set_meta(META, rows)
-    return HEAD + ", ".join(USE[t] for t in tools) + "." if tools else None
+    out = [HEAD + ", ".join(USE[t] for t in tools) + "."] if tools else []
+    if silent:
+        out.append(SILENT_HEAD + " ".join(f'"{q}"' for q in silent[:3]))
+    return " ".join(out)[:max(room, 0)] or None
 
 
 def week(store, now):
