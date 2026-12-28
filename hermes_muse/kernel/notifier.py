@@ -294,13 +294,14 @@ def choices_of(p):
     return [c for c in p.get("choices") or [] if c]  # set only when claimed for a text delivery
 
 
-def choices_line(choices):
-    return "Choices: " + " \u00b7 ".join(choices) if len(choices) > 1 else ""
+def choices_line(choices, platform=False):
+    """The assistant's cue in a Bot Chat delivery; on a platform route a person reads it, so it is a plain reply hint."""
+    return ("Reply: " if platform else "Choices: ") + " \u00b7 ".join(choices) if len(choices) > 1 else ""
 
 
-def render(p, choices=True):
+def render(p, choices=True, platform=False):
     sources = [s for s in p.get("sources") or [] if s][:5]
-    line = choices_line(choices_of(p)) if choices else ""
+    line = choices_line(choices_of(p), platform) if choices else ""
     return text_of(p) + ("\n\nSources: " + ", ".join(sources) if sources else "") + ("\n\n" + line if line else "")
 
 
@@ -942,9 +943,9 @@ def message(notices, *, home=None, media_ok=False, deck=True):
     File: line elsewhere. `deck` False (the route is not the user's private surface) leaves out the Start card's reply line.
     shortcut: Hermes' strict media policy may drop an attachment older than its recency window or under a denylisted
     root; the File: fallback covers bot-chat and any route not known to accept media."""
-    last = [choices_line(choices_of(e["payload"])) for e in notices if choices_line(choices_of(e["payload"]))]
+    last = [choices_line(choices_of(e["payload"]), media_ok) for e in notices if choices_line(choices_of(e["payload"]))]
     last = last[0] if len(last) == 1 else ""  # one tap set closes the message (after the hint and any file line); several stay with their notices
-    text = SEPARATOR.join(render(e["payload"], choices=not last) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES and len(choices_of(e["payload"])) < 2 else "")  # a Choices line is the answer
+    text = SEPARATOR.join(render(e["payload"], choices=not last, platform=media_ok) + (f" {REPLIES[e['payload']['reply']]}" if media_ok and e["payload"].get("reply") in REPLIES and len(choices_of(e["payload"])) < 2 else "")  # a Choices line is the answer
                           + (_card_line(e["payload"]) if deck else "") for e in notices)
     if not text:
         return ""

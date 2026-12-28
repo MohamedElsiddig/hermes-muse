@@ -272,7 +272,7 @@ def part_v0137_taps(base):
     plain = {"payload": {"text": "Want a weekly brief?", "reply": "yes_no", "choices": ["Yes", "No"]}}
     bare = {"payload": {"text": "Want a weekly brief?", "reply": "yes_no"}}
     check("1.0.37 sweep: a notice with Choices does not also say Reply yes or no; one without still does",
-          "Reply yes or no" not in notifier.message([plain], media_ok=True) and "Choices: Yes" in notifier.message([plain], media_ok=True)
+          "Reply yes or no" not in notifier.message([plain], media_ok=True) and "Reply: Yes" in notifier.message([plain], media_ok=True)
           and "Reply yes or no" in notifier.message([bare], media_ok=True), notifier.message([plain], media_ok=True))
     start = {"payload": {"text": "News", "choices": ["Start", "Hide"], "card": {"prompt": "Draft a recap"}}}
     check("1.0.37 sweep: a Start card with its Start / Hide taps says what Start does and never asks for a typed reply",
