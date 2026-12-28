@@ -57,6 +57,15 @@ def watch(k, key):
             "watch": {"id": w["id"], "stop_condition": w["payload"].get("stop_condition"), "expires": w["deadline"]}}
 
 
+def follow(k, old, want):
+    """The other profile-route jobs (patrol, weekly, ponder) move with muse-deliver, but only those still on its old
+    route: a route the user set on one of them stays."""
+    for key, (_, _, on_profile_route) in JOBS.items():
+        other = on_profile_route is True and key != notifier.DELIVER and owned(k.adapter, key)
+        if other and other.get("deliver") == old:
+            k.adapter.cron.set_route(other["id"], want)
+
+
 def deliver(k, now):
     """The muse-deliver run (no model): settled 0.4.1 one-shots removed, then the notices due now are claimed for
     this execution and returned as one message, which Hermes delivers to the job's route. A `deliver` preference
@@ -65,6 +74,7 @@ def deliver(k, now):
     job = owned(k.adapter, notifier.DELIVER)
     want = job and preferences(k.home).get("deliver")
     if want and want != job.get("deliver") and k.adapter.cron.set_route(job["id"], want):
+        follow(k, job["deliver"], want)
         return ""
     if job:
         notifier.sync_attach(k, job)
