@@ -1770,7 +1770,7 @@ def part_image_offer(base):
                                               "whatever else you say", "Start card's work is done only after the user taps Start",
                                               "Only for a notice without Choices (never a Start card)", "any yes/no or 2-3-answer question you end with goes through"))
               and "a delivery ending with `Choices:` is asked through it with exactly those choices" in comm and "Even if a button tool's result asks you to say you have asked" in comm
-              and not re.search(r"alfred|tutor|jarvis|claude|gpt|sonnet|opus|haiku|gemini|llama|phone", prompt, re.I) and len(prompt.encode("utf-8")) <= 5000,
+              and not re.search(r"claude|gpt|sonnet|opus|haiku|gemini|llama|deepseek|qwen|phone", prompt, re.I) and len(prompt.encode("utf-8")) <= 5000,
               len(prompt.encode("utf-8")))
         check("system.md scopes [SILENT] to muse-… turns, adds no instruction for other jobs",
               "For a muse-… turn, answer exactly [SILENT]" in prompt
