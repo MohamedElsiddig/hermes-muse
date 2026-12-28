@@ -14,7 +14,7 @@ from calendar import monthrange
 from datetime import date, datetime
 
 from .. import logos
-from . import dated, dates, goals, loops, meetings, subscriptions
+from . import dated, dates, goals, logofetch, loops, meetings, subscriptions
 from .common import preferences
 from .commitments import next_due
 
@@ -43,14 +43,14 @@ def _lines(by, currencies, default):
 
 
 def _subscription_items(k, ps_rows, first, after, today):
-    out = []
+    out, cache = [], logofetch.files(k.store)
     for e in ps_rows:
         p = e["payload"]
         for day in subscriptions.occurrences(p, first, after):
             out.append({"id": f"{e['id']}@{day}", "kind": "subscription", "ref": e["id"], "title": p["name"], "date": day, "time": None,
                         "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]), "amount_minor": p["amount_minor"],
                         "currency": p["currency"], "price": subscriptions.money(p["amount_minor"], p["currency"]), "state": e["state"],
-                        "paid": day < today, "overdue": False, "logo": logos.slug(p["name"]), "color": p["color"] or None,
+                        "paid": day < today, "overdue": False, "logo": logos.slug(p["name"]), "logo_file": logofetch.file_for(cache, p["name"]), "color": p["color"] or None,
                         "category": p["category"] or None, "actions": ["edit"]})
     return out
 
@@ -217,12 +217,12 @@ def month(k, text, now):
 def subscription_list(k, now):
     """The Manage sheet: every subscription that was not forgotten (active first), with its code-made facts and logo, and the summary."""
     today, default = subscriptions.today_of(k, now), preferences(k.home)["subscription_currency"]
-    out = []
+    out, cache = [], logofetch.files(k.store)
     for e in k.store.query("subscription"):
         p = e["payload"]
         if p.get("forgotten"):
             continue
-        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
+        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), "logo_file": logofetch.file_for(cache, p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
                **{f: p[f] for f in ("name", "amount_minor", "currency", "interval_count", "interval_unit", "category", "color", "payment_label",
                                     "notes", "auto_renew", "heads_up_days", "source")}}
         out.append({**row, **subscriptions.facts(p, today)} if e["state"] == "active" else {**row, "price": subscriptions.money(p["amount_minor"], p["currency"])})

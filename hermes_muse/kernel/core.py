@@ -4,12 +4,12 @@ import time
 
 from ..host import resolve_home
 from .common import D
-from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, lookback, loops, meetings, notifier, packets, ponder, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
+from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, logofetch, lookback, loops, meetings, notifier, packets, ponder, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
 from .store import Store
 
 log = logging.getLogger(__name__)
 FULL_TICK, FULL_EVERY = "last_full_tick", 60  # a tick within this many seconds of a full one skips the heavy steps
-HEAVY = {"artifacts", "journal", "packet_clips", "retention", "funnel"}
+HEAVY = {"artifacts", "journal", "packet_clips", "retention", "funnel", "logos"}
 
 
 class Kernel:
@@ -68,7 +68,7 @@ class Kernel:
         Receipts are read before store TTLs move `sending` to `unknown`; watches renew before they expire.
         Nothing is sent here: only the muse-deliver run claims and prints notices (entry.deliver).
         One failing step is reported and does not stop the others. The steps that read the history (packet clips, journal,
-        artifacts, retention, funnel) run only when no full tick ran in the last FULL_EVERY seconds: every cron
+        artifacts, retention, funnel, logos) run only when no full tick ran in the last FULL_EVERY seconds: every cron
         run ticks, and several start together. Receipts, deadlines, reminders and detectors run every time.
         """
         now = self._now(now)
@@ -104,6 +104,7 @@ class Kernel:
         heavy("cards", lambda: deck.sweep(self, now))
         heavy("routines", lambda: routines.tick(self, now))
         heavy("learned", lambda: learned.tick(self, now))
+        heavy("logos", lambda: logofetch.tick(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
         heavy("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))
