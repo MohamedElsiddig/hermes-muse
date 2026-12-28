@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Etc/GMT-4")
+ZONE = ZoneInfo("Etc/GMT-4")
 
 
 def png(side):
@@ -191,9 +191,9 @@ def part_v0141_logos(base):
     check("host: when the first address does not answer the next resolved one is tried", refusing == ["1.1.1.1", "9.9.9.9"], refusing)
 
     # -- the tick step ------------------------------------------------------------------------------------------------------
-    clock = [datetime(2026, 12, 28, 12, tzinfo=DUBAI).timestamp()]
+    clock = [datetime(2026, 12, 28, 12, tzinfo=ZONE).timestamp()]
     host = FakeHost(lambda: clock[0])
-    host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+    host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
     asked = []
     answers = {}
 
@@ -287,14 +287,14 @@ def part_v0141_logos(base):
 def part_v0141_price(base):
     """1.0.41: a price a mail shows for a tracked subscription becomes one question; nothing is stored on the subscription until the tap."""
     from hermes_muse.kernel import calendar_view, cards, notifier, recheck, subscriptions as subs, suggestions
-    clock = [datetime(2026, 12, 28, 12, tzinfo=DUBAI).timestamp()]
+    clock = [datetime(2026, 12, 28, 12, tzinfo=ZONE).timestamp()]
     n = [0]
 
     def world(**prefs):
         n[0] += 1
         (base / f"w{n[0]}").mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         k = Kernel(make_home(base / f"w{n[0]}", {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
         row = subs.add(k, {"name": "Netflix", "amount": "15.99", "currency": "USD", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])[0]
@@ -406,7 +406,7 @@ def part_v0141_price(base):
     cards.tap(k8, sub_k, sub_k["natural_key"], "Keep mine", clock[0])
     check("spend: an answered price change leaves the list", calendar_view.spend(k8, clock[0])["price_changes"] == [], None)
     k9 = Kernel(make_home(base / "empty" if (base / "empty").mkdir() is None else None, {"subscription_currency": "EUR"}), adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
-    k9.adapter.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+    k9.adapter.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
     empty = calendar_view.spend(k9, clock[0])
     check("spend: with no subscription the monthly equivalent is a zero line in the subscription_currency setting (nothing hardcoded)",
           empty["monthly_equivalent"][0]["currency"] == "EUR" and empty["next"]["items"] == [] and empty["price_changes"] == [], empty)

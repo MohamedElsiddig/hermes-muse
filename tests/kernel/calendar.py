@@ -4,21 +4,21 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Etc/GMT-4")
+ZONE = ZoneInfo("Etc/GMT-4")
 
 
 def part_calendar(base):
     from hermes_muse.kernel import calendar_view as cal, commitments, dates, followups, subscriptions as subs
 
     def local(y, m, d, hour=12):
-        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+        return datetime(y, m, d, hour, tzinfo=ZONE).timestamp()
 
     clock = [local(2026, 12, 24)]
 
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         return Kernel(make_home(base / name, {"subscriptions": True, "renewals": True, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
 

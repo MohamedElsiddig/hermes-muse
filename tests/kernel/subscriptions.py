@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Etc/GMT-4")
+ZONE = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscriptions(base):
@@ -16,14 +16,14 @@ def part_subscriptions(base):
     from hermes_muse.kernel.common import one
 
     def local(y, m, d, hour=12):
-        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+        return datetime(y, m, d, hour, tzinfo=ZONE).timestamp()
 
     clock = [local(2026, 12, 24)]
 
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         return Kernel(make_home(base / name, {"subscriptions": True, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0]), host
 
@@ -196,7 +196,7 @@ def part_subscriptions(base):
     clock[0] = local(2026, 12, 27, 12)
     off.tick()
     check("subs reminders: with the switch off nothing is drafted, the Renewals line is empty and rows are still stored",
-          reminders(off) == [] and subs.brief_line(off, clock[0], DUBAI) == [] and len(off.store.query("subscription")) == 1, None)
+          reminders(off) == [] and subs.brief_line(off, clock[0], ZONE) == [] and len(off.store.query("subscription")) == 1, None)
     # an edit withdraws the unsent reminders of that row, and the new date makes a new key
     e, host_e = world("edit")
     clock[0] = local(2026, 12, 24)
@@ -248,11 +248,11 @@ def part_subscriptions(base):
     # -- the Briefing line ---------------------------------------------------------------------------------
     clock[0] = local(2026, 12, 24)
     check("subs brief: one Renewals line for today and the next 3 days, from code; Gym (30 Dec) is out of range",
-          subs.brief_line(k, clock[0], DUBAI) == ["Renewals: Dropbox USD 11.99 today"], subs.brief_line(k, clock[0], DUBAI))
+          subs.brief_line(k, clock[0], ZONE) == ["Renewals: Dropbox USD 11.99 today"], subs.brief_line(k, clock[0], ZONE))
     clock[0] = local(2026, 12, 26)
     check("subs brief: two days later both 28 Dec renewals are named, by date then name, and the morning Briefing sections carry the line",
-          subs.brief_line(r, clock[0], DUBAI) == ["Renewals: Hulu USD 9.00 Mon 28 Dec; Netflix USD 17.99 Mon 28 Dec"]
-          and subs.brief_line(r, clock[0], DUBAI)[0] in brief.sections(r, clock[0], DUBAI, "morning", []), subs.brief_line(r, clock[0], DUBAI))
+          subs.brief_line(r, clock[0], ZONE) == ["Renewals: Hulu USD 9.00 Mon 28 Dec; Netflix USD 17.99 Mon 28 Dec"]
+          and subs.brief_line(r, clock[0], ZONE)[0] in brief.sections(r, clock[0], ZONE, "morning", []), subs.brief_line(r, clock[0], ZONE))
 
     # -- forget and revive ---------------------------------------------------------------------------------
     clock[0] = local(2026, 12, 21, 3)
@@ -480,14 +480,14 @@ def part_subscriptions_more(base):
     from hermes_muse.kernel.common import one
 
     def local(y, m, d, hour=12):
-        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+        return datetime(y, m, d, hour, tzinfo=ZONE).timestamp()
 
     clock = [local(2026, 12, 24)]
 
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         return Kernel(make_home(base / name, {"subscriptions": True, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0]), host
 
@@ -552,7 +552,7 @@ def part_subscriptions_more(base):
     clock[0] = local(2026, 12, 27, 12)
     life.tick()
     check("subs more lifecycle: a cancelled row has no reminder, no Renewals line, no upcoming entry, but the export still lists it with its state",
-          not [n for n in reminders(life) if "Gone" in n["payload"]["text"]] and "Gone" not in " ".join(subs.brief_line(life, clock[0], DUBAI))
+          not [n for n in reminders(life) if "Gone" in n["payload"]["text"]] and "Gone" not in " ".join(subs.brief_line(life, clock[0], ZONE))
           and all(u["name"] != "Gone" for u in subs.summary(life, clock[0])["upcoming"])
           and "Gone,7.00,USD,1,month,2026-12-28,cancelled" in subs.export_csv(life.store.query("subscription"), date(2026, 12, 27)).replace("\r", ""), None)
 
@@ -642,9 +642,9 @@ def part_subscriptions_more(base):
     text = notifier.text_of(note[0]["payload"]) if note else ""
     check("subs more brief: a morning with only a renewal still drafts a Briefing that carries the Renewals line; midday and evening sections do not",
           made == 1 and "Renewals: Dropbox USD 11.99 today" in text
-          and not any("Renewals:" in line for slot in ("midday", "evening") for line in brief.sections(bk, clock[0], DUBAI, slot, [])), text)
+          and not any("Renewals:" in line for slot in ("midday", "evening") for line in brief.sections(bk, clock[0], ZONE, slot, [])), text)
     subs.set_state(bk, dropbox["id"], "paused", clock[0])
-    check("subs more brief: a paused row leaves the Renewals line", subs.brief_line(bk, clock[0], DUBAI) == [], None)
+    check("subs more brief: a paused row leaves the Renewals line", subs.brief_line(bk, clock[0], ZONE) == [], None)
     subs.set_state(bk, dropbox["id"], "active", clock[0])
     records.forget(bk, bk.store.get(dropbox["id"]), now=clock[0])
     sent_text = notifier.text_of(bk.store.get(note[0]["id"])["payload"]) if note else "x"
@@ -805,14 +805,14 @@ def part_subscription_discovery(base):
     from hermes_muse.kernel.store import keys as store_keys
 
     def local(y, m, d, hour=12):
-        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+        return datetime(y, m, d, hour, tzinfo=ZONE).timestamp()
 
     clock = [local(2026, 12, 24)]
 
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         k = Kernel(make_home(base / name, {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
         return k, k.build_packet("patrol", clock[0])
@@ -850,7 +850,7 @@ def part_subscription_discovery(base):
           and notice[0]["payload"]["text"] == "Want me to track Netflix? Your mail shows USD 17.99 every month, next on Mon 18 Jan. Is that the right price?",
           notice[0]["payload"] if notice else None)
     live = suggestions.live_pending(k)
-    line = hooks.suggestion_line(live[0], DUBAI) if live else ""
+    line = hooks.suggestion_line(live[0], ZONE) if live else ""
     check("discovery: the chat line names the mail, the unconfirmed price and the clarify choices, and never lets mail set the price",
           'found in mail: "Netflix"' in line and "USD 17.99" in line and "not yet confirmed" in line and '["Not now","Yes","No"]' in line
           and 'value="useful"' in line and "subscription_create" in line, line)
@@ -980,7 +980,7 @@ def part_subscription_discovery_e2e(base):
     from hermes_muse.kernel import calendar_view, subscriptions as subs, suggestions
 
     def local(y, m, d, hour=12):
-        return datetime(y, m, d, hour, tzinfo=DUBAI).timestamp()
+        return datetime(y, m, d, hour, tzinfo=ZONE).timestamp()
 
     clock = [local(2026, 12, 24)]
     renews = local(2026, 12, 27)
@@ -988,7 +988,7 @@ def part_subscription_discovery_e2e(base):
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         k = Kernel(make_home(base / name, {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, "renewals": True, **prefs}),
                    adapter=host, clock=lambda: clock[0])

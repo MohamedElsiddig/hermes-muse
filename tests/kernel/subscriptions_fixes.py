@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from kernel._common import *  # noqa: E402,F401,F403
 from datetime import time as at_time  # noqa: E402 (the star import brings the module)
 
-DUBAI = ZoneInfo("Etc/GMT-4")
+ZONE = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscription_fixes(base):
@@ -17,12 +17,12 @@ def part_subscription_fixes(base):
     from hermes_muse.kernel.common import one
     from hermes_muse.kernel.store import keys as store_keys
 
-    clock = [datetime(2026, 12, 24, 12, tzinfo=DUBAI).timestamp()]
+    clock = [datetime(2026, 12, 24, 12, tzinfo=ZONE).timestamp()]
 
     def world(name, **prefs):
         (base / name).mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         return Kernel(make_home(base / name, {"subscriptions": True, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0]), host
 
@@ -83,7 +83,7 @@ def part_subscription_fixes(base):
 
     # -- 10a: the reminder expires at the end of the local day (DST-safe boundary) -------------------
     check("subs fix: a reminder expires at the local end of its day, from calendar.local_boundary",
-          first[0]["deadline"] == local_boundary(datetime.combine(date(2026, 12, 25), at_time()), DUBAI).timestamp(), first[0]["deadline"])
+          first[0]["deadline"] == local_boundary(datetime.combine(date(2026, 12, 25), at_time()), ZONE).timestamp(), first[0]["deadline"])
 
     # -- 4: F10 matching ---------------------------------------------------------------------------
     google = {"name": "Google", "anchor": "2026-12-26", "anchor_day": 26, "interval_unit": "month", "interval_count": 1, "amount_minor": 1000, "currency": "USD", "auto_renew": True}
@@ -93,7 +93,7 @@ def part_subscription_fixes(base):
           and subs.covers([{**google, "name": "Google One"}], "Google One subscription renews", day) and not subs.covers([google], "Netflix renews", day), None)
     k3, _ = world("f10", renewals=True)
     add(k3, "Google", "10.00", "2026-12-26")
-    at = datetime(2026, 12, 26, 9, tzinfo=DUBAI).timestamp()
+    at = datetime(2026, 12, 26, 9, tzinfo=ZONE).timestamp()
     renews = k3.store.create("dated", "dated:synthetic-renews", {"type": "renews", "title": "Google renews", "at": at, "upstream_id": "u1"}, deadline=at + 86400, now=clock[0])
     trial = k3.store.create("dated", "dated:synthetic-trial", {"type": "trial_ends", "title": "Google trial ends", "at": at, "upstream_id": "u2"}, deadline=at + 86400, now=clock[0])
     listed = {e["id"] for e in dated._rows(k3, clock[0])}

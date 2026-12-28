@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Etc/GMT-4")
+ZONE = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscription_discovery_review(base):
@@ -14,15 +14,15 @@ def part_subscription_discovery_review(base):
     from hermes_muse.kernel.common import one, patch
     from hermes_muse.kernel.store import keys as store_keys
 
-    clock = [datetime(2026, 12, 24, 12, tzinfo=DUBAI).timestamp()]
-    charge = datetime(2026, 12, 18, 12, tzinfo=DUBAI).timestamp()
+    clock = [datetime(2026, 12, 24, 12, tzinfo=ZONE).timestamp()]
+    charge = datetime(2026, 12, 18, 12, tzinfo=ZONE).timestamp()
     n = [0]
 
     def world(**prefs):
         n[0] += 1
         (base / f"w{n[0]}").mkdir()
         host = FakeHost(lambda: clock[0])
-        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.now = lambda: datetime.fromtimestamp(clock[0], ZONE)
         host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
         k = Kernel(make_home(base / f"w{n[0]}", {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
         return k, host, k.build_packet("patrol", clock[0])
@@ -75,7 +75,7 @@ def part_subscription_discovery_review(base):
     mail(k, pk, "Hulu")
     mail_priced = k.store.query("suggestion")[0]
     k.tick()
-    line = hooks.suggestion_line(suggestions.live_pending(k)[0], DUBAI)
+    line = hooks.suggestion_line(suggestions.live_pending(k)[0], ZONE)
     check("hook line without a price: the question must state the date and that no price is known, and a bare 'Track Hulu?' is never a yes",
           "the next renewal date 2027-01-18 and that no price is known" in line and 'bare "Track Hulu?"' in line, line)
     notice = [e for e in k.store.query("notice") if e["payload"].get("evidence") == [f"suggestion:{mail_priced['id']}"]][0]
@@ -93,7 +93,7 @@ def part_subscription_discovery_review(base):
     k2, host2, pk2 = world()
     mail(k2, pk2, "Hulu", amount="9.99", currency="USD")
     k2.tick()
-    line2 = hooks.suggestion_line(suggestions.live_pending(k2)[0], DUBAI)
+    line2 = hooks.suggestion_line(suggestions.live_pending(k2)[0], ZONE)
     note2 = [e for e in k2.store.query("notice") if e["payload"].get("topic") == "muse-subscriptions"][0]
     check("hook line with a price: states the mail price and date; the card keeps Yes and No",
           "USD 9.99 and the next renewal date 2027-01-18" in line2 and [a["label"] for a in cards._offered(k2.store, note2["payload"])] == ["Yes", "No"], line2)
