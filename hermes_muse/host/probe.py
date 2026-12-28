@@ -112,8 +112,14 @@ def delivery_semantics(adapter, now, **_):
 
 
 def delivery_target(adapter, **_):
-    """Every Bot Chat row's cwd must exist on this host or Hermes refuses delivery (invalid_params field=cwd)."""
+    """Every Bot Chat row's cwd must exist on this host or Hermes refuses delivery (invalid_params field=cwd); a
+    deliver route on Bot Chat needs at least one."""
     rows = adapter.sessions.bot_chats()
+    job = adapter.cron.job("deliver") or {}
+    if not rows and str(job.get("deliver") or "").startswith("bot-chat"):
+        return result("delivery_target", "degraded", "muse-deliver goes to Bot Chat but this profile has no Bot Chat session",
+                      "Set Where notices go (`deliver`) in Settings to a platform chat (`<platform>:<chat id>`), or open "
+                      "Bot Chat in a Hermes client once")
     bad = [r for r in rows if r["cwd"] and not (Path(r["cwd"]).is_absolute() and Path(r["cwd"]).is_dir())]
     if not bad:
         return result("delivery_target", "ok", f"{len(rows)} Bot Chat session(s) with a valid host cwd")
@@ -138,8 +144,9 @@ def signal_purity(adapter, now, captured_sources=None, **_):
               + ("" if captured_sources is not None else "; kernel signal sources not supplied"))
     status = "missing" if leaked or overlap else "degraded" if unknown else "ok"
     return result("signal_purity", status, detail,
-                  "Classify each listed source in USER_SOURCES or MACHINE_SOURCES (hermes_muse/host/sessions.py); "
-                  "purge signals captured from non-user sources")
+                  "Muse ignores chats from an unlisted platform: tools are refused and nothing is captured there. "
+                  "Classify each listed source in USER_SOURCES or MACHINE_SOURCES (hermes_muse/host/sessions.py) "
+                  "only if it is a private 1:1 chat; purge signals captured from non-user sources")
 
 
 def config_location(adapter, **_):
