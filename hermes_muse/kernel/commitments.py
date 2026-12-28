@@ -376,7 +376,6 @@ def answer_like(what):
 
 REQUEST_STARTS = ("remind me", "please remind", "can you remind", "could you remind", "reminder to", "dont let me forget",
                   "set a reminder", "set reminder")
-MIDNIGHT = re.compile(r"midnight|\b12(?::00)?\s*a\.?m\b|(?<![\d:])00:00(?![\d:])", re.I)
 
 
 def request_like(what):
@@ -401,15 +400,16 @@ def clean_title(what):
 
 
 def settle(due, iso, tz, said, hour=None):
-    """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless
-    the user's own `said` words name midnight; code-derived, the model never sets `timed`. A date with no time takes the
+    """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) only when
+    no user words came with it (`said` empty: a code-made or calendar value); with the user's words present the model's
+    explicit time is trusted in any language; code-derived, the model never sets `timed`. A date with no time takes the
     learned `hour` (learned_hour, only after the user said yes to it) instead of its default."""
-    # shortcut: English midnight words only ("midnight", "12 am", "00:00"), upgrade = more languages when asked
+    # shortcut: no language guessing, so a model writing T00:00 for a bare day while the user's words are present is trusted, upgrade = none (the prompt says give a bare date)
     timed = has_time(iso)
     if due is None:
         return due, timed
     local = datetime.fromtimestamp(due, tz)
-    if timed and local.time() == time(0) and not MIDNIGHT.search(said or ""):
+    if timed and local.time() == time(0) and not (said or "").strip():
         timed, due = False, local_boundary(datetime.combine(local.date(), time(9)), tz).timestamp()
     if not timed and hour is not None:
         due = local_boundary(datetime.combine(local.date(), time(hour)), tz).timestamp()
