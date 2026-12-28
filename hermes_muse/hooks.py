@@ -123,6 +123,9 @@ def _stamp(at, tz):
     return datetime.fromtimestamp(at, tz).strftime("%Y-%m-%d %H:%M")
 
 
+LATER = "Do not ask about these or offer Done, Snooze or Drop unless the user brings one up (then apply it with muse_manage commitment_update)."
+
+
 def commitments_line(rows, now, tz, short=False):
     """One injected line for open commitments due today or reminded in the last 24 hours; read-only. `short`: rows and a
     pointer only, for a turn where the reminder offer needs the room."""
@@ -150,25 +153,31 @@ def commitments_line(rows, now, tz, short=False):
             after = commitments.next_due(p["occurrence"], r, max(now, p["occurrence"]), tz)
             series = (f" (repeats {rule} {r.get('at')}: Done means done for this one, next is {_stamp(after, tz)} "
                       f"profile time; Drop ends the series)")
+        later = type(due) in (int, float) and due > now and not reminded_recent  # not due yet: informational, never asked about
         picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
-                       f'{e["id"]} "{what}" {", ".join(parts)}{"" if short else series}'))
+                       f'{e["id"]} "{what}" {", ".join(parts)}{"" if short or later else series}', later))
     if not picked:
         return None
     picked.sort(key=lambda item: item[:3])
-    head = "; ".join(item[3] for item in picked[:3]) + (f"; +{len(picked) - 3} more" if len(picked) > 3 else "")
+
+    def listing(items):
+        return "; ".join(item[3] for item in items[:3]) + (f"; +{len(items) - 3} more" if len(items) > 3 else "")
     if short:
-        return (f"[Muse open commitments] {head}. Not about this message; if the user answers one, apply it with "
+        return (f"[Muse open commitments] {listing(picked)}. Not about this message; if the user answers one, apply it with "
                 f"muse_manage commitment_update (state done or dropped, or a new due_at).")
-    return (f"[Muse open commitments] {head}. In this reply, for a due reminder or item the user is answering, ask once "
+    ask, upcoming = [i for i in picked if not i[4]], [i for i in picked if i[4]]
+    if not ask:
+        return f"[Muse open commitments] Later today, upcoming and not due yet: {listing(upcoming)}. " + LATER
+    return (f"[Muse open commitments] {listing(ask)}. In this reply, for a due reminder or item the user is answering, ask once "
             f'with native clarify choices ["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"] (the first writes '
             f'nothing: Hermes marks it "(Recommended)"; there is no Drop button, a typed drop still maps: "Drop" -> state="dropped") '
             f'and apply the answer with muse_manage commitment_update: "Not now" or a cancelled clarify -> nothing; "Done" -> state="done"; '
             f'"Snooze 1 hour" -> due_at now + 1 hour in profile time; "Snooze until tomorrow 9" -> due_at tomorrow '
-            f'09:00 profile time. If clarify is unavailable or cancelled, ask one plain-text question instead and '
-            f'apply the reply the same way. If the user already answered in their message, apply it directly '
+            f'09:00 profile time. If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
+            f'["Done","Snooze 1 hour","Drop"] and map the tap the same way; plain text only if neither tool exists. If the user already answered in their message, apply it directly '
             f'without clarify: "done" or "finished" -> state="done", "drop it" or "forget this reminder" -> '
             f'state="dropped", a new time -> due_at in profile time; use forget only when the user asks to delete '
-            f'the record.')
+            f'the record.' + (f" Later today, upcoming: {listing(upcoming)}. " + LATER if upcoming else ""))
 
 
 def annual_date_line(rows, now, tz):
@@ -199,9 +208,9 @@ def annual_date_line(rows, now, tz):
     return (f"[Muse annual dates] {head}. If the user is answering one in this reply, ask once with native clarify "
             f'choices ["Keep","Stop"] and apply the answer with muse_manage feedback kind="annual_date" with its id '
             f'and value="stop" for "Stop" ("Keep" or a cancelled clarify writes nothing; a plain-text keep also '
-            f'writes nothing). If clarify is unavailable or cancelled, ask one plain-text question and apply the '
-            f'reply the same way; if the user already answered in their message, apply it directly without clarify. '
-            f'Otherwise leave it.')
+            f'writes nothing). If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
+            f'["Keep","Stop"]; plain text only if neither tool exists; if the user already answered in their message, apply it '
+            f'directly. Otherwise leave it: never ask about it unprompted.')
 
 
 def receipt_of(tool, args, result):
