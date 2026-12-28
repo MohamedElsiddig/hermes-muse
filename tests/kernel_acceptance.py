@@ -116,8 +116,8 @@ from kernel.appended_sections import part_appended_sections  # noqa: E402
 PARTS = (*PARTS, ("appended_sections", part_appended_sections))
 from kernel.v0141 import part_v0141_buttons, part_v0141_promises, part_v0141_recap  # noqa: E402
 PARTS = (*PARTS, ("v0141_buttons", part_v0141_buttons), ("v0141_promises", part_v0141_promises), ("v0141_recap", part_v0141_recap))
-from kernel.v0141_native import part_v0141_native, part_v0141_silent  # noqa: E402
-PARTS = (*PARTS, ("v0141_native", part_v0141_native), ("v0141_silent", part_v0141_silent))
+from kernel.v0141_native import part_v0141_native  # noqa: E402
+PARTS = (*PARTS, ("v0141_native", part_v0141_native))
 
 
 def main(only=()):

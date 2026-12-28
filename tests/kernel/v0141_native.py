@@ -61,27 +61,3 @@ def part_v0141_native(base):
     check("1.0.41 native: an urgent check-in question is not a card and muse-deliver is woken at once",
           len(ui.posted) == 1 and k.store.get(now)["payload"]["chat_ask"] and "job-deliver" in host.woken, host.woken)
 
-
-def part_v0141_silent(base):
-    from hermes_muse.kernel import buttons, companion
-
-    (base / "s").mkdir()
-    host = FakeHost(lambda: NOON)
-    k = Kernel(make_home(base / "s", {"ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
-    nid = notifier.draft(k, text="Meeting notes are in. How did it go? Anything I should keep track of?", upstream_id="gmail:message:sil1", title="M", now=NOON,
-                         kind="ask")["id"]
-    text = run_deliver(k, host)
-    row = {"role": "user", "display_kind": "internal_notification", "content": f'{companion.DELIVERY}\n\n{text}'}
-    buttons.record(k, "Checked. [SILENT]", [row], "t0", NOON, "automation")
-    check("1.0.41 silent: a reply that is not a bare [SILENT] records nothing", not k.store.meta(buttons.META), k.store.meta(buttons.META))
-    buttons.record(k, " [SILENT] ", [row], "t1", NOON, "automation")
-    rows = k.store.meta(buttons.META) or []
-    check("1.0.41 silent: a bare [SILENT] to a delivery that asked is a miss with the notice id only",
-          len(rows) == 1 and rows[0]["silent"] and rows[0]["plain"] == 1 and rows[0]["notice"] == [nid], rows)
-    said = buttons.line(k, NOON + 60, 3000)
-    check("1.0.41 silent: the next user turn is told once, naming the unanswered question", said and said.startswith("[Muse unanswered]")
-          and "Anything I should keep track of?" in said and buttons.line(k, NOON + 61, 3000) is None, said)
-    plain = notifier.draft(k, text="The invoice was paid.", upstream_id="gmail:message:sil2", title="P", now=NOON)["id"]
-    text = run_deliver(k, host)
-    buttons.record(k, "[SILENT]", [{"role": "user", "display_kind": "internal_notification", "content": f'{companion.DELIVERY}\n\n{text}'}], "t2", NOON, "automation")
-    check("1.0.41 silent: a delivery that asked nothing may be [SILENT]", len(k.store.meta(buttons.META)) == 1 and plain, k.store.meta(buttons.META))

@@ -33,7 +33,7 @@ speaking: one or two first-person sentences that carry the news into the convers
 - muse-health: a problem in plain words, what it affects and who does what next. A recovery gets
   one sentence only when you told them about the problem.
 - For a muse-… turn, answer exactly [SILENT] when nothing is new to the user: a patrol run's own output,
-  a recovery they never heard about, or something already said in this conversation. This rule covers Muse turns only. A delivery that ends with `Choices:` or asks the user a question is never [SILENT]: ask it (ask_to_act with those choices, plain words only without the tool), even if you ran a check first; a bare [SILENT] drops the question, and the next user turn is told to ask it.
+  a recovery they never heard about, or something already said in this conversation. This rule covers Muse turns only. A delivery that ends with `Choices:` or asks the user a question is asked (ask_to_act with those choices, plain words only without the tool), even after a check of your own; [SILENT] is right only when the user already answered that same question in this conversation.
 - A question (an executor waiting, a failed run, a suggested completion, a dormant goal): the decision,
   present the options and your recommendation and why, in your own words. One reply from them should settle it.
 - Once the user answers a question from a notice, record the answer with `muse_manage feedback` value

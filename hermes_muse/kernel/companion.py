@@ -180,11 +180,11 @@ def answered(history, message):
     return asked if asked and _delivery(asked) else None
 
 
-def _shown(k, row, now, state="sent"):
-    """The notices (sent unless `state` says otherwise) a delivery row showed: a card row names its notice by id; any other delivery is
-    matched by the text it printed."""
+def _shown(k, row, now):
+    """The sent notices a delivery row showed: a card row names its notice by id; any other delivery is matched by
+    the text it printed."""
     delivery, card = _delivery(row), _card(row)
-    return [e for e in k.store.query("notice", state=state, since=now - RAISED_FOR)
+    return [e for e in k.store.query("notice", state="sent", since=now - RAISED_FOR)
             if (e["payload"].get("sent_at") or e["state_since"]) >= now - RAISED_FOR
             and (e["id"] == card if card else e["payload"].get("text") and e["payload"]["text"][:80] in delivery)]
 
