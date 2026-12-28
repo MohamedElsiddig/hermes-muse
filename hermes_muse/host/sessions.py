@@ -15,9 +15,10 @@ USER_SOURCES = frozenset({
     "cli", "tui", "gui", "desktop", "ios", "acp", "photon",
     "telegram", "discord", "whatsapp", "whatsapp_cloud", "slack", "signal", "mattermost", "matrix",
     "email", "sms", "dingtalk", "feishu", "wecom", "weixin", "bluebubbles", "qqbot", "yuanbao",
-    # bundled plugin platforms whose adapter keys a 1:1 chat `dm` and a space, group or room otherwise (checked in Hermes source);
-    # irc (a nick is no identity), ntfy (a shared topic), buzz, raft and a2a (bridges) are deliberately not listed
-    "google_chat", "teams", "line", "simplex",
+    # bundled plugin platforms whose adapter keys a 1:1 chat `dm` and everything else group (checked in Hermes source);
+    # not listed: irc (a nick is no identity), ntfy (a shared topic), buzz, raft and a2a (bridges), and teams and line, whose
+    # adapters turn an unknown conversation or source type into `dm`, so a group could pass as private (not fail-closed)
+    "google_chat", "simplex",
 })
 MACHINE_SOURCES = frozenset({
     "cron", "oneshot", "kanban", "subagent", "delegate", "tool", "batch", "api", "api_server",

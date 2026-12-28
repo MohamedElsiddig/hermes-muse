@@ -57,13 +57,24 @@ def watch(k, key):
             "watch": {"id": w["id"], "stop_condition": w["payload"].get("stop_condition"), "expires": w["deadline"]}}
 
 
-def follow(k, old, want):
-    """The other profile-route jobs (patrol, weekly, ponder) move with muse-deliver, but only those still on its old
-    route: a route the user set on one of them stays."""
+ROUTE_SET = "route_set"
+
+
+def follow(k, want):
+    """The other profile-route jobs (patrol, weekly, ponder) move to `want` on every deliver run while they sit on the route
+    muse-deliver was moved off (`meta.route_set`, written before the move), so a failed or interrupted move is retried. A route
+    the user set on one of them is neither that route nor `want` and stays. The marker clears once none is left behind."""
+    old = k.store.meta(ROUTE_SET)
+    if not old:
+        return
+    left = False
     for key, (_, _, on_profile_route) in JOBS.items():
         other = on_profile_route is True and key != notifier.DELIVER and owned(k.adapter, key)
-        if other and other.get("deliver") == old:
-            k.adapter.cron.set_route(other["id"], want)
+        if other and other.get("deliver") == old and old != want:
+            left = not k.adapter.cron.set_route(other["id"], want) or left
+    if not left:
+        with k.store.atomic():
+            k.store.set_meta(ROUTE_SET, None)
 
 
 def deliver(k, now):
@@ -73,9 +84,14 @@ def deliver(k, now):
     notifier.sweep(k)
     job = owned(k.adapter, notifier.DELIVER)
     want = job and preferences(k.home).get("deliver")
-    if want and want != job.get("deliver") and k.adapter.cron.set_route(job["id"], want):
-        follow(k, job["deliver"], want)
-        return ""
+    if want and want != job.get("deliver"):
+        with k.store.atomic():
+            k.store.set_meta(ROUTE_SET, job.get("deliver"))
+        if k.adapter.cron.set_route(job["id"], want):
+            follow(k, want)
+            return ""
+    elif want:
+        follow(k, want)
     if job:
         notifier.sync_attach(k, job)
     execution = k.adapter.cron.outcome(job["id"]) if job else None
