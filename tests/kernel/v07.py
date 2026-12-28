@@ -1010,7 +1010,7 @@ def part_v07_meetings(base):
     check("F1 observe keeps one upcoming row: counts only, the redacted title, deadline = end + 12h",
           len(rows(k)) == 1 and m["state"] == "upcoming" and m["deadline"] == end + 12 * H and m["natural_key"] == store_keys.meeting_key("calendar:work", "e1")
           and set(p) == {"source_id", "upstream_id", "title", "start", "end", "attendees", "external", "response", "recurring",
-                         "override", "prep_notice", "prep_offers", "capture_notice"}
+                         "override", "prep_notice", "prep_offers", "capture_notice", "ikey", "tkey", "pkey"}
           and p["title"] == "Board sync" and p["attendees"] == 4 and p["external"] == 1 and p["prep_offers"] == 0, m)
     records.feedback(k, m, "useful", now=clock[0])
     see(k, title="Board sync (moved)", start=start + H, end=end + H, attendees=6)

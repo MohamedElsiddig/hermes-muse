@@ -12,6 +12,7 @@ visit) keeps its row, flagged `sensitive`, and is the one thing a job run may se
 notice is `private` + `sensitive` (private routes only; no recheck, edition or prep), its reminders are private and generic, and
 every other reader still goes through `_visible`, which never sees the row.
 """
+import hashlib
 import re
 from datetime import datetime, time, timedelta
 
@@ -33,44 +34,67 @@ TEXTS = {"meeting": "How did \u201c{}\u201d go? Anything I should keep track of?
          "appointment": "Hope \u201c{}\u201d went well. Anything to follow up, like booking the next visit?"}
 
 
-SAME_WITHIN = 3 * H                # two same-titled events on one local day this close are one meeting
-_GOID = re.compile(r"^([^:]+):040000008200E000[0-9A-F]*?([0-9A-F]{32})$", re.I)  # an Outlook global object id: the zero run in the middle varies
-_STAMP = re.compile(r"[_#@].*$|:.*$")  # an iCalendar UID without a recurrence or revision suffix
+SAME_WITHIN = 3 * H                # two same-titled events of different sources this close are one meeting
+_GOID = re.compile(r"^(?:[^:]+:)?040000008200E000[0-9A-F]*?([0-9A-F]{32})$", re.I)  # an Outlook global object id: the zero run in the middle varies
+_STAMP = re.compile(r"_\d{8}T\d{6}Z?$|#[^#]*$", re.I)  # an iCalendar instance or revision tail; any other id is compared whole
+_PAREN = re.compile(r"\(([^)]*)\)\s*$")
+
+
+def _hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16] if text else None
 
 
 def ident(p):
-    """The code-derived identity of the event behind a row: the normalised upstream id, else None. An Outlook global object id keeps its UUID
-    and trailing GUID (the zero run between them differs across copies); any other id loses what follows the first `_ # @ :`."""
+    """The normalised upstream id of the event behind a row, or None. An Outlook global object id (with or without a `<uuid>:` prefix) is its
+    trailing 32-hex GUID; any other id loses only a recurrence-instance or `#` revision tail and is otherwise kept whole."""
     u = (p.get("upstream_id") or "").strip().lower()
     m = _GOID.match(u)
-    return f"{m[1]}:{m[2]}" if m else _STAMP.sub("", u) or None
+    return "goid:" + m[1] if m else _STAMP.sub("", u) or None
 
 
-def _title(p):
-    """The title with leading FW:/Fwd:/RE: and a trailing parenthetical removed, case-folded and with spaces collapsed."""
-    t = re.sub(r"^(\s*(fw|fwd|re)\s*:)+", "", p["title"].casefold())
-    return " ".join(re.sub(r"\([^)]*\)\s*$", "", t.strip()).split())
+def fingerprint(p):
+    """The hashes `same` compares, kept on the row after its text is blanked: `ikey` (the id identity), `tkey` (the title without leading
+    FW:/Fwd:/RE: and a trailing parenthetical, case-folded, spaces collapsed) and `pkey` (that parenthetical)."""
+    t = re.sub(r"^(\s*(fw|fwd|re)\s*:)+", "", (p.get("title") or "").casefold()).strip()
+    m = _PAREN.search(t)
+    return {"ikey": _hash(ident(p)), "tkey": _hash(" ".join((t[:m.start()] if m else t).split())), "pkey": _hash(" ".join(m[1].split())) if m else None}
+
+
+def _keys(p):
+    return (p["ikey"], p["tkey"], p["pkey"]) if "ikey" in p else tuple(fingerprint(p).values())  # a row seen before 1.0.41 has none stored
 
 
 def same(a, b, tz):
-    """Whether two rows are one meeting seen twice: on one local day, with the same identity, or the same normalised title starting within 3 hours.
-    shortcut: a recurring series' occurrences share an identity but fall on different days, so they stay apart; two same-titled meetings the same
-    day within 3 hours are taken as one."""
-    day = lambda p: datetime.fromtimestamp(p["start"], tz).date()  # noqa: E731
-    if day(a) != day(b):
+    """Whether two rows are one meeting seen twice, on one local day: the id identities match; or the titles match (a trailing parenthetical
+    counts only when both have one, and then they must be equal) and either the sources differ and the starts are within 3 hours, or the
+    two are the same source and their times overlap. shortcut: a same-source copy of one meeting that neither shares an id nor overlaps
+    (a forward with another start) is two meetings; a recurring series' occurrences fall on different days and stay apart."""
+    if datetime.fromtimestamp(a["start"], tz).date() != datetime.fromtimestamp(b["start"], tz).date():
         return False
-    ia, ib = ident(a), ident(b)
-    return (ia is not None and ia == ib) or bool(_title(a)) and _title(a) == _title(b) and abs(a["start"] - b["start"]) <= SAME_WITHIN
+    (ia, ta, pa), (ib, tb, pb) = _keys(a), _keys(b)
+    if ia is not None and ia == ib:
+        return True
+    if ta is None or ta != tb or pa and pb and pa != pb:
+        return False
+    if a["source_id"] != b["source_id"]:
+        return abs(a["start"] - b["start"]) <= SAME_WITHIN
+    return a["start"] < b["end"] and b["start"] < a["end"]
 
 
-def twins(k, e, now):
-    """The other recent rows (any state) that are the same meeting as row `e`."""
-    tz = k.tz()
-    return [o for o in k.store.query("meeting", touched=now - 2 * D) if o["id"] != e["id"] and same(e["payload"], o["payload"], tz)]
+def twins(recent, e, tz):
+    """The rows of `recent` (the meeting rows touched in the last 2 days, read once) that are the same meeting as row `e`."""
+    return [o for o in recent if o["id"] != e["id"] and same(e["payload"], o["payload"], tz)]
+
+
+def recent(k, now):
+    return k.store.query("meeting", touched=now - 2 * D)
 
 
 def _asked(k, o):
-    """Whether row `o` has a capture question that was not taken back."""
+    """Whether row `o` has a capture question that was not taken back, or was forgotten."""
+    o = k.store.get(o["id"])  # fresh: an earlier row of this tick may have just asked
+    if o["payload"].get("forgotten"):  # the user forgot one copy: the other never asks
+        return True
     n = k.store.get(o["payload"].get("capture_notice") or "")
     return bool(n) and n["state"] not in ("withdrawn", "expired", "superseded", "failed")
 
@@ -124,6 +148,7 @@ def observed(k, item, now):
          "title": one_line(item["title"], 300), **{f: ev[f] for f in ("start", "end", "attendees", "external", "response")},
          "recurring": ev.get("recurring", False), **({"in_person": True} if ev.get("in_person") else {}),
          **({"sensitive": True} if ev.get("sensitive") else {})}
+    p.update(fingerprint(p))
     deadline, row = ev["end"] + KEEP, one(k.store, "meeting", key)
     if one(k.store, "tombstone", key) or row and row["state"] == "done":
         return None
@@ -216,9 +241,12 @@ def items(k, now):
     visible, own = _visible(k), _own(k)
     when = lambda t: datetime.fromtimestamp(t, tz).isoformat()
     rows = sorted((e for e in rows if visible(e["payload"]) or own(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))
-    kept = []
-    for e in rows:  # one meeting, one prep: a row whose twin was already offered, prepped or kept just before waits for nothing
-        if not any(t["payload"]["prep_offers"] or t["payload"]["prep_notice"] is not None for t in twins(k, e, now)) and not any(same(e["payload"], o["payload"], tz) for o in kept):
+    kept, tz, near = [], k.tz(), recent(k, now)
+
+    def waits(e):  # a twin that was prepped, forgotten, or offered but not yet out of offers holds this copy back; one out of offers does not
+        return any(t["payload"].get("forgotten") or t["payload"]["prep_notice"] is not None or 0 < t["payload"]["prep_offers"] < OFFERS for t in twins(near, e, tz))
+    for e in rows:  # one meeting, one prep
+        if not waits(e) and not any(same(e["payload"], o["payload"], tz) for o in kept):
             kept.append(e)
     rows = kept[:PER_PACKET]
     left, out = packs.PACK_DAILY - packs.used(k, now), []  # only this many first-time packs fit today; the rest are the plain important-meeting prep or nothing
@@ -374,7 +402,7 @@ def tick(k, now):
     ended = [e for e in k.store.query("meeting", state="upcoming") if e["payload"]["end"] <= now]
     if not ended:
         return handled
-    prefs, visible, clear = preferences(k.home), None, None
+    prefs, visible, clear, near, tz = preferences(k.home), None, None, recent(k, now), k.tz()
     ended.sort(key=lambda e: (not (important(e["payload"]) or e["payload"]["prep_notice"] not in (None, "skipped")), e["payload"]["end"]))  # important first under the daily cap
     for candidate in ended:
         with k.store.atomic():
@@ -387,7 +415,7 @@ def tick(k, now):
             sens = bool(p.get("sensitive"))
             if not (clear(p) if sens else visible(p)):
                 continue
-            if (t := next((o for o in twins(k, e, now) if _asked(k, o)), None)):  # its twin already asked: no second question
+            if (t := next((o for o in twins(near, e, tz) if _asked(k, o)), None)):  # its twin already asked: no second question
                 patch(k.store, e["id"], "done", expect=("upcoming",), reason="meeting:duplicate", payload={"capture_notice": "duplicate", "same_as": t["id"]}, now=now)
                 continue
             if not after_open(k, now):

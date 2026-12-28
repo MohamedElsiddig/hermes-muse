@@ -8,7 +8,7 @@ GUID = "71D4CFEC83F82D42B1C4CA027A2E085C"
 
 
 def part_v0141_meetings(base):
-    from hermes_muse.kernel import meetings
+    from hermes_muse.kernel import meetings, records
 
     n = [0]
     clock = [T0]
@@ -25,12 +25,12 @@ def part_v0141_meetings(base):
     def goid(zeros):
         return f"{UUID}:040000008200E00074C5B7101A82E0080000000085FAE11C8393DD01{'0' * zeros}10000000{GUID}"
 
-    def see(k, title, uid, start, mins=90, external=1, eid=None):
+    def see(k, title, uid, start, mins=90, external=1, eid=None, source="calendar:work", **more):
         for e in k.store.query("packet", state="issued"):
             k.submit(e["id"], [], clock[0])
         pk = k.build_packet("patrol", clock[0])
-        k.observe(pk["id"], "calendar:work", [{"title": title, "upstream_id": uid, "event": {"id": eid or uid, "start": start, "end": start + mins * 60,
-                                                                                            "attendees": 2, "external": external, "response": "accepted"}}], now=clock[0])
+        k.observe(pk["id"], source, [{"title": title, "upstream_id": uid, "event": {"id": eid or uid, "start": start, "end": start + mins * 60,
+                                                                                            "attendees": 2, "external": external, "response": "accepted", **more}}], now=clock[0])
 
     def captures(k, until):
         clock[0] = until
@@ -41,7 +41,11 @@ def part_v0141_meetings(base):
     check("1.0.41 ident: Outlook ids that differ only in the zero run are one identity; a different GUID is not",
           meetings.ident({"upstream_id": a}) == meetings.ident({"upstream_id": b}) and meetings.ident({"upstream_id": a}) != meetings.ident({"upstream_id": a.replace("71D4", "71D5")}),
           [meetings.ident({"upstream_id": a}), meetings.ident({"upstream_id": b})])
-    check("1.0.41 ident: a plain id loses its revision suffix", meetings.ident({"upstream_id": "abc@google.com_20261228T090000Z"}) == "abc", None)
+    ids = [meetings.ident({"upstream_id": u}) for u in ("cal:evt-1", "cal:evt-2", "https://x.example/e/1", "https://x.example/e/2", "event_123", "event_124")]
+    check("1.0.41 ident: ids with a colon, a URL or an underscore are compared whole", len(set(ids)) == 6, ids)
+    check("1.0.41 ident: an instance or revision tail goes; a bare Outlook id equals its prefixed form",
+          meetings.ident({"upstream_id": "abc@google.com_20261228T090000Z"}) == "abc@google.com" == meetings.ident({"upstream_id": "abc@google.com#r2"})
+          and meetings.ident({"upstream_id": a[a.index(":") + 1:]}) == meetings.ident({"upstream_id": a}), None)
 
     k = world()
     start = T0 + 1 * H
@@ -78,4 +82,52 @@ def part_v0141_meetings(base):
     clock[0] = T0 + 2 * H - 30 * 60
     items = meetings.items(k, clock[0])
     check("1.0.41 a prep is offered once for the two copies", len(items) == 1, [i["title"] for i in items])
+
+    k = world()
+    see(k, "Planning", "cal:evt-1", start)
+    see(k, "Budget review", "cal:evt-2", start + H)
+    captures(k, start + 2 * H)
+    check("1.0.41 different ids that share a prefix are two meetings, two questions", len(captures(k, start + 4 * H)) == 2, None)
+
+    k = world()
+    see(k, "Standup", "aaa@one", start, mins=30)
+    see(k, "Standup", "bbb@two", start + 2 * H, mins=30)
+    captures(k, start + H)
+    check("1.0.41 the same title twice in one source, hours apart, is two meetings", len(captures(k, start + 3 * H)) == 2, None)
+
+    k = world()
+    see(k, "Dentist (Dr A)", "aaa@one", start, mins=60)
+    see(k, "Dentist (Dr B)", "bbb@two", start + 10 * 60, mins=60)
+    check("1.0.41 titles with different parentheticals are two meetings", len(captures(k, start + 3 * H)) == 2, None)
+
+    k = world()
+    see(k, "Vendor X demo", "aaa@one", start, mins=60)
+    see(k, "FW: Vendor X demo (Teams)", "bbb@two", start + 2 * H, mins=60, source="calendar:other")
+    captures(k, start + 4 * H)
+    check("1.0.41 a copy from another calendar, same title, within 3 hours, is one meeting", len(captures(k, start + 5 * H)) == 1, None)
+
+    k = world()
+    see(k, "Vendor X demo", "aaa@one", start, mins=60)
+    see(k, "FW: Vendor X demo", "bbb@two", start, mins=60)
+    rows = k.store.query("meeting")
+    records.forget(k, next(r for r in rows if r["payload"]["upstream_id"] == "aaa@one"), now=clock[0])
+    check("1.0.41 forgetting one copy: the other never asks", len(captures(k, start + 2 * H)) == 0, None)
+
+    k = world()
+    see(k, "Clinic visit - Dr Rivera", "aaa@one", start, mins=60, in_person=True, external=0)
+    captures(k, start + 70 * 60)
+    captures(k, start + 75 * 60)  # the first row is done and its title blanked
+    blank = k.store.query("meeting")[0]["payload"]
+    see(k, "FW: Clinic visit - Dr Rivera", "bbb@two", start, mins=60, in_person=True, external=0)
+    check("1.0.41 a sensitive appointment's blanked row still matches its twin: asked once",
+          blank["title"] == "" and len(captures(k, start + 80 * 60)) == 1, blank.get("title"))
+
+    k = world()
+    see(k, "Vendor X demo", "aaa@one", T0 + 2 * H, mins=60)
+    see(k, "FW: Vendor X demo", "bbb@two", T0 + 2 * H, mins=60)
+    first = k.store.query("meeting")
+    a_row = next(r for r in first if r["payload"]["upstream_id"] == "aaa@one")
+    patch(k.store, a_row["id"], reason="test", payload={"prep_offers": meetings.OFFERS}, now=clock[0])  # offered twice, no result
+    clock[0] = T0 + 2 * H - 30 * 60
+    check("1.0.41 a twin out of prep offers does not block the other copy", len(meetings.items(k, clock[0])) == 1, None)
     return k
