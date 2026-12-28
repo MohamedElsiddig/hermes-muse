@@ -12,6 +12,7 @@ visit) keeps its row, flagged `sensitive`, and is the one thing a job run may se
 notice is `private` + `sensitive` (private routes only; no recheck, edition or prep), its reminders are private and generic, and
 every other reader still goes through `_visible`, which never sees the row.
 """
+import re
 from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
@@ -30,6 +31,48 @@ PREP_KINDS = ("brief", "plan", "finding")
 AFTER_DAILY, AFTER_PAUSE, AFTER_SAMPLE = 2, 14 * D, 5  # 1.0.22: after-questions a local day; pause when the last 5 got no follow-up and 3 no answer
 TEXTS = {"meeting": "How did \u201c{}\u201d go? Anything I should keep track of?",
          "appointment": "Hope \u201c{}\u201d went well. Anything to follow up, like booking the next visit?"}
+
+
+SAME_WITHIN = 3 * H                # two same-titled events on one local day this close are one meeting
+_GOID = re.compile(r"^([^:]+):040000008200E000[0-9A-F]*?([0-9A-F]{32})$", re.I)  # an Outlook global object id: the zero run in the middle varies
+_STAMP = re.compile(r"[_#@].*$|:.*$")  # an iCalendar UID without a recurrence or revision suffix
+
+
+def ident(p):
+    """The code-derived identity of the event behind a row: the normalised upstream id, else None. An Outlook global object id keeps its UUID
+    and trailing GUID (the zero run between them differs across copies); any other id loses what follows the first `_ # @ :`."""
+    u = (p.get("upstream_id") or "").strip().lower()
+    m = _GOID.match(u)
+    return f"{m[1]}:{m[2]}" if m else _STAMP.sub("", u) or None
+
+
+def _title(p):
+    """The title with leading FW:/Fwd:/RE: and a trailing parenthetical removed, case-folded and with spaces collapsed."""
+    t = re.sub(r"^(\s*(fw|fwd|re)\s*:)+", "", p["title"].casefold())
+    return " ".join(re.sub(r"\([^)]*\)\s*$", "", t.strip()).split())
+
+
+def same(a, b, tz):
+    """Whether two rows are one meeting seen twice: on one local day, with the same identity, or the same normalised title starting within 3 hours.
+    shortcut: a recurring series' occurrences share an identity but fall on different days, so they stay apart; two same-titled meetings the same
+    day within 3 hours are taken as one."""
+    day = lambda p: datetime.fromtimestamp(p["start"], tz).date()  # noqa: E731
+    if day(a) != day(b):
+        return False
+    ia, ib = ident(a), ident(b)
+    return (ia is not None and ia == ib) or bool(_title(a)) and _title(a) == _title(b) and abs(a["start"] - b["start"]) <= SAME_WITHIN
+
+
+def twins(k, e, now):
+    """The other recent rows (any state) that are the same meeting as row `e`."""
+    tz = k.tz()
+    return [o for o in k.store.query("meeting", touched=now - 2 * D) if o["id"] != e["id"] and same(e["payload"], o["payload"], tz)]
+
+
+def _asked(k, o):
+    """Whether row `o` has a capture question that was not taken back."""
+    n = k.store.get(o["payload"].get("capture_notice") or "")
+    return bool(n) and n["state"] not in ("withdrawn", "expired", "superseded", "failed")
 
 
 def _words(p):
@@ -172,7 +215,12 @@ def items(k, now):
         return []
     visible, own = _visible(k), _own(k)
     when = lambda t: datetime.fromtimestamp(t, tz).isoformat()
-    rows = sorted((e for e in rows if visible(e["payload"]) or own(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))[:PER_PACKET]
+    rows = sorted((e for e in rows if visible(e["payload"]) or own(e["payload"])), key=lambda e: (e["payload"]["start"], e["id"]))
+    kept = []
+    for e in rows:  # one meeting, one prep: a row whose twin was already offered, prepped or kept just before waits for nothing
+        if not any(t["payload"]["prep_offers"] or t["payload"]["prep_notice"] is not None for t in twins(k, e, now)) and not any(same(e["payload"], o["payload"], tz) for o in kept):
+            kept.append(e)
+    rows = kept[:PER_PACKET]
     left, out = packs.PACK_DAILY - packs.used(k, now), []  # only this many first-time packs fit today; the rest are the plain important-meeting prep or nothing
     for e in rows:
         p = e["payload"]
@@ -337,7 +385,12 @@ def tick(k, now):
                 continue
             visible, clear = visible or _visible(k), clear or _own(k, False)
             sens = bool(p.get("sensitive"))
-            if not (clear(p) if sens else visible(p)) or not after_open(k, now):
+            if not (clear(p) if sens else visible(p)):
+                continue
+            if (t := next((o for o in twins(k, e, now) if _asked(k, o)), None)):  # its twin already asked: no second question
+                patch(k.store, e["id"], "done", expect=("upcoming",), reason="meeting:duplicate", payload={"capture_notice": "duplicate", "same_as": t["id"]}, now=now)
+                continue
+            if not after_open(k, now):
                 continue
             kind = "appointment" if p.get("in_person") and p["external"] == 0 and p["attendees"] <= 1 else "meeting"
             made = ask_after(k, TEXTS[kind].format(p["title"]), "After the meeting", p["title"], keys.meeting_notice_key(e["id"], "capture"), e["id"], p["end"] + KEEP,
