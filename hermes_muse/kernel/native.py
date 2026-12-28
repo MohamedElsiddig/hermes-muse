@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 from ..host.sessions import clean
-from . import candidates, cards, notifier
+from . import buttons, candidates, cards, notifier
 from .common import H, patch, preferences
 from .store import keys
 
@@ -46,16 +46,21 @@ def holds(store, prefs, job, now):
     return bool(prefs["native_ui"] and seen and abs(now - seen["at"]) < STALE and job.get("deliver") == ROUTE)
 
 
-def to_chat(k, job, now, buttons):
-    """A notice that waits for an answer goes out as text when no connected client draws card buttons (`buttons` False; None, unknown,
-    keeps cards): a card is plain text there and the model never replies to one, while the main session answers a delivery. Marks
-    them `chat_ask`; muse-deliver sends them (the worker skips them) and is woken for a due one. The `Choices:` line is set when it claims them."""
-    if buttons is not False:
-        return
+def asks_user(store, p):
+    """Whether a notice asks the user something, so it needs the assistant's reply (and its buttons): a question, any tap choices, a
+    check-in, a promise, a Start or draft card, or text whose last sentence is a question. A pure tell stays a card."""
+    return bool(p.get("kind") == "ask" or p.get("card") or p.get("topic") in (notifier.CHECKIN_TOPIC, notifier.PROMISE_TOPIC)
+                or cards.asks(store, p) or cards.chat_choices(store, p) or buttons.last_question(p.get("text")))
+
+
+def to_chat(k, job, now):
+    """A notice that asks the user something goes out as text on any client, native_ui or not: a card never starts an assistant turn, so
+    its buttons and the push notification would be missing, and only Desktop draws the card's own. Marks them `chat_ask`; muse-deliver
+    sends them (the worker skips them) and is woken for a due one. The `Choices:` line is set when it claims them."""
     due = False
     for e in k.store.query("notice", state=("drafted", "scheduled")):  # claim schedules a drafted one and may take it in the same call
         p = e["payload"]
-        if p.get("chat_ask") or p.get("text_only") or not cards.asks(k.store, p):
+        if p.get("chat_ask") or p.get("text_only") or not asks_user(k.store, p):
             continue
         patch(k.store, e["id"], expect=(e["state"],), reason="native:chat_ask", now=now, payload={"chat_ask": True})
         due = due or e["state"] == "scheduled" and (p.get("next_eligible") or 0) <= now

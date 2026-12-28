@@ -4274,7 +4274,7 @@ test('Show Muse messages as cards is a switch, only when /settings lists native_
       assert.equal(box.props.role, 'switch');
       assert.equal(box.props.checked, false, 'defaults to off');
       assert.match(text(nodes(tree).find(n => n.tag === 'label' && nodes(n).includes(box))), /Show Muse messages as cards/);
-      assert.match(text(nodes(tree).find(n => n.props.id === box.props['aria-describedby'])), /arrive silently on the phone/);
+      assert.match(text(nodes(tree).find(n => n.props.id === box.props['aria-describedby'])), /silent on the phone/);
       box.props.onChange({target: {checked: true}});
       await page.settle();
       assert.deepEqual(puts, [{expected_revision: 'r1', native_ui: true}]);

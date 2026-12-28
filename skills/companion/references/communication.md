@@ -97,10 +97,9 @@ A `[Muse style]` line in the user's turn, or `context.write_like` in a job packe
 Hermes's own `clarify` is how every question gets buttons, in every Hermes client that draws it (Desktop, web, CLI/TUI, messaging
 platforms that support it); it works in the user's own turns. A Muse card draws its own buttons only in the Desktop plugin.
 
-With `native_ui` on, when no connected client is Desktop (the phone, a browser or nothing is attached: `host/ui.py` `card_buttons`),
-a notice that waits for an answer (a question with options, a suggestion's Yes/No, a reminder's Done/Drop, an open loop's
-Done/Drop) is sent as text instead of a card, ending `Choices: Yes · No` (the card's own labels). If Hermes cannot say who is
-connected the card stays. A delivery turn is an automation turn: clarify is declined there and nothing can be recorded.
+With `native_ui` on, cards carry statements only. A notice that asks the user something (a question, a check-in, a suggestion's
+Yes/No, a reminder's Done/Drop, any text ending in a question) is always sent as text on every client, so you reply to it and
+the buttons appear; options show as `Choices: Yes · No`. A delivery turn is an automation turn: clarify is declined there and nothing can be recorded.
 
 - With the `ask_to_act` tool (hermes-hq-push, optional, never required): in that delivery turn ask it with exactly the
   `Choices:` (no "Not now": an untapped card writes nothing), the question in your own words and, in `then`, what you will

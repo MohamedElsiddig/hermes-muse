@@ -1129,7 +1129,7 @@ const MUSE_FEATURES = [
   ['interactive', 'Interactive assistant', 'Prepares reminders and follow-ups in the background, then opens a conversation about them.'],
   ['proactive', 'Notices Muse raises on its own', 'Off: Muse stops raising things by itself. Reminders, dates, health and work you asked for still arrive.'],
   ['weather_context', 'Weather for your plans', 'Lets Muse check the weather for plans it knows about (uses your location).'],
-  ['native_ui', 'Show Muse messages as cards', 'On: messages appear as cards in Bot Chat (with buttons in the desktop app); they arrive silently on the phone. Off: messages come as a chat reply from your assistant, which sends a phone notification. Turning it on starts with your next chat message; turning it off takes effect at the next delivery.'],
+  ['native_ui', 'Show Muse messages as cards', 'On: statements appear as cards in Bot Chat (silent on the phone); anything that asks you something arrives as a chat reply instead, so you get buttons and a notification. Off: messages come as a chat reply from your assistant, which sends a phone notification. Turning it on starts with your next chat message; turning it off takes effect at the next delivery.'],
   // v0.9.8: no description here, the row uses the server's field description (GET /settings)
   ['keep_in_touch', 'Keep in touch'], ['decision_review', 'Decision review'], ['travel', 'Travel'], ['renewals', 'Renewals and trials'],
   ['subscriptions', 'Subscriptions', 'Muse tracks subscriptions you tell it about or approve, and reminds you before renewals.'],
