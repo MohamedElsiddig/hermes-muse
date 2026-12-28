@@ -8,6 +8,7 @@ NOON = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()
 
 def part_v0141_native(base):
     from hermes_muse.kernel import native
+
     from hermes_muse.ui import Bridge
 
     class Surfaces:
@@ -61,4 +62,25 @@ def part_v0141_native(base):
     check("1.0.41 native: an urgent check-in question is not a card and muse-deliver is woken at once",
           len(ui.posted) == 1 and k.store.get(now)["payload"]["chat_ask"] and "job-deliver" in host.woken, host.woken)
 
+    return k
+
+
+def part_v0141_native_race(base):
+    from hermes_muse.kernel import native
+    (base / "r").mkdir()
+    host = FakeHost(lambda: NOON)
+    k = Kernel(make_home(base / "r", {"native_ui": True, "ordinary_per_day": None, "min_gap_minutes": 0, "daily_max": None}), adapter=host, clock=lambda: NOON)
+    host.cron.job("deliver")["deliver"] = "bot-chat"
+    asking = ("Ready?\u00a0\U0001F642", "All set. Anything to add？", "Notes are in. Let me know if you want a summary.", "Heads up.\nWant me to draft it?\nThanks.")
+    for n, text in enumerate(asking):
+        draft = notifier.draft(k, text=text, upstream_id=f"gmail:message:race{n}", title=f"R{n}", now=NOON)
+        check(f"1.0.41 native: question form {n} is recognised", native.asks_user(k.store, draft["payload"]), text)
+    check("1.0.41 native: a statement is not", not native.asks_user(k.store, {"text": "The invoice was paid. See you soon."}), None)
+    tell = notifier.draft(k, text="Paid.", upstream_id="gmail:message:race9", title="P", now=NOON)["id"]
+    claimed = notifier.claim(k, host.cron.job("deliver"), None, NOON, native="chat")  # no to_chat ran: the claim itself leaves the questions
+    check("1.0.41 native: a question drafted after to_chat is never claimed as a card; the statement is",
+          [e["id"] for e in claimed] == [tell], [e["payload"].get("text") for e in claimed])
+    urgent = notifier.draft(k, text="Did Session 1 happen? Want a reminder?", upstream_id="gmail:message:race10", title="U", now=NOON,
+                            topic=notifier.CHECKIN_TOPIC, priority="urgent")["id"]
+    check("1.0.41 native: an urgent check-in question wakes muse-deliver when drafted", "job-deliver" in host.woken and k.store.get(urgent)["state"] == "scheduled", host.woken)
     return k

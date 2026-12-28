@@ -23,9 +23,6 @@ def part_v0133_chat(base):
         def present(self):
             return False
 
-        def card_buttons(self):
-            return self.buttons
-
         async def card(self, card, session_key):
             self.posted.append(card)
             return {"ok": True, "card_id": card["id"], "status": "queued"}

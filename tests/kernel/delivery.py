@@ -1750,9 +1750,6 @@ def part_ui(base):
         def capable(self):
             return self.grant
 
-        def card_buttons(self):
-            return None  # unknown: cards stay cards
-
         def present(self):
             return self.here
 
