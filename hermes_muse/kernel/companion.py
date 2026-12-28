@@ -15,7 +15,7 @@ import sqlite3
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, TAP, attachments, redact
 from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, promises as timed, recheck, style, subscriptions
-from .common import D, H, MONEY_CODE, MONEY_SYMBOL, PACE, clip, one, preferences
+from .common import D, H, MONEY_CODE, MONEY_SYMBOL, PACE, money_code_first, clip, one, preferences
 from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
@@ -35,8 +35,8 @@ PROMISE = re.compile(r"\bI(?:'ll| will|'m going to| am going to) (?:check|follow
 HEDGED = re.compile(r"\b(?:if|would|can|could|unless|should|might|may|once you|when you)\b|\?", re.I)
 TIME_HINT = re.compile(  # shortcut: English wording only (words that mean something else in another language, like Italian "due" = two, need English context); the hourly intake still reads any language
     r"\b(?:tomorrow|tonight|next (?:week|month|year|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
-    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due (?:on|by|in|at|before|next|date|\d)|renew\w*|"
-    r"remind\w*|need to|have to|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
+    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due (?:on|by|in|at|before|next|date|today|tomorrow|soon|now|\d)|renew\w*|"
+    r"remind\w*|need to|have to|must|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
 EXPLICIT = re.compile(r"\bremind me\b|\bset (?:a )?reminder\b|\breminder for\b", re.I)  # asked outright: no question needed
 OFFERS, OFFER_TTL, OFFER_MAX, OFFER_REPLY = "reminder_offers", 7 * D, 200, 600  # OFFER_REPLY: a reply to the offer counts this long
 OFFER = ('[Muse reminder offer] If this message names something the user must do or remember at a time, ask ONCE now by calling the '
@@ -64,8 +64,8 @@ def with_sub(line):
     return line.replace(IMAGE_DATED, IMAGE_SUB + IMAGE_DATED.replace("Dated event/task/renewal: ", ""))
 
 
-MONEY = rf"(?:{MONEY_SYMBOL}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d[\d,]{{0,15}}(?:\.\d+)?\s?{MONEY_CODE}\b|\b{MONEY_CODE}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d+\.\d{{2}}\b)"
 RECURRING = r"(?:monthly|a month|per month|/\s?mo\b|/\s?month|per year|a year|yearly|annual\w*|weekly|a week|per week|subscri\w+|renews?|plan|membership)"
+MONEY = rf"(?:{MONEY_SYMBOL}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d[\d,]{{0,15}}(?:\.\d+)?\s?{MONEY_CODE}\b|" + money_code_first(r"\d[\d,]{0,15}(?:\.\d+)?", RECURRING) + r"|\b\d+\.\d{2}\b)"
 MONEY_RE, RECURRING_RE = re.compile(MONEY, re.I), re.compile(r"\b" + RECURRING, re.I)
 SIGNED_UP = re.compile(r"\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I)
 

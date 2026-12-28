@@ -298,7 +298,7 @@ def _pack_fails(k, p, i, text, now):
     from . import checkins, deck  # checkins imports this module
     if deck.DONE_CLAIM.search(text):
         return "claim"
-    clock = datetime.fromtimestamp(p["start"], k.tz()).strftime("%H:%M")
+    clock = clock_text(datetime.fromtimestamp(p["start"], k.tz()), clock_style(k.home))
     return "facts" if not checkins.facts_kept(clock, text) or checkins.plumbing(text, [i["ref"]], None) else None
 
 

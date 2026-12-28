@@ -403,15 +403,15 @@ def clean_title(what):
 
 def settle(due, iso, tz, said, hour=None):
     """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless the
-    user's own `said` words name midnight (English, or the midnight words of seven more languages below) or are not plain
-    ASCII (another script or accented words: the model's explicit time is trusted, never guessed away); code-derived, the model never sets `timed`. A date with no time takes the
+    user's own `said` words name midnight (English, or the midnight words of seven more languages below) or contain letters of
+    another script (Arabic, Cyrillic, CJK: the model's explicit time is trusted, never guessed away); code-derived, the model never sets `timed`. A date with no time takes the
     learned `hour` (learned_hour, only after the user said yes to it) instead of its default."""
-    # shortcut: ASCII text in a language outside the midnight list below still reads a model's T00:00 as a bare date (09:00), upgrade = add its word to MIDNIGHT
+    # shortcut: Latin-script text (accents, smart quotes, emoji included) in a language outside the midnight list still reads a model's T00:00 as a bare date (09:00), upgrade = add its word to MIDNIGHT
     timed = has_time(iso)
     if due is None:
         return due, timed
     local = datetime.fromtimestamp(due, tz)
-    if timed and local.time() == time(0) and not MIDNIGHT.search(said or "") and (said or "").isascii():
+    if timed and local.time() == time(0) and not MIDNIGHT.search(said or "") and not any(c > "\u024f" and c.isalpha() for c in said or ""):
         timed, due = False, local_boundary(datetime.combine(local.date(), time(9)), tz).timestamp()
     if not timed and hour is not None:
         due = local_boundary(datetime.combine(local.date(), time(hour)), tz).timestamp()

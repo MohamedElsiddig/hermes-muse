@@ -32,7 +32,7 @@ STALE_AFTER = {"model_inferred": 14 * D, "source_read": 90 * D}  # what the user
 # shortcut: a word list misses paraphrases, look-alike letters and every other language (it fails open there), and refuses some
 # ordinary facts; widen or narrow it when one slips. The README and help say it plainly.
 SENSITIVE = re.compile(
-    r"\[redacted|sexual|(?:\d ?){13}|\b[a-z]{2}\d{2}(?: ?[a-z0-9]{4}){3,7}\b|\b(?:"  # card and account numbers, an IBAN-shaped number
+    r"\[redacted|sexual|(?:\d ?){13}|\b(?:"  # card and account numbers (an IBAN is checked in sensitive())
     r"health|medic|meds\b|diagnos|illness|ill\b|sick\b|sickness|sickle cell|disease|disorder|syndrome|infection|allerg|asthma|"
     r"diabet|cancer|tumou?r|leuka?emia|an(?:a)?emia|chemo|radiotherap|insulin|antidepress|depress|anxi|therap|psych|mental|"
     r"suicid|self harm|adhd|autis|asperger|dyslexi|epilep|seizure|bipolar|schizo|ptsd|ocd\b|dementia|alzheimer|parkinson|"
@@ -66,14 +66,14 @@ SENSITIVE = re.compile(
         "天主|穆斯林|伊斯兰|伊斯蘭|回教|道教|无神论|無神論|祈祷|祈禱|礼拜|禮拜|清真|政治|投票|党员|黨員|共产党|共產黨|民主党|"
         "共和党|性取向|同性|双性恋|雙性戀|跨性别|跨性別|种族|種族|民族|国籍|國籍|移民|难民|難民|签证|簽證|犯罪|前科|坐牢|监狱|"
         "監獄|护照|護照|身份证|身分證|驾照|駕照|社保|密码|密碼|口令|"
-        "salud|enferm|medico|embaraz|sueldo|deuda|prestamo|hipoteca|banco|impuest|iglesia|mezquita|pasaporte|contrasena|nomina|"
-        "sante|maladie|medecin|hopital|enceinte|salaire|dette|banque|impot|mot de passe|eglise|mosquee|passeport|"
-        "gesundheit|krank|arzt|aerztin|schwanger|gehalt|schulden|steuer|passwort|kirche|moschee|reisepass|ausweis|"
-        "saude|doenca|gravida|salari|divida|emprestimo|imposto|igreja|mesquita|senha|"
-        "malattia|ospedale|incinta|stipendio|debiti|mutuo|chiesa|moschea|passaporto|"
-        "saglik|hastal|hastane|hamile|maas|borc|kredi|banka|vergi|sifre|kilise|pasaport|"
-        "здоров|болезн|врач|больниц|беремен|зарплат|долг|кредит|банк|налог|пароль|религ|церков|мечет|политик|паспорт|диагноз|"
-        "स्वास्थ्य|बीमारी|डॉक्टर|अस्पताल|वेतन|कर्ज|बैंक|पासवर्ड|धर्म|राजनीति|पासपोर्ट|"
+        # other languages, word starts (a stem: "enferm" is enfermo, enfermedad) and whole words (so "saludos", "Maastricht", "Steuerung" pass)
+        "(?<!\\w)(?:enferm|embaraz|impuest|hipotec|prestam|contrasen|medecin|maladi|hopita|enceint|salair|gesundheit|krank|schwanger|schuld|kirche|"
+        "moschee|reisepass|saude|doenc|gravid|salari|emprestim|imposto|igrej|mesquit|malatti|ospedal|incint|stipendi|debit|chiesa|moschea|passaport|"
+        "saglik|hastal|hastane|hamile|kilise|mot de passe|"
+        "здоров|болезн|врач|больниц|беремен|зарплат|кредит|налог|парол|религ|церков|мечет|политик|паспорт|диагноз|банк|"
+        "स्वास्थ्य|बीमारी|डॉक्टर|अस्पताल|वेतन|कर्ज|बैंक|पासवर्ड|धर्म|राजनीति|पासपोर्ट)|"
+        "(?<!\\w)(?:salud|medicos?|sueldo|deudas?|bancos?|iglesias?|mezquitas?|pasaportes?|nomina|sante|dettes?|banques?|impots?|eglise|mosquee|passeports?|"
+        "arzt|aerztin|gehalt|steuer|steuern|passwort|ausweis|senhas?|mutuo|banca|maas|borc|kredi|banka|vergi|sifre|pasaport|долг|долги|долга|долгу|долгом|долге)(?!\\w)|"
         "صحة|صحت|صحي(?!ح)|مرض|مريض|أمراض|دواء|أدوية|أدوي|علاج|طبيب|دكتور|مستشفى|عيادة|حامل|إجهاض|سكري|اكتئاب|قلق|توحد|صرع|"
         "سرطان|ربو|حساسية|عملية جراحية|إعاقة|أنسولين|كيماوي|ضغط الدم|إيدز|نفسي|"
         "راتب|رواتب|مرتب|الدخل|دخلي|دخل شهري|قرض|قروض|بنك|مصرف|ضريب|ضرائب|استثمار|مدخرات|تأمين|تقاعد|"
@@ -84,8 +84,28 @@ SENSITIVE = re.compile(
         "سجن|حبس|محكوم|جريمة|تأشيرة|إقامة|إقامت|جواز|الهوية|هويتي|كلمة السر|كلمة المرور|رمز سري|الرقم السري"))
 
 
+IBAN_LENGTH = dict(pair.split(":") for pair in (
+    "AD:24 AE:23 AL:28 AT:20 AZ:28 BA:20 BE:16 BG:22 BH:22 BR:29 BY:28 CH:21 CR:22 CY:28 CZ:24 DE:22 DK:18 DO:28 EE:20 EG:29 ES:24 FI:18 FO:18 FR:27 "
+    "GB:22 GE:22 GI:23 GL:18 GR:27 GT:28 HR:21 HU:28 IE:22 IL:23 IQ:23 IS:26 IT:27 JO:30 KW:30 KZ:20 LB:28 LC:32 LI:21 LT:20 LU:20 LV:21 MC:27 MD:24 "
+    "ME:22 MK:19 MR:27 MT:31 MU:30 NL:18 NO:15 PK:24 PL:28 PS:29 PT:25 QA:29 RO:24 RS:22 SA:24 SC:31 SE:24 SI:19 SK:24 SM:27 ST:25 SV:28 TL:23 TN:24 "
+    "TR:26 UA:29 VA:22 VG:24 XK:20").split())
+IBAN = re.compile(r"(?<![a-z0-9])([a-z]{2})(\d{2})((?: ?[a-z0-9]{1,4}){2,9})(?![a-z0-9])")
+
+
+def iban(folded):
+    """Whether the folded text holds a real IBAN: a known country prefix, that country's exact length and a valid mod-97 check (no hex hash passes)."""
+    for m in IBAN.finditer(folded):
+        number = (m[1] + m[2] + m[3]).replace(" ", "")
+        if len(number) == int(IBAN_LENGTH.get(m[1].upper(), 0)):
+            moved = number[4:] + number[:4]
+            if int("".join(str(int(c, 36)) for c in moved)) % 97 == 1:
+                return True
+    return False
+
+
 def sensitive(text):
-    return bool(SENSITIVE.search(people.fold(text)))
+    folded = people.fold(text)
+    return bool(SENSITIVE.search(folded)) or iban(folded)
 
 
 def short(value):

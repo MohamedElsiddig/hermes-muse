@@ -57,11 +57,11 @@ SECRETS = [
                 r"(?=[^\s\"'<>,;()]*\d)[^\s\"'<>,;()]{6,}"), r"\1[REDACTED]"),
     (re.compile(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}"), "[REDACTED]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
-    # language-neutral: provider token shapes, and any `label: value` where the value is a long run of letters of both cases and digits
+    # language-neutral: provider token shapes, and any `label: value` where the value is a run of 24+ letters of both cases and at least two digits (no slash: paths and branch names stay)
     # (no English label needed); prose, URLs and plain words do not look like that
     (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|\bwhsec_[A-Za-z0-9]{16,}|\bshp(?:at|ss|ca|pa)_[a-f0-9]{32}|\bxapp-[A-Za-z0-9-]{10,}"
                 r"|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|\bdop_v1_[a-f0-9]{40,}|\bglsa_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
-    (re.compile(r"(?<![\w/.])(\w{1,30}\s?[:：=]\s?[\"']?)(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*[A-Z])[A-Za-z0-9][A-Za-z0-9_+/=-]{19,}(?![\w/.-])"), r"\1[REDACTED]"),
+    (re.compile(r"(?<![\w/.])(\w{1,30}\s?[:：=]\s?[\"']?)(?=(?:[A-Za-z_+=-]*\d){2})(?=[A-Za-z0-9_+=-]*[a-z])(?=[A-Za-z0-9_+=-]*[A-Z])[A-Za-z0-9][A-Za-z0-9_+=-]{23,}(?![\w/.-])"), r"\1[REDACTED]"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
     # password/passphrase values without digits, 8+ chars; not code (a call or index follows), a placeholder ($ { < %),
