@@ -1111,11 +1111,12 @@ test('Settings: Subscription currency renders a labelled select prefilled with t
   assert.ok(select(), 'the currency control renders');
   assert.equal(select().props['aria-label'], 'Subscription currency');
   assert.equal(select().props.value, 'CHF', 'prefilled with the saved value');
-  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['CHF', 'USD', 'EUR', 'GBP', 'AED'], 'the form list plus the saved value');
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text).slice(0, 5), ['CHF', 'USD', 'EUR', 'GBP', 'AED'], 'the saved value first, then the most used');
+  assert.ok(nodes(select()).filter(n => n.tag === 'option').map(text).includes('KRW'), 'the whole ISO 4217 list is offered');
   assert.ok(text(tree).includes('Used when a subscription has no currency. Totals are never converted.'));
   select().props.onChange({target: {value: 'EUR'}});
   tree = await page.settle();
-  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['EUR', 'CHF', 'USD', 'GBP', 'AED'], 'the saved value stays pickable while a draft differs');
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text).slice(0, 5), ['EUR', 'CHF', 'USD', 'GBP', 'AED'], 'the saved value stays pickable while a draft differs');
   await click(tree, 'Save');
   tree = await page.settle();
   assert.deepEqual(bodies, [{expected_revision: 'r1', subscription_currency: 'EUR'}]);
@@ -6568,4 +6569,29 @@ test('warning and success colors resolve on a host without --color-warning and -
     assert.match(value, /var\(--ui-[a-z-]+,#[0-9a-f]{6}\)/, token);
     assert.doesNotMatch(value, /currentColor/, token);
   }
+});
+
+// 1.0.42: Language and region (clock style, weekend days), saved right away.
+test('Language and region: clock and work days save right away and at least one work day stays', async () => {
+  const schemas = {...briefingSchemas, clock: {type: ['string', 'null'], enum: ['24h', '12h']}, work_days: {type: 'array', items: {type: 'integer', minimum: 0, maximum: 6}, minItems: 1, maxItems: 7}};
+  const puts = [];
+  let base = settingsFull({values: {...briefingValues, clock: null, work_days: [0, 1, 2, 3, 4]}, fields: schemas, writes: Object.keys(schemas)});
+  const request = async (path, scope, opts) => {
+    if (path === '/preferences') { puts.push(opts.body); base = {...base, preferences: savedPrefs(base.preferences, opts.body, 'r' + (puts.length + 1))}; return {preferences: base.preferences}; }
+    if (path === '/settings') return base;
+    return api()(path);
+  };
+  const {page, tree} = await manageWith(request);
+  const card = manageCardByLabel(tree, 'Language and region');
+  assert.ok(card, 'the group renders');
+  const radios = buttons(card).filter(b => b.props.role === 'radio');
+  assert.deepEqual(radios.map(text), ['Default', '12-hour', '24-hour']);
+  radios[1].props.onClick();
+  await page.settle();
+  const days = buttons(manageCardByLabel(await page.settle(), 'Language and region')).filter(b => b.props['aria-label'] && b.props['aria-pressed'] !== undefined);
+  assert.deepEqual(days.map(b => b.props['aria-pressed']), [true, true, true, true, true, false, false]);
+  days[5].props.onClick();
+  await page.settle();
+  assert.deepEqual(puts, [{expected_revision: 'r1', clock: '12h'}, {expected_revision: 'r2', work_days: [0, 1, 2, 3, 4, 5]}]);
+  page.unmount();
 });

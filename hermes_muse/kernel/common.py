@@ -8,6 +8,12 @@ from .. import fence_rules
 from .store import machine
 
 H, D = 3600, 86400
+
+# Money, one place (1.0.42): any ISO 4217 code (upper case, next to a number) or a common currency symbol; no region is assumed.
+CURRENCY_CODES = tuple("AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL".split())
+CURRENCY_SYMBOLS = "$€£¥₹₩₽₺₪₫฿₴₦₱₡₲₸₼₾₵₭₮₨"
+MONEY_CODE = "(?-i:" + "|".join(CURRENCY_CODES) + ")"
+MONEY_SYMBOL = f"[{CURRENCY_SYMBOLS}]"
 PREFIX = "<!-- hermes-muse "
 DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_minute": 0, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
                        "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,
@@ -22,7 +28,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
                        "keep_in_touch": False, "decision_review": False, "renewals": False, "subscriptions": True, "subscription_discovery": True, "logo_fetch": True, "routines": True, "subscription_currency": "USD", "travel": False, "background_model": None, "background_provider": None,
                        "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
-                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": []}
+                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": [],
+                       "work_days": [0, 1, 2, 3, 4], "clock": None}
 # The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
 LEGACY_BRIEFING = ("brief", "checkin_enabled", "checkin_time", "checkin_days", "midday_checkin", "midday_time", "evening_lookahead",
                    "evening_time", "checkin_all_clear")
@@ -58,7 +65,8 @@ def check_preferences(prefs):
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
              "keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "logo_fetch", "routines", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
-             ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")))
+             ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")),
+             ("clock", None, (None, "24h", "12h")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
     for n in ("start_minute", "end_minute"):
         ok[n] = type(prefs.get(n, 0)) is int and prefs.get(n, 0) in (0, 15, 30, 45)
@@ -73,6 +81,8 @@ def check_preferences(prefs):
     ok.update({n: prefs.get(n) is None or isinstance(prefs[n], str) and bool(CLOCK.fullmatch(prefs[n]))
                for n in ("briefing_time", "briefing_midday", "briefing_evening")})
     ok["subscription_currency"] = isinstance(prefs.get("subscription_currency"), str) and bool(re.fullmatch(r"[A-Z]{3}", prefs["subscription_currency"]))
+    days = prefs.get("work_days", DEFAULT_PREFERENCES["work_days"])  # Monday is 0; at least one, so "weekdays" always has a day
+    ok["work_days"] = isinstance(days, list) and 1 <= len(days) == len(set(days)) and all(type(d) is int and 0 <= d <= 6 for d in days)
     ok["briefing_weekly"] = prefs.get("briefing_weekly") is None or type(prefs["briefing_weekly"]) is int and 0 <= prefs["briefing_weekly"] <= 6
     ok["token_daily_max"] = (prefs.get("token_daily_max") is None
                              or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
@@ -95,6 +105,30 @@ def check_preferences(prefs):
                 raise ValueError(f"{name} {clock} is outside the waking window "
                                  f"{start // 60:02d}:{start % 60:02d} to {end // 60:02d}:{end % 60:02d}; move the time or the window")
     return prefs
+
+
+def work_days(home):
+    """The profile's working days as a tuple of weekday numbers (Monday is 0): the `work_days` preference, Monday to Friday when it cannot be read."""
+    try:
+        return tuple(preferences(home)["work_days"])
+    except ValueError:
+        return tuple(DEFAULT_PREFERENCES["work_days"])
+
+
+def clock_style(home):
+    """The profile's `clock` preference: None (as before 1.0.42, each place keeps its own format), "24h" or "12h"; None when it cannot be read."""
+    try:
+        return preferences(home)["clock"]
+    except ValueError:
+        return None
+
+
+def clock_text(at, style=None, legacy="24h"):
+    """A time of day for the user: 18:30 (24h) or 6:30 PM (12h; 8 PM on the hour, 12 PM noon, 12 AM midnight). `style` None keeps
+    the format this place always had (`legacy`). `at` is a datetime or time."""
+    if (style or legacy) == "12h":
+        return f"{at.hour % 12 or 12}{f':{at.minute:02d}' if at.minute else ''} {'AM' if at.hour < 12 else 'PM'}"
+    return f"{at.hour:02d}:{at.minute:02d}"
 
 
 def window(prefs):

@@ -16,12 +16,12 @@ suggestion found in a charge mail (source email, key per service name, price onl
 `routine` (1.0.20, kernel/routines.py) is a habit the code spotted in the user's own reminders ("make it repeat" with {what, repeat, due_at, timed,
 times, day, weekday}, or "use this hour for reminders with no time" with {hour}); key per pattern, forever; yes makes the series or stores the hour.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from ..content_io import DomainError, Files
 from ..locks import file_lock
 from . import commitments, goals, notifier, routines, subscriptions
-from .common import one, one_line, patch, preferences
+from .common import clock_style, clock_text, one, one_line, patch, preferences
 from .store import keys
 
 KINDS = ("commitment", "project", "subscription", "routine")
@@ -169,7 +169,7 @@ def notice_text(k, e):
         what = one_line(p.get("what"), WHAT_MAX)
         quote = one_line(p.get("quote"), QUOTE_MAX) or what
         at = datetime.fromtimestamp(p["due_at"], k.tz()) if p.get("due_at") is not None else None
-        when = f" on {at.strftime('%a')} {at.day} {at.strftime('%b')} at {at:%H:%M}" if at else ""  # as a person would say it
+        when = f" on {at.strftime('%a')} {at.day} {at.strftime('%b')} at {clock_text(at, clock_style(k.home))}" if at else ""  # as a person would say it
         return f'You mentioned: "{quote}". Want me to remind you about "{what}"{when}?'[:notifier.TEXT_MAX]
     if p.get("kind") == "routine":
         return routines.notice_text(e, k.tz())[:notifier.TEXT_MAX]
@@ -194,7 +194,7 @@ def notice_text(k, e):
     body = f"You mentioned {name}: {summary}"
     if summary and not summary.endswith((".", "!", "?")):
         body += "."
-    return (body + f" Want a weekly research brief every {WEEKDAYS[weekday]} at {hour:02d}:00 with cited sources and "
+    return (body + f" Want a weekly research brief every {WEEKDAYS[weekday]} at {clock_text(time(hour), clock_style(k.home))} with cited sources and "
                    f"one next step?")[:notifier.TEXT_MAX]
 
 

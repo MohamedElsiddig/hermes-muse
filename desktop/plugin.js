@@ -922,7 +922,7 @@ const MUSE_FIELD_LABELS = {start_hour:'Start hour', end_hour:'End hour', ordinar
   background_model:'Background model', background_provider:'Background provider', token_daily_max:'Daily token cap'};
 // One help line per setting (spec §6); fields not listed here fall back to MUSE_FIELD_HINTS.
 const MUSE_TEXT_FIELDS = ['background_model', 'background_provider'];
-const MUSE_CURRENCIES = ['USD', 'EUR', 'GBP', 'AED'];  // the add-subscription form and the Settings currency share it  // free-text settings: trimmed, no spaces, blank = off
+const MUSE_CURRENCIES = ['USD', 'EUR', 'GBP', 'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN', 'BAM', 'BBD', 'BDT', 'BGN', 'BHD', 'BIF', 'BMD', 'BND', 'BOB', 'BRL', 'BSD', 'BTN', 'BWP', 'BYN', 'BZD', 'CAD', 'CDF', 'CHF', 'CLP', 'CNY', 'COP', 'CRC', 'CUP', 'CVE', 'CZK', 'DJF', 'DKK', 'DOP', 'DZD', 'EGP', 'ERN', 'ETB', 'FJD', 'FKP', 'GEL', 'GHS', 'GIP', 'GMD', 'GNF', 'GTQ', 'GYD', 'HKD', 'HNL', 'HTG', 'HUF', 'IDR', 'ILS', 'INR', 'IQD', 'IRR', 'ISK', 'JMD', 'JOD', 'JPY', 'KES', 'KGS', 'KHR', 'KMF', 'KPW', 'KRW', 'KWD', 'KYD', 'KZT', 'LAK', 'LBP', 'LKR', 'LRD', 'LSL', 'LYD', 'MAD', 'MDL', 'MGA', 'MKD', 'MMK', 'MNT', 'MOP', 'MRU', 'MUR', 'MVR', 'MWK', 'MXN', 'MYR', 'MZN', 'NAD', 'NGN', 'NIO', 'NOK', 'NPR', 'NZD', 'OMR', 'PAB', 'PEN', 'PGK', 'PHP', 'PKR', 'PLN', 'PYG', 'QAR', 'RON', 'RSD', 'RUB', 'RWF', 'SAR', 'SBD', 'SCR', 'SDG', 'SEK', 'SGD', 'SHP', 'SLE', 'SOS', 'SRD', 'SSP', 'STN', 'SVC', 'SYP', 'SZL', 'THB', 'TJS', 'TMT', 'TND', 'TOP', 'TRY', 'TTD', 'TWD', 'TZS', 'UAH', 'UGX', 'UYU', 'UZS', 'VES', 'VND', 'VUV', 'WST', 'XAF', 'XCD', 'XOF', 'XPF', 'YER', 'ZAR', 'ZMW', 'ZWL'];  // ISO 4217 codes (the four most used first); the add-subscription form and the Settings currency share it  // free-text settings: trimmed, no spaces, blank = off
 const MUSE_FIELD_HELP = {background_model:'The AI model Muse uses for its routine background checks (looking for new mail and messages, reading your chats for reminders, preparing check-ins, re-checking and grouping notices before they go out, writing your Feed). Leave empty to use the same model as your chat. A smaller, cheaper model saves tokens; if it is too weak, notices may be missed or worse, and Health warns if these checks start failing; a weaker model may also simply notice less, so compare for a few days. Chat, nightly review, research and weekly summaries always use your main model.',
   background_provider:'Optional. The provider of that model as Hermes names it, for example openrouter. Leave empty to use your main provider.',
   token_daily_max:'Most tokens Muse\'s background checks may use in a day. When reached, they pause until midnight; reading your messages, delivery and your own chats keep working. Leave No limit to never pause. Health warns if no usage is recorded.',
@@ -1156,7 +1156,8 @@ const MUSE_ADVANCED_FIELDS = [...MUSE_ADVANCED, ...MUSE_ADVANCED_MODES, ...MUSE_
 const MUSE_BRIEFING_DRAFTS = ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_days', 'briefing_weekly'];  // saved with the Briefing button
 const MUSE_BRIEFING_FIELDS = ['briefing', ...MUSE_BRIEFING_DRAFTS, 'briefing_live', 'briefing_all_clear', 'calendar_guard'];
 // Saved apart from the How much button (switches right away, the Briefing with its own button).
-const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS, ...MUSE_ADVANCED_FIELDS];
+const MUSE_REGION_FIELDS = ['clock', 'work_days'];  // their own card, saved right away
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_REGION_FIELDS, ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS, ...MUSE_ADVANCED_FIELDS];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 // fence_hq is optional (only a Muse with the HQ device family has it), so it is not required to show the card.
 // checks (F11) name a read the patrol already has, so they are edited and saved with the permissions.
@@ -3374,7 +3375,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
           const showFence = Boolean(fenceCatalog) && MUSE_FENCE_FIELDS.every(name => writes.includes(name) && fieldSchemas[name]);
           const featureRows = MUSE_FEATURES.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
-          if (showBriefing || showBrief || showTimed || showDelivery || showFence || featureRows.length) {
+          const showRegion = canEdit('clock') || canEdit('work_days');
+          if (showBriefing || showBrief || showTimed || showDelivery || showFence || featureRows.length || showRegion) {
             const brief = !!(prefs.values && prefs.values.brief === true);
             const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
             const descId = 'muse-brief-desc';
@@ -4037,10 +4039,24 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             }
             const group = (id, title, help, ...kids) => h('section', {key: id, id: 'muse-g-' + id, className:'muse-group', 'aria-labelledby': 'muse-g-' + id + '-h'},
               h('div', {className:'muse-group-head'}, h('h2', {id: 'muse-g-' + id + '-h', className:'muse-h2', tabIndex: -1}, title), help && h('span', {className:'muse-small'}, help)), ...kids);
+            // language and region: both save right away (a switch-like choice, nothing to type)
+            const regionCard = showRegion && h('section', {className:'muse-region', 'aria-label':'Language and region'}, h('div', {className:'muse-card'},
+              canEdit('clock') && setRow('clock', 'Clock', 'How Muse writes a time of day to you: 18:30 or 6:30 PM. Default keeps each message in its usual style (offers in 12-hour, the rest 24-hour).',
+                seg('Clock style', [['', 'Default'], ['12h', '12-hour'], ['24h', '24-hour']], museSavedValue(prefs, 'clock') || '', v => saveSettings({clock: v === '' ? null : v}), 'radio', disabled)),
+              canEdit('work_days') && (() => {
+                const work = Array.isArray(museSavedValue(prefs, 'work_days')) ? museSavedValue(prefs, 'work_days') : [0, 1, 2, 3, 4];
+                return setRow('work_days', 'Work days', 'Which days you work. Differs by country, e.g. Sun–Thu or Mon–Fri.',
+                  h('div', {className:'muse-seg', role:'group', 'aria-label':'Work days'},
+                    ...MUSE_WEEKDAYS.map((d, i) => {
+                      const on = work.includes(i), next = (on ? work.filter(x => x !== i) : [...work, i]).sort((a, b) => a - b);
+                      return h('button', {key: d, type:'button', 'aria-pressed': on, 'aria-label': d, disabled: disabled || next.length < 1, onClick: () => saveSettings({work_days: next})}, d.slice(0, 3));
+                    })));
+              })()));
             const groups = [
               (hoursNode || briefCard || timedCard) && ['when', 'When Muse reaches you', '', h('div', {key:'c', className:'muse-card'}, hoursNode, briefCard, timedCard)],
               briefingCard && ['briefing', 'Briefing', 'Switches save right away', briefingCard],
               deliveryCard && ['much', 'How much', '', deliveryCard],
+              regionCard && ['region', 'Language and region', 'Saves right away', regionCard],
               featureRows.length > 0 && ['own', 'What Muse does on its own', 'Switches save right away', h('div', {key:'c', className:'muse-card'}, featuresCard)],
               advancedCard && ['advanced', 'Advanced', '', advancedCard],
               fenceCard && ['access', 'What background jobs may use', '', fenceCard],

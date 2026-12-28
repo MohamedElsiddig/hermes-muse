@@ -53,7 +53,7 @@ def _at(when, today, tz):
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-# shortcut: English day and month names only, like the other text matching; add words here when other languages are asked for
+# shortcut: English day and month names only (a title with no Latin letters, or one that writes the ISO date, counts as naming its day, so nothing English is appended to it); add words here when other languages are asked for
 WORD_DAY = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight)\b"
                       r"|\b(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\.?\s+\d", re.I)
 MONTH_DAY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b"
@@ -61,7 +61,10 @@ MONTH_DAY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z
 
 
 def names_day(title, due, today):
-    """Whether the title names the day it is due (`due`, a date): that day's weekday name, today or tomorrow when it is, or its month and day."""
+    """Whether the title names the day it is due (`due`, a date): that day's weekday name, today or tomorrow when it is, or its month and day.
+    A title in another script, or with the ISO date written in it, is taken as naming it (the English relative day would only be noise)."""
+    if not re.search(r"[A-Za-z]", title) or due.isoformat() in title:
+        return True
     for m in WORD_DAY.finditer(title):
         word = (m.group(1) or m.group(2)).lower()
         hit = due == today if word in ("today", "tonight") else due == today + timedelta(days=1) if word == "tomorrow" else word[:3] == WEEKDAYS[due.weekday()][:3]
@@ -406,7 +409,7 @@ def started(k, prefs, now):
     for day in (local.date() - timedelta(days=1), local.date()):
         for name in enabled(prefs):
             target = day + timedelta(days=1) if name == "evening" else day  # the night before an active day
-            if prefs["briefing_days"] == "weekdays" and target.weekday() > 4:
+            if prefs["briefing_days"] == "weekdays" and target.weekday() not in prefs["work_days"]:
                 continue
             clock = prefs[SLOTS[name][0]]
             if clock is None:

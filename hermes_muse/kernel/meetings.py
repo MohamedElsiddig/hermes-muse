@@ -18,7 +18,7 @@ from datetime import datetime, time, timedelta
 
 from ..calendar import local_boundary
 from . import artifacts, candidates, claims, commitments, loops, notifier, offers, packs
-from .common import D, H, local_day, one, one_line, patch, preferences
+from .common import D, H, clock_style, clock_text, local_day, one, one_line, patch, preferences
 from .store import keys
 
 LEAD, LAST = 75 * 60, 20 * 60      # a prep is offered from 75 to 20 minutes before the start
@@ -118,13 +118,13 @@ def _own(k, in_person=True):
     return lambda p: bool(p.get("sensitive") and (p.get("in_person") or not in_person)) and ok(_words(p)) is True
 
 
-def _private(p, now, tz):
+def _private(p, now, tz, style=None):
     """The extra of a private appointment notice and its code offers: remind 1 hour / 30 minutes before the start (still ahead), worded
     without the title, each a private reminder."""
-    what = f"Leave for your {offers.clock(datetime.fromtimestamp(p['start'], tz))} appointment"
+    what = f"Leave for your {offers.clock(datetime.fromtimestamp(p['start'], tz), style)} appointment"
     found = [{"do": "remind", "args": {"what": what, "due_at": p["start"] - s, "timed": True, "private": True}}
              for s in (3600, 1800) if p["start"] - s > now]
-    items = offers.labeled(found, now, tz)
+    items = offers.labeled(found, now, tz, style)
     return {"private": True, "sensitive": True, **({"offers": True, "offer_items": items} if items else {})}
 
 
@@ -188,7 +188,8 @@ def guard(k, start, end):
                    if start <= e["payload"]["start"] < end and visible(e["payload"])), key=lambda p: (p["start"], p["end"], p["title"]))
     if not rows:
         return None
-    clock = lambda t: datetime.fromtimestamp(t, tz).strftime("%H:%M")
+    style = clock_style(k.home)
+    clock = lambda t: clock_text(datetime.fromtimestamp(t, tz), style)
     name = lambda p: "\u201c" + p["title"][:50] + "\u201d"
     found = [f"two meetings overlap at {clock(b['start'])}: {name(a)} and {name(b)}"
              for i, b in enumerate(rows) for a in rows[:i] if min(a["end"], b["end"]) - b["start"] >= OVERLAP]
@@ -284,11 +285,11 @@ def offered(k, packet_items, now):
                 packs.count(k, now)
 
 
-def _plain(p, now, tz):
+def _plain(p, now, tz, style=None):
     """The heads-up code writes when a pack cannot be used: the title, the day and the time."""
     start, today = datetime.fromtimestamp(p["start"], tz), datetime.fromtimestamp(now, tz).date()
     gap = (start.date() - today).days
-    return f"\u201c{p['title']}\u201d is {'today' if gap == 0 else 'tomorrow' if gap == 1 else start.strftime('on %A')} at {start.strftime('%H:%M')}."
+    return f"\u201c{p['title']}\u201d is {'today' if gap == 0 else 'tomorrow' if gap == 1 else start.strftime('on %A')} at {clock_text(start, style)}."
 
 
 def _pack_fails(k, p, i, text, now):
@@ -324,7 +325,7 @@ def submit(k, i, r, origin, now):
         if (not e or e["state"] != "upcoming" or p["prep_notice"] is not None or p["start"] <= now
                 or not (_own(k)(p) and i.get("pack") if sens else _visible(k)(p))):
             return {"result": "not_pending"}
-        private = _private(p, now, k.tz()) if sens else {}
+        private = _private(p, now, k.tz(), clock_style(k.home)) if sens else {}
         if verdict == "skip":
             candidates.record_decision(k.store, {**e, "payload": {**p, "topic": notifier.MEETING_TOPIC}}, stage="gate",
                                        reason="meeting_skip", verdict="withdrawn", now=now, tz=k.tz())
@@ -338,7 +339,7 @@ def submit(k, i, r, origin, now):
         if i.get("pack") and (why := _pack_fails(k, p, i, r.get("text") or "", now)):  # the pack lost the time or showed an id: the plain heads-up goes
             candidates.record_decision(k.store, {**e, "payload": {**p, "topic": notifier.MEETING_TOPIC}}, stage="prepare", reason=f"prep_fallback:{why}",
                                        verdict="fallback", now=now, tz=k.tz())
-            made = notifier.draft(k, text=_plain(p, now, k.tz()), priority=r["priority"], title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
+            made = notifier.draft(k, text=_plain(p, now, k.tz(), clock_style(k.home)), priority=r["priority"], title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
                                   evidence=[e["id"]], expires=p["start"], notice_key=notice["notice_key"], extra={"meeting": "prep", **private}, now=now)
         else:
             made = (notifier.draft(k, **notice) if prepared is None
@@ -387,9 +388,9 @@ def heads_up(k, now):
             p = e["payload"]
             if e["state"] != "upcoming" or p["prep_notice"] is not None or p["response"] == "declined" or not own(p):
                 continue
-            made = notifier.draft(k, text=_plain(p, now, tz), priority="ordinary", title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
+            made = notifier.draft(k, text=_plain(p, now, tz, clock_style(k.home)), priority="ordinary", title=p["title"], topic=notifier.MEETING_TOPIC, kind="tell",
                                   evidence=[e["id"]], expires=p["start"], notice_key=keys.meeting_notice_key(e["id"], "prep"),
-                                  extra={"meeting": "prep", **_private(p, now, tz)}, now=now)
+                                  extra={"meeting": "prep", **_private(p, now, tz, clock_style(k.home))}, now=now)
             patch(k.store, e["id"], reason="meeting:prep", payload={"prep_notice": made["id"]}, now=now)
             n += 1
     return n

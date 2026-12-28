@@ -20,7 +20,7 @@ from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
 from .kernel import assignments, brief, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, promises, records, research, reviews, subscriptions, suggestions, why
-from .kernel.common import one, preferences as read_preferences
+from .kernel.common import clock_style, one, preferences as read_preferences, work_days
 from .kernel.packets import enum, obj
 from .kernel.store import keys
 from .locks import file_lock
@@ -40,7 +40,7 @@ def nullable(schema):
 
 ID = {"type": "string", "maxLength": 200, "description": "an id returned by Muse"}
 TELL = "tell the user this line (`confirm`) in your own words; never show ids"
-TIME = {"type": "string", "maxLength": 40, "description": "ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time)"}
+TIME = {"type": "string", "maxLength": 40, "description": "ISO 8601, e.g. 2026-11-02T18:00:00+00:00 (no offset: profile time)"}
 BOOL = {"type": "boolean"}
 
 
@@ -118,6 +118,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         briefing_days={**enum("daily", "weekdays"), "description": "the days a Briefing is sent; the evening one is for the next such day"},
                         briefing_live={**BOOL, "description": "true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run"},
                         briefing_all_clear={**BOOL, "description": "true also sends a short note when nothing needs you; false keeps quiet days silent"},
+                        work_days={"type": "array", "items": count(0, 6), "minItems": 1, "maxItems": 7, "uniqueItems": True, "description": "which days you work, 0-6 with Monday 0 (default [0, 1, 2, 3, 4], Monday to Friday; [6, 0, 1, 2, 3] is Sunday to Thursday); weekdays Briefings and repeats use only these days and keep-in-touch offers land on the others"},
+                        clock=nullable({**enum("24h", "12h"), "description": "how Muse writes a time of day to you: 24h is 18:30, 12h is 6:30 PM; null (default) keeps each message in its usual style, mixed"}),
                         briefing_weekly=nullable({**count(0, 6), "description": "weekday 0-6 (Monday is 0) for the weekly plan; null is off"}),
                         checks={"type": "array", "maxItems": fence_rules.MAX_CHECKS, "description": "things the patrol reads on a schedule and compares with a limit (disk use, backup age); the patrol runs the read named by how, which must be one it is already allowed (a built-in, or a command or tool added in the Dashboard), and a reading past above or below reaches you as a notice; Muse never fixes anything",
                                 "items": obj(["name", "how"], name=text(40, "a-z 0-9 -"), how=text(128, "the name of a read the patrol may use"), hint=text(200, "what to read, e.g. percent used on /"),
@@ -222,7 +224,7 @@ AUTOMATION = {
 }
 # Structured preferences the Dashboard may edit and write through PUT /preferences. Only the free-text `notes` body and the
 # actions `pause_jobs` and `reset_learning` stay chat-only: they are not stored header fields.
-PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "logo_fetch", "routines", "subscription_currency", "travel", "interactive", "native_ui", "proactive", "weather_context", "shadow", "editions", "edition_editor", "recheck", "lookback", "ingest", "usage_probe", "deliver", "goal_dormant_days", "goal_fade_days", "fade_question", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
+PREFERENCES_UI = ("keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "logo_fetch", "routines", "subscription_currency", "travel", "interactive", "native_ui", "proactive", "weather_context", "shadow", "editions", "edition_editor", "recheck", "lookback", "ingest", "usage_probe", "deliver", "goal_dormant_days", "goal_fade_days", "fade_question", "fence_hq", "background_model", "background_provider", "token_daily_max", "brief", "briefing", "briefing_time", "briefing_midday", "briefing_evening", "briefing_days", "work_days", "clock", "briefing_live", "briefing_all_clear", "briefing_weekly", "calendar_guard", "checks", "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "timed_reminders_quiet_hours", "start_hour", "end_hour", "start_minute", "end_minute", "ordinary_per_day", "time_sensitive_per_day", "urgent_per_day",
                   "daily_max", "min_gap_minutes", "bundle_max", "topic_pause_after", "topic_pause_days", "blocked_topics",
                   "fence", "fence_allow", "fence_jobs", "fence_commands", "fence_tools", "fence_web_jobs")
 
@@ -649,19 +651,19 @@ class Surface:
         twin = None if before else commitments.similar(self.k, d["what"], due, timed, self.k.tz())
         if twin:  # the same reminder on the same day from another message: one row, the model tells the user
             return {"result": "duplicate", "duplicate_of": twin["id"], "id": twin["id"], "due_at": self.iso(twin["payload"].get("due_at")),
-                    "what": twin["payload"].get("what"), "confirm": commitments.confirm(twin["payload"], self.k.tz(), self.now()),
+                    "what": twin["payload"].get("what"), "confirm": commitments.confirm(twin["payload"], self.k.tz(), self.now(), clock_style(self.k.home)),
                     "note": "an open reminder already covers this, so nothing new was created; tell the user it is already set "
                             "(never show ids). To move the existing one use commitment_update; to add another, it needs a different time or wording"}
         private = bool((self.k.store.get(turn.get("briefing") or "") or {}).get("payload", {}).get("sensitive"))  # code-derived from the anchoring notice
         e = commitments.add(self.k, ref, kind=d.get("kind", "commitment"), what="Reminder for your appointment" if private else d["what"],
                             quote=turn.get("quote", d["quote"]), due_at=due,
-                            timed=timed, extra={**commitments.extras(d, due, self.k.tz()), **({"private": True} if private else {})},
+                            timed=timed, extra={**commitments.extras(d, due, self.k.tz(), work_days(self.k.home)), **({"private": True} if private else {})},
                             origin=turn.get("origin", "chat"), now=self.now())
         if turn.get("briefing") and not before:
             companion.briefing_used(self.k, turn["briefing"], turn["origin"])
         return {"result": "existing" if before else "created", "id": e["id"], "due_at": self.iso(e["payload"].get("due_at")),
                 "repeat": (e["payload"].get("repeat") or {}).get("every"),
-                "confirm": commitments.confirm(e["payload"], self.k.tz(), self.now()), "tell_user": TELL,
+                "confirm": commitments.confirm(e["payload"], self.k.tz(), self.now(), clock_style(self.k.home)), "tell_user": TELL,
                 **({"what": e["payload"].get("what"), "note": "this message already has this reminder; one reminder per message, "
                     "so nothing new was created (change it with commitment_update)"} if before else {})}
 
@@ -819,7 +821,7 @@ class Surface:
                 note = {"note": "the current occurrence is not due yet, so nothing moved; it will remind at its time"}
         due_at = self.iso(p.get("due_at"))
         return {"result": result, "id": e["id"], "state": row["state"], "due_at": due_at,
-                "what": p.get("what") or "", "confirm": commitments.confirm(p, self.k.tz(), self.now()), "tell_user": TELL, **note}
+                "what": p.get("what") or "", "confirm": commitments.confirm(p, self.k.tz(), self.now(), clock_style(self.k.home)), "tell_user": TELL, **note}
 
     def muse_manage_forget(self, d, call):
         kind = d["kind"]

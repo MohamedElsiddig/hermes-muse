@@ -8,7 +8,7 @@ from datetime import datetime
 
 from ..host.sessions import EXCERPT, excerpt, redact, typed
 from . import claims, commitments, dates, loops, people, subscriptions, suggestions
-from .common import D, count_today, one, patch, preferences
+from .common import D, count_today, one, patch, preferences, work_days
 from .sources import classify
 from .store import signal_key
 
@@ -306,7 +306,7 @@ def _prepare(k, signal, raw, allowed, now):
         if any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
             if action == "suggest":
                 raise ValueError(f"commitment.{next(f for f in commitments.EXTRA_FIELDS if raw.get(f) is not None)} is not allowed for suggest")
-            values["extra"] = commitments.extras(raw, due, k.tz())
+            values["extra"] = commitments.extras(raw, due, k.tz(), work_days(k.home))
             if "repeat" in values["extra"] and not quote:
                 raise ValueError("commitment.repeat needs the user's words in quote")
             if "prepare" in values["extra"] and not own_words(signal["payload"].get("excerpt"), values["extra"]["prepare"]):

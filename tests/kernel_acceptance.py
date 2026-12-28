@@ -125,6 +125,8 @@ from kernel.v0141_meetings import part_v0141_meetings  # noqa: E402
 PARTS = (*PARTS, ("v0141_meetings", part_v0141_meetings))
 from kernel.v0142 import part_v0142  # noqa: E402
 PARTS = (*PARTS, ("v0142", part_v0142))
+from kernel.v0142_locale import part_v0142_locale  # noqa: E402
+PARTS = (*PARTS, ("v0142_locale", part_v0142_locale))
 
 
 def main(only=()):

@@ -53,15 +53,20 @@ EXCERPT = 8000
 READ_MAX = 12000
 SECRETS = [
     # a labelled value only when it looks like one (6+ chars with a digit): not prose ("page token: when") or code
-    (re.compile(r"(?i)((?:password|passwd|pwd|passcode|secret|token|api[_-]?key|密码|口令)[\"']?\s*[:：=]\s*[\"']?)"
+    (re.compile(r"(?i)((?:password|passwd|pwd|passcode|secret|token|api[_-]?key|密码|口令|passwort|kennwort|mot de passe|contrase[ñn]a|clave|senha|palavra-passe|пароль|parola|[şs]ifre|كلمة المرور|كلمة السر|رمز سري|パスワード|비밀번호|密碼)[\"']?\s*[:：=]\s*[\"']?)"
                 r"(?=[^\s\"'<>,;()]*\d)[^\s\"'<>,;()]{6,}"), r"\1[REDACTED]"),
     (re.compile(r"\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}"), "[REDACTED]"),
     (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
+    # language-neutral: provider token shapes, and any `label: value` where the value is a long run of letters of both cases and digits
+    # (no English label needed); prose, URLs and plain words do not look like that
+    (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|\bwhsec_[A-Za-z0-9]{16,}|\bshp(?:at|ss|ca|pa)_[a-f0-9]{32}|\bxapp-[A-Za-z0-9-]{10,}"
+                r"|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|\bdop_v1_[a-f0-9]{40,}|\bglsa_[A-Za-z0-9_]{20,}"), "[REDACTED]"),
+    (re.compile(r"(?<![\w/.])(\w{1,30}\s?[:：=]\s?[\"']?)(?=[A-Za-z0-9_+/=-]*\d)(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*[A-Z])[A-Za-z0-9][A-Za-z0-9_+/=-]{19,}(?![\w/.-])"), r"\1[REDACTED]"),
     (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "[REDACTED]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
     # password/passphrase values without digits, 8+ chars; not code (a call or index follows), a placeholder ($ { < %),
     # a snake_case or CamelCase identifier, nor an already redacted value (shortcut: `correct_horse_battery` is skipped too)
-    (re.compile(r"(\b(?i:password|passphrase)[\"']?\s*[:：=]\s*[\"']?)(?![$\{<%])(?!\[REDACTED)(?![^\s]*[(\[])(?!(?:[a-z]+(?:_[a-z]+)+|(?:[A-Z][a-z]+){2,})(?![^\s\"'<>,;()]))[^\s\"'<>,;()]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"((?<!\w)(?i:password|passphrase|passwort|kennwort|mot de passe|contrase[ñn]a|senha|пароль|كلمة المرور|كلمة السر|パスワード|비밀번호|密碼|密码)[\"']?\s*[:：=]\s*[\"']?)(?![$\{<%])(?!\[REDACTED)(?![^\s]*[(\[])(?!(?:[a-z]+(?:_[a-z]+)+|(?:[A-Z][a-z]+){2,})(?![^\s\"'<>,;()]))[^\s\"'<>,;()]{8,}"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b(Bearer\s+)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}"), r"\1[REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"), "[REDACTED]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{35}"), "[REDACTED]"),

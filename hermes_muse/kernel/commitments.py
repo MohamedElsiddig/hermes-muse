@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import candidates, notifier
-from .common import D, H, local_day, local_midnight, one, patch, preferences
+from .common import D, H, clock_text, local_day, local_midnight, one, patch, preferences, work_days
 from .store import keys
 
 KINDS = ("commitment", "reminder")
@@ -88,7 +88,7 @@ def _step(day, repeat):
         year, month = day.year + day.month // 12, day.month % 12 + 1
         return date(year, month, min(repeat["day"], monthrange(year, month)[1]))
     day += timedelta(days=SPACED[repeat["step"]] if every == "spaced" else repeat["n"] if every == "days" else 7 if every == "week" else 1)
-    while every == "weekdays" and day.weekday() >= 5:
+    while every == "weekdays" and day.weekday() not in repeat.get("work", (0, 1, 2, 3, 4)):  # the working days kept when the series was made
         day += timedelta(days=1)
     return day
 
@@ -106,7 +106,7 @@ def next_due(occurrence, repeat, after, tz):
     raise ValueError("repeat has no next occurrence")
 
 
-def extras(raw, due_at, tz):
+def extras(raw, due_at, tz, work=(0, 1, 2, 3, 4)):
     """Validated payload fields for the optional extras prepare, output, repeat and every_days of `raw`; {} when none is
     given. A repeat is anchored at due_at: code derives its weekday, day and time of day, never the model."""
     out = {}
@@ -135,7 +135,8 @@ def extras(raw, due_at, tz):
             raise ValueError("every_days applies only to repeat=days")
         local = datetime.fromtimestamp(due_at, tz)
         out["repeat"] = {"every": every, **({"n": n} if every == "days" else {}), "weekday": local.weekday(),
-                         "day": local.day, "at": local.strftime("%H:%M"), **({"step": 0} if every == "spaced" else {})}
+                         "day": local.day, "at": local.strftime("%H:%M"), **({"step": 0} if every == "spaced" else {}),
+                         **({"work": list(work)} if every == "weekdays" and tuple(work) != (0, 1, 2, 3, 4) else {})}
         out["occurrence"], out["occurrences"] = due_at, 0
     return out
 
@@ -253,7 +254,7 @@ def extras_update(k, p, due, prepare, repeat, every_days, output):
         raw.update(repeat=repeat, every_days=every_days)
     elif every_days is not None:
         raise ValueError("every_days needs repeat=days")
-    got = extras(raw, due, k.tz())
+    got = extras(raw, due, k.tz(), work_days(k.home))
     fields = {"prepare": got.get("prepare"), "output": got.get("output")}
     if repeat == "none":
         fields.update(repeat=None, occurrence=None)
@@ -374,9 +375,9 @@ def answer_like(what):
     return f in BARE_YES or f == "no" or f.startswith(("yes ", "not now "))
 
 
+MIDNIGHT = re.compile(r"midnight|\b12(?::00)?\s*a\.?m\b|(?<![\d:])00:00(?![\d:])|minuit|medianoche|mitternacht|mezzanotte|meia[- ]noite|polnoc|gece yar[iı]s[iı]", re.I)
 REQUEST_STARTS = ("remind me", "please remind", "can you remind", "could you remind", "reminder to", "dont let me forget",
                   "set a reminder", "set reminder")
-MIDNIGHT = re.compile(r"midnight|\b12(?::00)?\s*a\.?m\b|(?<![\d:])00:00(?![\d:])", re.I)
 
 
 def request_like(what):
@@ -401,15 +402,16 @@ def clean_title(what):
 
 
 def settle(due, iso, tz, said, hour=None):
-    """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless
-    the user's own `said` words name midnight; code-derived, the model never sets `timed`. A date with no time takes the
+    """(due_at, timed) for a parsed due: a time of exactly local 00:00 is a date with no time (09:00, not timed) unless the
+    user's own `said` words name midnight (English, or the midnight words of seven more languages below) or are not plain
+    ASCII (another script or accented words: the model's explicit time is trusted, never guessed away); code-derived, the model never sets `timed`. A date with no time takes the
     learned `hour` (learned_hour, only after the user said yes to it) instead of its default."""
-    # shortcut: English midnight words only ("midnight", "12 am", "00:00"), upgrade = more languages when asked
+    # shortcut: ASCII text in a language outside the midnight list below still reads a model's T00:00 as a bare date (09:00), upgrade = add its word to MIDNIGHT
     timed = has_time(iso)
     if due is None:
         return due, timed
     local = datetime.fromtimestamp(due, tz)
-    if timed and local.time() == time(0) and not MIDNIGHT.search(said or ""):
+    if timed and local.time() == time(0) and not MIDNIGHT.search(said or "") and (said or "").isascii():
         timed, due = False, local_boundary(datetime.combine(local.date(), time(9)), tz).timestamp()
     if not timed and hour is not None:
         due = local_boundary(datetime.combine(local.date(), time(hour)), tz).timestamp()
@@ -464,11 +466,11 @@ def similar(k, what, due_at, timed, tz):
                  if _same(e["payload"].get("what")) == _same(what) and alike(e["payload"])), None)
 
 
-def confirm(p, tz, now):
+def confirm(p, tz, now, style=None):
     """A plain-words line for the user: what and when (with the year when it is not this one), never an id."""
     at = datetime.fromtimestamp(p["due_at"], tz) if p.get("due_at") is not None else None
     year = f" {at.year}" if at and at.year != datetime.fromtimestamp(now, tz).year else ""
-    when = f" on {at:%a} {at.day} {at:%b}{year}" + (f" at {at:%H:%M}" if p.get("timed") else "") if at else ""
+    when = f" on {at:%a} {at.day} {at:%b}{year}" + (f" at {clock_text(at, style)}" if p.get("timed") else "") if at else ""
     every = (p.get("repeat") or {}).get("every")
     return f"{p.get('what')}{when}" + (f", repeating ({every})" if every else "")
 

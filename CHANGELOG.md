@@ -5,6 +5,17 @@
 - No Bot Chat, no silent loss (fix): `probe.delivery_target` is degraded when notices go to Bot Chat but the profile has none, and says to set `deliver`; the first-run setup offers "Here" only when a Bot Chat exists.
 - Hint lines name `ask_to_act` only when that tool is registered; the static prompt keeps one pointer instead of the HQ detail; platform deliveries end `Reply: A · B · C` instead of the assistant-facing `Choices:`; a reworded Hermes delivery header still identifies a muse-deliver turn (structural `internal_notification` plus the job name).
 - Docs and help (docs): `native_ui` is for Bot Chat in card-drawing clients; built-in read commands are examples; a Language and region note; mail sources ending in "mail" and a few more names count as mail; macOS-only notes on source paths.
+- Language and region (fix and feat): so Muse works in any country and language.
+  - Exact midnight (fix): a due time of exactly 00:00 is no longer moved to 09:00 when the user's words are in another script or accented ("à minuit", Arabic, Russian), or name midnight in English, Spanish, French, German, Italian, Portuguese, Polish or Turkish; plain ASCII words with no midnight word still read it as a bare date (09:00).
+  - Money (feat): a price is any ISO 4217 code beside a number (5000 KRW, SEK 99) or a common symbol (€ £ ¥ ₹ ₩ ₽ ₺ ...); dated titles drop any such amount; the Dashboard currency list is the full ISO set. One shared pattern in `kernel/common.py`.
+  - Sensitive claims (feat): the refusal list also covers the core health, money, belief, politics and document words of Spanish, French, German, Portuguese, Italian, Turkish, Russian and Hindi, and an IBAN-shaped number. Other languages are still not covered (fails open there); documented in help.
+  - Reminder offer (fix): a bare "due" or "must" no longer triggers "Want a reminder?" (Italian "due" is two); "due" needs an English follow-word.
+  - New preference `work_days` (default Monday to Friday, Monday is 0, at least one): `weekdays` Briefings, every-weekday repeats and keep-in-touch offers (which land on a day off) use it. Dashboard: Settings, Language and region, "Work days" chips. Existing series keep working (a stored repeat remembers its days).
+  - New preference `clock` (default empty: every message keeps exactly the style it always had, offers and their buttons in 12-hour, the rest in 24-hour; `24h` or `12h` makes them all alike): reminder confirmations, offers and buttons, meeting and date notices, suggestions and follow-up snoozes. Dashboard: Language and region, Clock (Default, 12-hour, 24-hour). Buttons made before the setting keep their 12-hour words.
+  - Briefing (fix): a title in another script, or with the ISO date in it, gets no English "tomorrow" suffix.
+  - Secrets (fix): credential labels in other languages (Passwort, mot de passe, contraseña, пароль, كلمة المرور ...), provider token shapes and any `label: long mixed value` are redacted before text reaches a model.
+  - Code-written text (notices, Briefing, reminders, buttons) stays English; model-written text follows the user's language. Documented, not translated.
+  - `calendar.md` examples use UTC.
 
 # 1.0.41 — Button check, kept promises, weekly recap, automatic logos, spend card and price changes; questions always reach chat; one question per meeting; upstream #34 #35 (2026-12-28)
 

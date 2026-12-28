@@ -24,7 +24,7 @@ from typing import Callable, NamedTuple
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import commitments, dated, dates, loops, notifier, reviews, subscriptions, suggestions, touch
-from .common import D, clip, opening, patch, preferences
+from .common import D, clip, clock_style, clock_text, opening, patch, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
@@ -403,7 +403,7 @@ def reply(k, refs, pairs, now, wait=None):
             if not 1 <= n <= len(refs):
                 raise KeyError(n)
             r = act(k, refs[n - 1], verb, now)
-            what = {"snooze": "snoozed to " + datetime.fromtimestamp(r.get("until") or now, k.tz()).strftime("%a %H:%M"),
+            what = {"snooze": "snoozed to " + (lambda t: f"{t:%a} {clock_text(t, clock_style(k.home))}")(datetime.fromtimestamp(r.get("until") or now, k.tz())),
                     "drop": "dropped", "undo": "undone"}.get(verb, "done")
             done.append(f"{n} {what} ({json.dumps(clip(r.get('title') or '(untitled)', SHOWN), ensure_ascii=False)})")
             if "undo_until" in r:

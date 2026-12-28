@@ -15,7 +15,7 @@ import sqlite3
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, TAP, attachments, redact
 from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, promises as timed, recheck, style, subscriptions
-from .common import D, H, PACE, clip, one, preferences
+from .common import D, H, MONEY_CODE, MONEY_SYMBOL, PACE, clip, one, preferences
 from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
@@ -33,10 +33,10 @@ NUDGE = ("If one obvious read-only check or draft would move one of these on, of
 PROMISE = re.compile(r"\bI(?:'ll| will|'m going to| am going to) (?:check|follow up|get back|look into|draft|prepare|"
                      r"keep an eye|watch|find out|confirm|update you)\b", re.I)
 HEDGED = re.compile(r"\b(?:if|would|can|could|unless|should|might|may|once you|when you)\b|\?", re.I)
-TIME_HINT = re.compile(  # shortcut: English wording only; the hourly intake still reads any language
+TIME_HINT = re.compile(  # shortcut: English wording only (words that mean something else in another language, like Italian "due" = two, need English context); the hourly intake still reads any language
     r"\b(?:tomorrow|tonight|next (?:week|month|year|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
-    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due|renew\w*|"
-    r"remind\w*|need to|have to|must|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
+    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due (?:on|by|in|at|before|next|date|\d)|renew\w*|"
+    r"remind\w*|need to|have to|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
 EXPLICIT = re.compile(r"\bremind me\b|\bset (?:a )?reminder\b|\breminder for\b", re.I)  # asked outright: no question needed
 OFFERS, OFFER_TTL, OFFER_MAX, OFFER_REPLY = "reminder_offers", 7 * D, 200, 600  # OFFER_REPLY: a reply to the offer counts this long
 OFFER = ('[Muse reminder offer] If this message names something the user must do or remember at a time, ask ONCE now by calling the '
@@ -64,7 +64,7 @@ def with_sub(line):
     return line.replace(IMAGE_DATED, IMAGE_SUB + IMAGE_DATED.replace("Dated event/task/renewal: ", ""))
 
 
-MONEY = r"(?:[$€£¥]\s?\d[\d,]{0,15}(?:\.\d+)?|\b\d[\d,]{0,15}(?:\.\d+)?\s?(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\b|\b\d+\.\d{2}\b)"
+MONEY = rf"(?:{MONEY_SYMBOL}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d[\d,]{{0,15}}(?:\.\d+)?\s?{MONEY_CODE}\b|\b{MONEY_CODE}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d+\.\d{{2}}\b)"
 RECURRING = r"(?:monthly|a month|per month|/\s?mo\b|/\s?month|per year|a year|yearly|annual\w*|weekly|a week|per week|subscri\w+|renews?|plan|membership)"
 MONEY_RE, RECURRING_RE = re.compile(MONEY, re.I), re.compile(r"\b" + RECURRING, re.I)
 SIGNED_UP = re.compile(r"\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I)
@@ -925,6 +925,7 @@ TEMPLATE_REVISIONS = (
     "6dd8ec6644709974cd448456abaf58821239f8066a24cc13bcd0fafb8df5f8ef",  # 1.0.20 (routines)
     "54b8b2f65e639208296ded1373e754ea4357ddde418d2cc0ca71b10ae385bcea",  # 1.0.22 (after-event question wording)
     "66ed0eebb6487253ddc1f96807b21d108f8214100bd417341b1119c3819da6c7",  # 1.0.41 (logo_fetch)
+    "5249137e4d96a0591e24a6432417ef00c2e434ebd27d83a2bcea1b5bcc44e501",  # 1.0.42 (work_days, clock)
 )
 
 

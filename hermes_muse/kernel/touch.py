@@ -19,7 +19,7 @@ from pathlib import Path
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import dates, loops, notifier, offers, people
-from .common import D, H, clip, local_day, preferences
+from .common import D, H, clip, clock_style, local_day, preferences, work_days
 from .store import keys
 
 log = logging.getLogger(__name__)
@@ -168,10 +168,10 @@ def _usual(days):
 
 
 def reach_at(k, now, birthday):
-    """The time offered to reach out: the next Saturday or Sunday 10 AM at least MARGIN ahead, or the birthday morning when that comes first."""
-    tz, today = k.tz(), datetime.fromtimestamp(now, k.tz()).date()
+    """The time offered to reach out: the next day off (not in `work_days`) 10 AM at least MARGIN ahead, or the birthday morning when that comes first."""
+    tz, today, work = k.tz(), datetime.fromtimestamp(now, k.tz()).date(), work_days(k.home)  # every day worked: any day will do
     at = lambda d: local_boundary(datetime.combine(d, time(10)), tz).timestamp()
-    due = next(t for n in range(8) if (d := today + timedelta(days=n)).weekday() >= 5 and (t := at(d)) >= now + MARGIN)
+    due = next(t for n in range(8) if ((d := today + timedelta(days=n)).weekday() not in work or len(work) == 7) and (t := at(d)) >= now + MARGIN)
     return min(due, t) if birthday and (t := at(birthday[1])) >= now + MARGIN else due
 
 
@@ -190,14 +190,14 @@ def _head(k, r):
     return head + (f" Something to open with: {clip(what, 150)}." if what else "")
 
 
-def _ask(tz, now, due):
+def _ask(tz, now, due, style=None):
     when, day = datetime.fromtimestamp(due, tz), (datetime.fromtimestamp(due, tz).date() - datetime.fromtimestamp(now, tz).date()).days
-    return f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when)}?"
+    return f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when, style)}?"
 
 
-def _items(h, name, now, tz, due):
+def _items(h, name, now, tz, due, style=None):
     """The buttons of the note: the reminder (labelled by code), "We talked recently" (a Done), then Not now."""
-    remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {name}", "due_at": due, "timed": True}}], now, tz)
+    remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {name}", "due_at": due, "timed": True}}], now, tz, style)
     return [remind, {"label": TALKED, "do": "touch", "fixed": True, "args": {"page": h, "verb": "done"}}, none]
 
 
@@ -207,9 +207,9 @@ def refreshed(k, p, now):
     c = p.get("nudge_ctx")
     if not c or c["reach"] >= now + MARGIN:
         return {}
-    tz = k.tz()
+    tz, style = k.tz(), clock_style(k.home)
     due = reach_at(k, now, c["birthday"] and (0, date.fromordinal(c["birthday"])))
-    return {"text": c["head"] + _ask(tz, now, due), "offer_items": _items(c["h"], c["name"], now, tz, due), "nudge_ctx": {**c, "reach": due}}
+    return {"text": c["head"] + _ask(tz, now, due, style), "offer_items": _items(c["h"], c["name"], now, tz, due, style), "nudge_ctx": {**c, "reach": due}}
 
 
 def tick(k, now):
@@ -233,9 +233,9 @@ def tick(k, now):
                  and f"touch:{r['h']}" not in live and (learned_ok or not r["inferred"])), None)
     if pick:
         due, head, name = reach_at(k, now, pick["birthday"]), _head(k, pick), _name(pick["page"])
-        notifier.draft(k, text=head + _ask(k.tz(), now, due), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
+        notifier.draft(k, text=head + _ask(k.tz(), now, due, clock_style(k.home)), priority="ordinary", title="Keep in touch", notice_key=keys.touch_notice_key(pick["h"], day),
                        topic=notifier.LOOP_TOPIC, kind="tell", evidence=[f"touch:{pick['h']}"], now=now,
-                       extra={"offers": True, "offer_items": _items(pick["h"], name, now, k.tz(), due), "nudge": True,
+                       extra={"offers": True, "offer_items": _items(pick["h"], name, now, k.tz(), due, clock_style(k.home)), "nudge": True,
                       "nudge_ctx": {"h": pick["h"], "name": name, "head": head, "reach": due, "birthday": pick["birthday"] and pick["birthday"][1].toordinal()}})
         edit(k, META, None, pick["h"], lambda row: row.update(nudged_at=now))
         if pick["inferred"]:

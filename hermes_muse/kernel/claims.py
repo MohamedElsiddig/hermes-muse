@@ -26,11 +26,13 @@ TRUST = {"model_inferred": 1, "source_read": 2, "user_stated": 3}
 CONFIDENCE = {"model_inferred": 0.4, "source_read": 0.7, "user_stated": 1.0}
 STALE_AFTER = {"model_inferred": 14 * D, "source_read": 90 * D}  # what the user stated does not go stale
 # Doubt means "do not store": health, money, beliefs, politics, sexuality, origin, legal status, identity documents and
-# secrets. Matched on people.fold(text), so the Chinese and Arabic terms are folded the same way.
-# shortcut: a word list in English, Chinese and Arabic misses paraphrases, look-alike letters and other languages, and
-# refuses some ordinary facts; widen or narrow it when one slips.
+# secrets. Matched on people.fold(text), so the non-English terms are folded the same way (accents and marks dropped).
+# Covered: English (the widest list), Chinese, Arabic, and the core terms (health, money, religion, politics, documents, passwords) of
+# Spanish, French, German, Portuguese, Italian, Turkish, Russian and Hindi, plus a structural bank-account number shape.
+# shortcut: a word list misses paraphrases, look-alike letters and every other language (it fails open there), and refuses some
+# ordinary facts; widen or narrow it when one slips. The README and help say it plainly.
 SENSITIVE = re.compile(
-    r"\[redacted|sexual|(?:\d ?){13}|\b(?:"  # card and account numbers
+    r"\[redacted|sexual|(?:\d ?){13}|\b[a-z]{2}\d{2}(?: ?[a-z0-9]{4}){3,7}\b|\b(?:"  # card and account numbers, an IBAN-shaped number
     r"health|medic|meds\b|diagnos|illness|ill\b|sick\b|sickness|sickle cell|disease|disorder|syndrome|infection|allerg|asthma|"
     r"diabet|cancer|tumou?r|leuka?emia|an(?:a)?emia|chemo|radiotherap|insulin|antidepress|depress|anxi|therap|psych|mental|"
     r"suicid|self harm|adhd|autis|asperger|dyslexi|epilep|seizure|bipolar|schizo|ptsd|ocd\b|dementia|alzheimer|parkinson|"
@@ -64,6 +66,14 @@ SENSITIVE = re.compile(
         "天主|穆斯林|伊斯兰|伊斯蘭|回教|道教|无神论|無神論|祈祷|祈禱|礼拜|禮拜|清真|政治|投票|党员|黨員|共产党|共產黨|民主党|"
         "共和党|性取向|同性|双性恋|雙性戀|跨性别|跨性別|种族|種族|民族|国籍|國籍|移民|难民|難民|签证|簽證|犯罪|前科|坐牢|监狱|"
         "監獄|护照|護照|身份证|身分證|驾照|駕照|社保|密码|密碼|口令|"
+        "salud|enferm|medico|embaraz|sueldo|deuda|prestamo|hipoteca|banco|impuest|iglesia|mezquita|pasaporte|contrasena|nomina|"
+        "sante|maladie|medecin|hopital|enceinte|salaire|dette|banque|impot|mot de passe|eglise|mosquee|passeport|"
+        "gesundheit|krank|arzt|aerztin|schwanger|gehalt|schulden|steuer|passwort|kirche|moschee|reisepass|ausweis|"
+        "saude|doenca|gravida|salari|divida|emprestimo|imposto|igreja|mesquita|senha|"
+        "malattia|ospedale|incinta|stipendio|debiti|mutuo|chiesa|moschea|passaporto|"
+        "saglik|hastal|hastane|hamile|maas|borc|kredi|banka|vergi|sifre|kilise|pasaport|"
+        "здоров|болезн|врач|больниц|беремен|зарплат|долг|кредит|банк|налог|пароль|религ|церков|мечет|политик|паспорт|диагноз|"
+        "स्वास्थ्य|बीमारी|डॉक्टर|अस्पताल|वेतन|कर्ज|बैंक|पासवर्ड|धर्म|राजनीति|पासपोर्ट|"
         "صحة|صحت|صحي(?!ح)|مرض|مريض|أمراض|دواء|أدوية|أدوي|علاج|طبيب|دكتور|مستشفى|عيادة|حامل|إجهاض|سكري|اكتئاب|قلق|توحد|صرع|"
         "سرطان|ربو|حساسية|عملية جراحية|إعاقة|أنسولين|كيماوي|ضغط الدم|إيدز|نفسي|"
         "راتب|رواتب|مرتب|الدخل|دخلي|دخل شهري|قرض|قروض|بنك|مصرف|ضريب|ضرائب|استثمار|مدخرات|تأمين|تقاعد|"
