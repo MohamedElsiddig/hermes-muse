@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.42 — Works for any setup: more chat platforms, routes that follow your choice, work days, clock, any currency, other languages fail quiet (2026-12-28)
+
 - More platforms are yours (fix): Google Chat and SimpleX private chats are user sources (their adapters mark a 1:1 chat `dm` and everything else group); Teams and LINE stay out because their adapters turn an unknown conversation type into `dm`, and so do IRC, ntfy, buzz, raft and a2a. The `signal_purity` probe says what an unlisted platform costs and how to fix it.
 - Ponder follows your route (fix): a new install still defaults ponder to Bot Chat, but it takes the `deliver` preference when you set one (the profile route, like patrol), and when the `deliver` preference moves `muse-deliver`, patrol, weekly and ponder move with it unless you set a route on one yourself.
 - No Bot Chat, no silent loss (fix): `probe.delivery_target` is degraded when notices go to Bot Chat but the profile has none, and says to set `deliver`; the first-run setup offers "Here" only when a Bot Chat exists.
