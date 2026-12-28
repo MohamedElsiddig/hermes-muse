@@ -158,8 +158,9 @@ def part_v0141_logos(base):
     rel = {d: r["file"] for d, r in meta.items()}
     check("logos step: meta.logos records at/ok/file/sha/tries and the file is under muse/logos/<sha256(domain)[:16]>.png",
           all(r["ok"] and r["tries"] == 0 and r["at"] == clock[0] for r in meta.values())
-          and rel["hulu.com"] == hashlib.sha256(b"hulu.com").hexdigest()[:16] + ".png" and (k.home / "muse" / "logos" / rel["hulu.com"]).read_bytes() == png(64), rel)
+          and rel[asked[0]] == hashlib.sha256(asked[0].encode()).hexdigest()[:16] + ".png" and (k.home / "muse" / "logos" / rel[asked[0]]).read_bytes() == png(64), rel)
     k.tick(clock[0] + 70)
+    rel = {d: r["file"] for d, r in k.store.meta("logos").items()}
     check("logos step: the next tick takes the rest (slack, xbox); nothing is asked twice and Netflix and the unknown name never are",
           sorted(asked) == ["canva.com", "disneyplus.com", "hulu.com", "slack.com", "xbox.com"], asked)
     before = len(asked)
@@ -170,20 +171,26 @@ def part_v0141_logos(base):
     k.tick(clock[0] + 70)
     check("logos step: after 30 days each icon is asked again (three a tick)", len(asked) == before + 5 and len(set(asked[before:])) == 5, asked[before:])
 
+    asked.clear()
+    k4 = Kernel(make_home(base / "backoff" if (base / "backoff").mkdir() is None else None, {"subscriptions": True}), adapter=host, clock=lambda: clock[0])
+    subs.add(k4, {"name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
+    k4.tick(clock[0])
+    good = k4.store.meta("logos")["hulu.com"]["file"]
     answers["hulu.com"] = {"error": "no_icon"}
     clock[0] += 31 * D
-    k.tick(clock[0])
-    row = k.store.meta("logos")["hulu.com"]
-    check("logos step: a failed refresh keeps the old good icon and counts a try", row["ok"] is False and row["tries"] == 1 and row["file"] == rel["hulu.com"] and row["why"] == "no_icon", row)
-    gaps, n0 = [], len(asked)
+    k4.tick(clock[0])
+    row = k4.store.meta("logos")["hulu.com"]
+    check("logos step: a failed refresh keeps the old good icon and counts a try", row["ok"] is False and row["tries"] == 1 and row["file"] == good and row["why"] == "no_icon", row)
+    gaps = []
     for expected in (D, 7 * D, 30 * D):
         clock[0] += expected - 60
-        k.tick(clock[0])
+        k4.tick(clock[0])
         early = asked.count("hulu.com")
         clock[0] += 120
-        k.tick(clock[0])
+        k4.tick(clock[0])
         gaps.append((early, asked.count("hulu.com")))
     check("logos step: a failure is retried after 1, 7 and then 30 days, not sooner", [b - a for a, b in gaps] == [1, 1, 1] and gaps[0][0] == gaps[0][1] - 1, gaps)
+    answers.pop("hulu.com")
     asked.clear()
     k2 = Kernel(make_home(base / "off", {"subscriptions": True, "logo_fetch": False}) if (base / "off").mkdir() is None else None, adapter=host, clock=lambda: clock[0])
     subs.add(k2, {"name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
