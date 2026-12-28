@@ -40,4 +40,9 @@ def part_v0142_locale(base):
           all(claims.sensitive(t) for t in ("Tengo problemas de salud", "Je suis à l'hôpital", "Mein Gehalt ist hoch", "моя зарплата", "मेरा वेतन",
                                             "Il mio stipendio", "Minha senha é 4821", "Hastaneye gidiyorum", "IBAN DE89 3704 0044 0532 0130 00"))
           and not any(claims.sensitive(t) for t in ("Ich mag Katzen", "Me gusta el café", "Voglio andare al mare", "I like green tea")), None)
+    samples = ("ho due figli e un cane", "Il libro costa due euro", "debo comprar leche mañana por la tarde", "ذكرني بشراء الحليب غدا", "Ich muss heute Abend noch einkaufen",
+               "j'ai fini mon travail", "mi hijo ha terminado la tarea", "ho finito il lavoro", "أنهيت المهمة")
+    check("1.0.42 other languages: the English reminder, goal-done and promise heuristics stay quiet (Italian \"due\" is two), English still triggers",
+          not any(companion.TIME_HINT.search(t) or companion.FINISHED.search(t) or companion.PROMISE.search(t) for t in samples)
+          and all(companion.TIME_HINT.search(t) for t in ("the form is due on the 14th", "rent is due tomorrow", "it's due 5 Jan", "we need to talk tonight")), None)
     return k

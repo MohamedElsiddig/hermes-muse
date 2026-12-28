@@ -32,10 +32,10 @@ NUDGE = ("If one obvious read-only check or draft would move one of these on, of
 PROMISE = re.compile(r"\bI(?:'ll| will|'m going to| am going to) (?:check|follow up|get back|look into|draft|prepare|"
                      r"keep an eye|watch|find out|confirm|update you)\b", re.I)
 HEDGED = re.compile(r"\b(?:if|would|can|could|unless|should|might|may|once you|when you)\b|\?", re.I)
-TIME_HINT = re.compile(  # shortcut: English wording only; the hourly intake still reads any language
+TIME_HINT = re.compile(  # shortcut: English wording only (words that mean something else in another language, like Italian "due" = two, need English context); the hourly intake still reads any language
     r"\b(?:tomorrow|tonight|next (?:week|month|year|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
-    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due|renew\w*|"
-    r"remind\w*|need to|have to|must|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
+    r"every|weekly|daily|monthly|by (?:the end|end of|eod)|in \d+ (?:days?|weeks?|hours?)|(?:on|by) the \d|deadline|due (?:on|by|in|at|before|next|date|\d)|renew\w*|"
+    r"remind\w*|need to|have to|don't forget)\b|\b\d{1,2}(?:st|nd|rd|th)\b|\b\d{4}-\d{2}-\d{2}\b", re.I)
 EXPLICIT = re.compile(r"\bremind me\b|\bset (?:a )?reminder\b|\breminder for\b", re.I)  # asked outright: no question needed
 OFFERS, OFFER_TTL, OFFER_MAX, OFFER_REPLY = "reminder_offers", 7 * D, 200, 600  # OFFER_REPLY: a reply to the offer counts this long
 OFFER = ('[Muse reminder offer] If this message names something the user must do or remember at a time, ask ONCE now by calling the '
