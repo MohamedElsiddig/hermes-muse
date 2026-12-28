@@ -464,7 +464,7 @@ def update(k, entity_id, fields, now):
             withdraw_notices(k, e["id"], "subscription_edited", now)
         elif change.keys() & set(REWORD):
             for n in k.store.query("notice", state=notifier.UNSENT):
-                if e["id"] in (n["payload"].get("evidence") or ()):
+                if e["id"] in (n["payload"].get("evidence") or ()) and not n["payload"].get("price_change"):
                     _reword(k, n, moved["payload"], today, now)
     return moved, "updated"
 
@@ -529,6 +529,61 @@ def tick(k, now):
                                topic=notifier.SUBSCRIPTIONS_TOPIC, kind="tell", evidence=[e["id"]], expires=midnight, now=now)
                 drafted += 1
     return drafted
+
+
+# -- price changes found in mail (compare and tell) -------------------------------------------------------
+PRICE_LABELS = ("Update it", "Keep mine")
+
+
+def price_change(k, hint, now):
+    """A charge, receipt or renewal mail (`hint`, from `capture`) shows a price that differs from the one tracked for the same service,
+    currency and billing interval: draft one code notice asking whether to update it. Nothing is stored on the subscription: the mail's
+    amount lives only in that notice's `price_change` (cleared when answered, and blanked with the notice by retention or forget), and
+    only the user's "Update it" writes it, through `update`. One notice per subscription and amount, ever (any state of one with that key
+    counts). Silent unless exactly one active subscription is related to the name, the switches are on and the mail showed a price in
+    the same currency; the source can be any mail tool the model reads, Muse never reads mail itself."""
+    if "amount_minor" not in hint:
+        return None
+    try:
+        if not preferences(k.home)["subscriptions"]:
+            return None
+        rows = [e for e in active(k) if related(hint["name"], e["payload"].get("name") or "")]
+        p = rows[0]["payload"] if len(rows) == 1 else None
+        if (p is None or hint["currency"] != p["currency"] or hint["amount_minor"] == p["amount_minor"]
+                or (hint["interval_unit"], hint["interval_count"]) != (p["interval_unit"], p["interval_count"])):
+            return None
+        key = keys.price_notice_key(rows[0]["id"], hint["amount_minor"], hint["currency"])
+        if k.store.query("notice", natural_key=key):
+            return None
+        return notifier.draft(
+            k, text=f"{p['name']}: the email says {money(hint['amount_minor'], p['currency'])}, you track {money(p['amount_minor'], p['currency'])}. Update the amount?",
+            priority="ordinary", title=p["name"], notice_key=key, topic=notifier.SUBSCRIPTIONS_TOPIC, kind="tell", evidence=[rows[0]["id"]],
+            extra={"price_change": {"sub": rows[0]["id"], "amount_minor": hint["amount_minor"], "currency": hint["currency"]}}, now=now)
+    except ValueError:  # invalid preferences or text: Health reports the former; a price question is never worth failing the patrol's observe
+        return None
+
+
+def answer_price(k, notice_id, label, now):
+    """The user's tap on a price-change notice: "Update it" writes the mail's amount through `update`, "Keep mine" writes nothing; either way
+    the notice keeps only the answer (the amount is dropped). Returns "unchanged" for the same answer again; another answer, or a
+    subscription that is gone or no longer active, raises (ValueError, KeyError)."""
+    if label not in PRICE_LABELS:
+        raise ValueError(f"choose one of {', '.join(PRICE_LABELS)}")
+    with k.store.atomic():
+        c = (k.store.get(notice_id)["payload"].get("price_change") or {})
+        if c.get("answer"):
+            if c["answer"] == label:
+                return "unchanged"
+            raise ValueError("this was already answered")
+        row = k.store.get(c.get("sub") or "")
+        if row is None or row["kind"] != "subscription" or row["payload"].get("forgotten"):
+            raise KeyError("that subscription is gone")
+        if row["state"] != "active":
+            raise ValueError("that subscription is no longer active")
+        if label == PRICE_LABELS[0]:
+            update(k, c["sub"], {"amount": amount_text(c["amount_minor"], c["currency"])}, now)
+        patch(k.store, notice_id, reason="price_change:answered", now=now, payload={"price_change": {"sub": c["sub"], "answer": label, "at": now}})
+    return label
 
 
 def brief_line(k, now, tz):

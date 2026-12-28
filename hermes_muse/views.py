@@ -395,6 +395,14 @@ class Views:
         return {"month": f"{year}-{mon:02d}", "today": today.isoformat(), "current": (year, mon) == (today.year, today.month), "label": label,
                 "totals": zero, "monthly_equivalent": zero, "items": [], "upcoming": [], "empty": True}
 
+    def spend(self, now=None):
+        """The Calendar's spend card (kernel.calendar_view.spend); a zero card without a Store, nothing created."""
+        store = self.store()
+        if store is None:
+            zero = [{"currency": (default := preferences(self.home)["subscription_currency"]), "minor": 0, "text": subscriptions.money(0, default)}]
+            return {"monthly_equivalent": zero, "days": calendar_view.SPEND_DAYS, "next": {"items": [], "totals": zero}, "price_changes": []}
+        return calendar_view.spend(Kernel(self.home, store=store), time.time() if now is None else now)
+
     def subscriptions(self, now=None):
         """Every subscription that was not forgotten plus the summary (kernel.calendar_view.subscription_list); empty without a Store."""
         store = self.store()

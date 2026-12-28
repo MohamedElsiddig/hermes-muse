@@ -113,8 +113,8 @@ PARTS = (*PARTS, ("v0138_taps", part_v0138_taps))
 from kernel.v0139 import part_v0139_commitments_line  # noqa: E402
 PARTS = (*PARTS, ("v0139_commitments_line", part_v0139_commitments_line))
 
-from kernel.v0141_subs import part_v0141_logos  # noqa: E402
-PARTS = (*PARTS, ("v0141_logos", part_v0141_logos))
+from kernel.v0141_subs import part_v0141_logos, part_v0141_price  # noqa: E402
+PARTS = (*PARTS, ("v0141_logos", part_v0141_logos), ("v0141_price", part_v0141_price))
 
 
 def main(only=()):

@@ -231,6 +231,11 @@ def subscription_head_key(name):
     return "suggest-head:" + hashlib.sha256(words[0].encode()).hexdigest()[:24] if words and len(words[0]) >= 3 else None
 
 
+def price_notice_key(entity_id, amount_minor, currency):
+    """The one question about a mail's price for one subscription: one per subscription and amount, ever."""
+    return f"price:{entity_id}:{currency}:{int(amount_minor)}"
+
+
 def subscription_notice_key(entity_id, day, lead):
     """The reminder of one subscription renewal (its local date, ISO) at one lead in days."""
     return f"subscription:{entity_id}:{day}:{int(lead)}"

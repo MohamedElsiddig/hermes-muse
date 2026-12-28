@@ -224,3 +224,121 @@ def part_v0141_logos(base):
     subs.set_state(k, by["Slack"]["id"], "cancelled", clock[0])
     check("a subscription that is forgotten or cancelled leaves the shared domain cache (public data) in place", (k.home / "muse" / "logos" / by["Slack"]["logo_file"]).is_file(), None)
     return k
+
+
+def part_v0141_price(base):
+    """1.0.41: a price a mail shows for a tracked subscription becomes one question; nothing is stored on the subscription until the tap."""
+    from hermes_muse.kernel import calendar_view, cards, notifier, recheck, subscriptions as subs, suggestions
+    clock = [datetime(2026, 12, 28, 12, tzinfo=DUBAI).timestamp()]
+    n = [0]
+
+    def world(**prefs):
+        n[0] += 1
+        (base / f"w{n[0]}").mkdir()
+        host = FakeHost(lambda: clock[0])
+        host.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+        host.cron_jobs["deliver"] = {"id": "job-deliver", "enabled": True}
+        k = Kernel(make_home(base / f"w{n[0]}", {"subscriptions": True, "start_hour": 0, "end_hour": 24, "ordinary_per_day": None, **prefs}), adapter=host, clock=lambda: clock[0])
+        row = subs.add(k, {"name": "Netflix", "amount": "15.99", "currency": "USD", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])[0]
+        return k, row
+
+    def hint(name="Netflix", amount="17.99", currency="USD", unit="month"):
+        return subs.capture({"name": name, "interval_count": 1, "interval_unit": unit, "amount": amount, "currency": currency}, "h")
+
+    def notices(k):
+        return [e for e in k.store.query("notice") if (e["payload"].get("price_change") or {})]
+
+    def tell(k, h, ts=None):
+        suggestions.from_mail(k, h, ts or clock[0], clock[0])
+
+    k, row = world()
+    tell(k, hint())
+    got = notices(k)
+    p = got[0]["payload"] if got else {}
+    check("price change: a mail showing another price for the tracked service drafts one code notice (topic muse-subscriptions, a tell) naming both prices, and nothing is stored on the subscription",
+          len(got) == 1 and p["topic"] == notifier.SUBSCRIPTIONS_TOPIC and p["kind"] == "tell" and p["text"] == "Netflix: the email says USD 17.99, you track USD 15.99. Update the amount?"
+          and p["price_change"] == {"sub": row["id"], "amount_minor": 1799, "currency": "USD"} and k.store.get(row["id"])["payload"]["amount_minor"] == 1599
+          and not k.store.query("suggestion"), p)
+    tell(k, hint())
+    tell(k, hint(amount="19.99"))
+    check("price change: one notice per subscription and amount (a repeat is nothing; another amount is one more)", len(notices(k)) == 2, len(notices(k)))
+    for label, h in (("the same price", hint(amount="15.99")), ("another currency", hint(currency="EUR")), ("another billing interval", hint(unit="year")), ("no price", subs.capture({"name": "Netflix", "interval_count": 1, "interval_unit": "month"}, "h"))):
+        k2, _ = world()
+        tell(k2, h)
+        check(f"price change: {label} is silent", not notices(k2) and not k2.store.query("suggestion"), None)
+    k3, _ = world(subscriptions=False)
+    tell(k3, hint())
+    k4, _ = world()
+    subs.add(k4, {"name": "Netflix Kids", "amount": "5.99", "currency": "USD", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
+    tell(k4, hint())
+    k5, row5 = world()
+    subs.set_state(k5, row5["id"], "paused", clock[0])
+    tell(k5, hint())
+    check("price change: silent with Subscriptions off, with two related subscriptions (no guessing) and for a paused one", not notices(k3) and not notices(k4) and not notices(k5), None)
+
+    # -- the taps -------------------------------------------------------------------------------------------------------------
+    e = got[0]
+    found = cards.taps(k.store, e["payload"], e["natural_key"], clock[0])
+    labels = [a["label"] for a in cards._offered(k.store, e["payload"])]
+    check("taps: Update it and Keep mine, in the tap table and as the Desktop card's two choice buttons (no subscription buttons, no ratings)",
+          found and found[0] == "price" and found[2] == ["Update it", "Keep mine"] and labels == ["Update it", "Keep mine"]
+          and cards.chat_choices(k.store, e["payload"], e["natural_key"], clock[0]) == ["Update it", "Keep mine"], [found and found[2], labels])
+    kept = cards.tap(k, k.store.get(e["id"]), e["natural_key"], "Keep mine", clock[0])
+    after = k.store.get(e["id"])["payload"]
+    check("tap Keep mine: recorded, the tracked price stays, the notice keeps only the answer (the mail's amount is gone) and no card is offered any more",
+          kept[0] == "recorded" and k.store.get(row["id"])["payload"]["amount_minor"] == 1599 and after["price_change"].get("answer") == "Keep mine" and "amount_minor" not in after["price_change"]
+          and cards.taps(k.store, after, e["natural_key"], clock[0]) is None and cards._offered(k.store, after) == [], [kept, after["price_change"]])
+    kept_again = cards.tap(k, k.store.get(e["id"]), e["natural_key"], "Update it", clock[0])
+    check("tap after an answer: another label is not offered", kept_again is None, kept_again)
+    tell(k, hint())
+    check("price change: Keep mine is final for that amount (the next mail showing it asks nothing)", len(notices(k)) == 2, len(notices(k)))
+    e2 = next(x for x in notices(k) if x["payload"]["price_change"].get("amount_minor") == 1999)
+    done = cards.tap(k, e2, e2["natural_key"], "Update it", clock[0])
+    sub_now = k.store.get(row["id"])["payload"]
+    check("tap Update it: the amount is written through the subscription writer only now, the notice keeps only the answer",
+          done[0] == "recorded" and sub_now["amount_minor"] == 1999 and k.store.get(e2["id"])["payload"]["price_change"] == {"sub": row["id"], "answer": "Update it", "at": clock[0]}, [done, sub_now["amount_minor"]])
+    gone = subs.price_change(k, hint(amount="21.00"), clock[0])
+    from hermes_muse.kernel import records
+    records.forget(k, k.store.get(row["id"]), now=clock[0])
+    forgotten = cards.tap(k, k.store.get(gone["id"]), gone["natural_key"], "Update it", clock[0])
+    check("a price question whose subscription was forgotten is withdrawn, and a late tap is not a write",
+          k.store.get(gone["id"])["state"] == "withdrawn" and forgotten is None, [k.store.get(gone["id"])["state"], forgotten])
+
+    # -- the card button, retention, rewording, the spend view -----------------------------------------------------------------
+    k6, row6 = world()
+    tell(k6, hint())
+    e6 = notices(k6)[0]
+    with mock.patch.object(cards, "_blocked", lambda store, adapter, e: None):
+        pressed = cards.press(k6, cards.keys.card_id(e6["id"]), choice="Update it", now=clock[0])
+        again = cards.press(k6, cards.keys.card_id(e6["id"]), choice="Update it", now=clock[0])
+        other = None
+        try:
+            cards.press(k6, cards.keys.card_id(e6["id"]), choice="Keep mine", now=clock[0])
+        except cards.Refused as exc:
+            other = str(exc)
+    check("card button: Update it through press writes the amount once; the same press is unchanged; the other choice afterwards is refused",
+          pressed["result"] == "recorded" and k6.store.get(row6["id"])["payload"]["amount_minor"] == 1799 and again["result"] == "unchanged" and other, [pressed, again, other])
+    check("retention and forget blank the stored amount with the notice (price_change is in TEXTLESS)", recheck.TEXTLESS.get("price_change", 1) is None, None)
+    k7, row7 = world()
+    tell(k7, hint())
+    e7 = notices(k7)[0]
+    text_before = e7["payload"]["text"]
+    subs.update(k7, row7["id"], {"amount": "16.50"}, clock[0])
+    now7 = k7.store.get(e7["id"])
+    check("editing the tracked amount does not reword an unsent price question as a renewal reminder", now7["state"] in notifier.UNSENT and now7["payload"]["text"] == text_before and now7["natural_key"] == e7["natural_key"], now7["payload"]["text"])
+
+    k8, row8 = world(subscription_currency="EUR")
+    tell(k8, hint())
+    spend = calendar_view.spend(k8, clock[0])
+    check("spend: next 30 days lists the renewal with its sum, the price change is listed with both prices, the monthly equivalent is the tracked one",
+          [i["name"] for i in spend["next"]["items"]] == ["Netflix"] and spend["next"]["totals"][0]["text"] == "USD 15.99" and spend["monthly_equivalent"][0]["text"] == "USD 15.99"
+          and spend["price_changes"] == [{"ref": row8["id"], "name": "Netflix", "tracked": "USD 15.99", "email": "USD 17.99"}] and spend["days"] == 30, spend)
+    sub_k = notices(k8)[0]
+    cards.tap(k8, sub_k, sub_k["natural_key"], "Keep mine", clock[0])
+    check("spend: an answered price change leaves the list", calendar_view.spend(k8, clock[0])["price_changes"] == [], None)
+    k9 = Kernel(make_home(base / "empty" if (base / "empty").mkdir() is None else None, {"subscription_currency": "EUR"}), adapter=FakeHost(lambda: clock[0]), clock=lambda: clock[0])
+    k9.adapter.now = lambda: datetime.fromtimestamp(clock[0], DUBAI)
+    empty = calendar_view.spend(k9, clock[0])
+    check("spend: with no subscription the monthly equivalent is a zero line in the subscription_currency setting (nothing hardcoded)",
+          empty["monthly_equivalent"][0]["currency"] == "EUR" and empty["next"]["items"] == [] and empty["price_changes"] == [], empty)
+    return k
