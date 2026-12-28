@@ -61,3 +61,4 @@ def part_v0141_native(base):
     check("1.0.41 native: an urgent check-in question is not a card and muse-deliver is woken at once",
           len(ui.posted) == 1 and k.store.get(now)["payload"]["chat_ask"] and "job-deliver" in host.woken, host.woken)
 
+    return k
