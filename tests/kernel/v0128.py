@@ -26,7 +26,7 @@ def part_v0128(base):
         host.sessions.source_of = lambda sid: "desktop"
         host.cron_jobs["deliver"] = {"id": "job-deliver", "deliver": "bot-chat"}
         world.host = host
-        home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
+        home = make_home(base / f"w{n[0]}", {"clock": "12h", "start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
                                              "min_gap_minutes": 0, "interactive": False, **(prefs or {})})
         k = Kernel(home, adapter=host, clock=lambda: clock[0])
         for i, text in enumerate(texts):
