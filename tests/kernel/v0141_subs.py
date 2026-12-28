@@ -1,6 +1,7 @@
 """Kernel acceptance part: 1.0.41 subscription logos fetched from each service's own site (matcher, host fetch rules, tick step, cache, view).
 Synthetic data only; no network: the host fetch is driven through injected responses."""
 import struct
+import time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -38,20 +39,22 @@ def part_v0141_logos(base):
           and host_logos.side(b"\x89PNG", "png") == 0, None)
 
     class Res:
-        def __init__(self, status, body=b"", location=None):
-            self.status, self.body, self.location = status, body, location
+        def __init__(self, status, body=b"", location=None, pause=0):
+            self.status, self.body, self.location, self.pause = status, body, location, pause
 
         def getheader(self, name):
             return self.location
 
         def read(self, n):
-            return self.body[:n]
+            time.sleep(self.pause)
+            chunk, self.body = self.body[:n], self.body[n:]
+            return chunk
 
     class Conn:
         sent = []
 
-        def __init__(self, host, ip):
-            self.host, self.ip = host, ip
+        def __init__(self, host, ips, timeout):
+            self.host, self.ips, self.sock = host, ips, SimpleNamespace(settimeout=lambda t: None)
 
         def request(self, method, path, headers=None):
             Conn.sent.append((self.host, path))
@@ -63,11 +66,11 @@ def part_v0141_logos(base):
         def close(self):
             pass
 
-    def run_get(plan, url, domain="example.com", limit=1000, addresses=lambda host: ["93.184.216.34"]):
+    def run_get(plan, url, domain="example.com", limit=1000, within=30, addresses=lambda host, timeout=5: ["93.184.216.34"]):
         Conn.plan, Conn.sent = plan, []
         with mock.patch.object(host_logos, "_Pinned", Conn), mock.patch.object(host_logos, "public_addresses", addresses):
             try:
-                return host_logos._get(url, domain, limit, time.monotonic() + 30)
+                return host_logos._get(url, domain, limit, time.monotonic() + within)
             except Exception as exc:  # noqa: BLE001
                 return exc
 
@@ -85,7 +88,7 @@ def part_v0141_logos(base):
     chain_ok = run_get({**{("example.com", f"/{n}"): Res(302, location=f"/{n + 1}") for n in range(3)}, ("example.com", "/3"): Res(200, b"x")}, "https://example.com/0")
     check("host get: every redirect is checked again (to http or another site: refused), at most 3 are followed",
           isinstance(hop, ValueError) and isinstance(cross, ValueError) and isinstance(many, ValueError) and "redirects" in str(many) and chain_ok == b"x", [hop, cross, many, chain_ok])
-    private = run_get({("example.com", "/"): Res(200, b"x")}, "https://example.com/", addresses=lambda host: (_ for _ in ()).throw(ValueError("not public")))
+    private = run_get({("example.com", "/"): Res(200, b"x")}, "https://example.com/", addresses=lambda host, timeout=5: (_ for _ in ()).throw(ValueError("not public")))
     big = run_get({("example.com", "/"): Res(200, b"x" * 20)}, "https://example.com/", limit=10)
     bad = run_get({("example.com", "/"): Res(404)}, "https://example.com/")
     check("host get: a name that resolves to a private address, a body over the limit and a non-200 are errors, never an empty answer",
@@ -134,6 +137,58 @@ def part_v0141_logos(base):
     with mock.patch.object(host_logos, "_get", side_effect=RuntimeError("boom")):
         broken = adapter.logos.fetch("example.com")
     check("fetch: an unexpected host failure is {error: host_error} and a recorded fault, not a raise", broken == {"error": "host_error"} and adapter.fault_count == 1, broken)
+    # -- the wait is bounded: slow bodies, slow lookups, huge or empty images, addresses that embed another one ---------------
+    slow = run_get({("example.com", "/"): Res(200, b"x" * 40000, pause=0.1)}, "https://example.com/", limit=100000, within=0.15)
+    check("host get: the deadline holds while the body arrives (a slow server cannot stretch it)", isinstance(slow, TimeoutError), slow)
+    spent = run_get({("example.com", "/"): Res(200, b"x")}, "https://example.com/", within=-1)
+    check("host get: no request starts after the deadline", isinstance(spent, TimeoutError) and not Conn.sent, spent)
+    with mock.patch("socket.getaddrinfo", side_effect=lambda *a, **kw: time.sleep(1)):
+        began = time.monotonic()
+        try:
+            net.public_addresses("example.com", timeout=0.1)
+            lookup = None
+        except TimeoutError as exc:
+            lookup = exc
+    check("net: a slow name lookup is given up after its timeout", lookup is not None and time.monotonic() - began < 0.8, lookup)
+    check("net: NAT64 and 6to4 addresses (they carry any IPv4 address) are not public, ordinary IPv6 is",
+          not net._global("64:ff9b::a00:1") and not net._global("2002:7f00:1::1") and net._global("2606:4700::1111"), None)
+    empty_ico = b"\0\0\1\0\0\0"
+    check("host: an icon file with no images has side 0 instead of raising", host_logos.side(empty_ico, "ico") == 0, None)
+    with mock.patch.object(host_logos, "_get", lambda url, domain, limit, deadline: {"/": b"<html></html>", "/apple-touch-icon.png": png(4096), "/favicon.ico": ico(48)}.get(url.split("example.com", 1)[1]) or (_ for _ in ()).throw(ValueError("404"))):
+        huge = adapter.logos.fetch("example.com")
+    check("fetch: an image declaring more than 2048 px a side is skipped for the next one", huge.get("ext") == "ico", huge)
+    tried = []
+
+    def timing_out(url, domain, limit, deadline):
+        tried.append(url)
+        raise TimeoutError("budget")
+
+    with mock.patch.object(host_logos, "_get", timing_out):
+        late = adapter.logos.fetch("example.com")
+    check("fetch: a timeout ends the domain at once (one request, {error: unreachable})", late == {"error": "unreachable"} and len(tried) == 1, [late, tried])
+    seen = []
+
+    class Two:
+        def __init__(self, host, ips, timeout):
+            seen.append(ips)
+            self.ips, self.timeout = ips, timeout
+
+    refusing = []
+    real = host_logos.socket.create_connection
+
+    def create(addr, timeout):
+        refusing.append(addr[0])
+        if addr[0] == "1.1.1.1":
+            raise OSError("refused")
+        raise OSError("second tried")
+
+    with mock.patch.object(host_logos.socket, "create_connection", create):
+        conn = host_logos._Pinned("example.com", ["1.1.1.1", "9.9.9.9"], 1)
+        try:
+            conn.connect()
+        except OSError:
+            pass
+    check("host: when the first address does not answer the next resolved one is tried", refusing == ["1.1.1.1", "9.9.9.9"], refusing)
 
     # -- the tick step ------------------------------------------------------------------------------------------------------
     clock = [datetime(2026, 12, 28, 12, tzinfo=DUBAI).timestamp()]
@@ -142,7 +197,7 @@ def part_v0141_logos(base):
     asked = []
     answers = {}
 
-    def fetch(domain):
+    def fetch(domain, deadline=None):
         asked.append(domain)
         return answers.get(domain, {"data": png(64), "ext": "png"})
 
@@ -151,7 +206,7 @@ def part_v0141_logos(base):
     names = ["Netflix", "Hulu", "Disney+", "Slack", "Canva", "Xbox", "Neighbourhood Co-op"]
     for name in names:
         subs.add(k, {"name": name, "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
-    report = k.tick(clock[0])
+    report = k.tick(clock[0], logos=True)
     check("logos step: only active subscriptions without a bundled logo and with a known domain, at most 3 a tick, in the tick's report",
           len(set(asked)) == 3 and set(asked) <= {"canva.com", "disneyplus.com", "hulu.com", "slack.com", "xbox.com"} and report.get("logos") == 3 and "logos" not in report.get("errors", {}), [asked, report.get("logos")])
     meta = k.store.meta("logos")
@@ -159,42 +214,42 @@ def part_v0141_logos(base):
     check("logos step: meta.logos records at/ok/file/sha/tries and the file is under muse/logos/<sha256(domain)[:16]>.png",
           all(r["ok"] and r["tries"] == 0 and r["at"] == clock[0] for r in meta.values())
           and rel[asked[0]] == hashlib.sha256(asked[0].encode()).hexdigest()[:16] + ".png" and (k.home / "muse" / "logos" / rel[asked[0]]).read_bytes() == png(64), rel)
-    k.tick(clock[0] + 70)
+    k.tick(clock[0] + 70, logos=True)
     rel = {d: r["file"] for d, r in k.store.meta("logos").items()}
     check("logos step: the next tick takes the rest (slack, xbox); nothing is asked twice and Netflix and the unknown name never are",
           sorted(asked) == ["canva.com", "disneyplus.com", "hulu.com", "slack.com", "xbox.com"], asked)
     before = len(asked)
-    k.tick(clock[0] + 29 * D)
+    k.tick(clock[0] + 29 * D, logos=True)
     check("logos step: a good icon is not refreshed before 30 days", len(asked) == before, asked[before:])
     clock[0] += 31 * D
-    k.tick(clock[0])
-    k.tick(clock[0] + 70)
+    k.tick(clock[0], logos=True)
+    k.tick(clock[0] + 70, logos=True)
     check("logos step: after 30 days each icon is asked again (three a tick)", len(asked) == before + 5 and len(set(asked[before:])) == 5, asked[before:])
 
     asked.clear()
     k4 = Kernel(make_home(base / "backoff" if (base / "backoff").mkdir() is None else None, {"subscriptions": True}), adapter=host, clock=lambda: clock[0])
     subs.add(k4, {"name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
-    k4.tick(clock[0])
+    k4.tick(clock[0], logos=True)
     good = k4.store.meta("logos")["hulu.com"]["file"]
     answers["hulu.com"] = {"error": "no_icon"}
     clock[0] += 31 * D
-    k4.tick(clock[0])
+    k4.tick(clock[0], logos=True)
     row = k4.store.meta("logos")["hulu.com"]
     check("logos step: a failed refresh keeps the old good icon and counts a try", row["ok"] is False and row["tries"] == 1 and row["file"] == good and row["why"] == "no_icon", row)
     gaps = []
     for expected in (D, 7 * D, 30 * D):
         clock[0] += expected - 60
-        k4.tick(clock[0])
+        k4.tick(clock[0], logos=True)
         early = asked.count("hulu.com")
         clock[0] += 120
-        k4.tick(clock[0])
+        k4.tick(clock[0], logos=True)
         gaps.append((early, asked.count("hulu.com")))
     check("logos step: a failure is retried after 1, 7 and then 30 days, not sooner", [b - a for a, b in gaps] == [1, 1, 1] and gaps[0][0] == gaps[0][1] - 1, gaps)
     answers.pop("hulu.com")
     asked.clear()
     k2 = Kernel(make_home(base / "off", {"subscriptions": True, "logo_fetch": False}) if (base / "off").mkdir() is None else None, adapter=host, clock=lambda: clock[0])
     subs.add(k2, {"name": "Hulu", "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-01-18"}, source="chat", now=clock[0])
-    k2.tick(clock[0])
+    k2.tick(clock[0], logos=True)
     check("logos step: logo_fetch off asks nobody", asked == [] and k2.store.meta("logos") is None, asked)
 
     asked.clear()
@@ -203,9 +258,12 @@ def part_v0141_logos(base):
     for name in ("Hulu", "Slack", "Xbox"):
         subs.add(k3, {"name": name, "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-02-18"}, source="chat", now=clock[0])
     k3.tick(clock[0])
+    plain = list(asked)
+    k3.tick(clock[0] + 61, logos=True)
+    check("logos step: a tick without logos=True (delivery, hooks, the Dashboard worker) never reaches the network", plain == [] and asked != [], [plain, asked])
     row3 = next(iter(k3.store.meta("logos").values()))
     check("logos step: offline (or behind a proxy that blocks direct connections) one domain is tried per tick, recorded as a quiet failure with backoff, and no error is raised",
-          len(asked) == 1 and len(k3.store.meta("logos")) == 1 and row3["ok"] is False and row3["why"] == "unreachable" and "logos" not in k3.tick(clock[0] + 1).get("errors", {}), asked)
+          len(asked) == 1 and len(k3.store.meta("logos")) == 1 and row3["ok"] is False and row3["why"] == "unreachable" and "logos" not in k3.tick(clock[0] + 1, logos=True).get("errors", {}), asked)
     for d in list(answers):
         answers.pop(d)
 
@@ -261,7 +319,7 @@ def part_v0141_price(base):
           and not k.store.query("suggestion"), p)
     tell(k, hint())
     tell(k, hint(amount="19.99"))
-    check("price change: one notice per subscription and amount (a repeat is nothing; another amount is one more)", len(notices(k)) == 2, len(notices(k)))
+    check("price change: one live question per subscription (a repeat is nothing; another amount waits for the answer)", len(notices(k)) == 1, len(notices(k)))
     for label, h in (("the same price", hint(amount="15.99")), ("another currency", hint(currency="EUR")), ("another billing interval", hint(unit="year")), ("no price", subs.capture({"name": "Netflix", "interval_count": 1, "interval_unit": "month"}, "h"))):
         k2, _ = world()
         tell(k2, h)
@@ -276,6 +334,13 @@ def part_v0141_price(base):
     tell(k5, hint())
     check("price change: silent with Subscriptions off, with two related subscriptions (no guessing) and for a paused one", not notices(k3) and not notices(k4) and not notices(k5), None)
 
+    k6, _ = world(subscription_discovery=False)
+    tell(k6, hint())
+    k7, _ = world()
+    for amount in ("16.20", "31.98", "47.97"):  # under 3%, two months, three months
+        tell(k7, hint(amount=amount))
+    check("price change: silent with discovery off, under 3% and for an exact multiple of the tracked price (one-off charges)", not notices(k6) and not notices(k7), [len(notices(k6)), len(notices(k7))])
+
     # -- the taps -------------------------------------------------------------------------------------------------------------
     e = got[0]
     found = cards.taps(k.store, e["payload"], e["natural_key"], clock[0])
@@ -288,15 +353,19 @@ def part_v0141_price(base):
     check("tap Keep mine: recorded, the tracked price stays, the notice keeps only the answer (the mail's amount is gone) and no card is offered any more",
           kept[0] == "recorded" and k.store.get(row["id"])["payload"]["amount_minor"] == 1599 and after["price_change"].get("answer") == "Keep mine" and "amount_minor" not in after["price_change"]
           and cards.taps(k.store, after, e["natural_key"], clock[0]) is None and cards._offered(k.store, after) == [], [kept, after["price_change"]])
+    check("tap Keep mine: the notice text no longer holds the email's amount", "17.99" not in after.get("text", "") and "1799" not in str(after) and "Price question answered" in after.get("text", ""), after.get("text"))
     kept_again = cards.tap(k, k.store.get(e["id"]), e["natural_key"], "Update it", clock[0])
     check("tap after an answer: another label is not offered", kept_again is None, kept_again)
     tell(k, hint())
-    check("price change: Keep mine is final for that amount (the next mail showing it asks nothing)", len(notices(k)) == 2, len(notices(k)))
+    only = len(notices(k))
+    tell(k, hint(amount="19.99"))
+    check("price change: Keep mine is final for that amount (the next mail showing it asks nothing); once answered another amount is asked", only == 1 and len(notices(k)) == 2, [only, len(notices(k))])
     e2 = next(x for x in notices(k) if x["payload"]["price_change"].get("amount_minor") == 1999)
     done = cards.tap(k, e2, e2["natural_key"], "Update it", clock[0])
     sub_now = k.store.get(row["id"])["payload"]
     check("tap Update it: the amount is written through the subscription writer only now, the notice keeps only the answer",
           done[0] == "recorded" and sub_now["amount_minor"] == 1999 and k.store.get(e2["id"])["payload"]["price_change"] == {"sub": row["id"], "answer": "Update it", "at": clock[0]}, [done, sub_now["amount_minor"]])
+    check("tap Update it: the notice text no longer holds the email's amount either", "19.99" not in k.store.get(e2["id"])["payload"].get("text", "") and "1999" not in str(k.store.get(e2["id"])["payload"]), k.store.get(e2["id"])["payload"].get("text"))
     gone = subs.price_change(k, hint(amount="21.00"), clock[0])
     from hermes_muse.kernel import records
     records.forget(k, k.store.get(row["id"]), now=clock[0])

@@ -62,7 +62,7 @@ class FakeHost:
         self.memory = SimpleNamespace(stores=lambda: self.stores)
         self.owners = SimpleNamespace(status=lambda handle: {"state": self.owner.get(handle, "unknown")})
         self.config = SimpleNamespace(get=lambda: {})
-        self.logos = SimpleNamespace(fetch=lambda domain: {"error": "offline"})  # no network in tests; a part that needs icons replaces it
+        self.logos = SimpleNamespace(fetch=lambda domain, deadline=None: {"error": "offline"})  # no network in tests; a part that needs icons replaces it
 
     def now(self):
         return datetime.fromtimestamp(self.clock(), UTC)

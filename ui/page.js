@@ -1120,7 +1120,7 @@ const MUSE_FEATURES = [
   ['subscriptions', 'Subscriptions', 'Muse tracks subscriptions you tell it about or approve, and reminds you before renewals.'],
   // the server runs discovery only while subscriptions is on too, so its row is greyed while that is off
   ['subscription_discovery', 'Spot subscriptions in email', 'A renewal or receipt email becomes one “Want me to track it?” ask with the price for you to confirm.'],
-  ['logo_fetch', 'Fetch missing logos online', 'Muse asks each service\'s own website for its icon and keeps it on this device. Off = letter tiles.'],
+  ['logo_fetch', 'Fetch missing logos online', 'Muse asks each service\'s own website for its icon and keeps it on this device. Each of those websites sees a request from this device. Off = letter tiles.'],
   ['routines', 'Learn your routines', 'Offers once to repeat a reminder you keep setting by hand, or to use the hour you keep moving date-only reminders to.']];
 // A server field description ("true nudges you") as a row description ("Nudges you.").
 function museSwitchDesc(schema) {
