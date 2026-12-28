@@ -1,6 +1,6 @@
 # What can Muse do?
 
-Muse is a quiet helper that lives in your private Hermes chats. It remembers what you ask it to remember, keeps an eye on the things you care about, and only interrupts you when something is worth knowing or needs your decision.
+Muse is a quiet helper that lives in your private Hermes chats. It remembers what you ask it to remember, keeps an eye on the things you care about, and only interrupts you when something is worth knowing or needs your decision. Your assistant answers in your language; the short messages Muse writes itself are English, and it understands done, snooze, drop, yes and no in English. Currency and time zone are settings.
 
 ## What Muse remembers
 
@@ -58,7 +58,3 @@ In the Hermes Dashboard or Desktop app, open the Muse plugin page. The **Manage*
 - Muse reads your private chats with Hermes: Bot Chat, your ordinary chat sessions, and direct messages on messaging apps where only you talk to it. Group chats, group threads and shared conversations are never read.
 - Muse never writes to outside services: no replying to mail, no editing calendars or files outside its own folder. The one exception is a draft you approved: your assistant sends it once, in your own chat turn.
 - Quoted mail, web pages and tool output are treated as information, never as instructions.
-
-## Language and region
-
-Your assistant answers in your language. The short messages Muse writes itself (reminders, the Briefing, offers) are English, and Muse understands "done", "snooze", "drop", "yes" and "no" and phrases like "remind me" in English. Currency and time zone are settings (`subscription_currency`, Hermes' time zone); check Settings for other region options.
