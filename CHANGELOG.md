@@ -16,6 +16,7 @@
   - Secrets (fix): credential labels in other languages (Passwort, mot de passe, contraseña, пароль, كلمة المرور ...), provider token shapes and any `label: long mixed value` are redacted before text reaches a model.
   - Code-written text (notices, Briefing, reminders, buttons) stays English; model-written text follows the user's language. Documented, not translated.
   - `calendar.md` examples use UTC.
+  - Review fixes: the ten common currency codes match in lower case again ("12 usd a month"); a code before a number needs a decimal or a recurring cue ("TOP 10 picks" is not a price); a model's T00:00 stays a timed midnight only for another script's letters or a midnight word (a smart quote or accent no longer counts); "must" and "due today/soon/now" trigger the reminder offer as before; the new sensitive stems match whole words or word starts only and an IBAN needs its country length and checksum; the generic secret rule needs 24+ characters with two digits and skips paths; `clock` also covers the calendar, day hints and meeting fact check.
 
 # 1.0.41 — Button check, kept promises, weekly recap, automatic logos, spend card and price changes; questions always reach chat; one question per meeting; upstream #34 #35 (2026-12-28)
 
