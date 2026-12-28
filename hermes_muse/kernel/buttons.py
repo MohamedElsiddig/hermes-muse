@@ -1,6 +1,7 @@
 """Did the assistant use buttons? (1.0.41) After a user or delivery turn, count the turn's clarify / ask_to_act calls, and when it made none and its
 reply ends with a plain-words question that has clear answers ("X, Y, or Z?", "X or Y?", "Want me to ...?"), count a miss. Rows of meta `buttons` hold
-counts, the turn id and the notice ids the turn answered, never text. The next user turn is told once per miss, and the weekly digest gets the 7-day counts.
+counts, the turn id, the button tools that existed and the notice ids the turn answered, never text. A miss counts only when Hermes has a button
+tool registered (`available`; clarify, and ask_to_act from a plugin): with none, or when that cannot be read, nothing is counted or said. Any chat, platform or CLI. The next user turn is told once per miss, and the weekly digest gets the 7-day counts.
 shortcut: English wording only and conservative (an open question like "what time works?" is never a miss); widen the patterns if misses are not seen.
 """
 import re
@@ -9,8 +10,8 @@ from . import companion, recheck
 from .common import D
 
 META, WINDOW, MAX, BUTTONS = "buttons", 30 * D, 300, ("clarify", "ask_to_act")
-LINE = ("[Muse buttons] Your last reply asked a question with clear answers in plain words; next time use buttons: clarify here, "
-        "ask_to_act in a delivery turn.")
+HEAD = "[Muse buttons] Your last reply asked a question with clear answers in plain words; next time use buttons: "
+USE = {"clarify": "clarify here", "ask_to_act": "ask_to_act in a delivery turn"}  # worded for the tools this Hermes really has
 YES_NO = re.compile(r"(?:(?:so|ok|okay|also|and)[, ]+)?(?:want me to|shall i|should i|would you like me to|do you want me to)\b", re.I)
 WH = re.compile(r"\b(?:what|when|where|which|who|whom|whose|why|how)\b", re.I)
 OPEN_END = re.compile(r"(?:something|anything|else|otherwise|whatever|not)\b", re.I)
@@ -44,32 +45,45 @@ def button_calls(history):
                for m in rows[start:] if m.get("role") == "assistant" for c in m.get("tool_calls") or ())
 
 
+def available(k):
+    """The button tools this Hermes has registered (clarify is Hermes's own; ask_to_act comes from a plugin). Unreadable means none: no miss is
+    ever counted, and the user is never nagged for a tool that may not exist."""
+    info = getattr(k.adapter, "tool_info", None)
+    try:
+        return [t for t in BUTTONS if info and info.toolset(t)]
+    except Exception:
+        return []
+
+
 def record(k, response, history, turn_id, now):
-    """Count this turn: buttons used, or a plain-words question with clear answers. Nothing is written for any other turn."""
+    """Count this turn: buttons used, or a plain-words question with clear answers while a button tool existed. Nothing is written for any other turn."""
     used = button_calls(history)
-    plain = not used and clear_answers(last_question(response))
+    tools = available(k) if not used and clear_answers(last_question(response)) else []
+    plain = bool(tools)
     if not (used or plain):
         return
     rows = [m for m in history or [] if isinstance(m, dict)]
     last = next((m for m in reversed(rows) if m.get("role") == "user"), None)
     shown = companion._shown(k, last, now) if plain and last and companion._delivery(last) else []  # a delivery turn names the notices it showed
-    row = {"at": now, "turn": str(turn_id or "")[:40], "buttons": used, "plain": int(plain), **({"notice": [e["id"] for e in shown][:5]} if shown else {})}
+    row = {"at": now, "turn": str(turn_id or "")[:40], "buttons": used, "plain": int(plain), **({"tools": tools} if plain else {}), **({"notice": [e["id"] for e in shown][:5]} if shown else {})}
     with k.store.atomic(wait=recheck.HOOK_WAIT):
         k.store.set_meta(META, [*[r for r in k.store.meta(META) or [] if now - r["at"] < WINDOW], row][-MAX:])
 
 
 def line(k, now, room):
     """The one-time nudge for the plain-words misses of the last day, when `room` characters are left; marks them told only when it is shown."""
-    if len(LINE) >= room or not any(r["plain"] and not r.get("told") and now - r["at"] < D for r in k.store.meta(META) or []):
+    miss = lambda r: r["plain"] and not r.get("told") and now - r["at"] < D  # noqa: E731
+    if len(HEAD) + 60 >= room or not any(miss(r) for r in k.store.meta(META) or []):
         return None
     with k.store.atomic(wait=recheck.HOOK_WAIT):
-        rows, shown = k.store.meta(META) or [], False
+        rows = k.store.meta(META) or []
+        tools = [t for t in BUTTONS if any(miss(r) and t in r.get("tools", ()) for r in rows)]
         for r in rows:
-            if r["plain"] and not r.get("told") and now - r["at"] < D:
-                r["told"], shown = True, True
-        if shown:
+            if miss(r):
+                r["told"] = True
+        if tools:
             k.store.set_meta(META, rows)
-    return LINE if shown else None
+    return HEAD + ", ".join(USE[t] for t in tools) + "." if tools else None
 
 
 def week(store, now):

@@ -6,10 +6,11 @@ from kernel._common import *  # noqa: E402,F401,F403
 NOON = datetime(2026, 11, 5, 12, tzinfo=UTC).timestamp()  # a Thursday
 
 
-def _world(base, name, prefs=None):
+def _world(base, name, prefs=None, tools=None):
     (base / name).mkdir()
     host = FakeHost(lambda: NOON)
     host.caller = lambda session_id="", **kw: {"c": "cron", "g": "group", "a": "automation"}.get(session_id[0], "user")
+    host.tool_info = SimpleNamespace(toolset=lambda n: "x" if n in (tools if tools is not None else ("clarify", "ask_to_act")) else None)
     k = Kernel(make_home(base / name, {"ordinary_per_day": None, "daily_max": None, "min_gap_minutes": 0, **(prefs or {})}), adapter=host, clock=lambda: NOON)
     return k, host
 
@@ -58,6 +59,21 @@ def part_v0141_buttons(base):
     old_turn = [{"role": "user", "content": "before"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "c", "function": call}]},
                 {"role": "user", "content": "ok"}, {"role": "assistant", "content": asked}]
     check("1.0.41 buttons: a call from an earlier turn does not count", reply(asked, history=old_turn, turn="t3")[-1]["plain"] == 1, None)
+    for have, name in (((), "nb0"), (("clarify",), "nb1")):
+        kb, _ = _world(base, name, tools=have)
+        hb = hooks.Hooks(kb, clock=lambda: NOON)
+        hb.tick_soon = lambda: None
+        hb.quiet_wake = lambda *a: None
+        hb.post_turn(session_id="s1", user_message="ok", assistant_response=asked, turn_id="t1", conversation_history=[{"role": "user", "content": "ok"}])
+        line = (hb.pre_turn(session_id="s2", user_message="hello there", conversation_history=[]) or {}).get("context", "")
+        if have:
+            check("1.0.41 buttons: with only clarify the miss is counted and the nudge names clarify alone",
+                  len(kb.store.meta("buttons")) == 1 and "use buttons: clarify here." in line and "ask_to_act" not in line, line)
+        else:
+            check("1.0.41 buttons: no button tool available (no ask_to_act, no clarify) records no miss and says nothing",
+                  not kb.store.meta("buttons") and "[Muse buttons]" not in line, kb.store.meta("buttons"))
+    ka, _ = _world(base, "nb2", tools=("ask_to_act",))
+    check("1.0.41 buttons: an unreadable tool registry counts as none", (setattr(ka.adapter, "tool_info", None), buttons.available(ka))[1] == [], None)
     n = len(rows)
     reply(asked, session="c1")
     reply(asked, session="g1")
@@ -78,7 +94,7 @@ def part_v0141_buttons(base):
     check("1.0.41 buttons: the weekly counts are turns with buttons and turns in plain words", week == {"asked_with_buttons": 1, "plain_words": 4}, week)
     out = entry.weekly(k, NOON)
     check("1.0.41 buttons: the weekly digest input carries them (and the recap lists them)", out["buttons"] == week and out["recap"]["buttons_plain_words"] == 4, out.get("recap"))
-    check("1.0.41 buttons: the rows are bounded and expire", all(set(r) <= {"at", "turn", "buttons", "plain", "notice", "told"} for r in k.store.meta("buttons"))
+    check("1.0.41 buttons: the rows are bounded and expire", all(set(r) <= {"at", "turn", "buttons", "plain", "notice", "told", "tools"} for r in k.store.meta("buttons"))
           and not [r for r in k.store.meta("buttons") if NOON + 40 * D - r["at"] < buttons.WINDOW], None)
     return k
 
