@@ -1506,7 +1506,7 @@ def dynamic(base):
     t16_plus1 = datetime.fromtimestamp(T0 + 3600, t16.tz()).isoformat()
     t16_tom9_dt = (t16_local + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
     t16_tom9 = t16_tom9_dt.isoformat()
-    c_hint = t16_hooks.commitments_line([t16.store.get(c_done["id"])], T0, t16.tz())
+    c_hint = t16_hooks.commitments_line([t16.store.get(c_done["id"])], t16_seed_due + 60, t16.tz())  # due now: a later-today row is not asked about
     r_done = t16_call("commitment_update", {"id": c_done["id"], "state": "done"})
     r_drop = t16_call("commitment_update", {"id": c_drop["id"], "state": "dropped"})
     r_hour = t16_call("commitment_update", {"id": c_hour["id"], "due_at": t16_plus1})

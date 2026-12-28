@@ -20,7 +20,7 @@ def part_v0139_commitments_line(base):
     ask_at, later_at = both.index("ask once"), both.index("Later today, upcoming")  # the later rows come last, after the ask instruction
     check("1.0.39 live: an overdue row is asked about with buttons; the later row is listed apart and never asked",
           both.startswith(f'[Muse open commitments] {over["id"]} "Pay rent"') and ask_at < later_at and "Do not ask about these" in both[later_at:]
-          and "ask_to_act" in both[:later_at] and '["Done","Snooze 1 hour","Drop"]' in both and "plain text only if neither tool exists" in both
+          and "ask_to_act" in both[:later_at] and '["Done","Snooze 1 hour","Drop"]' in both and "ask one plain-text question only if neither tool exists" in both
           and f'{later["id"]} "Call the dentist"' in both[later_at:] and later["id"] not in both[:later_at], both)
     check("1.0.39 live: the ask line has the clarify choices and the ask_to_act fallback and stays short", '["Not now","Done","Snooze 1 hour","Snooze until tomorrow 9"]' in both
           and len(both) < 1900, len(both))
