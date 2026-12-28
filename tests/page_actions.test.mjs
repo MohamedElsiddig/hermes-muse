@@ -6031,6 +6031,47 @@ test('Calendar: a service with no bundled logo shows its fetched icon (decorativ
   page.unmount();
 });
 
+const SPEND = {days: 30, monthly_equivalent: [{currency: 'EUR', minor: 2998, text: 'EUR 29.98'}, {currency: 'USD', minor: 500, text: 'USD 5.00'}],
+  next: {items: [
+    {id: 's1@2026-12-28', ref: 's1', name: 'Netflix', date: '2026-12-28', price: 'EUR 17.99', logo: 'netflix'},
+    {id: 's9@2026-12-29', ref: 's9', name: 'Hulu', date: '2026-12-29', price: 'EUR 9.99', logo: null, logo_file: 'c4fc05d048d93c01.png'}],
+    totals: [{currency: 'EUR', minor: 2798, text: 'EUR 27.98'}, {currency: 'USD', minor: 0, text: 'USD 0.00'}]},
+  price_changes: [{ref: 's1', name: 'Netflix', tracked: 'EUR 17.99', email: 'EUR 19.99'}]};
+test('Calendar: the spend card shows the monthly equivalent in the saved currency, the next 30 days with their sum and logos, and price changes waiting for a tap', async () => {
+  const base = calApi();
+  const request = async (path, scope, options) => path === '/spend' ? SPEND : path.startsWith('/logos/') ? {type: 'image/png', data: 'AAAA'} : base.request(path, scope, options);
+  const page = mount(request, null);
+  let tree = await goTo(page, 'Calendar');
+  tree = await page.settle();
+  const card = nodes(tree).find(n => n.tag === 'section' && n.props['aria-labelledby'] === 'muse-cal-spend-h');
+  assert.ok(card, 'the card is there');
+  assert.match(text(card), /Subscription spend/);
+  assert.match(text(card), /€29\.98 \+ \$5\.00 a month/, 'the first currency is the profile\'s, others follow; nothing is hardcoded');
+  assert.match(text(card), /Next 30 days/);
+  assert.match(text(card), /€27\.98/, 'the sum of the next 30 days');
+  const rows = nodes(card).filter(n => n.props.className === 'muse-cal-spend-row');
+  assert.deepEqual(rows.map(r => text(nodes(r).find(n => n.props.className === 'muse-cal-t'))), ['Netflix', 'Hulu']);
+  assert.ok(nodes(card).some(n => n.props.className === 'muse-cal-tile logo'), 'a bundled logo');
+  assert.ok(nodes(card).some(n => n.props.className === 'muse-cal-tile pic'), 'a fetched icon');
+  assert.match(text(card), /Price changes/);
+  assert.match(text(card), /The email says €19\.99; you track €17\.99/);
+  assert.ok(!nodes(card).some(n => n.tag === 'button'), 'the card only reads: answering is on the notice');
+  page.unmount();
+});
+
+test('Calendar: no spend card when the server has nothing to show or does not know /spend', async () => {
+  const base = calApi();
+  for (const answer of [() => { throw new Error('404'); }, () => ({days: 30, monthly_equivalent: [{currency: 'USD', minor: 0, text: 'USD 0.00'}], next: {items: [], totals: []}, price_changes: []})]) {
+    const request = async (path, scope, options) => path === '/spend' ? answer() : base.request(path, scope, options);
+    const page = mount(request, null);
+    await goTo(page, 'Calendar');
+    const tree = await page.settle();
+    assert.ok(!nodes(tree).some(n => n.props['aria-labelledby'] === 'muse-cal-spend-h'));
+    assert.ok(calSection(tree), 'the calendar still renders');
+    page.unmount();
+  }
+});
+
 test('Calendar: filters keep email renewals under Reminders and Money for subscriptions; sort by amount and name', async () => {
   const {request} = calApi();
   const page = mount(request, null);

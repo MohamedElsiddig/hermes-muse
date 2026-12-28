@@ -497,6 +497,13 @@ button.muse-cal-cell:hover{background:var(--muse-hover)}
   box-shadow:0 16px 18px -10px rgba(0,0,0,.42),0 -3px 8px -4px rgba(0,0,0,.18),inset 0 -6px 10px -6px rgba(0,0,0,.18)}
 /* upcoming */
 .muse-cal-up{min-width:0}
+.muse-cal-right{min-width:0}
+.muse-cal-spend{margin:0 0 22px;padding:14px 14px 6px;border:1px solid var(--muse-border);border-radius:var(--muse-radius);background:var(--muse-card)}
+.muse-cal-spend h3{margin:0;font-size:1rem}
+.muse-cal-spend h4{margin:0;font-size:.85rem;font-weight:600;color:var(--muse-muted)}
+.muse-cal-spend-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px;padding:4px 0}
+.muse-cal-spend-row.change{grid-template-columns:minmax(0,1fr)}
+.muse-cal-spend .muse-sub{margin:4px 0 8px}
 .muse-cal-up-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 4px}
 .muse-cal-up-head h3{margin:0;font-size:1.25rem;font-weight:700}
 .muse-cal-sort{display:inline-flex;align-items:center;gap:4px;height:var(--muse-ctl);padding:0 6px;border:0;border-radius:var(--muse-radius);background:none;color:var(--cal-link);font-weight:600;font-size:.9rem;cursor:pointer}
@@ -1511,6 +1518,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const [calLogos, setCalLogos] = React.useState(null);
     const [calImgs, setCalImgs] = React.useState({});  // fetched service icons by file name: a data URL, or false once one failed to load
     const calAsked = React.useRef(new Set());
+    const [calSpend, setCalSpend] = React.useState(null);  // {identity, data}: GET /spend, the card above Upcoming
     const [calAct, setCalAct] = React.useState({pending: false, error: '', results: {}, confirm: ''});
     const [preview, setPreview] = React.useState(null);
     const previewToken = React.useRef(0);
@@ -1975,6 +1983,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
       const stale = () => calToken.current !== token || calMoveToken.current !== moves || manageActive.current !== captured || !scope.current();
       setCal(prev => prev && prev.identity === captured && prev.status === 'ready' ? prev : {identity: captured, status: 'loading', data: null, error: '', stage: null});
       try {
+        request('/spend', scope).then(v => { if (!stale() && v && v.next) setCalSpend({identity: captured, data: v}); }).catch(() => {});  // no card without it
         const data = museCalShape(await request('/calendar' + (month ? '?month=' + month : ''), scope));
         if (!stale()) setCal({identity: captured, status: 'ready', data, error: '', stage: null});
       } catch (e) {
@@ -2056,14 +2065,14 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     }, [tab, goalsView, scope.key, ready]);
     // The icons Muse fetched from the services' own sites (item.logo_file): asked once each as base64 JSON, so the same request and auth carry them.
     React.useEffect(() => {
-      const files = [...((cal && cal.data && cal.data.items) || []), ...((calSubs && calSubs.items) || [])].map(i => i.logo_file).filter(Boolean);
+      const files = [...((cal && cal.data && cal.data.items) || []), ...((calSubs && calSubs.items) || []), ...((calSpend && calSpend.data.next.items) || [])].map(i => i.logo_file).filter(Boolean);
       for (const file of new Set(files)) {
         if (calAsked.current.has(file) || !scope.current()) continue;
         calAsked.current.add(file);
         request('/logos/' + encodeURIComponent(file) + '?encoding=base64', scope)
           .then(v => { if (scope.current() && v && v.data) setCalImgs(p => ({...p, [file]: 'data:' + v.type + ';base64,' + v.data})); }).catch(() => {});  // no icon: letter tile
       }
-    }, [cal, calSubs]);
+    }, [cal, calSubs, calSpend]);
     // The month change, after the prototype: 0 roll-up (700 ms), 1 digit roll + label out (160 ms), 2 label in, 3 list scroll (from 1100 ms), then done.
     React.useEffect(() => {
       const st = cal && cal.stage, d = calDom.current;
@@ -2914,6 +2923,29 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
     const calIc = i => h('span', {className: 'muse-cal-ic'}, i.kind === 'subscription' || i.kind === 'renewal'
       ? [h('span', {key: 't'}, calTile(i.title, i.logo, i.color, i.kind === 'renewal', i.logo_file)), i.kind === 'renewal' && h('span', {key: 'm', className: 'muse-cal-mail'}, calIcon.mail())]
       : h('span', {className: 'muse-cal-round' + (i.overdue ? ' over' : '')}, calKindIcon(i)));
+    // The spend card: the monthly equivalent, the next 30 days of renewals with their sum, and price changes a mail showed (answered from the notice).
+    const calSpendCard = () => {
+      const sp = calSpend && calSpend.identity === manageIdentity ? calSpend.data : null, today = cal && cal.data && cal.data.today;
+      const items = sp && sp.next.items || [], changes = sp && sp.price_changes || [], total = sp && sp.monthly_equivalent && sp.monthly_equivalent[0];
+      if (!sp || !today || !(items.length || changes.length || total && total.minor)) return null;
+      const more = t => t.slice(1).filter(x => x.minor > 0).map(x => ' + ' + museMoney(x.text)).join('');
+      const shown = items.slice(0, 5), hidden = items.length - shown.length, days = sp.days || 30;
+      return h('section', {className: 'muse-cal-spend', 'aria-labelledby': 'muse-cal-spend-h'},
+        h('div', {className: 'muse-cal-sec', style: {marginTop: 0}}, h('h3', {id: 'muse-cal-spend-h'}, 'Subscription spend'),
+          total && h('span', {className: 'muse-cal-v'}, museMoney(total.text) + more(sp.monthly_equivalent) + ' a month')),
+        h('div', {className: 'muse-cal-sec'}, h('h4', null, 'Next ' + days + ' days'),
+          items.length > 0 && h('span', {className: 'muse-cal-v soft'}, museMoney(sp.next.totals[0].text) + more(sp.next.totals))),
+        items.length ? h('ul', {className: 'muse-cal-list', 'aria-label': 'Renewals in the next ' + days + ' days'}, ...shown.map(i =>
+          h('li', {key: i.id, className: 'muse-cal-spend-row'}, h('span', {className: 'muse-cal-ic'}, calTile(i.name, i.logo, null, false, i.logo_file)),
+            h('span', {style: {minWidth: 0}}, h('span', {className: 'muse-cal-t'}, i.name), h('span', {className: 'muse-cal-s'}, museCalWords(i.date, today))),
+            h('span', {className: 'muse-cal-v'}, museMoney(i.price)))))
+          : h('p', {className: 'muse-sub'}, 'No renewals in the next ' + days + ' days.'),
+        hidden > 0 && h('p', {className: 'muse-sub'}, '+' + hidden + ' more'),
+        changes.length > 0 && h('div', {className: 'muse-cal-sec'}, h('h4', null, 'Price changes')),
+        changes.length > 0 && h('ul', {className: 'muse-cal-list', 'aria-label': 'Price changes'}, ...changes.map(c => h('li', {key: c.ref, className: 'muse-cal-spend-row change'},
+          h('span', {style: {minWidth: 0, gridColumn: '1 / -1'}}, h('span', {className: 'muse-cal-t'}, c.name),
+            h('span', {className: 'muse-cal-s'}, 'The email says ' + museMoney(c.email) + '; you track ' + museMoney(c.tracked) + '. Answer on the notice.'))))));
+    };
     const calOpen = s => { if (cal && cal.stage) return; setCalAct(p => ({...p, error: '', confirm: ''})); setCalSheet(s); };
     const calSubsLive = () => calSubs && calSubs.identity === manageIdentity ? calSubs : null;
     const openSub = (id, back, prefill) => { if (id && !(calSubsLive() && calSubsLive().status === 'ready')) loadSubs(); calOpen({kind: 'form', id: id || '', prefill, back: back || null, form: null}); };
@@ -3184,7 +3216,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 },
                 onClickCapture: e => { const p = calSwipe.current; if (p && p.swiped && Date.now() - p.swiped < 400) { e.preventDefault(); e.stopPropagation(); } calSwipe.current = null; }},
                 calPage(data)))),
-          h('section', {className: 'muse-cal-up', 'aria-labelledby': 'muse-cal-up-h'},
+          h('div', {className: 'muse-cal-right'}, calSpendCard(), h('section', {className: 'muse-cal-up', 'aria-labelledby': 'muse-cal-up-h'},
             h('div', {className: 'muse-cal-up-head', onKeyDown: e => { if (e.key === 'Escape' && calUi.menu) { e.preventDefault(); closeMenu(); } }},
               h('h3', {id: 'muse-cal-up-h'}, 'Upcoming'),
               h('button', {type: 'button', className: 'muse-cal-sort', 'aria-haspopup': 'menu', 'aria-expanded': calUi.menu, ref: calRef('sort'),
@@ -3197,7 +3229,7 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
                 }},
                 ...MUSE_CAL_SORTS.map(([v, l]) => h('button', {key: v, type: 'button', role: 'menuitemradio', 'aria-checked': calUi.sort === v,
                   ref: calUi.sort === v ? focusRef('cal-sort:' + v) : undefined, onClick: () => { setCalUi(u => ({...u, sort: v})); closeMenu(); }}, l, calUi.sort === v && calIcon.tick())))),
-            h('div', {className: 'muse-cal-clip', ref: calRef('clip')}, list))),
+            h('div', {className: 'muse-cal-clip', ref: calRef('clip')}, list)))),
         h('dialog', {className: 'muse-cal-dlg' + (wide ? ' wide' : ''), ref: calRef('dlg'), 'aria-labelledby': 'muse-cal-dlg-title'}, s && [
           h('div', {key: 'head', className: 'muse-cal-dlg-head'}, h('h2', {id: 'muse-cal-dlg-title', tabIndex: -1}, title),
             h('button', {type: 'button', className: 'muse-btn text muse-cal-x', 'aria-label': 'Close', onClick: () => setCalSheet(null)}, calIcon.x())),

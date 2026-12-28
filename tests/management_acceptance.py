@@ -414,11 +414,21 @@ def calendar_part(base):
           img.status_code == 200 and img.content == png and img.headers["content-type"] == "image/png" and img.headers["x-content-type-options"] == "nosniff"
           and "private" in img.headers["cache-control"] and b64.json() == {"type": "image/png", "data": base64.b64encode(png).decode()}
           and missing_logo.status_code == 404 and odd.status_code == 404 and dotdot.status_code == 404, [img.status_code, missing_logo.status_code, odd.status_code, dotdot.status_code])
+    with patched(home=lambda selected_profile=None: home):
+        spend_r = client.get("/spend")
+    check("1.0.41 GET /spend: no-store, the monthly equivalent, the next 30 days with the tracked subscription and its sum, and no price changes",
+          spend_r.status_code == 200 and spend_r.headers["cache-control"] == "no-store" and spend_r.json()["days"] == 30
+          and [i["name"] for i in spend_r.json()["next"]["items"]] == ["Netflix"] and spend_r.json()["monthly_equivalent"][0]["text"] == "USD 15.99"
+          and spend_r.json()["price_changes"] == [], spend_r.text[:200])
     home_n = make_home(base, "profile-cal-nodb", {"start_hour": 0, "end_hour": 24})
     with patched(write_home=lambda: home_n, home=lambda selected_profile=None: home_n, authorize=lambda request: None):
         empty_cal, empty_list, post_nodb, state_nodb, forget_nodb = (client.get("/calendar", params={"month": month}), client.get("/subscriptions"),
                                                                      client.post("/subscriptions", json=body), client.post("/subscriptions/x/state", json={"state": "paused"}),
                                                                      client.post("/subscriptions/x/forget"))
+    with patched(home=lambda selected_profile=None: home_n):
+        spend_n = client.get("/spend")
+    check("1.0.41 GET /spend without state-v2.db: a zero card in the saved currency and no database created",
+          spend_n.status_code == 200 and spend_n.json()["next"]["items"] == [] and spend_n.json()["monthly_equivalent"][0]["minor"] == 0 and not (home_n / "muse" / "state-v2.db").exists(), spend_n.text[:200])
     check("1.0.4 calendar and subscriptions without state-v2.db: reads are 200 and empty, writes are 404, and no database is created",
           empty_cal.status_code == 200 and empty_cal.json()["empty"] is True and empty_cal.json()["items"] == [] and empty_cal.json()["totals"][0]["minor"] == 0
           and empty_list.json() == {"items": [], "summary": None} and post_nodb.status_code == 404 and state_nodb.status_code == 404 and forget_nodb.status_code == 404

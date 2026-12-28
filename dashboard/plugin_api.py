@@ -801,6 +801,12 @@ def calendar(month: str | None = None, selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).calendar, month), headers=NO_STORE)
 
 
+@router.get("/spend")
+def spend(selected_profile: str | None = None):
+    """The Calendar's spend card: monthly equivalent, renewals in the next 30 days with their sum, price changes waiting for a tap."""
+    return JSONResponse(read(_views.Views(home(selected_profile)).spend), headers=NO_STORE)
+
+
 @router.get("/subscriptions")
 def subscriptions_list(selected_profile: str | None = None):
     return JSONResponse(read(_views.Views(home(selected_profile)).subscriptions), headers=NO_STORE)
