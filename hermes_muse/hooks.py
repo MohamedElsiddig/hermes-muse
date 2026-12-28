@@ -155,7 +155,7 @@ def commitments_line(rows, now, tz, short=False):
                       f"profile time; Drop ends the series)")
         later = type(due) in (int, float) and due > now and not reminded_recent  # not due yet: informational, never asked about
         picked.append((p.get("due_at") is None, p.get("due_at") or 0, e["id"],
-                       f'{e["id"]} "{what}" {", ".join(parts)}{"" if short or later else series}', later))
+                       f'{e["id"]} "{what}" {", ".join(parts)}{"" if short else series}', later))
     if not picked:
         return None
     picked.sort(key=lambda item: item[:3])
@@ -174,7 +174,7 @@ def commitments_line(rows, now, tz, short=False):
             f'and apply the answer with muse_manage commitment_update: "Not now" or a cancelled clarify -> nothing; "Done" -> state="done"; '
             f'"Snooze 1 hour" -> due_at now + 1 hour in profile time; "Snooze until tomorrow 9" -> due_at tomorrow '
             f'09:00 profile time. If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
-            f'["Done","Snooze 1 hour","Drop"] and map the tap the same way; plain text only if neither tool exists. If the user already answered in their message, apply it directly '
+            f'["Done","Snooze 1 hour","Drop"] and map the tap the same way; ask one plain-text question only if neither tool exists. If the user already answered in their message, apply it directly '
             f'without clarify: "done" or "finished" -> state="done", "drop it" or "forget this reminder" -> '
             f'state="dropped", a new time -> due_at in profile time; use forget only when the user asks to delete '
             f'the record.' + (f" Later today, upcoming: {listing(upcoming)}. " + LATER if upcoming else ""))
@@ -209,8 +209,8 @@ def annual_date_line(rows, now, tz):
             f'choices ["Keep","Stop"] and apply the answer with muse_manage feedback kind="annual_date" with its id '
             f'and value="stop" for "Stop" ("Keep" or a cancelled clarify writes nothing; a plain-text keep also '
             f'writes nothing). If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
-            f'["Keep","Stop"]; plain text only if neither tool exists; if the user already answered in their message, apply it '
-            f'directly. Otherwise leave it: never ask about it unprompted.')
+            f'["Keep","Stop"]; ask one plain-text question only if neither tool exists; if the user already answered in their message, apply it '
+            f'directly without clarify. Otherwise leave it: never ask about it unprompted.')
 
 
 def receipt_of(tool, args, result):
