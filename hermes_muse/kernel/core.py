@@ -4,7 +4,7 @@ import time
 
 from ..host import resolve_home
 from .common import D
-from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, lookback, loops, meetings, notifier, packets, ponder, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
+from . import artifacts, bgmodel, assignments, brief, checkins, claims, commitments, companion, dated, dates, deck, detectors, editions, funnel, goals, intake, journal, learned, lookback, loops, meetings, notifier, packets, ponder, promises, recheck, retention, review, reviews, routines, runs, subscriptions, suggestions, touch, usage, wins
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -115,6 +115,7 @@ class Kernel:
         heavy("wins", lambda: wins.tick(self, now))
         step("reviews", lambda: reviews.tick(self, now))
         step("meetings", lambda: meetings.tick(self, now))
+        step("promise_notices", lambda: promises.due(self, now))  # before expire: a promise a little past its time is still raised
         step("promises", lambda: companion.expire(self, now))
         step("brief", lambda: brief.due(self, now))
         step("prep", lambda: checkins.prep_tick(self, now))
