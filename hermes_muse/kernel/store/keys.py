@@ -119,6 +119,16 @@ def touch_notice_key(page_hash, local_day):
     return f"touch:{page_hash}:{local_day}"
 
 
+def promise_id(text):
+    """The id of one of the assistant's own promises: a digest of its normalized sentence (a promise is meta, not an entity)."""
+    return hashlib.sha256(" ".join(str(text).lower().split()).encode()).hexdigest()[:16]
+
+
+def promise_notice_key(promise, due_at):
+    """The "Want me to do it now?" notice of a promise at its due time."""
+    return f"promise:{promise}:{int(due_at)}"
+
+
 def learned_notice_key(month):
     return f"learned:{month}"
 

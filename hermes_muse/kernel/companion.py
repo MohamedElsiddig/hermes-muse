@@ -1,7 +1,7 @@
 """The in-turn companion (K13-T27, decision D19), for the user's own ordinary turns only (hooks decides who that is).
 
 Before a turn: up to TOP open items the message touches, and, when the user plainly dismisses or praises the one
-heads-up this conversation just showed, that rating. After a turn: Muse's own plain promises, kept PROMISE_TTL in
+heads-up this conversation just showed, that rating. After a turn: Muse's own plain promises, kept timed.TTL in
 meta `bot_promises` as short redacted sentences (no new entity) and offered back the same way; any forget empties them.
 The user's promises and asks are intake's job (commitments, open loops), so they are not captured twice. Muse's own
 promises stay here and are not turned into open loops: a loop is the user's own words, forgotten with their message, and
@@ -14,12 +14,12 @@ import sqlite3
 
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, TAP, attachments, redact
-from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, recheck, style, subscriptions
+from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, promises as timed, recheck, style, subscriptions
 from .common import D, H, PACE, clip, one, preferences
 from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
-PROMISES, PROMISE_TTL, PROMISE_MAX, PER_TURN, META = 20, 3 * D, 200, 2, "bot_promises"
+PROMISES, PROMISE_MAX, PER_TURN, META = 20, 200, 2, timed.META
 RAISED_FOR, TITLE_MAX = 48 * H, 80
 CARD = re.compile(r"notice-[0-9a-f]{16}")
 DELIVERY = '[Cronjob "muse-deliver" output'  # how Hermes heads what our delivery job printed into Bot Chat
@@ -108,8 +108,7 @@ def _one(title):
     return " ".join(str(title or "").split())[:TITLE_MAX]
 
 
-def _kept(store, now):
-    return [p for p in store.meta(META) or [] if now - p["at"] < PROMISE_TTL]
+_kept = timed.kept
 
 
 def _plain(text, offerable):
@@ -128,7 +127,7 @@ def relevant(k, message, now, taken):
     rows = [{"ref": g["id"], "kind": "goal", "title": redact(str(g["title"] or ""))} for g in goals.open_list(k)]
     rows += [{"ref": c["id"], "kind": "commitment", "title": redact(c["what"])} for c in commitments.open_list(k)]
     rows += [{"ref": l["id"], "kind": "open loop", "title": redact(l["what"])} for l in loops.open_list(k)]
-    rows += [{"ref": "", "kind": "you said you would", "title": p["text"]} for p in _kept(k.store, now)]
+    rows += [{"ref": "", "kind": "you said you would", "title": p["text"]} for p in _kept(k.store, now) if p.get("state") not in ("kept", "dropped")]
     scored = sorted(((len(said & _words(r["title"])), n, r) for n, r in enumerate(rows)), key=lambda x: (-x[0], x[1]))
     if not scored or not scored[0][0]:
         return []  # the common turn: no file is read
@@ -615,6 +614,7 @@ def promises(text):
 
 # shortcut: a captured promise may echo text Muse had read (mail, a page); it is only ever quoted back as a one-line
 # title, so filter by source if that is not enough.
+TIME_WORDS = frozenset("today tonight tomorrow morning afternoon evening later hour hours days monday tuesday wednesday thursday friday saturday sunday".split())
 REPLYING = re.compile(r"\b(snooze|done|finished|drop (?:it|this)|forget (?:it|this)|postpone|reschedule)\b", re.I)
 
 
@@ -814,7 +814,29 @@ def offered(k, session_id, now):
     return {"ref": ref, "text": attachments(read["text"])[0], "image": bool(reminders.get(ref, {}).get("image"))}
 
 
+DONE_VERB = re.compile(r"\b(?:checked|drafted|looked|sent|found|confirmed|updated|prepared|followed up|got back|reviewed|finished)\b", re.I)  # shortcut: English only
+
+
+def settle(k, response, now):
+    """A pending timed promise is kept when the assistant's own later reply says it was done (a done-verb) and shares at least two of the promise's key
+    words: it will not come back as a question. Only the assistant's words count (the user asking about it settles nothing), and a promise with fewer than
+    two key words is never settled by words. Called before the turn's own promises are stored, so a promise never settles itself."""
+    if not DONE_VERB.search(str(response or "")):
+        return
+    said = _words(str(response))
+    with k.store.atomic(wait=recheck.HOOK_WAIT):
+        rows, changed = k.store.meta(META) or [], False
+        for p in rows:
+            key = _words(p["text"]) - TIME_WORDS
+            if timed.pending(p) and len(key) >= 2 and len(key & said) >= 2:
+                p["state"], changed = "kept", True
+        if changed:
+            k.store.set_meta(META, rows)
+
+
 def capture(k, response, message, now):
+    if any(timed.pending(p) for p in _kept(k.store, now)):
+        settle(k, response, now)
     said = promises(response)
     if not said or claims.sensitive(str(message or "")):
         return
@@ -823,8 +845,13 @@ def capture(k, response, message, now):
     if not said:
         return
     with k.store.atomic(wait=recheck.HOOK_WAIT):
-        kept = [p for p in _kept(k.store, now) if people.fold(p["text"]) not in {people.fold(s) for s in said}]
-        k.store.set_meta(META, [*kept, *({"at": now, "text": s} for s in said)][-PROMISES:])
+        old = {people.fold(p["text"]): p for p in _kept(k.store, now)}
+        same = {people.fold(s) for s in said}
+        # the same words again keep a live timed promise exactly as it was (its time is not pushed forward)
+        keep = [p for f, p in old.items() if f not in same or p.get("due") and p.get("state") in (None, "asked")]
+        tz = k.tz()
+        fresh = [timed.row(s, now, tz) for s in said if not (o := old.get(people.fold(s))) or not (o.get("due") and o.get("state") in (None, "asked"))]
+        k.store.set_meta(META, [*keep, *fresh][-PROMISES:])
 
 
 def expire(k, now):

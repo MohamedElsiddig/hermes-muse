@@ -1,5 +1,9 @@
 # Unreleased
 
+- Button check (feat): after a user or delivery turn, code counts replies that asked a question with two or three clear answers in plain words although the turn made no `clarify` / `ask_to_act` call (English, conservative; only when a button tool is registered in Hermes; counts and ids only, no text). The next user turn gets one `[Muse buttons]` line per miss, and the weekly digest input gets `buttons: {asked_with_buttons, plain_words}`.
+- The assistant keeps its promises (feat): an "I'll check … tomorrow" sentence that names a simple time (later today, tonight, tomorrow, on a weekday, in N hours/days) comes back at that time as a code notice (topic `muse-promise`) "Earlier I said I'd … Want me to do it now?" with taps `Do it now` · `Drop`; Do it now has the assistant do it read-only or as a draft. New `feedback` kind `promise` (useful = do it now, stop = drop). A promise a later turn already covered, or one over 12 hours late, never comes back; forget empties them.
+- Weekly "what Muse did for you" recap (feat): the weekly digest input gets `recap` (reminders delivered on time or late, drafts sent by tap, dates and renewals caught, briefs, offers accepted or declined, ratings, button counts) from Store rows only; the weekly note opens with one short sentence of it.
+
 # 1.0.40 — The silence rule covers Muse turns only, so your own cron jobs are summarized again (2026-12-28)
 
 - The user's own cron jobs are no longer silenced (fix): the `[SILENT]` rule in the system prompt and communication.md is scoped to `muse-…` turns only.

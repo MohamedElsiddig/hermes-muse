@@ -19,7 +19,7 @@ from . import fence_rules, health, install
 from .content_io import DomainError, Files, revision
 from .host import HOST_ERROR
 from .host.sessions import READ_MAX, UNRECOGNIZED, clean
-from .kernel import assignments, brief, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, records, research, reviews, subscriptions, suggestions, why
+from .kernel import assignments, brief, claims, commitments, companion, dated, fence, goals, intake, journal, notifier, packets, preferences as preferences_kernel, promises, records, research, reviews, subscriptions, suggestions, why
 from .kernel.common import one, preferences as read_preferences
 from .kernel.packets import enum, obj
 from .kernel.store import keys
@@ -171,8 +171,8 @@ MAIN = {  # action: (kind, summary, data schema)
                         notes=text(8000, "free-text body of PROACTIVE_PREFERENCES.md: coverage scope, topics to avoid, Feed brief"),
                         pause_jobs=BOOL,
                         reset_learning=BOOL)),
-    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question, or picks one of a notice\'s offers by choice (its exact label), which makes or moves that reminder; Not now settles the rest; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=review (id: a decision review's ref, decision:<hash>) with useful = still right, not_useful = revisit it in 30 days, stop = stop asking; kind=dated (a trip or renewal found in mail) with useful = handled, not_useful or stop = not relevant; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3).",
-                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting", "review", "dated", "focus"), id=ID,
+    "feedback": ("write", "The user's reaction to a notice, interest, idea, commitment, annual date, review finding, workflow opportunity, suggestion or open loop; for an open loop useful means it is done and stop drops it; stop ends an interest/idea, drops a commitment or removes an annual date and withdraws an unsent notice; useful accepts an opportunity or a suggestion (creating its commitment or goal) and not_useful or stop dismisses either; answered records their answer to a sent question, or picks one of a notice\'s offers by choice (its exact label), which makes or moves that reminder; Not now settles the rest; on a notice with a card, start returns what to prepare (once; prepare only), hide drops it, undo takes a hide back within 10 minutes, and send or edit act on a draft card (send releases the exact draft once, for the user's own agent turn to send); useful or stop on a meeting marks it important or not; kind=review (id: a decision review's ref, decision:<hash>) with useful = still right, not_useful = revisit it in 30 days, stop = stop asking; kind=dated (a trip or renewal found in mail) with useful = handled, not_useful or stop = not relevant; kind=focus (id: a candidate of this week's plan) with useful or stop adds it to or takes it off the week's focus (at most 3); kind=promise (id: the notice that asks, or the promise itself) with useful = do it now (the promise is kept; then do it, read-only or as a draft) and stop = drop it.",
+                 obj(["kind", "id", "value"], kind=enum("notice", "interest", "idea", "commitment", "annual_date", "finding", "opportunity", "suggestion", "open_loop", "meeting", "review", "dated", "focus", "promise"), id=ID,
                      value=enum("useful", "not_useful", "stop", "answered", "start", "hide", "undo", "send", "edit"), note=text(500),
                      choice=text(200, "answered: the option the user chose; one of the notice's options when it listed them"))),
     "commitment_update": ("write", "Change an open commitment for the user: done or dropped, or move its due time or wording, or set what to prepare and how it repeats. due_at is ISO 8601 (no offset: profile time); a new due_at clears the old reminder and withdraws its unsent notice. On a repeating one, done schedules the next occurrence, dropped ends the series, and due_at alone moves only this occurrence. prepare must be the user's own words (empty clears it); repeat none ends a repeat. A past or over-a-year due_at is refused: ask the user. Tell the user the result's `confirm` line, never an id.",
@@ -601,8 +601,10 @@ class Surface:
     def muse_manage_feedback(self, d, call):
         if d["kind"] == "focus":
             return brief.pick(self.k, d["id"], d["value"], self.now())
-        if d["kind"] in ("review", "dated") and d["value"] not in ("useful", "not_useful", "stop"):
+        if d["kind"] in ("review", "dated", "promise") and d["value"] not in ("useful", "not_useful", "stop"):
             raise bad("data.value", f"must be useful, not_useful or stop for kind={d['kind']}")
+        if d["kind"] == "promise":  # one of the assistant's own timed promises (meta, not an entity)
+            return promises.respond(self.k, d["id"], d["value"], self.now())
         if d["kind"] == "review":  # a decision review is a row of meta.reviews, not an entity
             return reviews.respond(self.k, d["id"], d["value"], self.now())
         return records.feedback(self.k, self.entity(d["kind"], d["id"]), d["value"], d.get("note"), now=self.now(), choice=d.get("choice"),

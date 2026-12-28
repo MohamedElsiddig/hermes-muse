@@ -56,14 +56,15 @@ INGEST_TOPIC = "muse-ingest"  # pushed events nobody reviewed (kernel.detectors)
 DONE_TOPIC = "goal-done"  # every suggested completion (kernel.goals)
 LEARNED_TOPIC = "muse-learned"  # the monthly "what I've learned" note (kernel.learned): private code text, blockable, never quieted by ratings
 WINS_TOPIC = "muse-wins"  # a quiet win (kernel.wins): code text, but it learns from ratings and is paced like a model notice
+PROMISE_TOPIC = "muse-promise"  # the assistant's own timed promise coming back as a question (kernel.promises): code text, blockable, never quieted by ratings
 MEETING_TOPIC = "meeting"  # meeting prep (patrol, model text) and the after-event note (code text): paced like a check-in, not a code topic
-CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, SUBSCRIPTIONS_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC, WINS_TOPIC, LEARNED_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
+CODE_TOPICS = (FADE_TOPIC, HEALTH_TOPIC, COMMITMENT_TOPIC, DATES_TOPIC, SUBSCRIPTIONS_TOPIC, BRIEF_TOPIC, COMMITMENT_SUGGESTION_TOPIC, RESEARCH_TOPIC, INGEST_TOPIC, LOOP_TOPIC, WINS_TOPIC, LEARNED_TOPIC, PROMISE_TOPIC)  # written and withdrawn by code; the patrol neither re-checks nor reuses them
 FEEDBACK_VALUES = ("useful", "not_useful", "stop")
 FEEDBACK_CAP = 100     # ratings kept per category in meta.notice_feedback
 LEARN_WINDOW = 30 * D  # ratings older than this expire from the learned counts
 TOPIC_CATEGORIES = {HEALTH_TOPIC: "health", FADE_TOPIC: "fade", BRIEF_TOPIC: "brief", DATES_TOPIC: "dates", SUBSCRIPTIONS_TOPIC: "subscription", COMMITMENT_TOPIC: "commitment", LOOP_TOPIC: "open_loop",
                     COMMITMENT_SUGGESTION_TOPIC: "commitment_suggestion", RESEARCH_TOPIC: "research", INGEST_TOPIC: "ingest", CHECKIN_TOPIC: "checkin",
-                    MEETING_TOPIC: "meeting", WINS_TOPIC: "win", LEARNED_TOPIC: "learned"}
+                    MEETING_TOPIC: "meeting", WINS_TOPIC: "win", LEARNED_TOPIC: "learned", PROMISE_TOPIC: "promise"}
 CODE_CATEGORIES = tuple(c for c in TOPIC_CATEGORIES.values() if c != "win")  # a win is code text, yet ratings quiet it
 MODEL_CATEGORIES = ("assignment", "goal", "feed", "lookback", "patrol")
 RESERVED_TOPICS = (*CODE_TOPICS, CHECKIN_TOPIC, MEETING_TOPIC)  # what a model-written notice may never use or supersede

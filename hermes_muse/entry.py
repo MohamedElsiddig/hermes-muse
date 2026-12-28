@@ -16,7 +16,7 @@ from . import health
 from .host import HostAdapter
 from .host.sessions import clean
 from .install import JOBS, migrating, owned, upgrade
-from .kernel import Kernel, assignments, goals, notifier, opportunities, replies, usage
+from .kernel import Kernel, assignments, buttons, goals, notifier, opportunities, recap, replies, usage
 from .kernel.common import D, preferences
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,9 +39,11 @@ def weekly(k, now):
         planned = preferences(k.home)["briefing_weekly"] is not None  # the plan day's Briefing already says what was done for them
     except ValueError:  # invalid preferences hold every notice anyway: the note is what it always was
         planned = False
+    asked = buttons.week(k.store, now)
     return {"health": health.summary(k.home), "last_7_days": week, "assignments": assignments.week(k.store, now - WEEK),
             "opportunities": opportunities.open_list(k.store, 5), **({"replies": owed} if (owed := replies.week(k, now)) else {}),
-            **({"plan_in_briefing": True} if planned else {})}
+            **({"plan_in_briefing": True} if planned else {}), **({"buttons": asked} if any(asked.values()) else {}),
+            **({"recap": done} if (done := recap.week(k, now)) else {})}
 
 
 def watch(k, key):

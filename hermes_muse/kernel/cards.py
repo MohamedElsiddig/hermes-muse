@@ -8,7 +8,7 @@ import time
 
 from ..content_io import DomainError
 from ..host.sessions import clean
-from . import commitments, deck, followups, goals, meetings, notifier, offers, records, reviews, subscriptions, suggestions
+from . import commitments, deck, followups, goals, meetings, notifier, offers, promises, records, reviews, subscriptions, suggestions
 from .store import keys
 
 NOTE_MAX = 2000
@@ -227,8 +227,13 @@ def _rule_routines(store, p, key, now):
     return ("routines", labels, [*labels, "Not now"]) if rows and len(rows) <= ROUTINES_MAX and len(labels) == len(rows) else None
 
 
+def _rule_promise(store, p, key, now):  # the assistant's own promise coming back; the row is the meta promise, there is no entity
+    ref = p.get("promise_id") if p.get("topic") == notifier.PROMISE_TOPIC else None
+    return ("promise", {"id": ref}, ["Do it now", "Drop"]) if ref and promises.open_row(store, ref, now) else None
+
+
 RULES = (_rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop, _rule_commitment, _rule_goal, _rule_assignment, _rule_research,
-         _rule_deck, _rule_decision, _rule_dated, _rule_routines)
+         _rule_deck, _rule_decision, _rule_dated, _rule_routines, _rule_promise)
 
 
 def taps(store, p, key="", now=None, k=None):
@@ -302,6 +307,10 @@ def _followup(verb, said):
     return call
 
 
+def _promise(value):
+    return lambda k, e, row, label, now: promises.respond(k, row["id"], value, now)["note"]
+
+
 def _start(k, e, row, label, now):
     got = deck.start(k, e["id"], now)
     return f"Start is taken. Now only prepare this, send and change nothing: {got['prompt']} ({got['policy']})"
@@ -351,6 +360,8 @@ HANDLERS = {
               "Not relevant": (_followup("drop", "the item is dropped"), "feedback kind=dated id={row} value=stop")},
     "routines": {"Not now": (_nothing, "write nothing"),
                  "*": (_followup("done", "the routine is accepted"), "feedback kind=suggestion id={row} value=useful")},
+    "promise": {"Do it now": (_promise("useful"), "feedback kind=promise id={row} value=useful, then do what you promised, read-only or as a draft"),
+                "Drop": (_promise("stop"), "feedback kind=promise id={row} value=stop")},
     "start": {"Start": (_start, "feedback kind=notice id={id} value=start, then only prepare what it returns"),
               "Hide": (_hide, "feedback kind=notice id={id} value=hide")},
 }

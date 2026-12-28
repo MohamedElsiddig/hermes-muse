@@ -114,6 +114,8 @@ from kernel.v0139 import part_v0139_commitments_line  # noqa: E402
 PARTS = (*PARTS, ("v0139_commitments_line", part_v0139_commitments_line))
 from kernel.appended_sections import part_appended_sections  # noqa: E402
 PARTS = (*PARTS, ("appended_sections", part_appended_sections))
+from kernel.v0141 import part_v0141_buttons, part_v0141_promises, part_v0141_recap  # noqa: E402
+PARTS = (*PARTS, ("v0141_buttons", part_v0141_buttons), ("v0141_promises", part_v0141_promises), ("v0141_recap", part_v0141_recap))
 
 
 def main(only=()):
