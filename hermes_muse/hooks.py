@@ -30,7 +30,7 @@ from .host import ingress
 from .host.cron import key_of
 from .host.sessions import TAP, job_of_task, memory_result, redact, run_of
 from .install import JOBS, migrating, owned
-from .kernel import cards, commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, subscriptions, suggestions, upkeep
+from .kernel import buttons, cards, commitments, companion, dates, deck, detectors, fence, intake, notifier, receipts, recheck, subscriptions, suggestions, upkeep
 from .kernel import usage as kernel_usage
 from .kernel.common import D, clip, local_day, one_line, preferences
 
@@ -412,7 +412,17 @@ class Hooks:
         lines += self.companion_hint(kwargs, now, lines, session_id)
         if not asking and not any(line.startswith("[Muse reply buttons]") for line in lines):  # last: the open question that has waited, in what room is left
             lines += self.open_ask_hint(kwargs, now, lines)
+        lines += self.buttons_hint(now, lines)
         return {"context": "\n".join(lines)} if lines else None
+
+    def buttons_hint(self, now, taken):
+        """The one-time nudge after a reply that asked a clear question in plain words (buttons.line); a failure costs only it."""
+        try:
+            line = buttons.line(self.k, now, companion.BUDGET - len("\n".join(taken)))
+            return [line] if line else []
+        except Exception as exc:
+            log.warning("Muse buttons nudge skipped: %s", type(exc).__name__)
+            return []
 
     def numbered_hint(self, turn, now):
         """What a whole-message numbered reply ("1 done, 2 snooze") to the last Follow-ups list did (companion.numbered); a failure costs only it."""
@@ -726,7 +736,15 @@ class Hooks:
         self._bridge()  # again: this turn may have switched native_ui on
         self.record_receipts()
         self.turn_end(session_id)
-        if self.closed or not session_id or self.k.adapter.caller(session_id=session_id, **kwargs) != "user":
+        who = self.k.adapter.caller(session_id=session_id, **kwargs) if session_id and not self.closed else None
+        if who not in ("user", "automation"):
+            return
+        try:  # a delivery turn in Bot Chat is `automation`: only the button count looks at it
+            if not migrating(self.k.home):
+                buttons.record(self.k, kwargs.get("assistant_response"), kwargs.get("conversation_history"), kwargs.get("turn_id"), self.clock())
+        except Exception as exc:
+            log.debug("Muse button count skipped: %s", type(exc).__name__)
+        if who != "user":
             return
         try:
             if not migrating(self.k.home):
