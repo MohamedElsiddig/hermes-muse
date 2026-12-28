@@ -610,6 +610,10 @@ def main():
             with mock.patch.object(host_sessions, "reader", side_effect=sqlite3.OperationalError("locked")):
                 assert route({**job, "deliver": "telegram:111"}) is None, "an unreadable host is not private and not a verdict"
         assert (("cron.scheduler_delivery", "_resolve_delivery_targets"),) in probe.host_imports(), "symbols probe must see it"
+        # the two header formats companion._delivery recognises (the wrapper text is Hermes', so a reword must fail here, not quietly)
+        import cron.scheduler_delivery as hermes_delivery
+        wrapper = open(hermes_delivery.__file__, encoding="utf-8").read()
+        assert '[Cronjob "{job_name}" output' in wrapper and '[Cron delivery: {_cron_display_name(job)}]' in wrapper, "delivery wrapper text changed"
         with closing(sqlite3.connect(home / "state.db")) as db:
             sql, args = activity_query(db, 0)
             columns = [column[0] for column in db.execute(sql, args).description]

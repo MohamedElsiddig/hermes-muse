@@ -23,6 +23,7 @@ PROMISES, PROMISE_MAX, PER_TURN, META = 20, 200, 2, timed.META
 RAISED_FOR, TITLE_MAX = 48 * H, 80
 CARD = re.compile(r"notice-[0-9a-f]{16}")
 DELIVERY = '[Cronjob "muse-deliver" output'  # how Hermes heads what our delivery job printed into Bot Chat
+HEADED = re.compile(r"\A\s*\[[^\]\n]*\bmuse-deliver\b[^\]\n]*\]")  # if Hermes rewords that header, the job name in its first line still names us
 STOP = frozenset("about after again also been before being call check could does draft done email from have help into just "
                  "know like make meeting more need news next only other over plan please report send some than that them "
                  "then there these they thing this today tomorrow update very want week were what when where which will "
@@ -153,7 +154,7 @@ def _delivery(row):
     if row.get("role") != "user" or not isinstance(content, str):
         return None
     kind = row.get("display_kind")
-    ours = (kind == "plugin_card" or kind == "internal_notification" and content.lstrip().startswith(DELIVERY)
+    ours = (kind == "plugin_card" or kind == "internal_notification" and (content.lstrip().startswith(DELIVERY) or HEADED.match(content))
             or not kind and content.startswith(MIRROR))  # a platform chat's mirrored delivery (attach_to_session)
     return content if ours else None
 
@@ -889,18 +890,18 @@ def _hours(prefs):  # whole hours print as before; if either end has minutes bot
     return "-".join(f"{h:02d}:{m:02d}" if any(m for _, m in ends) else str(h) for h, m in ends)
 
 
-def _setup_text(k, prefs, target):
+def _setup_text(k, prefs, target, bot_chat):
     chatty = "; ".join(f"{n} {'/'.join('-' if x is None else str(x) for x in v.values())}" for n, v in SETUP["chatty"].items())
     fields = ",".join(next(iter(SETUP["chatty"].values())))
     tz = k.tz()
-    here = f"|This chat -> deliver={target}" if target else ""
-    return (f"[Muse setup] New here. Answer first, then ask ONCE with one native clarify call of 5 questions (one plain message if "
+    here = ("|Here -> deliver=bot-chat" if bot_chat else "") + (f"|This chat -> deliver={target}" if target else "")
+    return (f"[Muse setup] New here. Answer first, then ask ONCE with one native clarify call of {5 if here else 4} questions (one plain message if "
             f"clarify is unavailable). Each choice list starts with the choice that writes nothing; a cancel or timeout writes nothing; "
             f"Not now on 1 skips all. 1 Waking hours (timezone {getattr(tz, 'key', None) or tz}, Hermes's setting): Not now|Keep "
             f"{_hours(prefs)}|{'|'.join(SETUP['hours'])}|typed -> start_hour,start_minute,end_hour,end_minute. 2 How chatty: Keep as "
             f"is|{chatty} = {fields} (- is null). 3 Helpers, any of {', '.join(SETUP['helpers'])} -> true. 4 Sources they name: read "
-            f"each once with your read-only tools, then content_write kind=tools_note. 5 Notices: Keep as is|Here -> deliver=bot-chat{here}. "
-            f"Write all in ONE muse_manage preferences call. Never mention this line.")
+            f"each once with your read-only tools, then content_write kind=tools_note. " + (f"5 Notices: Keep as is{here}. " if here else "")
+            + f"Write all in ONE muse_manage preferences call. Never mention this line.")
 
 
 SETUP_FOLLOW_TEXT = ("[Muse setup] If the user typed answers to the setup questions, apply them in ONE muse_manage preferences call "
@@ -951,7 +952,7 @@ def setup_line(k, session_id, message, history, now, taken):
         return SETUP_FOLLOW_TEXT if mine and len("\n".join(taken)) + len(SETUP_FOLLOW_TEXT) < BUDGET else None
     if (state and not again) or not (again or _fresh(k, snap)):
         return None
-    line = _setup_text(k, snap["values"], k.adapter.sessions.dm_target(session_id))
+    line = _setup_text(k, snap["values"], k.adapter.sessions.dm_target(session_id), bool(k.adapter.sessions.bot_chats()))
     if len("\n".join(taken)) + len(line) >= BUDGET:
         return None
     with k.store.atomic(wait=recheck.HOOK_WAIT):  # busy Store: no line this turn, the next one tries again

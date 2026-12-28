@@ -1989,7 +1989,7 @@ def part_setup(base):
         meta = k.store.meta("setup")
         check("v09 setup: a fresh profile's first user turn gets the one line (under 1000 chars) with the code's values, and meta.setup records it",
               line and len(line) < 1000 and "Quiet 1/240/2/5/2/1; Normal 3/180/3/-/3/2; Chatty 6/60/4/-/6/3" in line and "ONE muse_manage preferences call" in line
-              and "native clarify" in line and "bot-chat" in line and "This chat" not in line
+              and "native clarify" in line and "bot-chat" not in line and "4 questions" in line and "This chat" not in line  # no Bot Chat row here: Here is not offered
               and meta["state"] == "offered" and meta["session"] == "owner" and meta["revision"] == "absent", [line, meta])
         second = ctx("owner", "and one more thing")
         third = ctx("owner", "and another")
@@ -2042,7 +2042,7 @@ def part_setup(base):
         check("v09 setup: it fits beside other lines (the companion lines yield to it)", small and len(small) + 400 < companion.BUDGET, None)
         # long values still fit under 900 characters
         long = companion._setup_text(SimpleNamespace(tz=lambda: __import__("zoneinfo").ZoneInfo("America/Argentina/Buenos_Aires")),
-                                     {"start_hour": 10, "end_hour": 24}, "telegram:123456789012")
+                                     {"start_hour": 10, "end_hour": 24}, "telegram:123456789012", True)
         check("v09 setup: the longest plausible line stays under 1000 characters", len(long) < 1000, len(long))
     finally:
         os.environ.update(saved)
