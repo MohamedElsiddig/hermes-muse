@@ -119,6 +119,8 @@ PARTS = (*PARTS, ("v0141_buttons", part_v0141_buttons), ("v0141_promises", part_
 
 from kernel.v0141_subs import part_v0141_logos, part_v0141_price  # noqa: E402
 PARTS = (*PARTS, ("v0141_logos", part_v0141_logos), ("v0141_price", part_v0141_price))
+from kernel.v0141_meetings import part_v0141_meetings  # noqa: E402
+PARTS = (*PARTS, ("v0141_meetings", part_v0141_meetings))
 
 
 def main(only=()):
