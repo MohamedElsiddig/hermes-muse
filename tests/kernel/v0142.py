@@ -92,3 +92,4 @@ def part_v0142(base):
     check("1.0.42 prompt: system.md keeps the tap rule and the [SILENT] rule within 5000 bytes, with the HQ detail left to the skill",
           len(text.encode()) <= 4900 and "[Hermes HQ ask <id>: N]" in text and "never say it was dropped" in text
           and "at most 3 calls" not in text, len(text.encode()))
+    return k
