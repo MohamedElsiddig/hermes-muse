@@ -924,7 +924,7 @@ TEMPLATE_REVISIONS = (
     "6dd8ec6644709974cd448456abaf58821239f8066a24cc13bcd0fafb8df5f8ef",  # 1.0.20 (routines)
     "54b8b2f65e639208296ded1373e754ea4357ddde418d2cc0ca71b10ae385bcea",  # 1.0.22 (after-event question wording)
     "66ed0eebb6487253ddc1f96807b21d108f8214100bd417341b1119c3819da6c7",  # 1.0.41 (logo_fetch)
-    "9260435d54b48db85ad9615ff655ead72c476df25ec4c3eea7a4bb407604c2c3",  # 1.0.42 (work_days, clock)
+    "5249137e4d96a0591e24a6432417ef00c2e434ebd27d83a2bcea1b5bcc44e501",  # 1.0.42 (work_days, clock)
 )
 
 

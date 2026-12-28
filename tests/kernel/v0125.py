@@ -16,7 +16,7 @@ def part_v0125(base):
         clock[0] = T0
         (base / f"w{n[0]}").mkdir()
         host.rows = []
-        home = make_home(base / f"w{n[0]}", {"keep_in_touch": True, "clock": "12h", "start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None,
+        home = make_home(base / f"w{n[0]}", {"keep_in_touch": True, "start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None,
                                              "daily_max": None, "min_gap_minutes": 0, **(prefs or {})})
         k = Kernel(home, adapter=host, clock=lambda: clock[0])
         for rel, text, age in pages:

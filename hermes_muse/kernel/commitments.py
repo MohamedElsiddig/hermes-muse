@@ -466,7 +466,7 @@ def similar(k, what, due_at, timed, tz):
                  if _same(e["payload"].get("what")) == _same(what) and alike(e["payload"])), None)
 
 
-def confirm(p, tz, now, style="24h"):
+def confirm(p, tz, now, style=None):
     """A plain-words line for the user: what and when (with the year when it is not this one), never an id."""
     at = datetime.fromtimestamp(p["due_at"], tz) if p.get("due_at") is not None else None
     year = f" {at.year}" if at and at.year != datetime.fromtimestamp(now, tz).year else ""

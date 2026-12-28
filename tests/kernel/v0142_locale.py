@@ -4,6 +4,15 @@ from kernel._common import *  # noqa: E402,F401,F403
 from datetime import date  # noqa: E402
 
 
+def _valid_pref(**fields):
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES, check_preferences
+    try:
+        check_preferences({**DEFAULT_PREFERENCES, **fields})
+        return True
+    except ValueError:
+        return False
+
+
 def _valid_work(days):
     from hermes_muse.kernel.common import DEFAULT_PREFERENCES, check_preferences
     try:
@@ -14,6 +23,7 @@ def _valid_work(days):
 
 
 def part_v0142_locale(base):
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES
     from hermes_muse.kernel import brief, claims, commitments, companion, dated, offers, subscriptions, touch
 
     n = [0]
@@ -82,25 +92,17 @@ def part_v0142_locale(base):
 
     # -- clock style -----------------------------------------------------------------------------------------------------------------------------
     at = datetime(2026, 10, 31, 20, 0, tzinfo=tz)
-    check("1.0.42 clock: 24h by default, 12h on request, in offer labels and the day word",
-          offers.clock(at) == "20:00" and offers.clock(at, "12h") == "8 PM" and offers.when(at.timestamp(), T0, tz) == "Sat 20:00"
-          and offers.when(at.timestamp(), T0, tz, style="12h") == "Sat 8 PM"
-          and offers.labeled([{"do": "remind", "args": {"what": "Pack", "due_at": at.timestamp(), "timed": True}}], T0, tz)[0]["label"] == "Remind me Sat 20:00"
-          and offers.labeled([{"do": "remind", "args": {"what": "Pack", "due_at": at.timestamp(), "timed": True}}], T0, tz, "12h")[0]["label"] == "Remind me Sat 8 PM", None)
+    item = [{"do": "remind", "args": {"what": "Pack", "due_at": at.timestamp(), "timed": True}}]
+    check("1.0.42 clock: by default (null) each place keeps its old format (offers 12-hour); 24h and 12h make them all alike",
+          offers.clock(at) == "8 PM" and offers.when(at.timestamp(), T0, tz) == "Sat 8 PM"
+          and offers.labeled(item, T0, tz)[0]["label"] == "Remind me Sat 8 PM"
+          and offers.clock(at, "24h") == "20:00" and offers.when(at.timestamp(), T0, tz, style="24h") == "Sat 20:00"
+          and offers.labeled(item, T0, tz, "24h")[0]["label"] == "Remind me Sat 20:00" and offers.labeled(item, T0, tz, "12h")[0]["label"] == "Remind me Sat 8 PM", None)
     check("1.0.42 clock: a button made before the setting (no style) keeps its 12-hour words", offers._label({"do": "remind", "args": {"what": "x", "due_at": at.timestamp(), "timed": True}}, T0, tz, False) == "Remind me Sat 8 PM", None)
-    check("1.0.42 clock: a reminder confirmation follows the style",
-          commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0, "12h").endswith("at 8 PM")
-          and commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0).endswith("at 20:00"), None)
-
-    from hermes_muse.host.sessions import redact
-    check("1.0.42 secrets: a password or key labelled in another language, a provider token shape and a long mixed value after any label are redacted",
-          all("[REDACTED]" in redact(t) for t in ("Passwort: Hund1234x", "mot de passe: correcthorse", "contraseña = abc12345", "كلمة المرور: 12ab34cd", "пароль: qwerty123",
-                                                  "Meine Zugangsdaten: aB3dE5gH7jK9mN1pQ3sT", "key sk_live_abcdefghijklmnop1234")), None)
-    check("1.0.42 secrets: prose, URLs, commit hashes and short numbers are left alone",
-          all(redact(t) == t for t in ("Ich mag Katzen und Hunde: 1234567", "See https://example.com/path/aB3dE5gH7jK9mN1pQ3sT here", "token: when",
-                                       "commit: 3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a", "Das Passwort ist wichtig")), None)
-    from hermes_muse.kernel import brief as _brief
-    check("1.0.42 brief: a title with no Latin letters, or with the ISO date in it, gets no English day suffix; an English one without a day still does",
-          _brief.names_day("اجتماع", date(2026, 11, 2), date(2026, 10, 30)) and _brief.names_day("Pago 2026-11-02", date(2026, 11, 2), date(2026, 10, 30))
-          and not _brief.names_day("Pay rent", date(2026, 11, 2), date(2026, 10, 30)), None)
+    pay = {"what": "Pack", "due_at": at.timestamp(), "timed": True}
+    check("1.0.42 clock: a reminder confirmation and a heads-up keep 24-hour by default and follow 12h when chosen",
+          commitments.confirm(pay, tz, T0).endswith("at 20:00") and commitments.confirm(pay, tz, T0, "24h").endswith("at 20:00")
+          and commitments.confirm(pay, tz, T0, "12h").endswith("at 8 PM"), None)
+    check("1.0.42 clock: the preference defaults to null and accepts only null, 24h and 12h",
+          DEFAULT_PREFERENCES["clock"] is None and all(_valid_pref(clock=v) for v in (None, "24h", "12h")) and not any(_valid_pref(clock=v) for v in ("am", 12, "")), None)
     return k

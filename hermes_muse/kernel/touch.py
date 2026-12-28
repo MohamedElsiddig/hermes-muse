@@ -190,12 +190,12 @@ def _head(k, r):
     return head + (f" Something to open with: {clip(what, 150)}." if what else "")
 
 
-def _ask(tz, now, due, style="24h"):
+def _ask(tz, now, due, style=None):
     when, day = datetime.fromtimestamp(due, tz), (datetime.fromtimestamp(due, tz).date() - datetime.fromtimestamp(now, tz).date()).days
     return f" Want a reminder to reach out {'today' if day == 0 else 'tomorrow' if day == 1 else f'on {when:%A}'} at {offers.clock(when, style)}?"
 
 
-def _items(h, name, now, tz, due, style="24h"):
+def _items(h, name, now, tz, due, style=None):
     """The buttons of the note: the reminder (labelled by code), "We talked recently" (a Done), then Not now."""
     remind, none = offers.labeled([{"do": "remind", "args": {"what": f"Reach out to {name}", "due_at": due, "timed": True}}], now, tz, style)
     return [remind, {"label": TALKED, "do": "touch", "fixed": True, "args": {"page": h, "verb": "done"}}, none]

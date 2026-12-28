@@ -4040,8 +4040,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
               h('div', {className:'muse-group-head'}, h('h2', {id: 'muse-g-' + id + '-h', className:'muse-h2', tabIndex: -1}, title), help && h('span', {className:'muse-small'}, help)), ...kids);
             // language and region: both save right away (a switch-like choice, nothing to type)
             const regionCard = showRegion && h('section', {className:'muse-region', 'aria-label':'Language and region'}, h('div', {className:'muse-card'},
-              canEdit('clock') && setRow('clock', 'Clock', 'How Muse writes a time of day to you: 18:30 or 6:30 PM.',
-                seg('Clock style', [['24h', '24-hour'], ['12h', '12-hour']], museSavedValue(prefs, 'clock') || '24h', v => saveSettings({clock: v}), 'radio', disabled)),
+              canEdit('clock') && setRow('clock', 'Clock', 'How Muse writes a time of day to you: 18:30 or 6:30 PM. Default keeps each message in its usual style (offers in 12-hour, the rest 24-hour).',
+                seg('Clock style', [['', 'Default'], ['12h', '12-hour'], ['24h', '24-hour']], museSavedValue(prefs, 'clock') || '', v => saveSettings({clock: v === '' ? null : v}), 'radio', disabled)),
               canEdit('work_days') && (() => {
                 const work = Array.isArray(museSavedValue(prefs, 'work_days')) ? museSavedValue(prefs, 'work_days') : [0, 1, 2, 3, 4];
                 return setRow('work_days', 'Work days', 'Which days you work. Differs by country, e.g. Sun–Thu or Mon–Fri.',

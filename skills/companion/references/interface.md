@@ -112,7 +112,7 @@ Change proactive preferences; pause_jobs=true pauses every Muse job (after insta
 | `briefing_live` |  | boolean — true lets the check-in job read your live sources first and add what it found to the Briefing (one model run per Briefing); false keeps every Briefing code-only, with no model run |
 | `briefing_all_clear` |  | boolean — true also sends a short note when nothing needs you; false keeps quiet days silent |
 | `work_days` |  | array — which days you work, 0-6 with Monday 0 (default [0, 1, 2, 3, 4], Monday to Friday; [6, 0, 1, 2, 3] is Sunday to Thursday); weekdays Briefings and repeats use only these days and keep-in-touch offers land on the others |
-| `clock` |  | 24h / 12h — how Muse writes a time of day to you: 24h is 18:30, 12h is 6:30 PM (default 24h) |
+| `clock` |  | 24h / 12h — how Muse writes a time of day to you: 24h is 18:30, 12h is 6:30 PM; null (default) keeps each message in its usual style, mixed |
 | `briefing_weekly` |  | integer/null; 0–6 — weekday 0-6 (Monday is 0) for the weekly plan; null is off |
 | `checks` |  | array; of {name*, how*, hint, every_hours, above, below} — things the patrol reads on a schedule and compares with a limit (disk use, backup age); the patrol runs the read named by how, which must be one it is already allowed (a built-in, or a command or tool added in the Dashboard), and a reading past above or below reaches you as a notice; Muse never fixes anything |
 | `calendar_guard` |  | boolean — true adds a Calendar line to the evening Briefing (the morning one without an evening slot) naming tomorrow's overlapping meetings, long runs without a break and an important meeting with under 15 minutes to prepare; suggestions only, nothing in your calendar is changed (needs a calendar source) |

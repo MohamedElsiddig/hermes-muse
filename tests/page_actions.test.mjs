@@ -6573,9 +6573,9 @@ test('warning and success colors resolve on a host without --color-warning and -
 
 // 1.0.42: Language and region (clock style, weekend days), saved right away.
 test('Language and region: clock and work days save right away and at least one work day stays', async () => {
-  const schemas = {...briefingSchemas, clock: {type: 'string', enum: ['24h', '12h']}, work_days: {type: 'array', items: {type: 'integer', minimum: 0, maximum: 6}, minItems: 1, maxItems: 7}};
+  const schemas = {...briefingSchemas, clock: {type: ['string', 'null'], enum: ['24h', '12h']}, work_days: {type: 'array', items: {type: 'integer', minimum: 0, maximum: 6}, minItems: 1, maxItems: 7}};
   const puts = [];
-  let base = settingsFull({values: {...briefingValues, clock: '24h', work_days: [0, 1, 2, 3, 4]}, fields: schemas, writes: Object.keys(schemas)});
+  let base = settingsFull({values: {...briefingValues, clock: null, work_days: [0, 1, 2, 3, 4]}, fields: schemas, writes: Object.keys(schemas)});
   const request = async (path, scope, opts) => {
     if (path === '/preferences') { puts.push(opts.body); base = {...base, preferences: savedPrefs(base.preferences, opts.body, 'r' + (puts.length + 1))}; return {preferences: base.preferences}; }
     if (path === '/settings') return base;
@@ -6585,7 +6585,7 @@ test('Language and region: clock and work days save right away and at least one 
   const card = manageCardByLabel(tree, 'Language and region');
   assert.ok(card, 'the group renders');
   const radios = buttons(card).filter(b => b.props.role === 'radio');
-  assert.deepEqual(radios.map(text), ['24-hour', '12-hour']);
+  assert.deepEqual(radios.map(text), ['Default', '12-hour', '24-hour']);
   radios[1].props.onClick();
   await page.settle();
   const days = buttons(manageCardByLabel(await page.settle(), 'Language and region')).filter(b => b.props['aria-label'] && b.props['aria-pressed'] !== undefined);

@@ -29,7 +29,7 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "keep_in_touch": False, "decision_review": False, "renewals": False, "subscriptions": True, "subscription_discovery": True, "logo_fetch": True, "routines": True, "subscription_currency": "USD", "travel": False, "background_model": None, "background_provider": None,
                        "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
                        "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": [],
-                       "work_days": [0, 1, 2, 3, 4], "clock": "24h"}
+                       "work_days": [0, 1, 2, 3, 4], "clock": None}
 # The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
 LEGACY_BRIEFING = ("brief", "checkin_enabled", "checkin_time", "checkin_days", "midday_checkin", "midday_time", "evening_lookahead",
                    "evening_time", "checkin_all_clear")
@@ -66,7 +66,7 @@ def check_preferences(prefs):
              "keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "logo_fetch", "routines", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
              ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")),
-             ("clock", "24h", ("24h", "12h")))
+             ("clock", None, (None, "24h", "12h")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
     for n in ("start_minute", "end_minute"):
         ok[n] = type(prefs.get(n, 0)) is int and prefs.get(n, 0) in (0, 15, 30, 45)
@@ -116,16 +116,17 @@ def work_days(home):
 
 
 def clock_style(home):
-    """The profile's `clock` preference, "24h" when it cannot be read."""
+    """The profile's `clock` preference: None (as before 1.0.42, each place keeps its own format), "24h" or "12h"; None when it cannot be read."""
     try:
         return preferences(home)["clock"]
     except ValueError:
-        return "24h"
+        return None
 
 
-def clock_text(at, style="24h"):
-    """A time of day for the user: 18:30 (24h) or 6:30 PM (12h; 8 PM on the hour, 12 PM noon, 12 AM midnight). `at` is a datetime or time."""
-    if style == "12h":
+def clock_text(at, style=None, legacy="24h"):
+    """A time of day for the user: 18:30 (24h) or 6:30 PM (12h; 8 PM on the hour, 12 PM noon, 12 AM midnight). `style` None keeps
+    the format this place always had (`legacy`). `at` is a datetime or time."""
+    if (style or legacy) == "12h":
         return f"{at.hour % 12 or 12}{f':{at.minute:02d}' if at.minute else ''} {'AM' if at.hour < 12 else 'PM'}"
     return f"{at.hour:02d}:{at.minute:02d}"
 

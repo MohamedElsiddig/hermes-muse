@@ -17,7 +17,7 @@ def part_v0124(base):
         (base / f"w{n[0]}").mkdir()
         host = FakeHost(lambda: clock[0])
         home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
-                                             "min_gap_minutes": 0, "briefing": True, "briefing_live": False, "clock": "12h", **(prefs or {})})
+                                             "min_gap_minutes": 0, "briefing": True, "briefing_live": False, **(prefs or {})})
         return Kernel(home, adapter=host, clock=lambda: clock[0]), host
 
     def timed(k, count_, private=False, start=2):
@@ -214,11 +214,11 @@ def part_v0124(base):
     tz = UTC
     def item(what, at):
         return {"do": "remind", "args": {"what": what, "due_at": at, "timed": True}}
-    model = offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz, "12h")
-    pick = offers.labeled([item("Sort the boxes", T0 + 2 * H)], T0, tz, "12h")
+    model = offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz)
+    pick = offers.labeled([item("Sort the boxes", T0 + 2 * H)], T0, tz)
     both = offers.merge(T0, tz, model, pick)
-    same = offers.merge(T0, tz, model, offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz, "12h"))
-    full = offers.labeled([item("A one", T0 + 2 * H), item("B two", T0 + 3 * H), item("C three", T0 + 4 * H)], T0, tz, "12h")
+    same = offers.merge(T0, tz, model, offers.labeled([item("Pay the rent", T0 + 2 * H)], T0, tz))
+    full = offers.labeled([item("A one", T0 + 2 * H), item("B two", T0 + 3 * H), item("C three", T0 + 4 * H)], T0, tz)
     crowded = offers.merge(T0, tz, full, pick)
     check("1.0.24 merge: the same label with other args gets the subject on both; identical offers are one; a pick that would make a fourth button is left out",
           [i["label"] for i in both] == ["Pay the rent \u00b7 today 12 PM", "Sort the boxes \u00b7 today 12 PM", "Not now"]

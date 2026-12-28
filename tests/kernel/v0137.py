@@ -122,7 +122,7 @@ def part_v0137_taps(base):
 
     k, host = world()
     found = [{"do": "remind", "args": {"what": "Client call", "due_at": NOON + 3600, "timed": True}}]
-    off = delivered(k, host, text="Client call at 1 PM. Want a reminder?", upstream_id="gmail:message:o1", extra={"offers": True, "offer_items": offers.labeled(found, NOON, k.tz(), "12h")})
+    off = delivered(k, host, text="Client call at 1 PM. Want a reminder?", upstream_id="gmail:message:o1", extra={"offers": True, "offer_items": offers.labeled(found, NOON, k.tz())})
     check("1.0.37 row 1: the live offer labels (and Not now) are the Choices", choices(k, off) == ["Remind me today 1 PM", "Not now"], choices(k, off))
     line = tap(k, off, "Remind me today 1 PM")
     check("1.0.37 row 1: the tap goes through offers.take (the offer is recorded taken, a reminder made)",

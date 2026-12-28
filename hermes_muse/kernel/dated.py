@@ -97,7 +97,7 @@ def _when(day, today):
     return ("today" if gap == 0 else "tomorrow" if gap == 1 else f"in {gap} days") + f" ({day.strftime('%A')} {day.day} {day.strftime('%b')})"
 
 
-def _text(p, day, today, lead, tz, style="24h"):
+def _text(p, day, today, lead, tz, style=None):
     kind, title, at = p["type"], p["title"], datetime.fromtimestamp(p["at"], tz)
     if kind == "check_in_opens":
         return f"Check-in opens now: {title}. I never check in for you."
@@ -108,7 +108,7 @@ def _text(p, day, today, lead, tz, style="24h"):
     return f"{SAYS[kind]} {_when(day, today)}{clock}: {title}. {ENDING.get(kind, '')}".strip()[:notifier.TEXT_MAX]
 
 
-def _due(p, now, tz, style="24h"):
+def _due(p, now, tz, style=None):
     """[(lead name, text, extra, expires)] of the leads of this row that are due right now (none once missed)."""
     local, today = datetime.fromtimestamp(now, tz), datetime.fromtimestamp(now, tz).date()
     day, found = datetime.fromtimestamp(p["at"], tz).date(), []

@@ -38,13 +38,13 @@ def tomorrow(k, now):
     return local_boundary(datetime.combine(datetime.fromordinal(day), time(commitments.learned_hour(k) or 9)), k.tz()).timestamp()
 
 
-def clock(at, style="24h"):
+def clock(at, style=None):
     """A time of day in the user's `clock` style: 20:00, or 8 PM / 7:45 AM (12 PM is noon, 12 AM midnight)."""
-    return clock_text(at, style)
+    return clock_text(at, style, "12h")  # offers were always 12-hour
 
 
-def when(due, now, tz, *, plain=False, style="24h"):
-    """"tonight 20:00", "tomorrow 05:00", "Wed 18:00", "Mon 4 Jan 18:00" (12h: "tonight 8 PM"); `plain` leaves out "today"/"tonight" ("20:00")."""
+def when(due, now, tz, *, plain=False, style=None):
+    """"tonight 8 PM", "tomorrow 5 AM", "Wed 6 PM", "Mon 4 Jan 6 PM" (24h: "tonight 20:00"); `plain` leaves out "today"/"tonight" ("8 PM")."""
     at, here = datetime.fromtimestamp(due, tz), datetime.fromtimestamp(now, tz)
     days = (at.date() - here.date()).days
     day = ("" if plain else "tonight" if at.hour >= 18 else "today") if days <= 0 else "tomorrow" if days == 1 \
@@ -66,10 +66,10 @@ def _label(i, now, tz, named):
     return f"{_subject(a['what'])} · {at}"[:LABEL_MAX] if named else (f"Remind me {at}" if i["do"] == "remind" or a.get("was") is None else f"Move to {at}")[:LABEL_MAX]
 
 
-def labeled(found, now, tz, style="24h"):
+def labeled(found, now, tz, style=None):
     """`offer_items` for these checked offers (see `check`): labels made, a repeat dropped, at most MAX_OFFERS, then Not now.
     Two offers that would read alike get the subject in front ("Pack · tonight 8 PM"), so every label is its own."""
-    found = [{**i, "style": style} for i in found]
+    found = [{**i, "style": style or "12h"} for i in found]
     plain = [_label(i, now, tz, False) for i in found]
     out = {}
     for i, label in zip(found, plain):

@@ -118,7 +118,7 @@ def _own(k, in_person=True):
     return lambda p: bool(p.get("sensitive") and (p.get("in_person") or not in_person)) and ok(_words(p)) is True
 
 
-def _private(p, now, tz, style="24h"):
+def _private(p, now, tz, style=None):
     """The extra of a private appointment notice and its code offers: remind 1 hour / 30 minutes before the start (still ahead), worded
     without the title, each a private reminder."""
     what = f"Leave for your {offers.clock(datetime.fromtimestamp(p['start'], tz), style)} appointment"
@@ -285,7 +285,7 @@ def offered(k, packet_items, now):
                 packs.count(k, now)
 
 
-def _plain(p, now, tz, style="24h"):
+def _plain(p, now, tz, style=None):
     """The heads-up code writes when a pack cannot be used: the title, the day and the time."""
     start, today = datetime.fromtimestamp(p["start"], tz), datetime.fromtimestamp(now, tz).date()
     gap = (start.date() - today).days
