@@ -6477,8 +6477,7 @@ test('a goal shows the text of its progress notes, in the list and in its detail
   const list = api({goals: [{...goal, latest_progress: progress[1]}]});
   const page = mount(async path => path.startsWith('/goals/g1') ?
     {id: 'g1', kind: 'goal', body: '', metadata: {...goal, progress}, next_offset: null, complete: true} : list(path));
-  click(await page.settle(), 'Goals1');
-  let tree = await page.settle();
+  let tree = await goTo(page, 'Goals');
   assert.match(text(tree), /Latest: Draft waits for review/);
   nodes(tree).find(n => n.props.className === 'muse-row').props.onClick();
   await new Promise(resolve => setTimeout(resolve, 5));
