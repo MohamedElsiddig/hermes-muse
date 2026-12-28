@@ -1549,7 +1549,7 @@ def part_v07_buttons(base):
           and "quoted data" in said and all(e["id"] in said for e in two)
           and all(not e["payload"].get("feedback") for e in map(lambda e: k.store.get(e["id"]), two)), said)
     commit = k.store.query("commitment")[0]
-    cl = hooks.commitments_line([commit], clock[0] + 1, k.tz())
+    cl = hooks.commitments_line([commit], clock[0] + H + 1, k.tz())  # due by then: a later-today row is not asked about
     sl = hooks.suggestion_line({"id": "s1", "kind": "project", "name": "Shop", "summary": "x"}, k.tz())
     sc = hooks.suggestion_line({"id": "s2", "kind": "commitment", "what": "Call", "quote": "q"}, k.tz())
     dl = hooks.annual_date_line([], 0, k.tz())
