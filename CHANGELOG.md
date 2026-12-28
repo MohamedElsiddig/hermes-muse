@@ -1,5 +1,7 @@
 # Unreleased
 
+- Logos fetched from each service's own website (feat): a subscription Simple Icons does not carry (Amazon/Prime Video, OpenAI/ChatGPT, Microsoft 365, Adobe, Canva, LinkedIn, Disney+, Hulu, Slack, Xbox...) now gets its real icon instead of a letter tile, automatically. `data/domains.json` maps about 70 names to the service's own domain (same word-aware matcher as the bundled logos); the new tick step `logos` fetches at most 3 a tick from `https://<domain>/` only (icon links, `/apple-touch-icon.png`, `/favicon.ico`; never a third-party logo service), after resolving every name and refusing non-global addresses, with at most 3 checked redirects, 8 s timeouts, PNG/JPEG/WebP/ICO by magic bytes (no SVG or HTML), 256 KB and 32 px limits. Icons are cached under `muse/logos/` (refreshed after 30 days, failures retried after 1, 7, 30 days) and served by the read-only `GET /logos/{key}`; items carry `logo_file`. New preference `logo_fetch` (default on, Dashboard Settings "Fetch missing logos online"; off keeps letter tiles). The public-address check of the job fence moved to `host/net.py` and is shared. Reverses the 25 Dec "no outside fetch" for logos only; docs, README trademark line and help updated.
+
 # 1.0.40 — The silence rule covers Muse turns only, so your own cron jobs are summarized again (2026-12-28)
 
 - The user's own cron jobs are no longer silenced (fix): the `[SILENT]` rule in the system prompt and communication.md is scoped to `muse-…` turns only.
