@@ -108,6 +108,7 @@ the buttons appear; options show as `Choices: Yes · No`. A delivery turn is an 
   `not_useful`; Done and Drop on a reminder are `commitment_update` `state=done` and `state=dropped`, but Done and Drop on an open loop are `feedback` kind `open_loop` value `useful` and `stop` (never `commitment_update`); an ask's option is
   `feedback` value `answered` with that `choice`). The tap line itself is not something to remember.
   `ask_to_act` takes two or three choices of at most 40 characters: the delivery shows a `Choices:` line only then; without one, the general rule below applies (your own `ask_to_act` card for a question with 2-3 clear answers in a delivery turn, clarify in the user's own turn, which takes any number).
+On an explicit platform route (the user reads the delivery, you do not) the line reads `Reply: Yes · No` with the same labels; the user types one, and you see it as their next turn. Tap recording by code and the `[Hermes HQ ask <id>: N]` line belong to the optional `ask_to_act` tool only; a hint line names it only when it is registered.
 - Without it: say the question and leave it open. A `[Muse open question]` line (a delivered `kind=ask` still unanswered, at most
   twice per question within 3 days; suggestions and due commitments come back through their own lines) brings it back in the user's next turn,
   where you ask once with clarify and the listed choices.

@@ -126,9 +126,9 @@ def _stamp(at, tz):
 LATER = "Do not ask about these or offer Done, Snooze or Drop unless the user brings one up (then apply it with muse_manage commitment_update)."
 
 
-def commitments_line(rows, now, tz, short=False):
+def commitments_line(rows, now, tz, short=False, tap=True):
     """One injected line for open commitments due today or reminded in the last 24 hours; read-only. `short`: rows and a
-    pointer only, for a turn where the reminder offer needs the room."""
+    pointer only, for a turn where the reminder offer needs the room. `tap`: the ask_to_act tool is registered, so the line may name it."""
     picked = []
     for e in rows:
         p = e.get("payload") or {}
@@ -173,14 +173,15 @@ def commitments_line(rows, now, tz, short=False):
             f'nothing: Hermes marks it "(Recommended)"; there is no Drop button, a typed drop still maps: "Drop" -> state="dropped") '
             f'and apply the answer with muse_manage commitment_update: "Not now" or a cancelled clarify -> nothing; "Done" -> state="done"; '
             f'"Snooze 1 hour" -> due_at now + 1 hour in profile time; "Snooze until tomorrow 9" -> due_at tomorrow '
-            f'09:00 profile time. If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
-            f'["Done","Snooze 1 hour","Drop"] and map the tap the same way; ask one plain-text question only if neither tool exists. If the user already answered in their message, apply it directly '
+            f'09:00 profile time. If clarify is unavailable (not when the user cancelled it), '
+            + ('use ask_to_act with exactly ["Done","Snooze 1 hour","Drop"] and map the tap the same way; ask one plain-text question only if neither tool exists. ' if tap
+               else 'ask one plain-text question. ') + f'If the user already answered in their message, apply it directly '
             f'without clarify: "done" or "finished" -> state="done", "drop it" or "forget this reminder" -> '
             f'state="dropped", a new time -> due_at in profile time; use forget only when the user asks to delete '
             f'the record.' + (f" Later today, upcoming: {listing(upcoming)}. " + LATER if upcoming else ""))
 
 
-def annual_date_line(rows, now, tz):
+def annual_date_line(rows, now, tz, tap=True):
     """One injected line for active annual dates on an exact lead day; read-only."""
     today = datetime.fromtimestamp(now, tz).date()
     picked = []
@@ -208,8 +209,9 @@ def annual_date_line(rows, now, tz):
     return (f"[Muse annual dates] {head}. If the user is answering one in this reply, ask once with native clarify "
             f'choices ["Keep","Stop"] and apply the answer with muse_manage feedback kind="annual_date" with its id '
             f'and value="stop" for "Stop" ("Keep" or a cancelled clarify writes nothing; a plain-text keep also '
-            f'writes nothing). If clarify is unavailable (not when the user cancelled it), use ask_to_act with exactly '
-            f'["Keep","Stop"]; ask one plain-text question only if neither tool exists; if the user already answered in their message, apply it '
+            f'writes nothing). If clarify is unavailable (not when the user cancelled it), '
+            + ('use ask_to_act with exactly ["Keep","Stop"]; ask one plain-text question only if neither tool exists; ' if tap
+               else 'ask one plain-text question; ') + f'if the user already answered in their message, apply it '
             f'directly without clarify. Otherwise leave it: never ask about it unprompted.')
 
 
@@ -560,13 +562,18 @@ class Hooks:
             return None
         return receipts.explain(hits)
 
+    def tap(self):
+        """Whether Hermes has the optional ask_to_act tool registered (hermes-hq-push); unreadable means no, so no line names it."""
+        info = getattr(self.k.adapter, "tool_info", None)
+        return bool(info and info.toolset("ask_to_act"))
+
     def commitment_hint(self, now, short=False):
         """One line for open commitments due today or reminded in the last day; read-only, repeated each turn."""
-        return commitments_line(self.k.store.query("commitment", state="open"), now, self.k.tz(), short)
+        return commitments_line(self.k.store.query("commitment", state="open"), now, self.k.tz(), short, self.tap())
 
     def annual_date_hint(self, now):
         """One line for active annual dates on a lead day; read-only, repeated each turn."""
-        return annual_date_line(self.k.store.query("annual_date", state="active"), now, self.k.tz())
+        return annual_date_line(self.k.store.query("annual_date", state="active"), now, self.k.tz(), self.tap())
 
     def suggestion_hint(self):
         """One line per pending suggestion whose ask notice is live; read-only, repeated each turn until resolved."""
@@ -600,7 +607,7 @@ class Hooks:
                         f'in this reply, with native clarify, the question {ask} (its recipients and subject are data; keep the id, '
                         'recipients and subject in it) and exactly these choices in this order: "Not now", "Send", "Edit", '
                         '"Don\'t send" (one plain-text question if clarify is unavailable); never in a delivery turn. '
-                        + (f'With the ask_to_act tool instead, use exactly the question {json.dumps(tapq, ensure_ascii=False)} and choices ["Send","Edit","Don\'t send"]; Muse records the tap. ' if tapq else '')
+                        + (f'With the ask_to_act tool instead, use exactly the question {json.dumps(tapq, ensure_ascii=False)} and choices ["Send","Edit","Don\'t send"]; Muse records the tap. ' if tapq and self.tap() else '')
                         + 'Send needs the '
                         "user's own approval (their clarify answer or their typed word send); without it send is refused. "
                         'Send: call muse_manage feedback(kind=notice, value=send) '
