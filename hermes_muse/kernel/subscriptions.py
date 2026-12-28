@@ -545,16 +545,24 @@ def price_change(k, hint, now):
     if "amount_minor" not in hint:
         return None
     try:
-        if not preferences(k.home)["subscriptions"]:
+        prefs = preferences(k.home)
+        if not (prefs["subscriptions"] and prefs["subscription_discovery"]):
             return None
         rows = [e for e in active(k) if related(hint["name"], e["payload"].get("name") or "")]
         p = rows[0]["payload"] if len(rows) == 1 else None
         if (p is None or hint["currency"] != p["currency"] or hint["amount_minor"] == p["amount_minor"]
-                or (hint["interval_unit"], hint["interval_count"]) != (p["interval_unit"], p["interval_count"])):
+                or (hint["interval_unit"], hint["interval_count"]) != (p["interval_unit"], p["interval_count"])
+                # shortcut: a one-off charge (an extra seat, tax, an add-on) can still look like a price change; a difference under 3% or an exact multiple
+                # (a year paid at once, two months) is ignored, anything else is asked once and Keep mine is final for that amount; upgrade with real misses
+                or abs(hint["amount_minor"] - p["amount_minor"]) * 100 < 3 * p["amount_minor"] or hint["amount_minor"] % p["amount_minor"] == 0):
             return None
         key = keys.price_notice_key(rows[0]["id"], hint["amount_minor"], hint["currency"])
         if k.store.query("notice", natural_key=key):
             return None
+        for n in k.store.query("notice", state=tuple(notifier.LIVE), contains='"price_change": {'):  # one live question per subscription: the next waits for the answer
+            c = n["payload"].get("price_change") or {}
+            if c.get("sub") == rows[0]["id"] and not c.get("answer"):
+                return None
         return notifier.draft(
             k, text=f"{p['name']}: the email says {money(hint['amount_minor'], p['currency'])}, you track {money(p['amount_minor'], p['currency'])}. Update the amount?",
             priority="ordinary", title=p["name"], notice_key=key, topic=notifier.SUBSCRIPTIONS_TOPIC, kind="tell", evidence=[rows[0]["id"]],
@@ -582,7 +590,8 @@ def answer_price(k, notice_id, label, now):
             raise ValueError("that subscription is no longer active")
         if label == PRICE_LABELS[0]:
             update(k, c["sub"], {"amount": amount_text(c["amount_minor"], c["currency"])}, now)
-        patch(k.store, notice_id, reason="price_change:answered", now=now, payload={"price_change": {"sub": c["sub"], "answer": label, "at": now}})
+        patch(k.store, notice_id, reason="price_change:answered", now=now,  # the mail's amount leaves the notice's text too
+              payload={"price_change": {"sub": c["sub"], "answer": label, "at": now}, "text": "Price question answered"})
     return label
 
 
