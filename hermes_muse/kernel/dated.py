@@ -12,7 +12,7 @@ import re
 from datetime import datetime
 
 from . import candidates, meetings, notifier, subscriptions
-from .common import D, H, MONEY_CODE, MONEY_SYMBOL, one, patch, preferences
+from .common import D, H, MONEY_CODE, MONEY_SYMBOL, clock_style, clock_text, one, patch, preferences
 from .store import keys
 
 # dated.type by the switch that keeps it
@@ -97,28 +97,28 @@ def _when(day, today):
     return ("today" if gap == 0 else "tomorrow" if gap == 1 else f"in {gap} days") + f" ({day.strftime('%A')} {day.day} {day.strftime('%b')})"
 
 
-def _text(p, day, today, lead, tz):
+def _text(p, day, today, lead, tz, style="24h"):
     kind, title, at = p["type"], p["title"], datetime.fromtimestamp(p["at"], tz)
     if kind == "check_in_opens":
         return f"Check-in opens now: {title}. I never check in for you."
     if lead is None:  # the exact-time reminder of a departure
         return f"Departure in 3 hours: {title}. {ENDING['departure']}"
     # shortcut: a departure at exactly local midnight is taken as date-only and says no time; one that really leaves at 00:00 loses it, upgrade when `dated` keeps a has-time flag
-    clock = f" at {at.strftime('%H:%M')}" if kind == "departure" and (at.hour or at.minute) else ""
+    clock = f" at {clock_text(at, style)}" if kind == "departure" and (at.hour or at.minute) else ""
     return f"{SAYS[kind]} {_when(day, today)}{clock}: {title}. {ENDING.get(kind, '')}".strip()[:notifier.TEXT_MAX]
 
 
-def _due(p, now, tz):
+def _due(p, now, tz, style="24h"):
     """[(lead name, text, extra, expires)] of the leads of this row that are due right now (none once missed)."""
     local, today = datetime.fromtimestamp(now, tz), datetime.fromtimestamp(now, tz).date()
     day, found = datetime.fromtimestamp(p["at"], tz).date(), []
     for days, hour in LEADS[p["type"]]:
         if (day - today).days == days and (hour is None or local.hour >= hour):
             midnight = datetime.combine(today, datetime.min.time(), tz).timestamp() + D  # a day lead is of its own day only
-            found.append((f"{days}d", _text(p, day, today, days, tz), {}, midnight))
+            found.append((f"{days}d", _text(p, day, today, days, tz, style), {}, midnight))
     fire = p["at"] + TIMED[p["type"]] if p["type"] in TIMED else None
     if fire is not None and fire <= now < fire + GRACE:
-        found.append(("t", _text(p, day, today, None, tz), {"on_time": True}, fire + GRACE))
+        found.append(("t", _text(p, day, today, None, tz, style), {"on_time": True}, fire + GRACE))
     return found
 
 
@@ -162,7 +162,7 @@ def tick(k, now):
         return 0
     handled, tz = _settle(k, now), k.tz()
     for row in _rows(k, now, log=True):
-        for name, text, extra, expires in _due(row["payload"], now, tz):
+        for name, text, extra, expires in _due(row["payload"], now, tz, clock_style(k.home)):
             key = keys.dated_notice_key(row["id"], f"{name}:{int(row['payload']['at'])}")
             with k.store.atomic():
                 if k.store.get(row["id"])["state"] != "upcoming" or one(k.store, "notice", key) is not None:

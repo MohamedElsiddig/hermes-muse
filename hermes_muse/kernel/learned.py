@@ -18,7 +18,7 @@ from datetime import datetime
 
 from ..host.sessions import redact
 from . import candidates, claims, commitments, notifier, offers, ops, packs, routines, style
-from .common import D, one_line, preferences
+from .common import D, clock_style, one_line, preferences
 from .store import keys
 
 META, SEEN = "learned", "learned_seen"
@@ -48,9 +48,10 @@ def _hour(k, now):
     meta = k.store.meta("reminder_hour") or {}
     if meta.get("hour") is None:
         return []
-    at = offers.clock(datetime(2000, 1, 1, meta["hour"]))
+    style = clock_style(k.home)
+    at = offers.clock(datetime(2000, 1, 1, meta["hour"]), style)
     return [_belief(f"hour:{meta['hour']}", meta.get("at") or 0, f"Reminders without a time suit you best at {at}.", at, "reminders",
-                    f"Got it, reminders without a time go back to {offers.clock(datetime(2000, 1, 1, routines.DEFAULT_HOUR))}.")]
+                    f"Got it, reminders without a time go back to {offers.clock(datetime(2000, 1, 1, routines.DEFAULT_HOUR), style)}.")]
 
 
 def _routines(k, now, fit):

@@ -406,7 +406,7 @@ def started(k, prefs, now):
     for day in (local.date() - timedelta(days=1), local.date()):
         for name in enabled(prefs):
             target = day + timedelta(days=1) if name == "evening" else day  # the night before an active day
-            if prefs["briefing_days"] == "weekdays" and target.weekday() > 4:
+            if prefs["briefing_days"] == "weekdays" and target.weekday() not in prefs["work_days"]:
                 continue
             clock = prefs[SLOTS[name][0]]
             if clock is None:

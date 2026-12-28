@@ -17,7 +17,7 @@ from datetime import datetime, time, timedelta
 
 from ..host.sessions import redact
 from . import calendar_view, claims, commitments, dated, goals, meetings, notifier, offers, pacing
-from .common import D, H, local_midnight, patch
+from .common import D, H, clock_style, clock_text, local_midnight, patch
 
 log = logging.getLogger(__name__)
 ROWS, CHARS, TITLE, HINTS = 30, 4000, 80, 5
@@ -313,7 +313,7 @@ def light_pick(k, now):
             if not title:
                 continue
             items = [{"do": "move" if kind == "commitment" else "remind", "args": {"what": title, "due_at": at, "timed": True, **({"commitment": e["id"], "was": None} if kind == "commitment" else {})}}] if at else []
-            items = offers.labeled(items, now, tz)[:-1] if items else []
+            items = offers.labeled(items, now, tz, clock_style(k.home))[:-1] if items else []
             line = f'Quiet day today. "{title}" has been waiting {days} days.' + (" Want to get it done today?" if at else "")
             return {"line": line, "items": [*items, offers.NONE], "ref": e["id"]}
     return None

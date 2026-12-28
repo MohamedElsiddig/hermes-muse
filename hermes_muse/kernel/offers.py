@@ -12,7 +12,7 @@ from datetime import datetime, time
 from ..calendar import local_boundary
 from ..content_io import DomainError
 from . import claims, commitments
-from .common import patch
+from .common import clock_text, patch
 
 ACTIONS = ("remind", "move")
 MAX_OFFERS = 3  # a card holds 4 buttons, Not now being one
@@ -38,18 +38,18 @@ def tomorrow(k, now):
     return local_boundary(datetime.combine(datetime.fromordinal(day), time(commitments.learned_hour(k) or 9)), k.tz()).timestamp()
 
 
-def clock(at):
-    """12-hour time: 8 PM, 7:45 AM, 12 PM (noon), 12 AM (midnight)."""
-    return f"{at.hour % 12 or 12}{f':{at.minute:02d}' if at.minute else ''} {'AM' if at.hour < 12 else 'PM'}"
+def clock(at, style="24h"):
+    """A time of day in the user's `clock` style: 20:00, or 8 PM / 7:45 AM (12 PM is noon, 12 AM midnight)."""
+    return clock_text(at, style)
 
 
-def when(due, now, tz, *, plain=False):
-    """"tonight 8 PM", "tomorrow 5 AM", "Wed 6 PM", "Mon 4 Jan 6 PM"; `plain` leaves out "today"/"tonight" ("8 PM")."""
+def when(due, now, tz, *, plain=False, style="24h"):
+    """"tonight 20:00", "tomorrow 05:00", "Wed 18:00", "Mon 4 Jan 18:00" (12h: "tonight 8 PM"); `plain` leaves out "today"/"tonight" ("20:00")."""
     at, here = datetime.fromtimestamp(due, tz), datetime.fromtimestamp(now, tz)
     days = (at.date() - here.date()).days
     day = ("" if plain else "tonight" if at.hour >= 18 else "today") if days <= 0 else "tomorrow" if days == 1 \
         else f"{at:%a}" if days < 7 else f"{at:%a} {at.day} {at:%b}"
-    return f"{day} {clock(at)}".strip()
+    return f"{day} {clock(at, style)}".strip()
 
 
 def _subject(what):
@@ -61,13 +61,15 @@ def _subject(what):
 def _label(i, now, tz, named):
     a = i["args"]
     same_day = i["do"] == "move" and a.get("was") is not None and datetime.fromtimestamp(a["was"], tz).date() == datetime.fromtimestamp(a["due_at"], tz).date()
-    at = clock(datetime.fromtimestamp(a["due_at"], tz)) if same_day else when(a["due_at"], now, tz)
+    style = i.get("style", "12h")  # an item made before the clock setting was written in 12 hours
+    at = clock(datetime.fromtimestamp(a["due_at"], tz), style) if same_day else when(a["due_at"], now, tz, style=style)
     return f"{_subject(a['what'])} · {at}"[:LABEL_MAX] if named else (f"Remind me {at}" if i["do"] == "remind" or a.get("was") is None else f"Move to {at}")[:LABEL_MAX]
 
 
-def labeled(found, now, tz):
+def labeled(found, now, tz, style="24h"):
     """`offer_items` for these checked offers (see `check`): labels made, a repeat dropped, at most MAX_OFFERS, then Not now.
     Two offers that would read alike get the subject in front ("Pack · tonight 8 PM"), so every label is its own."""
+    found = [{**i, "style": style} for i in found]
     plain = [_label(i, now, tz, False) for i in found]
     out = {}
     for i, label in zip(found, plain):
@@ -172,12 +174,12 @@ def note(p, now, tz):
         if t["result"] == "none" or t["result"] == "skipped" and items[t["label"]].get("fixed"):
             continue
         if t["result"] == "skipped":
-            out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True)}." if items[t["label"]]["do"] == "remind"
+            out.append(f"Okay, no reminder {when(a['due_at'], t['at'], tz, plain=True, style=items[t['label']].get('style', '12h'))}." if items[t["label"]]["do"] == "remind"
                        else "Okay, leaving that reminder where it is.")
         elif t["result"] in said:
-            out.append(said[t["result"]].format(when(t.get("due_at") or a["due_at"], t["at"], tz, plain=True)))
+            out.append(said[t["result"]].format(when(t.get("due_at") or a["due_at"], t["at"], tz, plain=True, style=items[t["label"]].get("style", "12h"))))
     done = {t["label"] for t in p.get("taken") or ()}
-    out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz))} reminder." for l, i in items.items()
+    out += [f"Too late for the {clock(datetime.fromtimestamp(i['args']['due_at'], tz), i.get('style', '12h'))} reminder." for l, i in items.items()
             if i["do"] not in ANSWERS and l not in done and not i.get("fixed") and i["args"]["due_at"] <= now]
     return "\n".join(out) or None
 

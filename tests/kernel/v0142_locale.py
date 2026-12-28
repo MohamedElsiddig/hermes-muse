@@ -3,8 +3,17 @@ clock style, secrets in other languages). Synthetic data; times relative to the 
 from kernel._common import *  # noqa: E402,F401,F403
 
 
+def _valid_work(days):
+    from hermes_muse.kernel.common import DEFAULT_PREFERENCES, check_preferences
+    try:
+        check_preferences({**DEFAULT_PREFERENCES, "work_days": days})
+        return True
+    except ValueError:
+        return False
+
+
 def part_v0142_locale(base):
-    from hermes_muse.kernel import claims, commitments, companion, dated, subscriptions
+    from hermes_muse.kernel import brief, claims, commitments, companion, dated, offers, subscriptions, touch
 
     n = [0]
     clock = [T0]
@@ -45,4 +54,38 @@ def part_v0142_locale(base):
     check("1.0.42 other languages: the English reminder, goal-done and promise heuristics stay quiet (Italian \"due\" is two), English still triggers",
           not any(companion.TIME_HINT.search(t) or companion.FINISHED.search(t) or companion.PROMISE.search(t) for t in samples)
           and all(companion.TIME_HINT.search(t) for t in ("the form is due on the 14th", "rent is due tomorrow", "it's due 5 Jan", "we need to talk tonight")), None)
+
+    # -- work days: a Sunday-to-Thursday week (Friday and Saturday off) ------------------------------------------------------------------------------
+    k2, _ = world({"work_days": [6, 0, 1, 2, 3], "briefing": True, "briefing_days": "weekdays", "clock": "12h"})
+    tz = k2.tz()
+    fri = datetime(2026, 10, 30, 12, tzinfo=tz)  # a Friday
+    names = lambda t: [n for n, *_ in brief.started(k2, preferences(k2.home), t)]
+    from hermes_muse.kernel.common import preferences, work_days
+    check("1.0.42 work days: a weekdays Briefing is skipped on a Friday and Saturday off, sent on Sunday", work_days(k2.home) == (6, 0, 1, 2, 3)
+          and not names(fri.timestamp()) and not names((fri + timedelta(days=1)).timestamp()) and names((fri + timedelta(days=2)).timestamp()), None)
+    one_rep = commitments.extras({"repeat": "weekdays"}, datetime(2026, 10, 28, 9, tzinfo=tz).timestamp(), tz, work_days(k2.home))["repeat"]  # a Wednesday
+    nxt = lambda after: datetime.fromtimestamp(commitments.next_due(datetime(2026, 10, 28, 9, tzinfo=tz).timestamp(), one_rep, after, tz), tz)
+    check("1.0.42 work days: an every-weekday repeat goes Thursday, then skips Friday and Saturday to Sunday; the default week still skips Saturday and Sunday",
+          nxt(datetime(2026, 10, 28, 10, tzinfo=tz).timestamp()).weekday() == 3 and nxt(datetime(2026, 10, 29, 10, tzinfo=tz).timestamp()).weekday() == 6
+          and "work" not in commitments.extras({"repeat": "weekdays"}, datetime(2026, 10, 28, 9, tzinfo=tz).timestamp(), tz)["repeat"]
+          and datetime.fromtimestamp(commitments.next_due(datetime(2026, 10, 30, 9, tzinfo=tz).timestamp(), {"every": "weekdays", "at": "09:00"},
+                                                          datetime(2026, 10, 30, 10, tzinfo=tz).timestamp(), tz), tz).weekday() == 0, None)
+    check("1.0.42 work days: keep-in-touch offers land on a day off (Friday here), and every day worked still gives a time",
+          datetime.fromtimestamp(touch.reach_at(k2, datetime(2026, 10, 27, 12, tzinfo=tz).timestamp(), None), tz).weekday() == 4, None)
+    k3, _ = world({"work_days": [0, 1, 2, 3, 4, 5, 6]})
+    check("1.0.42 work days: with seven work days an offer is still made", touch.reach_at(k3, T0, None) > T0, None)
+    bad = [h for h in ([], [0, 0], [7], ["1"]) if _valid_work(h)]
+    check("1.0.42 work days: none, a repeat, out of range or a string is refused", not bad, bad)
+
+    # -- clock style -----------------------------------------------------------------------------------------------------------------------------
+    at = datetime(2026, 10, 31, 20, 0, tzinfo=tz)
+    check("1.0.42 clock: 24h by default, 12h on request, in offer labels and the day word",
+          offers.clock(at) == "20:00" and offers.clock(at, "12h") == "8 PM" and offers.when(at.timestamp(), T0, tz) == "Sat 20:00"
+          and offers.when(at.timestamp(), T0, tz, style="12h") == "Sat 8 PM"
+          and offers.labeled([{"do": "remind", "args": {"what": "Pack", "due_at": at.timestamp(), "timed": True}}], T0, tz)[0]["label"] == "Remind me Sat 20:00"
+          and offers.labeled([{"do": "remind", "args": {"what": "Pack", "due_at": at.timestamp(), "timed": True}}], T0, tz, "12h")[0]["label"] == "Remind me Sat 8 PM", None)
+    check("1.0.42 clock: a button made before the setting (no style) keeps its 12-hour words", offers._label({"do": "remind", "args": {"what": "x", "due_at": at.timestamp(), "timed": True}}, T0, tz, False) == "Remind me Sat 8 PM", None)
+    check("1.0.42 clock: a reminder confirmation follows the style",
+          commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0, "12h").endswith("at 8 PM")
+          and commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0).endswith("at 20:00"), None)
     return k

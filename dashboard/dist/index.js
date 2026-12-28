@@ -1179,7 +1179,8 @@ const MUSE_ADVANCED_FIELDS = [...MUSE_ADVANCED, ...MUSE_ADVANCED_MODES, ...MUSE_
 const MUSE_BRIEFING_DRAFTS = ['briefing_time', 'briefing_midday', 'briefing_evening', 'briefing_days', 'briefing_weekly'];  // saved with the Briefing button
 const MUSE_BRIEFING_FIELDS = ['briefing', ...MUSE_BRIEFING_DRAFTS, 'briefing_live', 'briefing_all_clear', 'calendar_guard'];
 // Saved apart from the How much button (switches right away, the Briefing with its own button).
-const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS, ...MUSE_ADVANCED_FIELDS];
+const MUSE_REGION_FIELDS = ['clock', 'work_days'];  // their own card, saved right away
+const MUSE_SWITCH_FIELDS = ['brief', 'timed_reminders_quiet_hours', ...MUSE_REGION_FIELDS, ...MUSE_FEATURES.map(f => f[0]), ...MUSE_BRIEFING_FIELDS, ...MUSE_ADVANCED_FIELDS];
 const MUSE_FENCE_FIELDS = ['fence', 'fence_allow', 'fence_jobs', 'fence_commands', 'fence_tools', 'fence_web_jobs'];
 // fence_hq is optional (only a Muse with the HQ device family has it), so it is not required to show the card.
 // checks (F11) name a read the patrol already has, so they are edited and saved with the permissions.
@@ -3397,7 +3398,8 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
           const fenceCatalog = data.fence && Array.isArray(data.fence.builtins) && Array.isArray(data.fence.jobs) && data.fence.rules ? data.fence : null;
           const showFence = Boolean(fenceCatalog) && MUSE_FENCE_FIELDS.every(name => writes.includes(name) && fieldSchemas[name]);
           const featureRows = MUSE_FEATURES.filter(f => writes.includes(f[0]) && fieldSchemas[f[0]]);
-          if (showBriefing || showBrief || showTimed || showDelivery || showFence || featureRows.length) {
+          const showRegion = canEdit('clock') || canEdit('work_days');
+          if (showBriefing || showBrief || showTimed || showDelivery || showFence || featureRows.length || showRegion) {
             const brief = !!(prefs.values && prefs.values.brief === true);
             const disabled = Boolean(settingsCurrent.saving || settingsCurrent.stale);
             const descId = 'muse-brief-desc';
@@ -4059,10 +4061,24 @@ function makeMusePage(React, useScope, request, draft, profileAdmin, download) {
             }
             const group = (id, title, help, ...kids) => h('section', {key: id, id: 'muse-g-' + id, className:'muse-group', 'aria-labelledby': 'muse-g-' + id + '-h'},
               h('div', {className:'muse-group-head'}, h('h2', {id: 'muse-g-' + id + '-h', className:'muse-h2', tabIndex: -1}, title), help && h('span', {className:'muse-small'}, help)), ...kids);
+            // language and region: both save right away (a switch-like choice, nothing to type)
+            const regionCard = showRegion && h('section', {className:'muse-region', 'aria-label':'Language and region'}, h('div', {className:'muse-card'},
+              canEdit('clock') && setRow('clock', 'Clock', 'How Muse writes a time of day to you: 18:30 or 6:30 PM.',
+                seg('Clock style', [['24h', '24-hour'], ['12h', '12-hour']], museSavedValue(prefs, 'clock') || '24h', v => saveSettings({clock: v}), 'radio', disabled)),
+              canEdit('work_days') && (() => {
+                const work = Array.isArray(museSavedValue(prefs, 'work_days')) ? museSavedValue(prefs, 'work_days') : [0, 1, 2, 3, 4];
+                return setRow('work_days', 'Work days', 'Which days you work. Differs by country, e.g. Sun–Thu or Mon–Fri.',
+                  h('div', {className:'muse-seg', role:'group', 'aria-label':'Work days'},
+                    ...MUSE_WEEKDAYS.map((d, i) => {
+                      const on = work.includes(i), next = (on ? work.filter(x => x !== i) : [...work, i]).sort((a, b) => a - b);
+                      return h('button', {key: d, type:'button', 'aria-pressed': on, 'aria-label': d, disabled: disabled || next.length < 1, onClick: () => saveSettings({work_days: next})}, d.slice(0, 3));
+                    })));
+              })()));
             const groups = [
               (hoursNode || briefCard || timedCard) && ['when', 'When Muse reaches you', '', h('div', {key:'c', className:'muse-card'}, hoursNode, briefCard, timedCard)],
               briefingCard && ['briefing', 'Briefing', 'Switches save right away', briefingCard],
               deliveryCard && ['much', 'How much', '', deliveryCard],
+              regionCard && ['region', 'Language and region', 'Saves right away', regionCard],
               featureRows.length > 0 && ['own', 'What Muse does on its own', 'Switches save right away', h('div', {key:'c', className:'muse-card'}, featuresCard)],
               advancedCard && ['advanced', 'Advanced', '', advancedCard],
               fenceCard && ['access', 'What background jobs may use', '', fenceCard],

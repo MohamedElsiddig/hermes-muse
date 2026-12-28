@@ -28,7 +28,8 @@ DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_
                        "runway": False, "drafts": False, "interactive": True, "fence_hq": False,
                        "keep_in_touch": False, "decision_review": False, "renewals": False, "subscriptions": True, "subscription_discovery": True, "logo_fetch": True, "routines": True, "subscription_currency": "USD", "travel": False, "background_model": None, "background_provider": None,
                        "briefing": False, "briefing_time": None, "briefing_midday": None, "briefing_evening": None, "briefing_days": "daily",
-                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": []}
+                       "briefing_live": True, "briefing_all_clear": False, "briefing_weekly": None, "calendar_guard": False, "checks": [],
+                       "work_days": [0, 1, 2, 3, 4], "clock": "24h"}
 # The nine keys the Briefing replaced (v0.9.9). They stay valid in old files and are read as aliases; the first write of a briefing* key drops them.
 LEGACY_BRIEFING = ("brief", "checkin_enabled", "checkin_time", "checkin_days", "midday_checkin", "midday_time", "evening_lookahead",
                    "evening_time", "checkin_all_clear")
@@ -64,7 +65,8 @@ def check_preferences(prefs):
              "meeting_prep", "meeting_capture", "reply_debt", "runway", "drafts", "interactive", "fence_hq",
              "keep_in_touch", "decision_review", "renewals", "subscriptions", "subscription_discovery", "logo_fetch", "routines", "travel", "briefing", "briefing_live", "briefing_all_clear", "calendar_guard")
     modes = (("recheck", "off", ("off", "shadow", "on")), ("edition_editor", "off", ("off", "shadow", "on")),
-             ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")))
+             ("checkin_days", "daily", ("daily", "weekdays")), ("briefing_days", "daily", ("daily", "weekdays")),
+             ("clock", "24h", ("24h", "12h")))
     ok = {k: type(prefs[k]) is int and low <= prefs[k] <= high for k, low, high in ranges}
     for n in ("start_minute", "end_minute"):
         ok[n] = type(prefs.get(n, 0)) is int and prefs.get(n, 0) in (0, 15, 30, 45)
@@ -79,6 +81,8 @@ def check_preferences(prefs):
     ok.update({n: prefs.get(n) is None or isinstance(prefs[n], str) and bool(CLOCK.fullmatch(prefs[n]))
                for n in ("briefing_time", "briefing_midday", "briefing_evening")})
     ok["subscription_currency"] = isinstance(prefs.get("subscription_currency"), str) and bool(re.fullmatch(r"[A-Z]{3}", prefs["subscription_currency"]))
+    days = prefs.get("work_days", DEFAULT_PREFERENCES["work_days"])  # Monday is 0; at least one, so "weekdays" always has a day
+    ok["work_days"] = isinstance(days, list) and 1 <= len(days) == len(set(days)) and all(type(d) is int and 0 <= d <= 6 for d in days)
     ok["briefing_weekly"] = prefs.get("briefing_weekly") is None or type(prefs["briefing_weekly"]) is int and 0 <= prefs["briefing_weekly"] <= 6
     ok["token_daily_max"] = (prefs.get("token_daily_max") is None
                              or type(prefs["token_daily_max"]) is int and 0 <= prefs["token_daily_max"] <= 10_000_000)
@@ -101,6 +105,29 @@ def check_preferences(prefs):
                 raise ValueError(f"{name} {clock} is outside the waking window "
                                  f"{start // 60:02d}:{start % 60:02d} to {end // 60:02d}:{end % 60:02d}; move the time or the window")
     return prefs
+
+
+def work_days(home):
+    """The profile's working days as a tuple of weekday numbers (Monday is 0): the `work_days` preference, Monday to Friday when it cannot be read."""
+    try:
+        return tuple(preferences(home)["work_days"])
+    except ValueError:
+        return tuple(DEFAULT_PREFERENCES["work_days"])
+
+
+def clock_style(home):
+    """The profile's `clock` preference, "24h" when it cannot be read."""
+    try:
+        return preferences(home)["clock"]
+    except ValueError:
+        return "24h"
+
+
+def clock_text(at, style="24h"):
+    """A time of day for the user: 18:30 (24h) or 6:30 PM (12h; 8 PM on the hour, 12 PM noon, 12 AM midnight). `at` is a datetime or time."""
+    if style == "12h":
+        return f"{at.hour % 12 or 12}{f':{at.minute:02d}' if at.minute else ''} {'AM' if at.hour < 12 else 'PM'}"
+    return f"{at.hour:02d}:{at.minute:02d}"
 
 
 def window(prefs):

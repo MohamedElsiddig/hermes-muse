@@ -29,7 +29,7 @@ from datetime import datetime, time, timedelta
 from ..calendar import local_boundary
 from ..host.sessions import redact
 from . import brief, candidates, claims, commitments, companion, day as daymod, followups, intake, notifier, offers, packs, recheck, routes
-from .common import D, H, clip, local_day, patch, preferences
+from .common import D, H, clip, clock_style, local_day, patch, preferences
 from .store import keys
 
 log = logging.getLogger(__name__)
@@ -411,7 +411,7 @@ def submit(k, i, r, now):
                 else brief.compose(slot, day, lines or ([] if found else [quiet]), found or ([] if lines else tail_lines(k, sources, now)), datetime.fromtimestamp(now, k.tz()))
             cites = [f["ref"] for f in findings if f.get("ref")]
             rules = {h["rule"]: sorted(set(h["refs"]) & set(cites)) for h in context.get("hints") or () if set(h["refs"]) & set(cites)}
-            found_offers = offers.merge(now, k.tz(), offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz()) if verdict == "send" else [],
+            found_offers = offers.merge(now, k.tz(), offers.labeled([f["offer"] for f in findings if f.get("offer")], now, k.tz(), clock_style(k.home)) if verdict == "send" else [],
                                        *(p["items"] for p in picks or ()))
             out = write(k, key, slot, now, text, refs, asked=asked, expires=now + NOW_LIFE if asked else None, cited=cites,
                         offers=bool(findings and slot in DAY_SLOTS or found_offers), hint_rules=rules, offer_items=found_offers)
@@ -748,7 +748,7 @@ def prepared(k, i, r, now):
                 "text": text[:notifier.TEXT_MAX], "prepared": True, "prep": {**prep, "state": "done"},
                 **({"pack": pack["kind"]} if pack and pack["kind"] in packs.KINDS else {}),
                 **({"offers": True} if pack and (offer or text.rstrip().endswith("?")) else {}),
-                **({"offer_items": offers.labeled([offer], now, k.tz())} if offer else {})})
+                **({"offer_items": offers.labeled([offer], now, k.tz(), clock_style(k.home))} if offer else {})})
             out = {"result": "prepared", **({"offer": "dropped", "why": [dropped]} if dropped else {})}
     job = k.adapter.cron.job(notifier.DELIVER)  # the wait is the run, not the 10-minute delivery cycle
     if job:
