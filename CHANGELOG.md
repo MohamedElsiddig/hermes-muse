@@ -1,5 +1,7 @@
 # Unreleased
 
+- Reminders due later today are not asked about (fix): the open-commitments line lists a reminder due later today as upcoming with "do not ask unless the user brings it up" and asks (clarify choices, then `ask_to_act` Done · Snooze 1 hour · Drop, plain text only when neither tool exists) only about rows due now, overdue or reminded in the last 24 hours; the annual-dates ask gets the same `ask_to_act` Keep · Stop fallback and is never asked unprompted. The short form is unchanged.
+
 # 1.0.38 — Tap buttons for decision reviews, trips and renewals, routines and weekly suggestions (2026-12-28)
 
 - Review, trip/renewal and routine taps (feat): the decision review's "Still right?" ends `Choices: Still right · Revisit it · Stop asking`, a trip or renewal reminder found in mail `Handled · Not relevant`, and a Briefing whose numbered Follow-ups name up to three routine offers carries one tap per routine (`Make "Pay rent" monthly` and so on, plus `Not now` when there is room; more rows stay numbered). Code writes the tap through the writer a numbered reply uses (`followups.act`) under the 1.0.37 rules (resolved card, one tap per ask id); an unresolved card gives the assistant the call. The same labels are offered by clarify in the user's own turn.

@@ -184,8 +184,8 @@ In this live private reply only, offer native clarify quick actions from the hin
 Snooze 1 hour -> `due_at` now + 1 hour, Snooze until tomorrow 9 -> `due_at` tomorrow 09:00, profile-local time),
 ["Keep","Stop"] for an annual date (Keep or cancel writes nothing; Stop -> `feedback` kind `annual_date`,
 value `stop`), and Not now/Yes/No/Change time for a pending suggestion (Not now writes nothing, Yes -> `useful`, No -> `not_useful`, Change time
--> accept `useful` then `commitment_update` `due_at`, asking for the time first if unknown). When clarify is
-unavailable or cancelled, ask one plain-text question and apply the reply the same way; if the user already
+-> accept `useful` then `commitment_update` `due_at`, asking for the time first if unknown). Reminders due later today are listed as upcoming: never ask about them unless the user brings one up. When clarify is
+unavailable (not when the user cancelled it), use `ask_to_act` with the same labels (a reminder: Done, Snooze 1 hour, Drop; an annual date: Keep, Stop) and map the tap the same way; plain text only if neither tool exists; if the user already
 answered in their message, apply it directly. This never needs `/muse`, and passive notices stay plain text with no
 buttons. The one exception: in Desktop with `native_ui` a notice card carries buttons (options, Yes/No, Done/Drop, loop
 Done/Drop, date Stop, ratings). A chat reply works either way. A `[Muse reply buttons]` line gives the same kind of
