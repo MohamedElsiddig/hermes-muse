@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Asia/Dubai")
+DUBAI = ZoneInfo("Etc/GMT-4")
 
 
 def png(side):

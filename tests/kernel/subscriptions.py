@@ -1,5 +1,5 @@
 """Kernel acceptance part: 1.0.3 subscriptions (the maths and the build brief's fixture, reminders, the F10 overlap, the Briefing line,
-forget and revive, CSV import and export), synthetic data only; today is frozen at 2026-12-24, Asia/Dubai."""
+forget and revive, CSV import and export), synthetic data only; today is frozen at 2026-12-24, a fixed UTC+4 zone."""
 import csv
 import io
 from datetime import date
@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Asia/Dubai")
+DUBAI = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscriptions(base):
@@ -798,7 +798,7 @@ def part_subscriptions_more(base):
 
 def part_subscription_discovery(base):
     """1.0.5 discovery: the patrol's `subscription` hint on a mail becomes one pending suggestion with a proposed price the user confirms;
-    gates, dedupe, closing, forget, followups and the hook line. Synthetic mail only; today is frozen at 2026-12-24, Asia/Dubai."""
+    gates, dedupe, closing, forget, followups and the hook line. Synthetic mail only; today is frozen at 2026-12-24, a fixed UTC+4 zone."""
     from hermes_muse import hooks
     from hermes_muse.kernel import followups, subscriptions as subs, suggestions
     from hermes_muse.kernel.common import one
@@ -976,7 +976,7 @@ def part_subscription_discovery(base):
 
 def part_subscription_discovery_e2e(base):
     """1.0.5 end to end through patrol observe + submit, the tick, feedback and the calendar read; every row comes from a writer function.
-    A realistic renewal mail from a made-up service; today is frozen at 2026-12-24, Asia/Dubai."""
+    A realistic renewal mail from a made-up service; today is frozen at 2026-12-24, a fixed UTC+4 zone."""
     from hermes_muse.kernel import calendar_view, subscriptions as subs, suggestions
 
     def local(y, m, d, hour=12):

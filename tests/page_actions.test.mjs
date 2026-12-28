@@ -5033,8 +5033,8 @@ test('Daily token cap: after Background model, No limit / Up to, millions in the
 });
 
 // 1.0.30 model picker: provider select first, then the searchable model combobox, from GET /models (sample names).
-const MODELS = {available: true, main: {provider: 'openrouter', model: 'deepseek-v4.1'}, providers: [
-  {id: 'openrouter', label: 'OpenRouter', current: true, total: 312, models: ['deepseek-v4.1', 'deepseek-v4.1-flash', 'qwen-4-coder-flash', 'glm-5-air']},
+const MODELS = {available: true, main: {provider: 'openrouter', model: 'big-model-1'}, providers: [
+  {id: 'openrouter', label: 'OpenRouter', current: true, total: 312, models: ['big-model-1', 'big-model-1-flash', 'qwen-4-coder-flash', 'glm-5-air']},
   {id: 'opencode-go', label: 'OpenCode Go', current: false, total: 3, models: ['kimi-k3-turbo', 'glm-5-air', 'flash-lite']},
   {id: 'gone', label: 'Gone', current: false, total: 0, models: []}]};
 const bgSchemas = {...deliverySchemas, background_model: {type: ['string', 'null'], maxLength: 200}, background_provider: {type: ['string', 'null'], maxLength: 200}};
@@ -5056,7 +5056,7 @@ const options = tree => { const list = nodes(tree).find(n => n.props.role === 'l
 const modelRow = tree => nodes(tree).find(n => n.props.role === 'group' && n.props['aria-labelledby'] === 'muse-set-background_model');
 
 test('Model picker: provider select first from GET /models (profile, method GET), the combobox opens on the whole list', async () => {
-  const {page, gets, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  const {page, gets, tree: t0} = await pickerPage({background_model: 'big-model-1-flash'});
   let tree = t0;
   assert.deepEqual(gets, [['/models', 'p', {method: 'GET'}]], 'one GET with options, so the Dashboard addresses ?profile=X');
   const order = nodes(tree).filter(n => n.props.className === 'muse-set').map(n => n.props['aria-labelledby']);
@@ -5076,7 +5076,7 @@ test('Model picker: provider select first from GET /models (profile, method GET)
   box = combo(tree);
   assert.equal(box.props['aria-expanded'], true);
   const rows = options(tree);
-  assert.deepEqual(rows.map(text), ['Same as chat (default)deepseek-v4.1 on openrouter', 'deepseek-v4.1Chat model', 'deepseek-v4.1-flash', 'qwen-4-coder-flash', 'glm-5-air'], 'the whole list even though the box has a value');
+  assert.deepEqual(rows.map(text), ['Same as chat (default)big-model-1 on openrouter', 'big-model-1Chat model', 'big-model-1-flash', 'qwen-4-coder-flash', 'glm-5-air'], 'the whole list even though the box has a value');
   assert.deepEqual(rows.map(n => n.props['aria-selected']), [false, false, true, false, false], 'the current value is selected');
   assert.equal(box.props['aria-activedescendant'], rows[2].props.id, 'and active');
   assert.ok(nodes(rows[2]).some(n => n.tag === 'svg'), 'with a tick');
@@ -5088,7 +5088,7 @@ test('Model picker: provider select first from GET /models (profile, method GET)
   assert.equal(combo(tree).props['aria-activedescendant'], 'muse-model-opt-3');
   key(tree, 'Escape'); tree = await page.settle();
   assert.equal(combo(tree).props['aria-expanded'], false, 'Escape closes and keeps the text');
-  assert.equal(combo(tree).props.value, 'deepseek-v4.1-flash');
+  assert.equal(combo(tree).props.value, 'big-model-1-flash');
   page.unmount();
 });
 
@@ -5097,7 +5097,7 @@ test('Model picker: typing filters (substring, prefix first, bold match) and Ent
   let tree = t0;
   changeInput(combo(tree), 'FLASH');
   tree = await page.settle();
-  assert.deepEqual(options(tree).map(text), ['deepseek-v4.1-flash', 'qwen-4-coder-flash', 'Use “FLASH”Not in the list; Muse saves it as typed']);
+  assert.deepEqual(options(tree).map(text), ['big-model-1-flash', 'qwen-4-coder-flash', 'Use “FLASH”Not in the list; Muse saves it as typed']);
   assert.equal(text(nodes(options(tree)[0]).find(n => n.tag === 'mark')), 'flash', 'the match is bold');
   assert.equal(combo(tree).props['aria-activedescendant'], 'muse-model-opt-0', 'the first row is active');
   changeInput(combo(tree), 'glm');
@@ -5131,7 +5131,7 @@ test('Model picker: an id not in the list is saved as typed; Escape when closed 
 });
 
 test('Model picker: a provider change clears a model the new one does not offer, the error moves to the model row and Save waits', async () => {
-  const {page, puts, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  const {page, puts, tree: t0} = await pickerPage({background_model: 'big-model-1-flash'});
   let tree = t0;
   const select = t => nodes(t).find(n => n.tag === 'select' && n.props.id === 'muse-pref-background_provider');
   select(tree).props.onChange({target: {value: 'opencode-go'}});
@@ -5140,7 +5140,7 @@ test('Model picker: a provider change clears a model the new one does not offer,
   assert.equal(combo(tree).props.placeholder, 'Pick a model');
   assert.equal(combo(tree).props['aria-invalid'], true);
   assert.equal(combo(tree).props['aria-describedby'], 'muse-pref-background_model-error');
-  assert.match(text(modelRow(tree)), /Pick an OpenCode Go model: deepseek-v4\.1-flash isn't in its list\. Or set the provider back to Same as chat\./);
+  assert.match(text(modelRow(tree)), /Pick an OpenCode Go model: big-model-1-flash isn't in its list\. Or set the provider back to Same as chat\./);
   assert.ok(saveButton(tree).props.disabled, 'Save is off until a model is picked');
   key(tree, 'ArrowDown'); tree = await page.settle();
   assert.equal(nodes(options(tree)[0]).find(n => n.tag === 'small') && text(nodes(options(tree)[0]).find(n => n.tag === 'small')), 'also sets the provider back');
@@ -5234,7 +5234,7 @@ test('Model picker: an exact id ranks first even when the list has a longer matc
 });
 
 test('Model picker: the open list keeps focus on any click (padding, notes, scrollbar), not only on rows', async () => {
-  const {page, tree: t0} = await pickerPage({background_model: 'deepseek-v4.1-flash'});
+  const {page, tree: t0} = await pickerPage({background_model: 'big-model-1-flash'});
   let tree = t0;
   key(tree, 'ArrowDown'); tree = await page.settle();
   let prevented = 0;

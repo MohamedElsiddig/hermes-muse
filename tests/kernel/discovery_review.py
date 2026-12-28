@@ -1,11 +1,11 @@
 """Kernel acceptance part: 1.0.5 review fixes for subscription discovery (the gated bare-number price, the card's Yes, blanked prices,
 forgetting a name blocks related names, the interval check when a subscription closes a suggestion, mail kinds). Synthetic data only;
-today is frozen at 2026-12-24, Asia/Dubai."""
+today is frozen at 2026-12-24, a fixed UTC+4 zone."""
 from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Asia/Dubai")
+DUBAI = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscription_discovery_review(base):

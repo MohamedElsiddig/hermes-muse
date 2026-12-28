@@ -1,5 +1,5 @@
 """Kernel acceptance part: 1.0.3 review fixes for subscriptions (reminder redraft and rewording, re-keying on rename, F10 matching,
-CSV round trips, amount_in, the offer scan), synthetic data only; today is frozen at 2026-12-24, Asia/Dubai."""
+CSV round trips, amount_in, the offer scan), synthetic data only; today is frozen at 2026-12-24, a fixed UTC+4 zone."""
 import time as wall
 from datetime import date
 from zoneinfo import ZoneInfo
@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from kernel._common import *  # noqa: E402,F401,F403
 from datetime import time as at_time  # noqa: E402 (the star import brings the module)
 
-DUBAI = ZoneInfo("Asia/Dubai")
+DUBAI = ZoneInfo("Etc/GMT-4")
 
 
 def part_subscription_fixes(base):

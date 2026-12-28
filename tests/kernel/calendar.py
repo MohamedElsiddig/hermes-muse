@@ -1,10 +1,10 @@
 """Kernel acceptance part: 1.0.4 calendar view (the build brief's section 8 "Calendar merge" fixture on top of the subscription fixture)
-and the logo matcher, synthetic data only; today is frozen at 2026-12-24, Asia/Dubai."""
+and the logo matcher, synthetic data only; today is frozen at 2026-12-24, a fixed UTC+4 zone."""
 from zoneinfo import ZoneInfo
 
 from kernel._common import *  # noqa: E402,F401,F403
 
-DUBAI = ZoneInfo("Asia/Dubai")
+DUBAI = ZoneInfo("Etc/GMT-4")
 
 
 def part_calendar(base):
