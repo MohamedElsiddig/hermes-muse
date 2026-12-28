@@ -551,7 +551,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
 
 ## Flows
 
-1. **Intake.** Private user turns from `USER_SOURCES` are read through the host, redacted and cut to head/tail
+1. **Intake.** Private user turns from `USER_SOURCES` are read through the host without the warning and
+   attachment sections Hermes appends to a message with `@` references, redacted and cut to head/tail
    excerpts past 8k, and recorded as Signals while the watermark advances. Each hourly period drains every waiting
    Signal in batches (15 each, fewer when their excerpts pass 24k characters); each gets a disposition. A goal hint touches an open goal or proposes a new one for nightly. Signals
    left after 3 packets or 72h are parked, counted by Health, and never block the watermark. When a native memory

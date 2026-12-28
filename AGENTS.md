@@ -176,7 +176,7 @@ The launcher of every owned job (except health) runs the same path: `scripts/her
 Flows:
 
 1. **Signal → Intake**:
-   - After the user sends a message in a private chat, `host.sessions.user_turns()` reads it: only allowlisted sources, redacted first, and text over 8k gets only a head-and-tail excerpt;
+   - After the user sends a message in a private chat, `host.sessions.user_turns()` reads it: only allowlisted sources, with the warning and attachment sections Hermes appends to the end of a user message dropped (`sessions.typed`, only what the user wrote stays), redacted first, and text over 8k gets only a head-and-tail excerpt;
    - `intake.capture()` (in tick) records it as `signal(new)` and advances the watermark `meta.intake_since`;
    - intake is a drain job (drained in batches): the hourly cron opens a period, all `new` signals of the period are processed in batches `intake:<period>[:<batch>]`, and `runs.relay` relays the wakes; each batch is a fixed 15 items (`items` in `packets.JOBS`), fewer when the excerpts total more than 24k, and `context.remaining` is the count left after this batch; messages arriving after the last batch wait for the next wake or the next period. The model submits one disposition per item, and `intake.dispose()` sets the signal to `disposed`;
    - the intake packet's `context` also carries the names of existing content (1.0.15, `packets.known`), so the model reuses the existing wording instead of adding another row: `claims` (≤30 active `user_stated` claims, only subject and predicate, no value), `annual_dates` (≤20, label, `MM-DD`, kind), `subscriptions` (≤20, names only); not given when `private`, when it mentions a person on a `Sensitive` page, or when a page cannot be read (`claims.offerable`); the key is omitted when there is nothing.
@@ -360,7 +360,7 @@ Dependency rules (a violation is an architecture error):
 - `kernel/store/` depends only on stdlib.
 - `kernel/` depends on store, the shared foundation and host:
   - Host calls go out through `Kernel.adapter`;
-  - It may reference pure functions and constants of `host.sessions` (`redact`, `excerpt`, `EXCERPT`, `USER_SOURCES`, `MACHINE_SOURCES`, `classify`);
+  - It may reference pure functions and constants of `host.sessions` (`typed`, `redact`, `excerpt`, `EXCERPT`, `USER_SOURCES`, `MACHINE_SOURCES`, `classify`);
   - It does not import the application layer or entry points.
   - Preferences file writes happen only in `kernel/preferences.py`: `update(home, changes, *, expected_revision, body=None)` holds `mutations.lock`, does a file revision CAS (on conflict raises `revision_conflict` with `current_revision`), keeps unknown header keys and the body, validates the merged result with `common.check_preferences`, then calls `Files.replace`; `snapshot(home)` returns `{revision, values, defaults, parseable, valid[, error?]}`; a missing file gives the defaults with revision `absent`, and unparseable or invalid metadata is reported as is (not replaced by defaults). `common.preferences` is still the delivery gate (raises on invalid metadata).
 - The shared foundation depends only on stdlib and `host/` (`content_io` uses `host.interrupted()` to detect a host interrupt), not on kernel or the application layer. All content files may be written only through `content_io.Files` (O_NOFOLLOW level-by-level open + revision CAS) and `locks.file_lock` (`mutations.lock`).
@@ -375,7 +375,7 @@ Dependency rules (a violation is an architecture error):
 - `sessions`:
   - `conversation_activity(since)`: for each private-chat user session, `{session_id, last_at, last_message_id, last_role, last_user_message_id, last_user_at}`, only IDs and times; host-injected turns (including hidden kinds) and their replies do not count as activity (`read(turn=True)` likewise skips their replies), `thread` and shared sessions are not listed; returns `None` on read failure (distinct from "none");
   - `ingress.webhook_event(event, gateway)` (`host/ingress.py`): normalizes a `pre_gateway_dispatch` event into a name and text, excluding routes with `skills` from the gateway webhook adapter's route table; returns `None` when it is not an acceptable webhook delivery;
-  - `user_turns(since, roles, limit)`: returns session turns filtered by the source allowlist and private chat, redacted and excerpted;
+  - `user_turns(since, roles, limit)`: returns session turns filtered by the source allowlist and private chat, redacted and excerpted; a user turn has no Hermes-appended section (`read` likewise) and a turn empty after that is skipped;
   - `read(ref, offset, length)`: ≤12k per call, already redacted;
   - `source_of(session_id)` (raw source), `user_source_of(session_id)` (private-chat producer; for LOCAL/Photon rules see Authorization in DESIGN), `main_sessions(since)` (Health only), `latest_turn(session_id)` (for the caller to decide whether this turn is host-injected), `private_chat(platform, chat_id)` (for `cron.private_route` to decide whether a delivery target is a private chat), `transcript_tail(session_id|None, since, limit)` (at most the last 5 private-chat messages, 500 characters each, redacted; returns `None` on read failure), `job_of`, `cron_sessions`, `tool_results`, `recent_outcomes(since, limit=40)`, `sources`, `bot_chats`, `schema_gaps`.
 - `cron`:

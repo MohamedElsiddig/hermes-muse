@@ -32,6 +32,9 @@ MIRROR = "[Cron delivery: muse-deliver]"
 # hermes-hq-push: a tap on an ask_to_act card comes back as the user's own message, its first line this marker and then the
 # question and the bot's own `then`; a typed answer ("other") keeps the user's words, so only a numbered tap is skipped
 TAP = re.compile(r"^\s*\[Hermes HQ ask a-[0-9a-f]{8}: [1-3]( send)?\]")
+# The sections Hermes appends to a user message with @ references (agent/context_references.py), up to the message's end.
+APPENDED = re.compile(r"(?:\A|\n\n)(?:--- Context Warnings ---(?:\n- [^\n]*)+(?:\n\n--- Attached Context ---\n\n.+)?"
+                      r"|--- Attached Context ---\n\n.+)\Z", re.S)
 # A refused `other` caller; Health's main_session finds it among the main session's tool results.
 UNRECOGNIZED = "Muse could not confirm this turn as the user's own private conversation"
 LIVE_ROW = "(m.active = 1 OR m.compacted = 1) AND m.content IS NOT NULL AND m.content != ''"
@@ -261,6 +264,12 @@ def attachments(content):
         return ("" if image and text in DEFAULT_CAPTIONS else text), image
     except Exception:  # noqa: BLE001 - an odd shape is just "no image"
         return "", False
+
+
+def typed(text: str) -> str:
+    """A user message without the warnings and attachments Hermes appended to it; the user's own @ references stay.
+    Text the user typed in exactly that layout cannot be told apart and is dropped too."""
+    return APPENDED.sub("", text)
 
 
 def redact(text: str) -> str:
@@ -494,7 +503,8 @@ class Sessions(Part):
 
     @tolerant(list)
     def user_turns(self, since, roles=("user",), limit=500):
-        """Turns after `since` in private user-surface sessions, oldest first, redacted, excerpted above 8k.
+        """Turns after `since` in private user-surface sessions, oldest first, redacted, excerpted above 8k. A user
+        turn holds only what the user wrote (`typed`); one with nothing left is skipped like an empty row.
 
         Natural key is `ref` = `<session>:<message>`; `chars` is the full redacted length for `read`.
         """
@@ -508,8 +518,12 @@ class Sessions(Part):
                 text = as_text(row["content"])
                 if row["message_uid"] in seen or text.strip() == "[SILENT]":
                     continue  # compression copies share the original's uid
-                if row["role"] == "user" and (machinery(row["display_kind"], text) or TAP.match(text)):
-                    continue  # not the user's words to capture (a tap's body is the bot's own question)
+                if row["role"] == "user":
+                    if machinery(row["display_kind"], text) or TAP.match(text):
+                        continue  # not the user's words to capture (a tap's body is the bot's own question)
+                    text = typed(text)
+                    if not text.strip():
+                        continue
                 if row["message_uid"]:
                     seen.add(row["message_uid"])
                 clean = redact(text)
@@ -626,6 +640,8 @@ class Sessions(Part):
             if not row or (turn and row["role"] != "user"):
                 return {"ref": ref, "available": False}
             text = as_text(row["content"])
+            if row["role"] == "user":
+                text = typed(text)  # what `user_turns` hands out, so a `chars` total matches
             if turn:
                 parts = []
                 messages = db.execute(
@@ -640,6 +656,7 @@ class Sessions(Part):
                     hidden = message["display_kind"] in HIDDEN_KINDS
                     if message["role"] == "user":
                         injected = hidden or machinery(message["display_kind"], body)
+                        body = typed(body)
                     if hidden or injected or body.strip() == "[SILENT]":
                         continue
                     users += message["role"] == "user"
@@ -839,7 +856,8 @@ class Sessions(Part):
                     "SELECT s.id, s.source, m.content, m.display_kind, m.timestamp FROM sessions s JOIN messages m ON m.session_id = s.id "
                     f"WHERE s.title = ? AND COALESCE(s.archived, 0) = 0 AND m.role = 'user' AND m.timestamp > ? AND {LIVE_TURN}",
                     (BOT_CHAT, since, *HIDDEN_KINDS)):
-                if classify(row["source"]) != "machine" and not machinery(row["display_kind"], row["content"]):
+                if (classify(row["source"]) != "machine" and not machinery(row["display_kind"], row["content"])
+                        and typed(str(row["content"])).strip()):  # `user_turns` skips a turn with nothing typed
                     chats.setdefault(row["id"], []).append(row["timestamp"])
             for sid in chats:
                 for (content,) in db.execute(

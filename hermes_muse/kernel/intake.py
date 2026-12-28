@@ -6,7 +6,7 @@ out because migrated v1 signals hold raw text. Disposing never requires reading 
 import re
 from datetime import datetime
 
-from ..host.sessions import EXCERPT, excerpt, redact
+from ..host.sessions import EXCERPT, excerpt, redact, typed
 from . import claims, commitments, dates, loops, people, subscriptions, suggestions
 from .common import D, count_today, one, patch, preferences
 from .sources import classify
@@ -64,6 +64,9 @@ def capture(k, now):
 
 def item(e):
     p = e["payload"]
+    own = typed(p.get("excerpt", ""))
+    if own != p.get("excerpt", ""):  # stored before the host reader dropped Hermes' appended sections
+        p = {**p, "excerpt": own, "chars": len(own), "attachment": False, "truncated": False}
     pointer = p.get("pointer") or {}
     return {"kind": "intake", "ref": e["natural_key"], "at": p.get("created"), "source": p.get("source"),
             "chars": p.get("chars") or len(p.get("excerpt", "")),

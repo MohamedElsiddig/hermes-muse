@@ -6470,3 +6470,31 @@ test('Calendar: colour swatches get a 44 px hit area on a phone', () => {
   assert.ok(source.includes('.muse-cal-sw{gap:14px}.muse-cal-sw label::before{content:"";position:absolute;inset:-7px}'), '30 px swatch + 7 px each side = 44 px, and the 14 px gap keeps neighbours apart');
   assert.ok(source.includes('.muse-cal-picks button{height:44px}'));
 });
+
+test('a goal shows the text of its progress notes, in the list and in its detail', async () => {
+  const progress = [{at: 1, note: 'Outline agreed', by: 'user'}, {at: 2, note: 'Draft waits for review', by: 'user'}];
+  const goal = {id: 'g1', title: 'Finish the post', status: 'active', created: 1, updated: 2, waiting_user: true};
+  const list = api({goals: [{...goal, latest_progress: progress[1]}]});
+  const page = mount(async path => path.startsWith('/goals/g1') ?
+    {id: 'g1', kind: 'goal', body: '', metadata: {...goal, progress}, next_offset: null, complete: true} : list(path));
+  click(await page.settle(), 'Goals1');
+  let tree = await page.settle();
+  assert.match(text(tree), /Latest: Draft waits for review/);
+  nodes(tree).find(n => n.props.className === 'muse-row').props.onClick();
+  await new Promise(resolve => setTimeout(resolve, 5));
+  tree = await page.settle();
+  const shown = text(tree);
+  assert.match(shown, /Outline agreed/);
+  assert.match(shown, /Draft waits for review/);
+  assert.doesNotMatch(shown, /undefined/);
+  page.unmount();
+});
+
+test('warning and success colors resolve on a host without --color-warning and --color-success', () => {
+  // Hermes Desktop defines neither; currentColor there made the badge text and its fill the same color.
+  for (const token of ['--muse-warn', '--muse-ok']) {
+    const value = source.match(new RegExp(token + ':([^;]+);'))[1];
+    assert.match(value, /var\(--ui-[a-z-]+,#[0-9a-f]{6}\)/, token);
+    assert.doesNotMatch(value, /currentColor/, token);
+  }
+});

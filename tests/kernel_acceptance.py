@@ -112,6 +112,8 @@ from kernel.v0138 import part_v0138_taps  # noqa: E402
 PARTS = (*PARTS, ("v0138_taps", part_v0138_taps))
 from kernel.v0139 import part_v0139_commitments_line  # noqa: E402
 PARTS = (*PARTS, ("v0139_commitments_line", part_v0139_commitments_line))
+from kernel.appended_sections import part_appended_sections  # noqa: E402
+PARTS = (*PARTS, ("appended_sections", part_appended_sections))
 
 
 def main(only=()):
