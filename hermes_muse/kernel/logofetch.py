@@ -3,6 +3,7 @@ muse/logos/<sha256(domain)[:16]>.<ext>. meta.logos = {domain: {at, ok, file, sha
 failure is retried after 1, 7, then 30 days. The cache belongs to the domain, a public fact: forgetting a subscription leaves it."""
 import hashlib
 import re
+import time
 
 from .. import logos
 from ..content_io import Files, revision
@@ -10,7 +11,7 @@ from ..locks import file_lock
 from . import subscriptions
 from .common import D, preferences
 
-META, FOLDER, PER_TICK, REFRESH, BACKOFF = "logos", "logos", 3, 30 * D, (D, 7 * D, 30 * D)
+META, FOLDER, PER_TICK, REFRESH, BACKOFF, TICK_BUDGET = "logos", "logos", 3, 30 * D, (D, 7 * D, 30 * D), 25  # TICK_BUDGET: seconds of waiting on the network in one tick
 NAME = re.compile(r"[0-9a-f]{16}\.(?:png|jpg|webp|ico)")
 TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp", "ico": "image/x-icon"}
 
@@ -43,9 +44,11 @@ def tick(k, now):
         d = logos.domain(e["payload"]["name"]) if not logos.slug(e["payload"]["name"]) else None
         if d and d not in todo and _due(meta.get(d), now):
             todo.append(d)
-    done = {}
+    done, deadline = {}, time.monotonic() + TICK_BUDGET
     for d in todo[:PER_TICK]:
-        found = k.adapter.logos.fetch(d)  # no Store transaction is open while the network is waited on
+        if time.monotonic() >= deadline:
+            break
+        found = k.adapter.logos.fetch(d, deadline=deadline)  # no Store transaction is open while the network is waited on
         old = meta.get(d) or {}
         if "data" in found:
             done[d] = {"at": now, "ok": True, "file": _write(k, d, found), "sha": hashlib.sha256(found["data"]).hexdigest()[:16], "tries": 0}

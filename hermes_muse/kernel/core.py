@@ -57,12 +57,13 @@ class Kernel:
         return runs.start(self, job, job_id=job_id, execution_id=execution_id, packet_id=packet_id, now=self._now(now))
 
     # -- clock ---------------------------------------------------------------------------------------
-    def tick(self, now=None):
-        """One tick (see _tick) over a single read connection."""
+    def tick(self, now=None, *, logos=False):
+        """One tick (see _tick) over a single read connection. `logos` lets this tick fetch missing subscription icons from the
+        services' own websites: only the hourly intake run passes it, never delivery, hooks or the Dashboard."""
         with self.store.reading():
-            return self._tick(now)
+            return self._tick(now, logos)
 
-    def _tick(self, now):
+    def _tick(self, now, logos=False):
         """Every due business exit once, in dependency order; idempotent and safe from concurrent processes.
 
         Receipts are read before store TTLs move `sending` to `unknown`; watches renew before they expire.
@@ -104,7 +105,8 @@ class Kernel:
         heavy("cards", lambda: deck.sweep(self, now))
         heavy("routines", lambda: routines.tick(self, now))
         heavy("learned", lambda: learned.tick(self, now))
-        heavy("logos", lambda: logofetch.tick(self, now))
+        if logos:  # a network wait belongs in one regular background run, not in every tick
+            heavy("logos", lambda: logofetch.tick(self, now))
         step("suggestions", lambda: suggestions.due(self, now))
         heavy("journal", lambda: journal.sweep(self, now))
         step("commitments", lambda: commitments.due(self, now))
