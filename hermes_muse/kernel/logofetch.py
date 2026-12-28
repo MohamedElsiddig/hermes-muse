@@ -34,11 +34,12 @@ def _write(k, domain, found):
 
 def tick(k, now):
     """Tick step: fetch the icon of up to PER_TICK active subscriptions that have no bundled logo and are due; returns how many were asked."""
-    if not preferences(k.home)["logo_fetch"]:
+    rows = subscriptions.active(k)
+    if not rows or not preferences(k.home)["logo_fetch"]:  # invalid preferences raise only when there is something to fetch, as subscriptions.tick does
         return 0
     meta = k.store.meta(META) or {}
     todo = []
-    for e in subscriptions.active(k):
+    for e in rows:
         d = logos.domain(e["payload"]["name"]) if not logos.slug(e["payload"]["name"]) else None
         if d and d not in todo and _due(meta.get(d), now):
             todo.append(d)
