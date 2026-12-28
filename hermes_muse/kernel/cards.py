@@ -231,7 +231,7 @@ RULES = (_rule_offers, _rule_subscription, _rule_meeting, _rule_date, _rule_loop
          _rule_deck, _rule_decision, _rule_dated, _rule_routines)
 
 
-def taps(store, p, key="", now=None):
+def taps(store, p, key="", now=None, k=None):
     """(handler group, subject row, labels) of a notice's tap card, else None: 2 or 3 labels, each short enough for ask_to_act. A question
     with its own options is not here (its options are its choices, see `asks`)."""
     now = time.time() if now is None else now
@@ -239,6 +239,8 @@ def taps(store, p, key="", now=None):
         return None
     for rule in RULES:
         found = rule(store, p, key, now)
+        if found and found[0] == "decision" and k is not None and not reviews.askable(k, found[1]["id"], now):
+            return None  # the entry is gone or the switch is off: a stale card never shows a dead button
         labels = found[2][:ASK_TOOL_CHOICES[1]] if found else []  # an offers card of three plus Not now keeps the first three
         if len(labels) >= ASK_TOOL_CHOICES[0] and all(len(x) <= ASK_TOOL_LABEL for x in labels):
             return found[0], found[1], labels
@@ -374,7 +376,7 @@ def then_map(store, e, key, now):
 def tap(k, e, key, label, now):
     """What a tap on `label` of notice `e` does: ("recorded", what) when code wrote it through the existing writer, ("model", the call to make)
     when only the model can (it needs the user's words or evidence), else None (not one of this card's labels). A writer that refuses says so."""
-    found = taps(k.store, e["payload"], key, now)
+    found = taps(k.store, e["payload"], key, now, k)
     handler = found and label in found[2] and HANDLERS.get(found[0], {}).get(label, HANDLERS.get(found[0], {}).get("*"))
     if not handler:
         return None
@@ -389,10 +391,10 @@ def tap(k, e, key, label, now):
     return ("recorded", said) if said else ("model", then)
 
 
-def chat_choices(store, p, key="", now=None):
+def chat_choices(store, p, key="", now=None, k=None):
     """The labels to show as `Choices:` in a text delivery: the tap table's, else the notice's asks when they fit a tap card (2-3, each short);
     else none and the model asks in plain words or with clarify, which takes any number."""
-    if found := taps(store, p, key, now):
+    if found := taps(store, p, key, now, k):
         return found[2]
     labels = asks(store, p)
     return labels if len(labels) in ASK_TOOL_CHOICES and all(len(label) <= ASK_TOOL_LABEL for label in labels) else []

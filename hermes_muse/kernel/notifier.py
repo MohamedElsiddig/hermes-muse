@@ -804,7 +804,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
                 candidates.record_decision(store, e, stage="claim", reason="artifact_missing", verdict="sent", now=now, tz=tz)
             if native:
                 extra.update(ui_claim=now, ui_chat=native, ui_card=2, expires_at=e["deadline"], choices=None)
-            elif choices := cards.chat_choices(store, p, e["natural_key"], now):  # text delivery: the question carries its choices, whichever sender routed it
+            elif choices := cards.chat_choices(store, p, e["natural_key"], now, k):  # text delivery: the question carries its choices, whichever sender routed it
                 extra["choices"] = choices
             elif choices := cards.chat_ratings(store, p):  # news of a model category: tap to rate it (cut below when it shares the message)
                 extra["choices"] = choices

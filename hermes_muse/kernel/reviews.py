@@ -175,6 +175,11 @@ def undo(k, ref, now):
 VERBS = {"useful": "done", "not_useful": "snooze", "stop": "drop"}
 
 
+def askable(k, ref, now):
+    """Whether the decision `ref` is still to be asked: the switch is on, its entry is still in DECISIONS.md and it is not answered or resting."""
+    return any(e["h"] == touch.hash_of(ref) for e in _listed(k, now, _stored(k)))
+
+
 def respond(k, ref, value, now):
     """feedback(kind=review): useful = still right, not_useful = revisit it (asked again in SNOOZE_DAYS), stop = stop asking. `ref` is the Follow-ups ref
     (`decision:<h>`, the prefix may be left off). The same writer as a numbered reply; the same answer again is `unchanged`."""
@@ -182,7 +187,10 @@ def respond(k, ref, value, now):
         raise ValueError("value must be useful (still right), not_useful (revisit it later) or stop (stop asking) for kind=review")
     ref = ref if str(ref).startswith("decision:") else f"decision:{ref}"
     row = touch.rows_of(k, META, SUB).get(touch.hash_of(ref)) or {}
-    if {"useful": bool(row.get("done_at")), "stop": bool(row.get("stopped")), "not_useful": (row.get("snooze_until") or 0) > now}[value]:
+    answered = {"useful": bool(row.get("done_at")), "stop": bool(row.get("stopped")), "not_useful": (row.get("snooze_until") or 0) > now}
+    if answered[value]:
         return {"result": "unchanged", "id": ref}
+    if any(answered.values()):
+        raise ValueError("this decision review was already answered; undo it from the Follow-ups list within 10 minutes to answer again")
     done = act(k, ref, VERBS[value], now)
     return {"result": "recorded", "id": ref, "verb": VERBS[value], "title": done["title"], **({"until": done["until"]} if done.get("until") else {})}

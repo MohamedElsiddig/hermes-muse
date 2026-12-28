@@ -90,7 +90,24 @@ def part_v0138_taps(base):
     check("1.0.38 row 8: a wrong value for kind=review names the field", not bad["ok"] and bad.get("field") == "data.value" and "kind=review" in bad["error"], bad)
     nope = surface.Surface(k).handle("muse_manage", {"action": "feedback", "data": {"kind": "review", "id": ref, "value": "stop"}}, {"kind": "cron", "session_id": "s"})
     check("1.0.38 row 8: only the user's own turn may write it", not nope["ok"] and nope["code"] == "permission_denied", nope)
+    check("1.0.38 row 8: answering a decision again differently says it was already answered, not that it is missing",
+          "already answered" in (_refused(lambda: reviews.respond(k, ref, "stop", NOON)) or ""), None)
     check("1.0.38 row 8: a review that is gone is refused, not guessed", _refused(lambda: reviews.respond(k, "decision:" + "0" * 24, "stop", NOON)), None)
+
+    # a stale card: the entry leaves DECISIONS.md after delivery (or before it)
+    k, host, notice, ref = review_world()
+    payload = k.store.get(notice)["payload"]
+    check("1.0.38 W1: while the entry stands the card is offered", cards.taps(k.store, payload, "", NOON, k) is not None, None)
+    (k.home / "muse" / "DECISIONS.md").write_text("# Decisions\n\nNothing left.\n", encoding="utf-8")
+    check("1.0.38 W1: once the entry is gone no card is offered", cards.taps(k.store, payload, "", NOON, k) is None and not cards.chat_choices(k.store, payload, "", NOON, k), None)
+    check("1.0.38 W1: a tap on the stale card writes nothing", tap(k, notice, "Stop asking") is None and not saved(k, ref).get("stopped"), saved(k, ref))
+    k, host = world({"decision_review": True})
+    (k.home / "muse" / "DECISIONS.md").write_text("# Decisions\n\n" + body, encoding="utf-8")
+    reviews.tick(k, NOON)
+    (k.home / "muse" / "DECISIONS.md").write_text("# Decisions\n\nNothing left.\n", encoding="utf-8")
+    sent(k, host)
+    gone = next(e for e in k.store.query("notice") if (e["payload"].get("evidence") or [""])[0].startswith("decision:"))
+    check("1.0.38 W1: an entry removed before delivery gets no Choices line", not gone["payload"].get("choices"), gone["payload"].get("choices"))
 
     # -- 2: a trip or renewal found in mail -------------------------------------------------------------------------------------------------
     def dated_world():
@@ -140,6 +157,12 @@ def part_v0138_taps(base):
     r2 = surface.Surface(k).handle("muse_manage", {"action": "feedback", "data": {"kind": "opportunity", "id": ids[1], "value": "not_useful"}}, {"kind": "user", "session_id": "s"})
     check("1.0.38 row 13: Try it is feedback useful (accepted), Not useful is not_useful (dismissed)",
           r["ok"] and k.store.get(ids[3])["state"] == "accepted" and r2["ok"] and k.store.get(ids[1])["state"] == "dismissed", (r, r2))
+    k2, _ = world()
+    mk = lambda key, title, conf, at: k2.store.create("opportunity", key, {"title": title, "area": "skill", "benefit": "high", "effort": "low", "confidence": conf,
+                                                                          "evidence": ["finding:x"]}, state="open", now=at)["id"]
+    lo, hi, other = mk("opp:d1", "Batch the invoices", "low", NOON), mk("opp:d2", " batch  the Invoices ", "high", NOON + 1), mk("opp:d3", "Other", "medium", NOON + 2)
+    got = [o["id"] for o in entry.weekly(k2, NOON + 10)["opportunities"]]
+    check("1.0.38 W2: two suggestions with one title appear once, the more confident one, so a title match is unique", got == [hi, other] and lo not in got, got)
     check("1.0.38 row 13: what was tapped leaves the digest", [o["id"] for o in entry.weekly(k, NOON + 20)["opportunities"]] == [ids[2], ids[0]], None)
 
     # -- 4: routine offers in a Briefing ------------------------------------------------------------------------------------------------------

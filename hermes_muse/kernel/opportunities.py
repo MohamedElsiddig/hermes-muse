@@ -275,8 +275,14 @@ def propose(k, title, suggestion, evidence, *, origin, now):
 def open_list(store, limit=5):
     """Open opportunities, most confident first and newest first within a confidence, summaries only, for the weekly digest (the ids are for
     the assistant that delivers the note, who maps a tap on a title to `feedback kind=opportunity`; the note itself shows none)."""
-    rank = {"high": 0, "medium": 1}
-    rows = sorted(store.query("opportunity", state="open", limit=OPEN_SCAN), key=lambda e: rank.get(e["payload"].get("confidence"), 2))[:limit]  # stable
+    rank, seen, rows = {"high": 0, "medium": 1}, set(), []
+    # stable sort: relies on store.query returning newest first, so within one confidence the newest comes first
+    for e in sorted(store.query("opportunity", state="open", limit=OPEN_SCAN), key=lambda e: rank.get(e["payload"].get("confidence"), 2)):
+        title = " ".join(str(e["payload"].get("title") or "").split()).casefold()
+        if title not in seen:  # a title names one suggestion, so a tap mapped by title is unique; the duplicate stays in the Store
+            seen.add(title)
+            rows.append(e)
+    rows = rows[:limit]
     return [{"id": e["id"], "title": e["payload"].get("title") or "", "area": e["payload"].get("area"),
              "benefit": e["payload"].get("benefit"), "effort": e["payload"].get("effort"),
              "confidence": e["payload"].get("confidence"),
