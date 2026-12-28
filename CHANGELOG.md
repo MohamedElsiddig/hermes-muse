@@ -1,5 +1,11 @@
 # Unreleased
 
+- More platforms are yours (fix): Google Chat, Microsoft Teams, LINE and SimpleX private chats are user sources (their adapters mark a 1:1 chat `dm` and a space, group or room otherwise); IRC, ntfy, buzz, raft and a2a stay out. The `signal_purity` probe says what an unlisted platform costs and how to fix it.
+- Ponder follows your route (fix): a new install still defaults ponder to Bot Chat, but it takes the `deliver` preference when you set one (the profile route, like patrol), and when the `deliver` preference moves `muse-deliver`, patrol, weekly and ponder move with it unless you set a route on one yourself.
+- No Bot Chat, no silent loss (fix): `probe.delivery_target` is degraded when notices go to Bot Chat but the profile has none, and says to set `deliver`; the first-run setup offers "Here" only when a Bot Chat exists.
+- Hint lines name `ask_to_act` only when that tool is registered; the static prompt keeps one pointer instead of the HQ detail; platform deliveries end `Reply: A · B · C` instead of the assistant-facing `Choices:`; a reworded Hermes delivery header still identifies a muse-deliver turn (structural `internal_notification` plus the job name).
+- Docs and help (docs): `native_ui` is for Bot Chat in card-drawing clients; built-in read commands are examples; a Language and region note; mail sources ending in "mail" and a few more names count as mail; macOS-only notes on source paths.
+
 # 1.0.41 — Button check, kept promises, weekly recap, automatic logos, spend card and price changes; questions always reach chat; one question per meeting; upstream #34 #35 (2026-12-28)
 
 - Questions always arrive as chat (fix): with `native_ui` on, a card never starts an assistant turn, so a question card had no buttons and no push notification on the phone. The card worker now leaves every notice that asks something (questions, tap choices, check-ins and Check In Now, promises, Start and draft cards, any text ending in a question) to muse-deliver, whichever client is connected; cards carry statements only. `UI.card_buttons` is removed.

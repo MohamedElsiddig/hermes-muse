@@ -1,6 +1,6 @@
 # Apple PIM (external MCP server)
 
-Back to [sources](sources.md). macOS Calendar, Reminders, Mail and Contacts through EventKit, Contacts and Mail's local index. Upstream: <https://github.com/omarshahine/apple-pim> (MIT).
+Back to [sources](sources.md). macOS only (on Linux or Windows use another calendar or mail source). macOS Calendar, Reminders, Mail and Contacts through EventKit, Contacts and Mail's local index. Upstream: <https://github.com/omarshahine/apple-pim> (MIT).
 
 ## Install and authorize
 
@@ -15,9 +15,9 @@ Prerequisites: macOS 13+, Swift 5.9+ (Xcode 15+), Node.js 18+.
        command: /path/to/node
        args: [/path/to/apple-pim/mcp-server/dist/server.js]
        env:
-         APPLE_PIM_BIN_DIR: /Users/<you>/.local/bin
+         APPLE_PIM_BIN_DIR: <your home>/.local/bin
          # Optional: the bundled helper app holds macOS permissions independently of the launching process.
-         APPLE_PIM_HELPER_APP: /Users/<you>/Applications/Apple PIM Helper.app
+         APPLE_PIM_HELPER_APP: <your home>/Applications/Apple PIM Helper.app
        timeout: 150
    ```
 
