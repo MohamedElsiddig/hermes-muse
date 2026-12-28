@@ -43,10 +43,11 @@ def part_v0141_buttons(base):
     hk.quiet_wake = lambda *a: None
     asked = "Leave it as is, mark it done, or snooze it?"
     call = {"name": "clarify", "arguments": "{}"}
+    earlier = [{"role": "user", "content": "before"}, {"role": "assistant", "content": "", "tool_calls": [{"id": "e", "function": call}]}]  # buttons worked in this session
 
     def reply(text, session="s1", history=None, turn="t1"):
         hk.post_turn(session_id=session, user_message="ok", assistant_response=text, turn_id=turn,
-                     conversation_history=history if history is not None else [{"role": "user", "content": "ok"}, {"role": "assistant", "content": text}])
+                     conversation_history=history if history is not None else [*earlier, {"role": "user", "content": "ok"}, {"role": "assistant", "content": text}])
         return k.store.meta("buttons") or []
 
     rows = reply(f"Here is the status. {asked}")
@@ -64,7 +65,7 @@ def part_v0141_buttons(base):
         hb = hooks.Hooks(kb, clock=lambda: NOON)
         hb.tick_soon = lambda: None
         hb.quiet_wake = lambda *a: None
-        hb.post_turn(session_id="s1", user_message="ok", assistant_response=asked, turn_id="t1", conversation_history=[{"role": "user", "content": "ok"}])
+        hb.post_turn(session_id="s1", user_message="ok", assistant_response=asked, turn_id="t1", conversation_history=[*earlier, {"role": "user", "content": "ok"}])
         line = (hb.pre_turn(session_id="s2", user_message="hello there", conversation_history=[]) or {}).get("context", "")
         if have:
             check("1.0.41 buttons: with only clarify the miss is counted and the nudge names clarify alone",
@@ -72,19 +73,25 @@ def part_v0141_buttons(base):
         else:
             check("1.0.41 buttons: no button tool available (no ask_to_act, no clarify) records no miss and says nothing",
                   not kb.store.meta("buttons") and "[Muse buttons]" not in line, kb.store.meta("buttons"))
-    ka, _ = _world(base, "nb2", tools=("ask_to_act",))
-    check("1.0.41 buttons: an unreadable tool registry counts as none", (setattr(ka.adapter, "tool_info", None), buttons.available(ka))[1] == [], None)
+    ka, _ = _world(base, "nb2")
+    fresh = [{"role": "user", "content": "ok"}]
+    check("1.0.41 buttons: registered but never used in this session is not counted (Hermes passes no tool list)",
+          buttons.available(ka, fresh) == [] and buttons.available(ka, earlier) == ["clarify"], None)
+    check("1.0.41 buttons: an unreadable tool registry counts as none", (setattr(ka.adapter, "tool_info", None), buttons.available(ka, earlier))[1] == [], None)
     n = len(rows)
     reply(asked, session="c1")
     reply(asked, session="g1")
     check("1.0.41 buttons: cron and group turns are not counted", len(k.store.meta("buttons")) == n + 1, len(k.store.meta("buttons")))
     n = len(k.store.meta("buttons"))
-    check("1.0.41 buttons: a delivery (automation) turn is counted", len(reply(asked, session="a1", turn="t4")) == n + 1, None)
+    delivery = [*earlier, {"role": "user", "display_kind": "internal_notification", "content": '[Cronjob "muse-deliver" output \u2014 not the user.]\n\nHi'},
+                {"role": "assistant", "content": asked}]
+    check("1.0.41 buttons: an automation turn that is not a Muse delivery is not counted", len(reply(asked, session="a1", turn="t4")) == n, None)
+    check("1.0.41 buttons: a delivery (automation) turn is counted", len(reply(asked, session="a1", history=delivery, turn="t4")) == n + 1, None)
 
     def context(session="s2"):
         return (hk.pre_turn(session_id=session, user_message="hello there", conversation_history=[{"role": "user", "content": "hello there"}]) or {}).get("context", "")
     first = context()
-    check("1.0.41 buttons: the next user turn is told once, with clarify and ask_to_act", first.count("[Muse buttons]") == 1 and "ask_to_act in a delivery turn" in first, first)
+    check("1.0.41 buttons: the next user turn is told once, naming the tool this session used", first.count("[Muse buttons]") == 1 and "use buttons: clarify here" in first, first)
     check("1.0.41 buttons: and not again", "[Muse buttons]" not in context(), None)
     reply(asked, turn="t5")
     k.clock = lambda: NOON + 2 * D
@@ -111,7 +118,10 @@ def part_v0141_promises(base):
              "I'll check it tomorrow afternoon.": stamp(2026, 11, 6, 14), "I'll check it on Monday.": stamp(2026, 11, 9, 9), "I'll check it on Thursday.": stamp(2026, 11, 12, 9),
              "I'll check it in 2 hours.": at + 2 * H, "I'll check it in an hour.": at + H, "I'll check it in 3 days.": at + 3 * D,
              "I'll check it this evening.": stamp(2026, 11, 5, 18), "I'll check Monday's invoice.": None, "I'll check it.": None, "I'll check it in 3 weeks.": None,
-             "I'll check it in 30 days.": None}
+             "I'll check it in 30 days.": None, "I'll check it tomorrow night.": stamp(2026, 11, 6, 20), "I'll check it tomorrow at 3pm.": stamp(2026, 11, 6, 15),
+             "I'll check it tomorrow at 15:30.": stamp(2026, 11, 6, 15) + 1800, "I'll check it tomorrow at 3.": None, "I'll check tomorrow's numbers.": None,
+             "I'll check the call booked on Friday.": None, "I'll check the call and ring them on Friday at 4 pm.": stamp(2026, 11, 6, 16),
+             "I'll check the call scheduled on Friday, then ring on Monday.": stamp(2026, 11, 9, 9)}
     got = {t: promises.when(t, at, UTC) for t in cases}
     check("1.0.41 promises: simple English times parse into profile time, anything else does not remind", got == cases, {t: (v, cases[t]) for t, v in got.items() if v != cases[t]})
     check("1.0.41 promises: a late tonight is at least an hour out", promises.when("I'll check it tonight.", stamp(2026, 11, 5, 21), UTC) == stamp(2026, 11, 5, 22), None)
@@ -207,6 +217,46 @@ def part_v0141_promises(base):
     gone = [e for e in k7.store.query("notice") if e["payload"].get("topic") == notifier.PROMISE_TOPIC or e["payload"].get("forgotten")]
     check("1.0.41 promises: forget empties the queue and the question's text", not k7.store.meta("bot_promises") and gone and all(e["payload"].get("forgotten") and not e["payload"].get("text") for e in gone)
           and all(e["state"] != "scheduled" for e in gone), [e["state"] for e in gone])
+
+    k8, _ = _world(base, "p8")
+    companion.capture(k8, "I'll check the venue booking tomorrow.", "please", NOON)
+    due8 = k8.store.meta("bot_promises")[0]["due"]
+    with mock.patch("hermes_muse.kernel.people.pages", side_effect=OSError("unreadable")):
+        none = promises.due(k8, due8 + 60)
+    check("1.0.41 W1: while the people pages cannot be read the promise stays pending", none == 0 and k8.store.meta("bot_promises")[0].get("state") is None, k8.store.meta("bot_promises"))
+    check("1.0.41 W1: and is raised once they can", promises.due(k8, due8 + 120) == 1, None)
+
+    k9, _ = _world(base, "p9")
+    companion.capture(k9, "I'll check the venue booking tomorrow. I'll draft the invoice tomorrow.", "please", NOON)
+    state = lambda: [p.get("state") for p in k9.store.meta("bot_promises")]  # noqa: E731
+    companion.capture(k9, "Not yet.", "I checked the venue booking, the venue booking is fine and the invoice is drafted", NOON + H)
+    check("1.0.41 W2: what the user says never settles a promise", state() == [None, None], state())
+    companion.capture(k9, "I looked at the venue and the weather.", "ok", NOON + H)
+    check("1.0.41 W2: a reply without two shared key words, or without a done-verb, settles nothing",
+          state() == [None, None] and (companion.capture(k9, "Still the venue booking, the plan.", "ok", NOON + H) or state() == [None, None]), state())
+    companion.capture(k9, "I drafted the invoice and sent the invoice.", "ok", NOON + H)
+    check("1.0.41 W2: a promise with one key word is never settled by words", state() == [None, None], state())
+    companion.capture(k9, "I checked the venue booking: it is confirmed.", "ok", NOON + H)
+    check("1.0.41 W2: the assistant's own done-reply with two key words settles it", state() == ["kept", None], state())
+
+    kb_, _ = _world(base, "p10")
+    companion.capture(kb_, "I'll check the venue booking in 2 hours.", "x", NOON)
+    first = kb_.store.meta("bot_promises")[0]
+    companion.capture(kb_, "I'll check the venue booking in 2 hours.", "x", NOON + H)
+    check("1.0.41 nit: the same promise said again keeps its first due time", kb_.store.meta("bot_promises") == [first], kb_.store.meta("bot_promises"))
+
+    kc, _ = _world(base, "p11")
+    companion.capture(kc, "I'll check alpha report tomorrow. I'll draft beta summary tomorrow.", "x", NOON)
+    real = notifier.draft
+
+    def flaky(kk, **kw):
+        if "alpha" in kw["text"]:
+            raise ValueError("boom")
+        return real(kk, **kw)
+    with mock.patch("hermes_muse.kernel.notifier.draft", flaky):
+        made = promises.due(kc, kc.store.meta("bot_promises")[0]["due"] + 60)
+    check("1.0.41 nit: one promise that fails to draft is skipped and the other is raised", made == 1
+          and [p.get("state") for p in kc.store.meta("bot_promises")] == [None, "asked"], kc.store.meta("bot_promises"))
     return k
 
 

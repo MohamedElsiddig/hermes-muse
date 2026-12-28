@@ -1,7 +1,7 @@
 """Did the assistant use buttons? (1.0.41) After a user or delivery turn, count the turn's clarify / ask_to_act calls, and when it made none and its
 reply ends with a plain-words question that has clear answers ("X, Y, or Z?", "X or Y?", "Want me to ...?"), count a miss. Rows of meta `buttons` hold
 counts, the turn id, the button tools that existed and the notice ids the turn answered, never text. A miss counts only when Hermes has a button
-tool registered (`available`; clarify, and ask_to_act from a plugin): with none, or when that cannot be read, nothing is counted or said. Any chat, platform or CLI. The next user turn is told once per miss, and the weekly digest gets the 7-day counts.
+tool is registered in Hermes and was already used earlier in the session (`available`; clarify, and ask_to_act from a plugin): with none, or when that cannot be read, nothing is counted or said. Any chat, platform or CLI. The next user turn is told once per miss, and the weekly digest gets the 7-day counts.
 shortcut: English wording only and conservative (an open question like "what time works?" is never a miss); widen the patterns if misses are not seen.
 """
 import re
@@ -37,33 +37,44 @@ def clear_answers(question):
             and not OPEN_END.match(parts[-1]))
 
 
+def _called(history):
+    """Names of the tools the assistant called anywhere in the visible conversation; an unreadable shape counts none."""
+    return [c["function"].get("name") for m in history or [] if isinstance(m, dict) and m.get("role") == "assistant" for c in m.get("tool_calls") or ()
+            if isinstance(c, dict) and isinstance(c.get("function"), dict)]
+
+
 def button_calls(history):
-    """How many clarify / ask_to_act calls the assistant made since the last user row (this turn); an unreadable shape counts none."""
+    """How many clarify / ask_to_act calls the assistant made since the last user row (this turn)."""
     rows = [m for m in history or [] if isinstance(m, dict)]
     start = max((n for n, m in enumerate(rows) if m.get("role") == "user"), default=-1) + 1
-    return sum(isinstance(c, dict) and isinstance(c.get("function"), dict) and c["function"].get("name") in BUTTONS
-               for m in rows[start:] if m.get("role") == "assistant" for c in m.get("tool_calls") or ())
+    return sum(name in BUTTONS for name in _called(rows[start:]))
 
 
-def available(k):
-    """The button tools this Hermes has registered (clarify is Hermes's own; ask_to_act comes from a plugin). Unreadable means none: no miss is
-    ever counted, and the user is never nagged for a tool that may not exist."""
+def available(k, history):
+    """The button tools this session can really use: registered in Hermes AND already called earlier in this conversation. Hermes passes a hook no list
+    of the tools it offered the model, and a registered tool may be off for this platform or profile, so a tool never seen working here is not counted
+    (no nag for a button the user may not have). Unreadable means none.
+    shortcut: a new session, or one where the assistant never used buttons, is never nagged; use the turn's tool list if Hermes ever passes it to hooks."""
     info = getattr(k.adapter, "tool_info", None)
+    used = set(_called(history))
     try:
-        return [t for t in BUTTONS if info and info.toolset(t)]
+        return [t for t in BUTTONS if t in used and info and info.toolset(t)]
     except Exception:
         return []
 
 
-def record(k, response, history, turn_id, now):
-    """Count this turn: buttons used, or a plain-words question with clear answers while a button tool existed. Nothing is written for any other turn."""
+def record(k, response, history, turn_id, now, who="user"):
+    """Count this turn: buttons used, or a plain-words question with clear answers while a button tool was usable. Nothing is written for any other turn;
+    an automation turn counts only when it answers a Muse delivery."""
+    rows = [m for m in history or [] if isinstance(m, dict)]
+    last = next((m for m in reversed(rows) if m.get("role") == "user"), None)
+    if who == "automation" and not (last and companion._delivery(last)):
+        return
     used = button_calls(history)
-    tools = available(k) if not used and clear_answers(last_question(response)) else []
+    tools = available(k, history) if not used and clear_answers(last_question(response)) else []
     plain = bool(tools)
     if not (used or plain):
         return
-    rows = [m for m in history or [] if isinstance(m, dict)]
-    last = next((m for m in reversed(rows) if m.get("role") == "user"), None)
     shown = companion._shown(k, last, now) if plain and last and companion._delivery(last) else []  # a delivery turn names the notices it showed
     row = {"at": now, "turn": str(turn_id or "")[:40], "buttons": used, "plain": int(plain), **({"tools": tools} if plain else {}), **({"notice": [e["id"] for e in shown][:5]} if shown else {})}
     with k.store.atomic(wait=recheck.HOOK_WAIT):

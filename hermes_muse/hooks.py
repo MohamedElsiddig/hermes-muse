@@ -741,7 +741,7 @@ class Hooks:
             return
         try:  # a delivery turn in Bot Chat is `automation`: only the button count looks at it
             if not migrating(self.k.home):
-                buttons.record(self.k, kwargs.get("assistant_response"), kwargs.get("conversation_history"), kwargs.get("turn_id"), self.clock())
+                buttons.record(self.k, kwargs.get("assistant_response"), kwargs.get("conversation_history"), kwargs.get("turn_id"), self.clock(), who)
         except Exception as exc:
             log.debug("Muse button count skipped: %s", type(exc).__name__)
         if who != "user":

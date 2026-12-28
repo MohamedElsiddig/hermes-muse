@@ -814,15 +814,21 @@ def offered(k, session_id, now):
     return {"ref": ref, "text": attachments(read["text"])[0], "image": bool(reminders.get(ref, {}).get("image"))}
 
 
-def settle(k, text, now):
-    """A timed promise whose key words this turn (the user's message and the reply) already covers was acted on: it will not come back as a question.
-    Called before the turn's own promises are stored, so a promise never settles itself."""
-    asked = _words(text)
+DONE_VERB = re.compile(r"\b(?:checked|drafted|looked|sent|found|confirmed|updated|prepared|followed up|got back|reviewed|finished)\b", re.I)  # shortcut: English only
+
+
+def settle(k, response, now):
+    """A pending timed promise is kept when the assistant's own later reply says it was done (a done-verb) and shares at least two of the promise's key
+    words: it will not come back as a question. Only the assistant's words count (the user asking about it settles nothing), and a promise with fewer than
+    two key words is never settled by words. Called before the turn's own promises are stored, so a promise never settles itself."""
+    if not DONE_VERB.search(str(response or "")):
+        return
+    said = _words(str(response))
     with k.store.atomic(wait=recheck.HOOK_WAIT):
         rows, changed = k.store.meta(META) or [], False
         for p in rows:
             key = _words(p["text"]) - TIME_WORDS
-            if timed.pending(p) and key and len(key & asked) >= min(2, len(key)):
+            if timed.pending(p) and len(key) >= 2 and len(key & said) >= 2:
                 p["state"], changed = "kept", True
         if changed:
             k.store.set_meta(META, rows)
@@ -830,7 +836,7 @@ def settle(k, text, now):
 
 def capture(k, response, message, now):
     if any(timed.pending(p) for p in _kept(k.store, now)):
-        settle(k, f"{message} {response}", now)
+        settle(k, response, now)
     said = promises(response)
     if not said or claims.sensitive(str(message or "")):
         return
@@ -839,9 +845,13 @@ def capture(k, response, message, now):
     if not said:
         return
     with k.store.atomic(wait=recheck.HOOK_WAIT):
-        kept = [p for p in _kept(k.store, now) if people.fold(p["text"]) not in {people.fold(s) for s in said}]
+        old = {people.fold(p["text"]): p for p in _kept(k.store, now)}
+        same = {people.fold(s) for s in said}
+        # the same words again keep a live timed promise exactly as it was (its time is not pushed forward)
+        keep = [p for f, p in old.items() if f not in same or p.get("due") and p.get("state") in (None, "asked")]
         tz = k.tz()
-        k.store.set_meta(META, [*kept, *(timed.row(s, now, tz) for s in said)][-PROMISES:])
+        fresh = [timed.row(s, now, tz) for s in said if not (o := old.get(people.fold(s))) or not (o.get("due") and o.get("state") in (None, "asked"))]
+        k.store.set_meta(META, [*keep, *fresh][-PROMISES:])
 
 
 def expire(k, now):
