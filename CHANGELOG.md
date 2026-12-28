@@ -1,7 +1,7 @@
 # Unreleased
 
 - Language and region (fix and feat): the owner's setup-agnostic sweep, locale findings.
-  - Exact midnight (fix): a due time of exactly 00:00 is no longer moved to 09:00 because the user's words are not English; the 09:00 rule applies only to a date with no time part, or a value that came with no user words.
+  - Exact midnight (fix): a due time of exactly 00:00 is no longer moved to 09:00 when the user's words are in another script or accented ("à minuit", Arabic, Russian), or name midnight in English, Spanish, French, German, Italian, Portuguese, Polish or Turkish; plain ASCII words with no midnight word still read it as a bare date (09:00).
   - Money (feat): a price is any ISO 4217 code beside a number (5000 KRW, SEK 99) or a common symbol (€ £ ¥ ₹ ₩ ₽ ₺ ...); dated titles drop any such amount; the Dashboard currency list is the full ISO set. One shared pattern in `kernel/common.py`.
   - Sensitive claims (feat): the refusal list also covers the core health, money, belief, politics and document words of Spanish, French, German, Portuguese, Italian, Turkish, Russian and Hindi, and an IBAN-shaped number. Other languages are still not covered (fails open there); documented in help.
   - Reminder offer (fix): a bare "due" or "must" no longer triggers "Want a reminder?" (Italian "due" is two); "due" needs an English follow-word.

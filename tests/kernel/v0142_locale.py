@@ -31,9 +31,11 @@ def part_v0142_locale(base):
     tz = k.tz()
     midnight = datetime(2026, 12, 3, 0, tzinfo=tz).timestamp()
     nine = datetime(2026, 12, 3, 9, tzinfo=tz).timestamp()
-    check("1.0.42 midnight: with the user's words in any language an explicit 00:00 stays a timed midnight",
+    check("1.0.42 midnight: an explicit 00:00 stays a timed midnight when the user's words are another script or accented, or name midnight in a listed language",
           all(commitments.settle(midnight, "2026-12-03T00:00", tz, said) == (midnight, True)
-              for said in ("rappelle-moi à minuit", "recuérdame a medianoche", "ذكرني منتصف الليل", "remind me at 12am")), None)
+              for said in ("rappelle-moi à minuit", "ذكرني منتصف الليل", "recuérdame a medianoche", "Erinnere mich um Mitternacht", "remind me at 12am", "напомни в полночь")), None)
+    check("1.0.42 midnight: plain ASCII words with no midnight word still read a model's T00:00 as a bare date (09:00)",
+          commitments.settle(midnight, "2026-12-03T00:00", tz, "pay the bill due 27.12.2026") == (nine, False), None)
     check("1.0.42 midnight: a date with no time part is still a date (09:00), and a code value with no words keeps the 09:00 rule",
           commitments.settle(midnight, "2026-12-03", tz, "recuérdame el jueves", 9) == (nine, False)
           and commitments.settle(midnight, "2026-12-03T00:00", tz, "") == (nine, False), None)
