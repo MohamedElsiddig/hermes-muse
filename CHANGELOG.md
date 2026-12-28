@@ -2,7 +2,7 @@
 
 - The card speaks for itself (docs): communication.md tells the assistant that when it draws an `ask_to_act` card or a clarify, its chat reply gives the news and never mentions cards, buttons, taps or where the question is.
 
-- Reminders due later today are not asked about (fix): the open-commitments line lists a reminder due later today as upcoming with "do not ask unless the user brings it up" and asks (clarify choices, then `ask_to_act` Done · Snooze 1 hour · Drop, plain text only when neither tool exists) only about rows due now, overdue or reminded in the last 24 hours; the annual-dates ask gets the same `ask_to_act` Keep · Stop fallback and is never asked unprompted. The short form is unchanged.
+- Reminders due later today are not asked about (fix): the open-commitments line lists a reminder due later today as upcoming with "do not ask unless the user brings it up" and asks (clarify choices, then `ask_to_act` Done · Snooze 1 hour · Drop, a plain-text question only when neither tool exists) only about rows due now, overdue or reminded in the last 24 hours; the annual-dates ask gets the same `ask_to_act` Keep · Stop fallback and is never asked unprompted. The short form is unchanged.
 
 # 1.0.38 — Tap buttons for decision reviews, trips and renewals, routines and weekly suggestions (2026-12-28)
 
