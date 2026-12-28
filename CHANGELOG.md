@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.40 — The silence rule covers Muse turns only, so your own cron jobs are summarized again (2026-12-28)
+
 - The user's own cron jobs are no longer silenced (fix): the `[SILENT]` rule in the system prompt and communication.md is scoped to `muse-…` turns only.
 
 # 1.0.39 — Reminders not yet due are never asked about, asks use buttons, the reply never narrates the card (2026-12-28)
