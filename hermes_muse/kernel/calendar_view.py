@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 
 from .. import logos
 from . import dated, dates, goals, logofetch, loops, meetings, subscriptions
-from .common import D, preferences
+from .common import D, clock_style, clock_text, preferences
 from .commitments import next_due
 
 RANK = {"subscription": 0, "renewal": 1, "goal": 2, "reminder": 3, "date": 4}  # which item a busy day shows first
@@ -33,9 +33,9 @@ def parse_month(text):
     return int(m[1]), int(m[2])
 
 
-def _local(epoch, tz):
+def _local(epoch, tz, k=None):
     at = datetime.fromtimestamp(epoch, tz)
-    return at.date(), at.strftime("%H:%M")
+    return at.date(), clock_text(at, clock_style(k.home) if k else None)
 
 
 def _lines(by, currencies, default):
@@ -73,7 +73,7 @@ def _renewal_items(k, ps, first, after, now, tz):
     out = []
     for e in rows:
         p = e["payload"]
-        day, clock = _local(p["at"], tz)
+        day, clock = _local(p["at"], tz, k)
         if p["type"] not in dated.TYPES["renewals"] or not first <= day < after or prefs["subscriptions"] and subscriptions.covers(ps, p["title"], day):  # as the tick: off means no covering
             continue
         out.append({"id": e["id"], "kind": "renewal", "ref": e["id"], "title": p["title"], "date": day, "time": None, "state": e["state"],
@@ -99,7 +99,7 @@ def _reminder_items(k, first, after, now, tz):
             except (ValueError, KeyError, TypeError):  # a malformed repeat shows its current occurrence only
                 break
         for i, at in enumerate(series):
-            day, clock = _local(at, tz)
+            day, clock = _local(at, tz, k)
             if first <= day < after:
                 out.append({"id": f"{e['id']}@{day}", "kind": "reminder", "ref": e["id"], "title": p.get("what") or "(untitled)", "date": day,
                             "time": clock if p.get("timed") else None, "state": e["state"], "overdue": at < now, "series": bool(repeat),
@@ -128,7 +128,7 @@ def _goal_items(k, first, after, today, tz):
         p = e["payload"]
         if type(p.get("deadline")) not in (int, float):
             continue
-        day, _ = _local(p["deadline"], tz)
+        day, _ = _local(p["deadline"], tz, k)
         if first <= day < after or current and day < today:
             out.append({"id": e["id"], "kind": "goal", "ref": e["id"].removeprefix("goal:"), "title": p.get("title") or "(untitled)", "date": day,
                         "time": None, "state": e["state"], "overdue": day < today, "actions": ["open", "done", "cancel"]})
@@ -146,7 +146,7 @@ def _meeting_items(k, first, after, tz):
     for e in k.store.query("meeting", state="upcoming"):
         p = e["payload"]
         if lo <= p["start"] < hi and visible(p):
-            day, clock = _local(p["start"], tz)
+            day, clock = _local(p["start"], tz, k)
             out.append({"id": e["id"], "kind": "meeting", "ref": e["id"], "title": p["title"], "date": day, "time": clock, "at": p["start"], "end": p["end"],
                         "state": e["state"], "overdue": False, "important": meetings.important(p), "in_person": bool(p.get("in_person")), "prepped": p["prep_notice"] is not None})
     return out
@@ -161,7 +161,7 @@ def travel_items(k, first, after, now, tz):
     out = []
     for e in rows:
         p = e["payload"]
-        day, clock = _local(p["at"], tz)
+        day, clock = _local(p["at"], tz, k)
         if p["type"] in dated.TYPES["travel"] and first <= day < after:
             out.append({"id": e["id"], "kind": "travel", "ref": e["id"], "title": p["title"], "date": day, "time": clock, "at": p["at"],
                         "end": p.get("ends"), "state": e["state"], "overdue": False, "travel": p["type"]})
@@ -175,7 +175,7 @@ def _loop_items(k, first, after, tz):
     for e in loops.live(k):
         p = e["payload"]
         if type(p.get("check_at")) in (int, float) and lo <= p["check_at"] < hi and shown(p):
-            day, clock = _local(p["check_at"], tz)
+            day, clock = _local(p["check_at"], tz, k)
             out.append({"id": e["id"], "kind": "loop", "ref": e["id"], "title": p["what"], "date": day, "time": clock, "at": p["check_at"],
                         "state": e["state"], "overdue": False})
     return out

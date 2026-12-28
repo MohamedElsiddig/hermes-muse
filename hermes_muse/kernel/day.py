@@ -90,8 +90,8 @@ def _mark(k, rows, trips, now, tz):
                 r["idle"] = None
 
 
-def _clock(t, tz):
-    return datetime.fromtimestamp(t, tz).strftime("%H:%M")
+def _clock(t, tz, style=None):
+    return clock_text(datetime.fromtimestamp(t, tz), style)
 
 
 def _name(r):
@@ -109,7 +109,7 @@ def _prep_due(r, now, tz):
     return "important" in r["flags"] and now >= r["at"] - meetings.LEAD
 
 
-def hints(rows, now, tz, skip=()):
+def hints(rows, now, tz, skip=(), style=None):
     """Sense checks over internal rows (see `_gather`), at most 5, as [{rule, refs, says}]. They point; they never word a finding."""
     found, timed = [], [r for r in rows if r["at"] is not None]
 
@@ -123,7 +123,7 @@ def hints(rows, now, tz, skip=()):
             b = next((b for b in timed if b is not a and b["kind"] in ("meeting", "departure") and stop < b["at"] < stop + SHORT_GAP
                       and datetime.fromtimestamp(b["at"], tz).date() > datetime.fromtimestamp(stop, tz).date()), None)
             if b:
-                add("short_night", [a["ref"], b["ref"]], f"{_name(a)} ends {_clock(stop, tz)} and {_name(b)} is at {_clock(b['at'], tz)} the next day: "
+                add("short_night", [a["ref"], b["ref"]], f"{_name(a)} ends {_clock(stop, tz, style)} and {_name(b)} is at {_clock(b['at'], tz, style)} the next day: "
                     f"{int((b['at'] - stop) // H)}h{int((b['at'] - stop) % H // 60):02d} between")
     for r in rows:
         if "away" in r["flags"]:
@@ -133,9 +133,9 @@ def hints(rows, now, tz, skip=()):
         for a in point[:i]:
             stop = a["end"] or a["at"]
             if b["at"] < stop and (not b["end"] or min(stop, b["end"]) - b["at"] >= meetings.OVERLAP):
-                add("overlap", [a["ref"], b["ref"]], f"{_name(b)} at {_clock(b['at'], tz)} falls inside {_name(a)} ({_clock(a['at'], tz)}-{_clock(stop, tz)})")
+                add("overlap", [a["ref"], b["ref"]], f"{_name(b)} at {_clock(b['at'], tz, style)} falls inside {_name(a)} ({_clock(a['at'], tz, style)}-{_clock(stop, tz, style)})")
             elif a["end"] and 0 <= b["at"] - a["end"] < meetings.PREP_GAP and ("important" in b["flags"] or b["kind"] == "reminder"):
-                add("tight", [a["ref"], b["ref"]], f"only {int((b['at'] - a['end']) // 60)} min between {_name(a)} and {_name(b)} at {_clock(b['at'], tz)}")
+                add("tight", [a["ref"], b["ref"]], f"only {int((b['at'] - a['end']) // 60)} min between {_name(a)} and {_name(b)} at {_clock(b['at'], tz, style)}")
     days = {}
     for r in rows:
         days.setdefault(r["day"], []).append(r)
@@ -144,7 +144,7 @@ def hints(rows, now, tz, skip=()):
             add("stacked", [r["ref"] for r in rs][:6], f"{len(rs)} things on {day.strftime('%a %d %b')}, at least one of them a payment")
     for r in timed:
         if r["kind"] in ("meeting", "departure") and r["prepped"] is False and now <= r["at"] <= now + SOON and _prep_due(r, now, tz):
-            add("unprepared", [r["ref"]], f"{_name(r)} is at {_clock(r['at'], tz)} on {r['day'].strftime('%a %d %b')} and nothing is prepared for it yet")
+            add("unprepared", [r["ref"]], f"{_name(r)} is at {_clock(r['at'], tz, style)} on {r['day'].strftime('%a %d %b')} and nothing is prepared for it yet")
     today = datetime.fromtimestamp(now, tz).date()
     for r in rows:
         if r["kind"] == "goal" and 0 <= (r["day"] - today).days <= DEADLINE and (r.get("idle") or 0) >= IDLE:
@@ -179,7 +179,7 @@ def context(k, start, end, now):
     # shortcut: "in_brief" is true for any meeting-to-meeting hint while the Calendar line has something to say, not pair by pair
     told = meetings.guard(k, start, end) is not None
     out = []
-    for h in hints(kept, now, tz, _off(k, now)):
+    for h in hints(kept, now, tz, _off(k, now), clock_style(k.home)):
         refs = [x for x in h["refs"] if x in kinds]
         if refs:
             out.append({**h, "refs": refs, **({"in_brief": True} if told and h["rule"] in ("overlap", "tight") and {kinds[x] for x in refs} == {"meeting"} else {})})

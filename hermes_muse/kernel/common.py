@@ -12,7 +12,15 @@ H, D = 3600, 86400
 # Money, one place (1.0.42): any ISO 4217 code (upper case, next to a number) or a common currency symbol; no region is assumed.
 CURRENCY_CODES = tuple("AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL".split())
 CURRENCY_SYMBOLS = "$€£¥₹₩₽₺₪₫฿₴₦₱₡₲₸₼₾₵₭₮₨"
-MONEY_CODE = "(?-i:" + "|".join(CURRENCY_CODES) + ")"
+_COMMON, _ANY = "USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR", "|".join(CURRENCY_CODES)
+# Number then code ("5000 KRW"): the ten codes people write most match in any case ("12 usd"), the others only in capitals ("3 all" is not money).
+MONEY_CODE = f"(?:{_COMMON}|(?-i:{_ANY}))"
+
+
+def money_code_first(number, cue):
+    """Code then number: the ten common codes ("usd 12", "EUR12") as before; any other code only with a decimal ("SEK 99.50") or a recurring `cue`
+    after the number, so "TOP 10 picks" and "COP 30 flight" are not prices. Three capture groups, one of them is the number."""
+    return rf"\b(?:(?:{_COMMON})\s?({number})|(?-i:{_ANY})\s?(?:(\d[\d,]{{0,15}}\.\d{{2}})\b|({number})(?=\s?{cue})))"
 MONEY_SYMBOL = f"[{CURRENCY_SYMBOLS}]"
 PREFIX = "<!-- hermes-muse "
 DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_minute": 0, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
