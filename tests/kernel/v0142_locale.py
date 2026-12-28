@@ -1,6 +1,7 @@
 """Kernel acceptance part: 1.0.42 locale and region (midnight with the user's words, money in any currency, other-language fail-quiet, weekend days,
 clock style, secrets in other languages). Synthetic data; times relative to the pinned test clock T0 (2026-10-29 10:00 UTC, a Thursday)."""
 from kernel._common import *  # noqa: E402,F401,F403
+from datetime import date  # noqa: E402
 
 
 def _valid_work(days):
@@ -88,4 +89,16 @@ def part_v0142_locale(base):
     check("1.0.42 clock: a reminder confirmation follows the style",
           commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0, "12h").endswith("at 8 PM")
           and commitments.confirm({"what": "Pack", "due_at": at.timestamp(), "timed": True}, tz, T0).endswith("at 20:00"), None)
+
+    from hermes_muse.host.sessions import redact
+    check("1.0.42 secrets: a password or key labelled in another language, a provider token shape and a long mixed value after any label are redacted",
+          all("[REDACTED]" in redact(t) for t in ("Passwort: Hund1234x", "mot de passe: correcthorse", "contraseña = abc12345", "كلمة المرور: 12ab34cd", "пароль: qwerty123",
+                                                  "Meine Zugangsdaten: aB3dE5gH7jK9mN1pQ3sT", "key sk_live_abcdefghijklmnop1234")), None)
+    check("1.0.42 secrets: prose, URLs, commit hashes and short numbers are left alone",
+          all(redact(t) == t for t in ("Ich mag Katzen und Hunde: 1234567", "See https://example.com/path/aB3dE5gH7jK9mN1pQ3sT here", "token: when",
+                                       "commit: 3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a", "Das Passwort ist wichtig")), None)
+    from hermes_muse.kernel import brief as _brief
+    check("1.0.42 brief: a title with no Latin letters, or with the ISO date in it, gets no English day suffix; an English one without a day still does",
+          _brief.names_day("اجتماع", date(2026, 11, 2), date(2026, 10, 30)) and _brief.names_day("Pago 2026-11-02", date(2026, 11, 2), date(2026, 10, 30))
+          and not _brief.names_day("Pay rent", date(2026, 11, 2), date(2026, 10, 30)), None)
     return k

@@ -14,25 +14,25 @@ In calendar_view input, each source's `source` is `{connection: <the actual tool
 
 Read the full overlap interval for every discovered in-scope calendar, completing every continuation page. Translate the helper's boundaries to the documented connector query without weakening overlap coverage. Use native expanded-instance queries: recurring masters alone are insufficient. Include single-instance moves/exceptions, cancellations and multi-day/cross-midnight events. If the connector cannot supply those semantics, record that calendar partial with the specific limitation. A changed-items cursor may supplement the interval read; it cannot replace revisiting still-upcoming events across all 30 days.
 
-Call `muse_manage calendar_view` with `{window:<the unchanged window from the first call>, discovery_complete:<boolean>, sources:[...]}`. It performs no connector calls and saves no events, notices or checkpoints. Reuse the entire returned window object for the top-level query and every calendars[].window; do not retype, translate or selectively copy its fields. The descriptive timezone_note is ignored consistently in comparisons; all query/timezone/bounds fields must still match. Normalize actual connector receipts into this contract; never invent success, IDs, dates or pagination evidence:
+Call `muse_manage calendar_view` with `{window:<the unchanged window from the first call>, discovery_complete:<boolean>, sources:[...]}`. It performs no connector calls and saves no events, notices or checkpoints. Reuse the entire returned window object for the top-level query and every calendars[].window; do not retype, translate or selectively copy its fields. The descriptive timezone_note is ignored consistently in comparisons; all query/timezone/bounds fields must still match. Normalize actual connector receipts into this contract; never invent success, IDs, dates or pagination evidence. The zone and offsets below are placeholders (`UTC`); use the real ones, any IANA zone works:
 
 ```json
 {
   "source": {"connection":"actual-tool", "account":"actual-account", "resource":"calendars:rolling-30d"},
   "title": "Original source/account title",
   "inventory": {"pages":[{
-    "status":"checked", "observed_at":"2026-10-12T12:00:01+08:00",
-    "items":[{"id":"work", "title":"Original calendar title", "timezone":"Asia/Shanghai"}],
+    "status":"checked", "observed_at":"2026-10-12T12:00:01+00:00",
+    "items":[{"id":"work", "title":"Original calendar title", "timezone":"UTC"}],
     "request_token":null, "next_token":null
   }]},
   "calendars":[{
     "resource_id":"work", "window":"REPLACE with the full unchanged query object",
     "pages":[{
-      "status":"checked", "observed_at":"2026-10-12T12:00:02+08:00",
+      "status":"checked", "observed_at":"2026-10-12T12:00:02+00:00",
       "items":[{
         "id":"upstream-instance-id", "title":"Literal event title",
-        "start":"2026-10-20T09:00:00+08:00", "end":"2026-10-20T10:00:00+08:00",
-        "timezone":"Asia/Shanghai", "all_day":false, "recurring":false,
+        "start":"2026-10-20T09:00:00+00:00", "end":"2026-10-20T10:00:00+00:00",
+        "timezone":"UTC", "all_day":false, "recurring":false,
         "uid":"provider UID if actually supplied", "status":"confirmed",
         "locator":"original source link if supplied",
         "preparation":{"reason":"Verified booking lead time", "due":"2026-10-13"}

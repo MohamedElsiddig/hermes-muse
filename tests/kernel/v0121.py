@@ -24,7 +24,7 @@ def part_v0121(base):
         host.sessions.source_of = lambda sid: "desktop"
         host.sessions.transcript_tail = lambda session_id, since, limit=5: []
         home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
-                                             "briefing": True, "briefing_evening": "20:45", "briefing_live": True, "interactive": False, **(prefs or {})})
+                                             "briefing": True, "briefing_evening": "20:45", "briefing_live": True, "interactive": False, "clock": "12h", **(prefs or {})})
         return Kernel(home, adapter=host, clock=lambda: clock[0]), host, clock, home
 
     def sent(k, out, chat="bot"):
@@ -51,28 +51,28 @@ def part_v0121(base):
     at = lambda h, m=0, d=0: DAY + d * D + h * H + m * 60  # noqa: E731
     now = at(9, 0, -1)  # 09:00 on the 29th
     check("1.0.21 clock: 12-hour, on the hour without minutes, noon is 12 PM and midnight is 12 AM",
-          [offers.clock(datetime.fromtimestamp(t, tz)) for t in (at(20), at(7, 45), at(12), at(0), at(0, 5), at(13, 30))]
+          [offers.clock(datetime.fromtimestamp(t, tz), "12h") for t in (at(20), at(7, 45), at(12), at(0), at(0, 5), at(13, 30))]
           == ["8 PM", "7:45 AM", "12 PM", "12 AM", "12:05 AM", "1:30 PM"], None)
     check("1.0.21 when: today before 6 PM, tonight from 6 PM, tomorrow, a weekday within 6 days, then the date; plain drops today and tonight",
-          [offers.when(t, now, tz) for t in (at(17, 59, -1), at(18, 0, -1), at(5), at(18, 0, 2), at(18, 0, 7))]
+          [offers.when(t, now, tz, style="12h") for t in (at(17, 59, -1), at(18, 0, -1), at(5), at(18, 0, 2), at(18, 0, 7))]
           == ["today 5:59 PM", "tonight 6 PM", "tomorrow 5 AM", "Sun 6 PM", "Fri 6 Nov 6 PM"]
-          and offers.when(at(20, 0, -1), now, tz, plain=True) == "8 PM" and offers.when(at(5), now, tz, plain=True) == "tomorrow 5 AM",
-          [offers.when(t, now, tz) for t in (at(17, 59, -1), at(18, 0, -1), at(5), at(18, 0, 2), at(18, 0, 7))])
+          and offers.when(at(20, 0, -1), now, tz, plain=True, style="12h") == "8 PM" and offers.when(at(5), now, tz, plain=True, style="12h") == "tomorrow 5 AM",
+          [offers.when(t, now, tz, style="12h") for t in (at(17, 59, -1), at(18, 0, -1), at(5), at(18, 0, 2), at(18, 0, 7))])
 
     def item(do, what, due, **more):
         return {"do": do, "args": {"what": what, "due_at": due, "timed": True, **more}}
 
     # -- a collision puts the subject in front of the time; a repeat is dropped; at most 3 offers then Not now ---------------------------------------------------
-    same = offers.labeled([item("remind", "Pack the bag for the trip", at(20, 0, -1)), item("remind", "Pay the bill", at(20, 0, -1))], now, tz)
+    same = offers.labeled([item("remind", "Pack the bag for the trip", at(20, 0, -1)), item("remind", "Pay the bill", at(20, 0, -1))], now, tz, "12h")
     check("1.0.21 collision: two offers that would read alike get the subject in front, short, and every label is its own",
           [i["label"] for i in same] == ["Pack the bag · tonight 8 PM", "Pay the bill · tonight 8 PM", "Not now"], [i["label"] for i in same])
-    alone = offers.labeled([item("remind", "Pack", at(20, 0, -1)), item("remind", "Pay", at(5))], now, tz)
+    alone = offers.labeled([item("remind", "Pack", at(20, 0, -1)), item("remind", "Pay", at(5))], now, tz, "12h")
     check("1.0.21 labels: offers with different times keep the plain wording, Not now is always last and one",
           [i["label"] for i in alone] == ["Remind me tonight 8 PM", "Remind me tomorrow 5 AM", "Not now"], [i["label"] for i in alone])
-    many = offers.labeled([item("remind", f"Thing {i}", at(9 + i, 0, -1)) for i in range(5)] + [item("remind", "Thing 0", at(9, 0, -1))], now, tz)
+    many = offers.labeled([item("remind", f"Thing {i}", at(9 + i, 0, -1)) for i in range(5)] + [item("remind", "Thing 0", at(9, 0, -1))], now, tz, "12h")
     check("1.0.21 labels: at most 3 offers plus Not now, each label at most 40 characters",
           len(many) == 4 and many[-1]["label"] == "Not now" and all(len(i["label"]) <= 40 for i in many), [i["label"] for i in many])
-    moved = offers.labeled([item("move", "Gym session", at(7, 45), commitment="x", was=at(7))], now, tz)
+    moved = offers.labeled([item("move", "Gym session", at(7, 45), commitment="x", was=at(7))], now, tz, "12h")
     check("1.0.21 labels: a move on the same day names only the new time", moved[0]["label"] == "Move to 7:45 AM", moved[0]["label"])
 
     # -- the end to end: a Briefing with two offers, buttons, taps -----------------------------------------------------------------------------------------------
@@ -214,7 +214,7 @@ def part_v0121(base):
     check("1.0.21 stale target: a move of a reminder that was closed meanwhile is refused with words, not an id",
           "already closed" in press(k, nid, late, choice="Move to 7:45 AM"), press(k, nid, late, choice="Move to 7:45 AM"))
     # an unauthorized session: the notice was posted to a chat the host does not call the user's
-    n2 = notifier.draft(k, text="Offers", now=late, upstream_id="gmail:message:o1", extra={"offer_items": offers.labeled([item("remind", "X", late + H)], late, tz)})
+    n2 = notifier.draft(k, text="Offers", now=late, upstream_id="gmail:message:o1", extra={"offer_items": offers.labeled([item("remind", "X", late + H)], late, tz, "12h")})
     patch(k.store, n2["id"], "scheduled", reason="test", now=late)
     patch(k.store, n2["id"], "sending", reason="test", payload={"ui_chat": "machine"}, now=late)
     patch(k.store, n2["id"], "sent", reason="test", now=late)
@@ -264,7 +264,7 @@ def part_v0121(base):
         host.cron_jobs["daily-checkin"] = {"id": "job-checkin", "enabled": True}
         host.sessions.transcript_tail = lambda session_id, since, limit=5: []
         home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
-                                             "min_gap_minutes": 0, "renewals": True, "subscriptions": True, "subscription_discovery": False, "interactive": True})
+                                             "min_gap_minutes": 0, "renewals": True, "subscriptions": True, "subscription_discovery": False, "interactive": True, "clock": "12h"})
         k = Kernel(home, adapter=host, clock=lambda: clock[0])
         subs.add(k, {"name": "Netflix", "amount": "15.99", "currency": "USD", "interval_count": 1, "interval_unit": "month", "next_date": "2026-10-30"}, source="chat", now=T0)
         subs.tick(k, T0)
@@ -291,7 +291,7 @@ def part_v0121(base):
     k, host, clock, home = world()
     late_night = DAY - 10 * 60  # 23:50 on the 29th
     made = notifier.draft(k, text="Offers", now=late_night, upstream_id="gmail:message:w1",
-                          extra={"offer_items": offers.labeled([item("remind", "Pay the bill", DAY + 18 * H), item("remind", "Pack", DAY + 20 * H)], late_night, tz)})
+                          extra={"offer_items": offers.labeled([item("remind", "Pay the bill", DAY + 18 * H), item("remind", "Pack", DAY + 20 * H)], late_night, tz, "12h")})
     patch(k.store, made["id"], "scheduled", reason="test", now=late_night)
     patch(k.store, made["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=late_night)
     patch(k.store, made["id"], "sent", reason="test", now=late_night)
@@ -304,7 +304,7 @@ def part_v0121(base):
     check("1.0.21 words follow the clock: the stored label still presses", press(k, made["id"], DAY + 10 * 60, choice=stored[0]) == "recorded", None)
     gym = commitments.add(k, "chat:gym2", kind="reminder", what="Gym session", due_at=DAY + 7 * H, timed=True, now=EVENING - D)
     mv, _ = offers.check(k, {"action": "move", "ref": f"commitment:{gym['id']}", "due": "2026-10-30T07:45"}, {f"commitment:{gym['id']}"}, EVENING)
-    made = notifier.draft(k, text="Move", now=EVENING, upstream_id="gmail:message:s1", extra={"offer_items": offers.labeled([mv], EVENING, tz)})
+    made = notifier.draft(k, text="Move", now=EVENING, upstream_id="gmail:message:s1", extra={"offer_items": offers.labeled([mv], EVENING, tz, "12h")})
     patch(k.store, made["id"], "scheduled", reason="test", now=EVENING)
     patch(k.store, made["id"], "sending", reason="test", payload={"ui_chat": "bot"}, now=EVENING)
     patch(k.store, made["id"], "sent", reason="test", now=EVENING)

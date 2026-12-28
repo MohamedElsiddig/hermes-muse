@@ -29,7 +29,7 @@ def part_v0123(base):
         host.sessions.source_of = lambda sid: "desktop"
         host.sessions.transcript_tail = lambda session_id, since, limit=5: []
         home = make_home(base / f"w{n[0]}", {"start_hour": 0, "end_hour": 23, "ordinary_per_day": None, "time_sensitive_per_day": None, "daily_max": None,
-                                             "min_gap_minutes": 0, "meeting_prep": True, "meeting_capture": True, "interactive": True, **(prefs or {})})
+                                             "min_gap_minutes": 0, "meeting_prep": True, "meeting_capture": True, "interactive": True, "clock": "12h", **(prefs or {})})
         for name, text in (pages or {}).items():
             (home / "muse" / "memory" / "people").mkdir(parents=True, exist_ok=True)
             (home / "muse" / "memory" / "people" / name).write_text(text, encoding="utf-8")
@@ -189,7 +189,7 @@ def part_v0123(base):
     k.tick()
     made = notes(k, sensitive=True)
     check("1.0.23 no room: one private heads-up by code (the title, the day and the time) with the two reminder buttons, and it is the row's prep",
-          len(made) == 1 and made[0]["payload"]["private"] is True and made[0]["payload"]["text"] == f"\u201c{TITLE}\u201d is today at 15:00."
+          len(made) == 1 and made[0]["payload"]["private"] is True and made[0]["payload"]["text"] == f"\u201c{TITLE}\u201d is today at 3 PM."
           and [i["label"] for i in made[0]["payload"]["offer_items"]][-1] == "Not now" and not made[0]["payload"].get("model_text")
           and rows(k)[0]["payload"]["prep_notice"] == made[0]["id"], [x["payload"] for x in made])
     k.tick()

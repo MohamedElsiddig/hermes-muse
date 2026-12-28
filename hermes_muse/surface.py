@@ -40,7 +40,7 @@ def nullable(schema):
 
 ID = {"type": "string", "maxLength": 200, "description": "an id returned by Muse"}
 TELL = "tell the user this line (`confirm`) in your own words; never show ids"
-TIME = {"type": "string", "maxLength": 40, "description": "ISO 8601, e.g. 2026-11-02T18:00:00+08:00 (no offset: profile time)"}
+TIME = {"type": "string", "maxLength": 40, "description": "ISO 8601, e.g. 2026-11-02T18:00:00+00:00 (no offset: profile time)"}
 BOOL = {"type": "boolean"}
 
 

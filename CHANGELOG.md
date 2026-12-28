@@ -1,5 +1,17 @@
 # Unreleased
 
+- Language and region (fix and feat): the owner's setup-agnostic sweep, locale findings.
+  - Exact midnight (fix): a due time of exactly 00:00 is no longer moved to 09:00 because the user's words are not English; the 09:00 rule applies only to a date with no time part, or a value that came with no user words.
+  - Money (feat): a price is any ISO 4217 code beside a number (5000 KRW, SEK 99) or a common symbol (€ £ ¥ ₹ ₩ ₽ ₺ ...); dated titles drop any such amount; the Dashboard currency list is the full ISO set. One shared pattern in `kernel/common.py`.
+  - Sensitive claims (feat): the refusal list also covers the core health, money, belief, politics and document words of Spanish, French, German, Portuguese, Italian, Turkish, Russian and Hindi, and an IBAN-shaped number. Other languages are still not covered (fails open there); documented in help.
+  - Reminder offer (fix): a bare "due" or "must" no longer triggers "Want a reminder?" (Italian "due" is two); "due" needs an English follow-word.
+  - New preference `work_days` (default Monday to Friday, Monday is 0, at least one): `weekdays` Briefings, every-weekday repeats and keep-in-touch offers (which land on a day off) use it. Dashboard: Settings, Language and region, "Work days" chips. Existing series keep working (a stored repeat remembers its days).
+  - New preference `clock` (`24h` default, or `12h`): reminder confirmations, offers and their buttons, meeting and date notices, suggestions and follow-up snoozes write times in that style. Buttons made before this update keep their 12-hour words. Note: offer buttons now read 20:00 instead of 8 PM unless `clock` is `12h`.
+  - Briefing (fix): a title in another script, or with the ISO date in it, gets no English "tomorrow" suffix.
+  - Secrets (fix): credential labels in other languages (Passwort, mot de passe, contraseña, пароль, كلمة المرور ...), provider token shapes and any `label: long mixed value` are redacted before text reaches a model.
+  - Code-written text (notices, Briefing, reminders, buttons) stays English; model-written text follows the user's language. Documented, not translated.
+  - `calendar.md` examples use UTC.
+
 # 1.0.41 — Button check, kept promises, weekly recap, automatic logos, spend card and price changes; questions always reach chat; one question per meeting; upstream #34 #35 (2026-12-28)
 
 - Questions always arrive as chat (fix): with `native_ui` on, a card never starts an assistant turn, so a question card had no buttons and no push notification on the phone. The card worker now leaves every notice that asks something (questions, tap choices, check-ins and Check In Now, promises, Start and draft cards, any text ending in a question) to muse-deliver, whichever client is connected; cards carry statements only. `UI.card_buttons` is removed.
