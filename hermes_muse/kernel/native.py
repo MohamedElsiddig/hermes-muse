@@ -7,10 +7,11 @@ show goes back to muse-deliver. One that may have landed is never sent as text: 
 the same conversation, which Hermes answers `duplicate` rather than showing it twice, and it stays `unknown` otherwise.
 """
 import json
+import re
 from datetime import datetime
 
 from ..host.sessions import clean
-from . import buttons, candidates, cards, notifier
+from . import candidates, cards, notifier
 from .common import H, patch, preferences
 from .store import keys
 
@@ -46,11 +47,15 @@ def holds(store, prefs, job, now):
     return bool(prefs["native_ui"] and seen and abs(now - seen["at"]) < STALE and job.get("deliver") == ROUTE)
 
 
+# Leans toward chat: any line ending in a question mark (full-width too, a trailing emoji or period allowed) or a plain request to answer.
+ASKING = re.compile(r"[?\uff1f][^\w\n]*$|\b(?:let me know if you|want me to|would you like|shall i|should i|do you want)\b", re.I | re.M)
+
+
 def asks_user(store, p):
     """Whether a notice asks the user something, so it needs the assistant's reply (and its buttons): a question, any tap choices, a
-    check-in, a promise, a Start or draft card, or text whose last sentence is a question. A pure tell stays a card."""
+    check-in, a promise, a Start or draft card, or text with a question or a request to answer. A pure tell stays a card."""
     return bool(p.get("kind") == "ask" or p.get("card") or p.get("topic") in (notifier.CHECKIN_TOPIC, notifier.PROMISE_TOPIC)
-                or cards.asks(store, p) or cards.chat_choices(store, p) or buttons.last_question(p.get("text")))
+                or cards.asks(store, p) or cards.chat_choices(store, p) or bool(ASKING.search(str(p.get("text") or ""))))
 
 
 def to_chat(k, job, now):

@@ -712,7 +712,7 @@ def claim(k, job, execution_id, now, presence=False, native=None, message=None):
         held = not native and ui.holds(store, prefs, job, now)
         for e in editions.reorder(sorted(store.query("notice", state="scheduled"), key=pacing.order), slot, prefs):
             p = e["payload"]
-            own = p.get("text_only") or p.get("chat_ask")  # muse-deliver's, not the card worker's
+            own = p.get("text_only") or p.get("chat_ask") or ui.asks_user(store, p)  # muse-deliver's, not the card worker's (a question drafted after native.to_chat too)
             if own if native else held and not own:
                 continue  # the other sender's
             stale_hold = p.get("topic_rule") not in (None, rule) or p.get("edition_hold") and not prefs["editions"]
