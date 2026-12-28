@@ -95,7 +95,7 @@ def part_v0128(base):
     check("1.0.28 regression: muse-learned is a reserved code topic of category `learned`, which ratings never quiet; the other categories are as they were",
           notifier.LEARNED_TOPIC == "muse-learned" and notifier.TOPIC_CATEGORIES["muse-learned"] == "learned" and "muse-learned" in notifier.RESERVED_TOPICS
           and notifier.CODE_CATEGORIES == ("health", "fade", "brief", "dates", "subscription", "commitment", "open_loop", "commitment_suggestion", "research", "ingest",
-                                           "checkin", "meeting", "learned") and "learned" not in notifier.PACED, notifier.CODE_CATEGORIES)
+                                           "checkin", "meeting", "learned", "promise") and "learned" not in notifier.PACED, notifier.CODE_CATEGORIES)
     k, home = world()
     check("1.0.28 regression: with nothing learned there is no note, and the Briefing is not drafted", learned.tick(k, T0) == 0 and note(k) is None
           and brief.due(k, T0) == 0 and not k.store.query("notice"), None)
