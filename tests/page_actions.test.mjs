@@ -1111,11 +1111,12 @@ test('Settings: Subscription currency renders a labelled select prefilled with t
   assert.ok(select(), 'the currency control renders');
   assert.equal(select().props['aria-label'], 'Subscription currency');
   assert.equal(select().props.value, 'CHF', 'prefilled with the saved value');
-  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['CHF', 'USD', 'EUR', 'GBP', 'AED'], 'the form list plus the saved value');
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text).slice(0, 5), ['CHF', 'USD', 'EUR', 'GBP', 'AED'], 'the saved value first, then the most used');
+  assert.ok(nodes(select()).filter(n => n.tag === 'option').map(text).includes('KRW'), 'the whole ISO 4217 list is offered');
   assert.ok(text(tree).includes('Used when a subscription has no currency. Totals are never converted.'));
   select().props.onChange({target: {value: 'EUR'}});
   tree = await page.settle();
-  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text), ['EUR', 'CHF', 'USD', 'GBP', 'AED'], 'the saved value stays pickable while a draft differs');
+  assert.deepEqual(nodes(select()).filter(n => n.tag === 'option').map(text).slice(0, 5), ['EUR', 'CHF', 'USD', 'GBP', 'AED'], 'the saved value stays pickable while a draft differs');
   await click(tree, 'Save');
   tree = await page.settle();
   assert.deepEqual(bodies, [{expected_revision: 'r1', subscription_currency: 'EUR'}]);

@@ -8,6 +8,12 @@ from .. import fence_rules
 from .store import machine
 
 H, D = 3600, 86400
+
+# Money, one place (1.0.42): any ISO 4217 code (upper case, next to a number) or a common currency symbol; no region is assumed.
+CURRENCY_CODES = tuple("AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWL".split())
+CURRENCY_SYMBOLS = "$€£¥₹₩₽₺₪₫฿₴₦₱₡₲₸₼₾₵₭₮₨"
+MONEY_CODE = "(?-i:" + "|".join(CURRENCY_CODES) + ")"
+MONEY_SYMBOL = f"[{CURRENCY_SYMBOLS}]"
 PREFIX = "<!-- hermes-muse "
 DEFAULT_PREFERENCES = {"start_hour": 9, "end_hour": 22, "start_minute": 0, "end_minute": 0, "ordinary_per_day": None, "time_sensitive_per_day": 3, "urgent_per_day": 2,
                        "blocked_topics": [], "brief": False, "deliver": None, "goal_dormant_days": 3, "goal_fade_days": 3,

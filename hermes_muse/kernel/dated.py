@@ -12,7 +12,7 @@ import re
 from datetime import datetime
 
 from . import candidates, meetings, notifier, subscriptions
-from .common import D, H, one, patch, preferences
+from .common import D, H, MONEY_CODE, MONEY_SYMBOL, one, patch, preferences
 from .store import keys
 
 # dated.type by the switch that keeps it
@@ -31,7 +31,7 @@ SAYS = {"trial_ends": "Trial ends", "renews": "Renews", "expires": "Expires", "d
 ENDING = {"trial_ends": "Keep it or cancel it, your call; I can't change subscriptions.", "renews": "Keep it or cancel it, your call; I can't change subscriptions.",
           "expires": "Renew it if you want to; that part's yours.", "departure": "Worth a quick check of your times; I can't change bookings."}
 # the title keeps no amount and no booking or confirmation code (a mixed upper-case letters-and-digits word of 5-10 characters)
-PRIVATE = re.compile(r"[$€£¥]\s?\d[\d.,]*|\b\d[\d.,]*\s?(?:USD|EUR|GBP)\b|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10}\b")
+PRIVATE = re.compile(rf"{MONEY_SYMBOL}\s?\d[\d.,]*|\d[\d.,]*\s?{MONEY_SYMBOL}|\b\d[\d.,]*\s?{MONEY_CODE}\b|\b{MONEY_CODE}\s?\d[\d.,]*|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{{5,10}}\b")
 
 
 def allowed(on):

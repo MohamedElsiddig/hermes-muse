@@ -25,7 +25,7 @@ from ..calendar import local_boundary
 from ..content_io import DomainError
 from ..host.sessions import redact
 from . import dates, notifier
-from .common import D, one, patch, preferences
+from .common import D, MONEY_CODE, MONEY_SYMBOL, one, patch, preferences
 from .store import keys
 
 UNITS, STATES, SOURCES = ("week", "month", "year"), ("active", "paused", "cancelled"), ("chat", "dashboard", "import", "suggestion")
@@ -154,9 +154,9 @@ def check(raw, today, currency, *, partial=False):
 
 
 _NUM = r"\d[\d,]{0,15}(?:\.\d+)?"
-_WORD = r"(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR|dollars?|euros?|pounds?|dirhams?|bucks)(?![A-Za-z])"
+_WORD = rf"(?:{MONEY_CODE}|dollars?|euros?|pounds?|dirhams?|bucks|kr|zł|Kč|Rs|lei|ريال|درهم)(?![A-Za-z])"
 _CUE = r"(?:/\s?(?:mo|month|yr|year|wk|week)\b|(?:per|a|each|every)\s+(?:month|year|week)\b|(?:month|year|week)ly\b|annual\w*)"
-PRICE = re.compile(rf"[$€£¥]\s?({_NUM})|({_NUM})\s?(?:{_WORD}|[$€£¥])|\b(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\s?({_NUM})|({_NUM})\s?{_CUE}", re.I)
+PRICE = re.compile(rf"{MONEY_SYMBOL}\s?({_NUM})|({_NUM})\s?(?:{_WORD}|{MONEY_SYMBOL})|\b{MONEY_CODE}\s?({_NUM})|({_NUM})\s?{_CUE}", re.I)
 
 
 def amount_in(quote, amount):

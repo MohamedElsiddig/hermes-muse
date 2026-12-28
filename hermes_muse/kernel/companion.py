@@ -15,7 +15,7 @@ import sqlite3
 from ..host import HOST_ERROR
 from ..host.sessions import MIRROR, TAP, attachments, redact
 from . import brief, cards, claims, commitments, deck, followups, goals, loops, notifier, offers, people, preferences as preference_file, promises as timed, recheck, style, subscriptions
-from .common import D, H, PACE, clip, one, preferences
+from .common import D, H, MONEY_CODE, MONEY_SYMBOL, PACE, clip, one, preferences
 from .store import keys
 
 TOP, BUDGET = 3, 1500  # BUDGET: all of Muse's in-turn context stays within this many characters
@@ -63,7 +63,7 @@ def with_sub(line):
     return line.replace(IMAGE_DATED, IMAGE_SUB + IMAGE_DATED.replace("Dated event/task/renewal: ", ""))
 
 
-MONEY = r"(?:[$€£¥]\s?\d[\d,]{0,15}(?:\.\d+)?|\b\d[\d,]{0,15}(?:\.\d+)?\s?(?:USD|EUR|GBP|AED|CAD|AUD|JPY|CHF|SAR|INR)\b|\b\d+\.\d{2}\b)"
+MONEY = rf"(?:{MONEY_SYMBOL}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d[\d,]{{0,15}}(?:\.\d+)?\s?{MONEY_CODE}\b|\b{MONEY_CODE}\s?\d[\d,]{{0,15}}(?:\.\d+)?|\b\d+\.\d{{2}}\b)"
 RECURRING = r"(?:monthly|a month|per month|/\s?mo\b|/\s?month|per year|a year|yearly|annual\w*|weekly|a week|per week|subscri\w+|renews?|plan|membership)"
 MONEY_RE, RECURRING_RE = re.compile(MONEY, re.I), re.compile(r"\b" + RECURRING, re.I)
 SIGNED_UP = re.compile(r"\b(?:signed up for|subscribed to|subscribing to)\s+\S", re.I)

@@ -4,7 +4,7 @@ from kernel._common import *  # noqa: E402,F401,F403
 
 
 def part_v0142_locale(base):
-    from hermes_muse.kernel import commitments
+    from hermes_muse.kernel import commitments, companion, dated, subscriptions
 
     n = [0]
     clock = [T0]
@@ -27,4 +27,13 @@ def part_v0142_locale(base):
     check("1.0.42 midnight: a date with no time part is still a date (09:00), and a code value with no words keeps the 09:00 rule",
           commitments.settle(midnight, "2026-12-03", tz, "recuérdame el jueves", 9) == (nine, False)
           and commitments.settle(midnight, "2026-12-03T00:00", tz, "") == (nine, False), None)
+
+    check("1.0.42 money: a whole-number price in any ISO currency or common symbol is a price, a day of the month is not",
+          all(subscriptions.amount_in(q, a) for q, a in (("5000 KRW", "5000"), ("SEK 99", "99"), ("49 kr a month", "49"), ("₹499 monthly", "499"), ("TRY 120", "120")))
+          and not subscriptions.amount_in("on the 15th", "15"), None)
+    check("1.0.42 money: a dated title drops any currency amount, a plain word next to a number stays",
+          dated.plain("Renews 300 AED SEK 99 ₩5000 49€ team of 5") == "Renews team of 5"
+          and dated.plain("Hotel 3 nights") == "Hotel 3 nights", dated.plain("Renews 300 AED SEK 99 ₩5000 49€ team of 5"))
+    check("1.0.42 money: the subscription hint sees a code or symbol beside an amount",
+          bool(companion.sub_hint("pago 12 CHF a month")) and bool(companion.sub_hint("₩9900 per month")) and not companion.sub_hint("I have 5 and 6 apples"), None)
     return k
