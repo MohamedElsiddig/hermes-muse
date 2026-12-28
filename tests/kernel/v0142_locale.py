@@ -4,7 +4,7 @@ from kernel._common import *  # noqa: E402,F401,F403
 
 
 def part_v0142_locale(base):
-    from hermes_muse.kernel import commitments, companion, dated, subscriptions
+    from hermes_muse.kernel import claims, commitments, companion, dated, subscriptions
 
     n = [0]
     clock = [T0]
@@ -36,4 +36,8 @@ def part_v0142_locale(base):
           and dated.plain("Hotel 3 nights") == "Hotel 3 nights", dated.plain("Renews 300 AED SEK 99 ₩5000 49€ team of 5"))
     check("1.0.42 money: the subscription hint sees a code or symbol beside an amount",
           bool(companion.sub_hint("pago 12 CHF a month")) and bool(companion.sub_hint("₩9900 per month")) and not companion.sub_hint("I have 5 and 6 apples"), None)
+    check("1.0.42 sensitive: health, money, belief and document statements in the covered languages are refused, ordinary ones are not",
+          all(claims.sensitive(t) for t in ("Tengo problemas de salud", "Je suis à l'hôpital", "Mein Gehalt ist hoch", "моя зарплата", "मेरा वेतन",
+                                            "Il mio stipendio", "Minha senha é 4821", "Hastaneye gidiyorum", "IBAN DE89 3704 0044 0532 0130 00"))
+          and not any(claims.sensitive(t) for t in ("Ich mag Katzen", "Me gusta el café", "Voglio andare al mare", "I like green tea")), None)
     return k
