@@ -132,6 +132,7 @@ Muse accepts it because the turn follows a delivered Briefing or heads-up). A ta
 **Tap table (1.0.37).** Some deliveries end with `Choices:` for these labels; ask `ask_to_act` with exactly them. Where code can write the tap it does and a `[Muse companion] Recorded the user's tap` line says so (do not repeat it); otherwise the line gives the call:
 - Offer labels (a Briefing's or heads-up's live reminders, After-event `All good` · `Need a follow-up`, `Not now`): code, `feedback` value `answered` with that choice (never `commitment_create`; it records which offer was taken).
 - `Keep it` · `I cancelled it` · `Pause it` (renewal): code, `subscription_update` state `cancelled` / `paused`; Keep writes nothing.
+- `Update it` · `Keep mine` (a price a mail showed for a tracked subscription): code, Update it writes the mail's amount through the subscription writer, Keep mine writes nothing. If code cannot, ask the user to say the new price in their own words, then `subscription_update`; never copy the amount from the notice yourself.
 - `Keep prepping these` · `Not important` (meeting prep): code, `feedback` kind `meeting` `useful` / `stop`.
 - `Keep` · `Stop` (annual date): code, Stop is `feedback` kind `annual_date` `stop`.
 - `Done` · `Drop` (open loop): code, `feedback` kind `open_loop` `useful` / `stop`.
