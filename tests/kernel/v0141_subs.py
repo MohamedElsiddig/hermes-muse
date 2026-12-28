@@ -127,6 +127,9 @@ def part_v0141_logos(base):
         fourth = adapter.logos.fetch("example.com")
     check("fetch: the largest declared icon wins; an svg or a too-small image is skipped for the next; no home page still tries the usual paths",
           first["ext"] == "png" and host_logos.side(first["data"], "png") == 180 and host_logos.side(second["data"], "png") == 64 and third["data"] == png(64) and "error" in fourth, [first.get("ext"), second.get("ext"), third.get("ext"), fourth])
+    with mock.patch.object(host_logos, "_get", side_effect=OSError("network is unreachable")):
+        offline = adapter.logos.fetch("example.com")
+    check("fetch: no network is {error: unreachable} without a recorded fault", offline == {"error": "unreachable"} and adapter.fault_count == 0, offline)
     check("fetch: a bad domain is refused without a request", adapter.logos.fetch("../etc") == {"error": "bad_domain"} and adapter.logos.fetch("localhost") == {"error": "bad_domain"}, None)
     with mock.patch.object(host_logos, "_get", side_effect=RuntimeError("boom")):
         broken = adapter.logos.fetch("example.com")
@@ -187,14 +190,26 @@ def part_v0141_logos(base):
     k2.tick(clock[0])
     check("logos step: logo_fetch off asks nobody", asked == [] and k2.store.meta("logos") is None, asked)
 
+    asked.clear()
+    answers.update({d: {"error": "unreachable"} for d in ("canva.com", "disneyplus.com", "hulu.com", "slack.com", "xbox.com")})
+    k3 = Kernel(make_home(base / "off2" if (base / "off2").mkdir() is None else None, {"subscriptions": True}), adapter=host, clock=lambda: clock[0])
+    for name in ("Hulu", "Slack", "Xbox"):
+        subs.add(k3, {"name": name, "amount": "9.99", "interval_count": 1, "interval_unit": "month", "next_date": "2027-02-18"}, source="chat", now=clock[0])
+    k3.tick(clock[0])
+    row3 = next(iter(k3.store.meta("logos").values()))
+    check("logos step: offline (or behind a proxy that blocks direct connections) one domain is tried per tick, recorded as a quiet failure with backoff, and no error is raised",
+          len(asked) == 1 and len(k3.store.meta("logos")) == 1 and row3["ok"] is False and row3["why"] == "unreachable" and "logos" not in k3.tick(clock[0] + 1).get("errors", {}), asked)
+    for d in list(answers):
+        answers.pop(d)
+
     # -- the view and the cached file ---------------------------------------------------------------------------------------
     listing = calendar_view.subscription_list(k, clock[0])["items"]
     by = {r["name"]: r for r in listing}
     check("subscription list: bundled slug where there is one, else the cached file name; none for an unknown or never-fetched name",
-          by["Netflix"]["logo"] == "netflix" and by["Netflix"]["logo_file"] is None and by["Slack"]["logo"] is None and by["Slack"]["logo_file"] == k.store.meta("logos")["slack.com"]["file"]
-          and by["Neighbourhood Co-op"]["logo_file"] is None, {n: (r["logo"], r["logo_file"]) for n, r in by.items()})
+          by["Netflix"]["logo"] == "netflix" and "logo_file" not in by["Netflix"] and by["Slack"]["logo"] is None and by["Slack"].get("logo_file") == k.store.meta("logos")["slack.com"]["file"]
+          and "logo_file" not in by["Neighbourhood Co-op"], {n: (r["logo"], r.get("logo_file")) for n, r in by.items()})
     items = calendar_view.month(k, "2027-01", clock[0])["items"]
-    check("calendar items carry the cached file too", {i["title"]: i["logo_file"] for i in items}.get("Canva") == k.store.meta("logos")["canva.com"]["file"], None)
+    check("calendar items carry the cached file too", {i["title"]: i.get("logo_file") for i in items}.get("Canva") == k.store.meta("logos")["canva.com"]["file"], None)
     data, kind = logofetch.read(k.home, by["Slack"]["logo_file"])
     check("read: bytes and image type of a cached icon; a name that is not a cache file name, a path or a missing file is None",
           data == png(64) and kind == "image/png" and logofetch.read(k.home, "../PROACTIVE_PREFERENCES.md") is None and logofetch.read(k.home, "0000000000000000.png") is None

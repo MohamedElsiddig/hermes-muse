@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 from . import Part, tolerant
 from .net import public_addresses
 
-PAGE_MAX, ICON_MAX, TIMEOUT, BUDGET, REDIRECTS, TRIES, MIN_SIDE = 512 * 1024, 256 * 1024, 8, 30, 3, 4, 32
+PAGE_MAX, ICON_MAX, TIMEOUT, BUDGET, REDIRECTS, TRIES, MIN_SIDE = 512 * 1024, 256 * 1024, 8, 20, 3, 4, 32
 MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"\x00\x00\x01\x00", "ico"))  # no SVG, no HTML: bytes decide, never the header
 DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 
@@ -111,7 +111,7 @@ class Logos(Part):
     @tolerant(lambda: {"error": "host_error"})
     def fetch(self, domain):
         """{"ext", "data"} of the largest-looking icon of `domain` (apple-touch-icon or icon link on its home page, else /apple-touch-icon.png,
-        /favicon.ico), at least MIN_SIDE pixels, or {"error": "no_icon" | <why the home page could not be read>}."""
+        /favicon.ico), at least MIN_SIDE pixels, or {"error": "no_icon" | "unreachable"}. Direct connections only (no proxy settings are read)."""
         if not isinstance(domain, str) or not DOMAIN.fullmatch(domain):
             return {"error": "bad_domain"}
         deadline, why, links = time.monotonic() + BUDGET, "no_icon", []
@@ -120,8 +120,10 @@ class Logos(Part):
             parser = _Links()
             parser.feed(html.decode("utf-8", "replace"))
             links = [urljoin(f"https://{domain}/", href) for _, _, href in sorted(parser.found, key=lambda t: (-t[0], not t[1]))]
-        except (OSError, ValueError, http.client.HTTPException) as exc:
-            why = type(exc).__name__  # the class only: no message of a remote host is kept
+        except (OSError, http.client.HTTPException):
+            why = "unreachable"  # offline, DNS, a proxy-only network, TLS or a timeout: quiet, retried later; no message of a remote host is kept
+        except ValueError:
+            pass  # a refused or missing home page: the usual icon paths are still tried
         for url in [*links, f"https://{domain}/apple-touch-icon.png", f"https://{domain}/favicon.ico"][:TRIES]:
             try:
                 raw = _get(url, domain, ICON_MAX, deadline)

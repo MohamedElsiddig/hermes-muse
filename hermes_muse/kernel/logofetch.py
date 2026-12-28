@@ -52,6 +52,8 @@ def tick(k, now):
             done[d] = {**old, "at": now, "ok": False, "tries": old.get("tries", 0) + 1, "why": found.get("error", "host_error")[:40]}
             if old.get("ok"):
                 done[d].update(file=old["file"], sha=old["sha"])
+            if found.get("error") in ("unreachable", "host_error"):  # offline, a proxy or a blocked site: the other domains would wait just as long, so try them on a later tick
+                break
     if done:
         with k.store.atomic():
             current = k.store.meta(META) or {}

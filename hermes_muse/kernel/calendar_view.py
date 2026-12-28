@@ -42,6 +42,12 @@ def _lines(by, currencies, default):
     return [{"currency": c, "minor": by.get(c, 0), "text": subscriptions.money(by.get(c, 0), c)} for c in order]
 
 
+def _file(cache, name):
+    """{"logo_file": name} when an icon fetched from the service's own site is on this device, else nothing (the item keeps its old shape)."""
+    found = logofetch.file_for(cache, name)
+    return {"logo_file": found} if found else {}
+
+
 def _subscription_items(k, ps_rows, first, after, today):
     out, cache = [], logofetch.files(k.store)
     for e in ps_rows:
@@ -50,8 +56,8 @@ def _subscription_items(k, ps_rows, first, after, today):
             out.append({"id": f"{e['id']}@{day}", "kind": "subscription", "ref": e["id"], "title": p["name"], "date": day, "time": None,
                         "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]), "amount_minor": p["amount_minor"],
                         "currency": p["currency"], "price": subscriptions.money(p["amount_minor"], p["currency"]), "state": e["state"],
-                        "paid": day < today, "overdue": False, "logo": logos.slug(p["name"]), "logo_file": logofetch.file_for(cache, p["name"]), "color": p["color"] or None,
-                        "category": p["category"] or None, "actions": ["edit"]})
+                        "paid": day < today, "overdue": False, "logo": logos.slug(p["name"]), "color": p["color"] or None,
+                        "category": p["category"] or None, "actions": ["edit"], **_file(cache, p["name"])})
     return out
 
 
@@ -222,7 +228,7 @@ def subscription_list(k, now):
         p = e["payload"]
         if p.get("forgotten"):
             continue
-        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), "logo_file": logofetch.file_for(cache, p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
+        row = {"id": e["id"], "state": e["state"], "logo": logos.slug(p["name"]), **_file(cache, p["name"]), "amount": subscriptions.amount_text(p["amount_minor"], p["currency"]),
                **{f: p[f] for f in ("name", "amount_minor", "currency", "interval_count", "interval_unit", "category", "color", "payment_label",
                                     "notes", "auto_renew", "heads_up_days", "source")}}
         out.append({**row, **subscriptions.facts(p, today)} if e["state"] == "active" else {**row, "price": subscriptions.money(p["amount_minor"], p["currency"])})
