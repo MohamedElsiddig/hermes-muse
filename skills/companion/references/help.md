@@ -47,7 +47,7 @@ Muse sends proactive notices by itself, as plain text or, in Hermes Desktop with
 
 ## Cards in Bot Chat (optional)
 
-Ask Muse, or use the Settings switch Show Muse messages as cards, to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep `plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text. In Hermes Desktop a card has the buttons that apply to it: a question's options, Yes/No on a suggestion, Done/Drop on a reminder or open loop, Stop on a date, and the ratings. Everywhere else, including messaging apps, it is text; you can always answer in chat. While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
+Ask Muse, or use the Settings switch Show Muse messages as cards, to turn on `native_ui` to have notices appear as cards posted by the running Hermes gateway. It needs the capability `conversation.cards`: run `hermes plugins enable hermes-muse` in a terminal and answer yes, and keep `plugins.isolation` at `in_process`. Without it, or when a card cannot be shown, the notice arrives as usual text. Cards carry statements; anything that asks you something arrives as chat so you get buttons. In Hermes Desktop a card has the buttons that apply to it: a question's options, Yes/No on a suggestion, Done/Drop on a reminder or open loop, Stop on a date, and the ratings. Everywhere else, including messaging apps, it is text; you can always answer in chat. While you are using a Hermes client, non-urgent notices wait a little. Turn `native_ui` off to stop.
 
 ## Where to look
 

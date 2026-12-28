@@ -65,18 +65,6 @@ class UI:
         except Exception:
             return False
 
-    def card_buttons(self):
-        """Whether a client that draws a card's buttons is connected. True with a `desktop` client (Muse's Desktop plugin draws the
-        directive). False when Hermes lists its clients and none is one, an empty list included: the phone, web and TUI show a card as
-        plain text, and with nobody connected a card would sit unseen, so a question goes out as text the user answers in chat. None when
-        Hermes cannot say (older Hermes, no gateway): cards stay. shortcut: the kind is the client's own claim, and a connected Desktop
-        may not be the one the user is at."""
-        try:
-            with profile_scope(self.home):
-                return any(c.get("kind") == "desktop" for c in self.ctx.active_clients())
-        except Exception:
-            return None
-
     async def card(self, card, session_key):
         try:
             answer = await self.ctx.apost_card(card, session_key=session_key)

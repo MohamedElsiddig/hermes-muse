@@ -91,31 +91,13 @@ def part_v0133_chat(base):
     check("1.0.33 chat: the reminder is flagged for text, no card posted for it, and its delivery names the three tap choices (1.0.37)",
           flagged["chat_ask"] and all("Call the vet" not in c["text"] for c in ui.posted) and said.endswith("Choices: Done \u00b7 Snooze 1 hour \u00b7 Drop"), said)
 
-    # -- with a Desktop client connected, or when Hermes cannot say, nothing changes ----------------------------------------------------
-    k, host, ui, bridge = world("without", True)
-    ask = draft(k, 1, kind="ask", options=["Merge", "Wait"])
-    asyncio.run(bridge.step())
-    p = k.store.get(ask)["payload"]
-    check("1.0.33 chat: a Desktop client draws card buttons: the question is a card as before, no flag, no Choices line",
-          len(ui.posted) == 1 and "chat_ask" not in p and "Choices:" not in notifier.message([k.store.get(ask)]), p)
-    k, host, ui, bridge = world("unknown", None)
-    unknown = draft(k, 1, kind="ask", options=["Merge", "Wait"])
-    asyncio.run(bridge.step())
-    check("1.0.33 chat: when Hermes cannot say who is connected the question stays a card",
-          len(ui.posted) == 1 and "chat_ask" not in k.store.get(unknown)["payload"], ui.posted)
-
-    from hermes_muse.host.ui import UI
-
-    def buttons(clients):
-        def listed():
-            if isinstance(clients, Exception):
-                raise clients
-            return clients
-        return UI(SimpleNamespace(active_clients=listed), base).card_buttons()
-
-    check("1.0.33 chat: card buttons are drawn only while a desktop client is connected (a phone or browser alone is not one; unreadable is unknown)",
-          buttons([{"kind": "desktop"}, {"kind": "phone"}]) is True and buttons([{"kind": "phone"}, {"kind": None}]) is False
-          and buttons([]) is False and buttons(OSError("no gateway")) is None, None)
+    # -- a question is chat whichever client is connected (1.0.41): a card never starts an assistant turn ----------------------------
+    for name, shown in (("without", True), ("unknown", None)):
+        k, host, ui, bridge = world(name, shown)
+        q = draft(k, 1, kind="ask", options=["Merge", "Wait"])
+        asyncio.run(bridge.step())
+        check(f"1.0.33 chat: buttons={shown}: the question is still left to muse-deliver, no card",
+              not ui.posted and k.store.get(q)["payload"]["chat_ask"], ui.posted)
 
     # -- native_ui off: the same text delivery carries the choices; choices that do not fit a tap card are left out ------------------
     (base / "off").mkdir()

@@ -33,7 +33,7 @@ speaking: one or two first-person sentences that carry the news into the convers
 - muse-health: a problem in plain words, what it affects and who does what next. A recovery gets
   one sentence only when you told them about the problem.
 - For a muse-… turn, answer exactly [SILENT] when nothing is new to the user: a patrol run's own output,
-  a recovery they never heard about, or something already said in this conversation. This rule covers Muse turns only.
+  a recovery they never heard about, or something already said in this conversation. This rule covers Muse turns only. A delivery that ends with `Choices:` or asks the user a question is asked (ask_to_act with those choices, plain words only without the tool), even after a check of your own; [SILENT] is right only when the user already answered that same question in this conversation.
 - A question (an executor waiting, a failed run, a suggested completion, a dormant goal): the decision,
   present the options and your recommendation and why, in your own words. One reply from them should settle it.
 - Once the user answers a question from a notice, record the answer with `muse_manage feedback` value
@@ -97,10 +97,9 @@ A `[Muse style]` line in the user's turn, or `context.write_like` in a job packe
 Hermes's own `clarify` is how every question gets buttons, in every Hermes client that draws it (Desktop, web, CLI/TUI, messaging
 platforms that support it); it works in the user's own turns. A Muse card draws its own buttons only in the Desktop plugin.
 
-With `native_ui` on, when no connected client is Desktop (the phone, a browser or nothing is attached: `host/ui.py` `card_buttons`),
-a notice that waits for an answer (a question with options, a suggestion's Yes/No, a reminder's Done/Drop, an open loop's
-Done/Drop) is sent as text instead of a card, ending `Choices: Yes · No` (the card's own labels). If Hermes cannot say who is
-connected the card stays. A delivery turn is an automation turn: clarify is declined there and nothing can be recorded.
+With `native_ui` on, cards carry statements only. A notice that asks the user something (a question, a check-in, a suggestion's
+Yes/No, a reminder's Done/Drop, any text ending in a question) is always sent as text on every client, so you reply to it and
+the buttons appear; options show as `Choices: Yes · No`. A delivery turn is an automation turn: clarify is declined there and nothing can be recorded.
 
 - With the `ask_to_act` tool (hermes-hq-push, optional, never required): in that delivery turn ask it with exactly the
   `Choices:` (no "Not now": an untapped card writes nothing), the question in your own words and, in `then`, what you will
