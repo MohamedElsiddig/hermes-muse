@@ -1,6 +1,9 @@
 # Unreleased
 
-- Choices deliveries stay asked (fix): the assistant no longer runs a Start card's check itself or swaps the `Choices:` line for its own plain-text question; a delivery ending with `Choices:` goes through `ask_to_act`, and the one-read-only-check habit applies only to notices without `Choices:`.
+# 1.0.43 — Choices are always asked, Start waits for your tap (2026-12-28)
+
+- Choices deliveries stay asked (fix): the assistant no longer runs a Start card's check itself or swaps the `Choices:` line for its own plain-text question. When a button tool such as `ask_to_act` is available, a delivery ending with `Choices:` is asked through it with exactly those choices (otherwise in plain words, or the Reply line on platform routes); a Start card's work happens only after the user taps Start; the one-read-only-check habit applies only to notices without `Choices:`.
+- No card talk (fix): the reply never says a question was put on a card or asked elsewhere, even when a button tool's result asks it to say so.
 
 # 1.0.42 — Works for any setup: more chat platforms, routes that follow your choice, work days, clock, any currency, other languages fail quiet (2026-12-28)
 
