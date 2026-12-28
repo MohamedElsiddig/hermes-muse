@@ -18,13 +18,14 @@ from .common import H, patch
 from .store.keys import SOURCE_ID
 
 # Seconds between checks per kind; plugin setting `source_intervals` ({id or kind: minutes}) overrides.
-MAIL_KINDS = frozenset({"mail", "gmail", "email", "outlook", "imap", "himalaya", "exchange", "proton", "icloud", "fastmail", "yahoo", "zoho"})  # source kinds that read mail
+MAIL_KINDS = frozenset({"mail", "gmail", "email", "outlook", "imap", "himalaya", "exchange", "proton", "icloud", "fastmail", "yahoo", "zoho", "zimbra", "tutanota", "posteo", "gmx"})  # source kinds that read mail; any kind ending in "mail" counts too (is_mail)
 INTERVALS = {"calendar": 2 * H, **dict.fromkeys(MAIL_KINDS, 30 * 60), "reminders": H, "web": 6 * H, "rss": 6 * H}
 DEFAULT_INTERVAL = H
 
 
 def is_mail(source_id):
-    return source_id.partition(":")[0] in MAIL_KINDS
+    kind = source_id.partition(":")[0]
+    return kind in MAIL_KINDS or kind.endswith("mail")  # shortcut: other names need an entry in MAIL_KINDS (or a `source_intervals` override for timing)
 
 
 LIMITED_AFTER, FAILING_ALERT = 5, 3
@@ -54,7 +55,7 @@ def interval(source_id, overrides=None):
         minutes = (overrides or {}).get(key)
         if type(minutes) in (int, float) and minutes > 0:
             return minutes * 60
-    return INTERVALS.get(kind, DEFAULT_INTERVAL)
+    return INTERVALS.get(kind, 30 * 60 if is_mail(source_id) else DEFAULT_INTERVAL)
 
 
 def next_check(source_id, payload, overrides=None, fp=None):
