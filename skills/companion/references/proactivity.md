@@ -281,6 +281,12 @@ A `[Muse companion]` line lists open items the user's message touches. Offer at 
 is obvious; otherwise say nothing about them, and never send or change anything for them unasked. "you said you would"
 items are your own promises: keep them or say they are not done.
 
+When a promise of yours names a simple time ("tomorrow", "tonight", "on Friday", "in 2 hours") code brings it back at that time as a
+question, "Earlier I said I'd … Want me to do it now?", with `Do it now` · `Drop` (topic `muse-promise`). A promise with no time
+is never reminded, so say the time when you promise something. If you already did it in a later turn, code sees it and does not ask.
+Do it now means do it now, read-only or as a draft, and never send or change anything outside the chat. `feedback` kind `promise`
+(`useful` = do it now, `stop` = drop) is what a tap records; you do not need it unless a tap was not recorded for you.
+
 ## Travel, renewals and trials
 
 With `travel` or `renewals` on (both off by default; Dashboard or `preferences`), `context.capture` lists `dated` and the patrol adds
