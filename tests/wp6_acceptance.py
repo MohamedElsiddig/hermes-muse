@@ -1764,6 +1764,14 @@ def part_image_offer(base):
         check("system.md keeps the ask_to_act delivery rules always on: no Not now, at most 3 calls, 40 characters, record nothing, act on the tap",
               all(part in prompt for part in ('no "Not now" choice', "at most 3 calls", "at most 40 characters", "record nothing in the delivery turn",
                                               "act at once on the tap")) and len(prompt.encode("utf-8")) <= 5000, len(prompt.encode("utf-8")))
+        comm = (ROOT / "skills" / "companion" / "references" / "communication.md").read_text(encoding="utf-8")
+        check("system.md: a Choices: delivery is asked with ask_to_act whatever else is said; the read-only check applies only without Choices and never to a Start card",
+              all(part in prompt for part in ("a delivery ending with Choices: is asked through it with exactly those choices", "without one, ask them in plain words", "even if a tool's result asks you to say you asked",
+                                              "whatever else you say", "Start card's work is done only after the user taps Start",
+                                              "Only for a notice without Choices (never a Start card)", "any yes/no or 2-3-answer question you end with goes through"))
+              and "a delivery ending with `Choices:` is asked through it with exactly those choices" in comm and "Even if a button tool's result asks you to say you have asked" in comm
+              and not re.search(r"alfred|tutor|jarvis|claude|gpt|sonnet|opus|haiku|gemini|llama|phone", prompt, re.I) and len(prompt.encode("utf-8")) <= 5000,
+              len(prompt.encode("utf-8")))
         check("system.md scopes [SILENT] to muse-… turns, adds no instruction for other jobs",
               "For a muse-… turn, answer exactly [SILENT]" in prompt
               and "answer exactly [SILENT]" not in prompt.replace("For a muse-… turn, answer exactly [SILENT]", "")

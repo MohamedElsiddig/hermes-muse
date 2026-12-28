@@ -1,5 +1,7 @@
 # Unreleased
 
+- Choices deliveries stay asked (fix): the assistant no longer runs a Start card's check itself or swaps the `Choices:` line for its own plain-text question; a delivery ending with `Choices:` goes through `ask_to_act`, and the one-read-only-check habit applies only to notices without `Choices:`.
+
 # 1.0.42 — Works for any setup: more chat platforms, routes that follow your choice, work days, clock, any currency, other languages fail quiet (2026-12-28)
 
 - More platforms are yours (fix): Google Chat and SimpleX private chats are user sources (their adapters mark a 1:1 chat `dm` and everything else group); Teams and LINE stay out because their adapters turn an unknown conversation type into `dm`, and so do IRC, ntfy, buzz, raft and a2a. The `signal_purity` probe says what an unlisted platform costs and how to fix it.
