@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.38 — Tap buttons for decision reviews, trips and renewals, routines and weekly suggestions (2026-12-28)
+
 - Review, trip/renewal and routine taps (feat): the decision review's "Still right?" ends `Choices: Still right · Revisit it · Stop asking`, a trip or renewal reminder found in mail `Handled · Not relevant`, and a Briefing whose numbered Follow-ups name up to three routine offers carries one tap per routine (`Make "Pay rent" monthly` and so on, plus `Not now` when there is room; more rows stay numbered). Code writes the tap through the writer a numbered reply uses (`followups.act`) under the 1.0.37 rules (resolved card, one tap per ask id); an unresolved card gives the assistant the call. The same labels are offered by clarify in the user's own turn.
 - `muse_manage feedback` kinds `review` and `dated` (feat): `kind=review` (id `decision:<hash>`) useful = still right, not_useful = revisit it in 30 days, stop = stop asking; `kind=dated` useful = handled, not_useful/stop = not relevant. A wrong value is `invalid_argument` with field `data.value`. No new action.
 - Weekly digest suggestions (feat): `opportunities` come most confident first with their ids for the assistant that delivers the note (the note itself shows none); the assistant asks `Try it · Not useful` per suggestion (at most 3 cards) and maps a tap by title to `feedback kind=opportunity`.
