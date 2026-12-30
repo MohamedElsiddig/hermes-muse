@@ -93,7 +93,7 @@ Muse 的后台检查（查新邮件和消息、读聊天找提醒、准备检查
 ### 版本要求
 
 - Hermes Agent 0.22.3 及以上（`plugin.yaml` 中 `requires_hermes: ">=0.22.3"`）。Hermes 本身需要 Python 3.14。
-- 仅在 Hermes 0.22.5 上测试过：CI 固定该版本并跑完整验收。
+- 在 Hermes 0.22.5 上测试过：CI 固定该版本并跑完整验收。宿主契约测试（`tests/native_host_contract.py`）在 Hermes 1.1.2 上同样通过。
 - 支持 Linux 和 macOS。本地 NTFS profile 上的 Windows 属实验性：CI 在其上跑验收，但回滚到 0.3.x 只支持 POSIX（[详情](docs/CATALOG-COMPATIBILITY.md)）。
 - 其他版本不按版本号判断。三项核心能力（prompt section、插件 skill、卸载钩子）是硬性要求，缺失时 Muse 拒绝加载并给出明确错误；其他能力由宿主探测检查，缺失只降级对应功能，并在 Health 显示一条 high 项。升级 Hermes 后请运行 `tests/native_host_contract.py`（[详情](docs/ACCEPTANCE.md)）。
 

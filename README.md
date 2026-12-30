@@ -96,7 +96,7 @@ Anything the assistant writes follows your language. Text that code writes itsel
 ### Requirements
 
 - Hermes Agent 0.22.3 or later (`requires_hermes: ">=0.22.3"` in `plugin.yaml`). Hermes itself needs Python 3.14.
-- Tested on Hermes 0.22.5 only: CI pins that release and runs the full acceptance set against it.
+- Tested on Hermes 0.22.5: CI pins that release and runs the full acceptance set against it. The host contract test (`tests/native_host_contract.py`) also passes on Hermes 1.1.2.
 - Linux and macOS. Windows on a local NTFS profile is experimental: CI runs the acceptance set there, but rollback to 0.3.x is POSIX-only ([details](docs/CATALOG-COMPATIBILITY.md)).
 - On another version Muse does not check the version number. Three core capabilities (prompt sections, plugin skills, unload hooks) are hard requirements: without them Muse refuses to load with a clear error. Other capabilities are checked by host probes; a missing one only degrades that feature and shows a high item in Health. After upgrading Hermes, run `tests/native_host_contract.py` ([details](docs/ACCEPTANCE.md)).
 
