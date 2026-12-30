@@ -1,4 +1,4 @@
-# Hermes Muse 1.0.43
+# Hermes Muse 1.0.44
 
 [简体中文](README.zh-CN.md) · [Design](docs/DESIGN.md) · [Interface](skills/companion/references/interface.md) · [Acceptance](docs/ACCEPTANCE.md) · [Changelog](CHANGELOG.md) · [Companion skill](skills/companion/SKILL.md)
 

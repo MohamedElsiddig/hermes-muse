@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.44 — Patrol, ponder and check-in run again (2026-12-30)
+
 - Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.
 - Ponder and check-in packets build with the 12-hour clock (fix): the day view no longer parses a display time; reminders carry their own epoch time.
 
