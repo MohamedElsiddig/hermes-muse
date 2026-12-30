@@ -115,7 +115,7 @@ def stop(k, now):
 def open_loops(k):
     rows = [(g["id"], "goal", g["title"]) for g in goals.open_list(k)]
     rows += [(c["id"], "commitment", c.get("what")) for c in commitments.open_list(k)]
-    rows += [(e["id"], "suggestion", e["payload"].get("title")) for e in suggestions.live_pending(k)]
+    rows += [(e["id"], "suggestion", e["title"]) for e in suggestions.live_pending(k)]
     rows += [(e["id"], "open_loop", e["what"]) for e in loops.open_list(k)]
     return [{"ref": ref, "kind": kind, "title": clip(redact(str(title or "")), 200)} for ref, kind, title in rows][:OPEN_LOOPS]
 
