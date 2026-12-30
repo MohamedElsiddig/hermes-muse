@@ -1,5 +1,8 @@
 # Unreleased
 
+- Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.
+- Ponder and check-in packets build with the 12-hour clock (fix): the day view no longer parses a display time; reminders carry their own epoch time.
+
 # 1.0.43 — Choices are always asked, Start waits for your tap (2026-12-28)
 
 - Choices deliveries stay asked (fix): the assistant no longer runs a Start card's check itself or swaps the `Choices:` line for its own plain-text question. When a button tool such as `ask_to_act` is available, a delivery ending with `Choices:` is asked through it with exactly those choices (otherwise in plain words, or the Reply line on platform routes); a Start card's work happens only after the user taps Start; the one-read-only-check habit applies only to notices without `Choices:`.

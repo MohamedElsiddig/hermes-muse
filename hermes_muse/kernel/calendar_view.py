@@ -102,7 +102,7 @@ def _reminder_items(k, first, after, now, tz):
             day, clock = _local(at, tz, k)
             if first <= day < after:
                 out.append({"id": f"{e['id']}@{day}", "kind": "reminder", "ref": e["id"], "title": p.get("what") or "(untitled)", "date": day,
-                            "time": clock if p.get("timed") else None, "state": e["state"], "overdue": at < now, "series": bool(repeat),
+                            "time": clock if p.get("timed") else None, "at": at if p.get("timed") else None, "state": e["state"], "overdue": at < now, "series": bool(repeat),
                             "actions": ["done", "snooze", "drop"] if i == 0 else []})
     return out
 
@@ -210,6 +210,7 @@ def month(k, text, now):
     currencies = {p["currency"] for p in ps} or {default}
     items = span(k, first, after, now)
     for i in items:
+        i.pop("at", None)  # the month view never carried it; only day.py reads `at`
         i["group"] = GROUP[i["kind"]]
         i["date"] = i["date"].isoformat()
     items.sort(key=lambda i: (i["date"], i["time"] or "", RANK[i["kind"]], i["title"].casefold(), i["id"]))

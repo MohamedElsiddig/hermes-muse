@@ -48,8 +48,6 @@ def _gather(k, start, end, now, tz):
     rows = []
     for i in calendar_view.span(k, first, after, now, ("meeting", "travel")):  # no open loops: a check-in never lists them (T29)
         at = i.get("at")
-        if at is None and i["time"]:
-            at = datetime.combine(i["date"], datetime.strptime(i["time"], "%H:%M").time(), tz).timestamp()
         if (at is not None and not start <= at < end) or not visible(i):
             continue
         flags = {"timed"} if at is not None else set()
