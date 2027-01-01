@@ -122,8 +122,9 @@ def part_checks(base):
           and refused(lambda: obs("check:disk-root", measure={"value": None}), "value or a text")
           and refused(lambda: obs("check:disk-root", measure={"value": 1, "other": 2}), "needs measure")
           and refused(lambda: obs("check:disk-root", measure={"value": 1}, error="boom"), "not both")
-          and refused(lambda: obs("mail:work", measure={"value": 1}), "belongs to a check")
           and k.store.query("source") == [] and not any("at" in r for r in rows(k).values()), [k.store.query("source"), rows(k)])
+    ignored = obs("mail:work", measure={"value": 1})
+    check("F11 a measure on another source is ignored and said so (the observation is kept)", "ignored" in ignored.get("measure", ""), ignored)
     obs("check:disk-root", measure={"value": 50, "text": "50% used, token: abcd1234efgh5678"})
     check("F11 a reading keeps the value, a redacted one-line text and the state (nothing fired)",
           rows(k)["disk-root"]["value"] == 50 and "abcd1234efgh5678" not in rows(k)["disk-root"]["text"] and rows(k)["disk-root"]["state"] == "ok"
