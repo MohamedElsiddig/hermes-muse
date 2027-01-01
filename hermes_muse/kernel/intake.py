@@ -33,6 +33,38 @@ def forgotten(store, key):
     return bool(one(store, "tombstone", key) or one(store, "tombstone", "signal:" + key))
 
 
+REQUEUED = "parked_requeue"  # meta marker: the one-time D49 recovery has run
+
+
+def requeue(k, now):
+    """Tick step, once (meta marker): a signal parked by attempts that were all spent in packets no finished run answered
+    (expired with no run, or its run failed or was abandoned) goes back to `new` with attempts reset (D49: attempts used
+    to be counted at hand-out, so a provider outage parked messages no model ever saw). One a finished run left
+    unanswered, a forgotten one, or one whose packets, runs or park event are gone (retention) stays parked."""
+    if k.store.meta(REQUEUED):
+        return 0
+    runs = {r["payload"].get("packet_id"): r["state"] for r in k.store.query("run") if r["payload"].get("packet_id")}
+    packets = {}
+    for p in k.store.query("packet"):
+        for i in p["payload"].get("items", ()):
+            if i.get("kind") == "intake":
+                packets.setdefault(i["ref"], []).append(p)
+
+    def outage(p):
+        run = runs.get(p["id"])
+        return run in ("failed", "abandoned") or run is None and p["state"] == "expired"
+    due = [e for e in k.store.query("signal", state="parked")
+           if (k.store.events(e["id"]) or [{}])[-1].get("reason") == "attempts" and not forgotten(k.store, e["natural_key"])
+           and (spent := packets.get(e["natural_key"], [])) and len(spent) >= e["attempts"] and all(map(outage, spent))]
+    with k.store.atomic():
+        if k.store.meta(REQUEUED):  # another process ran it meanwhile
+            return 0
+        moved = [e["id"] for e in due if k.store.transition(e["id"], "new", state="parked", version=e["version"], reason="requeue:outage", now=now)]
+        k.store.attempt(moved, now, reset=True)
+        k.store.set_meta(REQUEUED, {"at": now, "requeued": len(moved)})
+    return len(moved)
+
+
 def capture(k, now):
     """Store new user turns since the intake watermark; returns how many were new."""
     store = k.store

@@ -62,7 +62,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 
 | kind | states | timed state → exit |
 |---|---|---|
-| signal | new → disposed / parked | new: 72h or 3 finished runs leaving it unanswered → parked |
+| signal | new → disposed / parked; parked → disposed / new (once, D49 recovery) | new: 72h or 3 finished runs leaving it unanswered → parked |
 | goal | active ↔ waiting → done / cancelled (and back) | deadline is the next check (a nightly assessment sets 1 day − 6h); handled by nightly and fade |
 | assignment | running ↔ waiting → done / failed / stalled / stopped / lost (stalled, lost → running, done, failed, stopped) | running: min(expected end, last check + 2h), checked by patrol; waiting: 3 days → stalled |
 | notice | drafted ↔ scheduled → sending → sent / failed / unknown; failed → scheduled (v2 `run_failed` retry, up to 2, 10/30 min backoff) | expiry (3 days; a retried scheduled notice 1 day) → expired; sending 2h → unknown; unknown 48h → closed_unknown |
@@ -556,7 +556,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    attachment sections Hermes appends to a message with `@` references, redacted and cut to head/tail
    excerpts past 8k, and recorded as Signals while the watermark advances. Each hourly period drains every waiting
    Signal in batches (15 each, fewer when their excerpts pass 24k characters); each gets a disposition. A goal hint touches an open goal or proposes a new one for nightly. Signals
-   left unanswered by 3 finished (ok/degraded) runs, or undisposed after 72h, are parked (a failed run, or a packet no run took, costs no attempt; D49), counted by Health, and never block the watermark. When a native memory
+   left unanswered by 3 finished (ok/degraded) runs, or undisposed after 72h, are parked (a failed run, or a packet no run took, costs no attempt; D49). Once per profile, tick step `signals_requeued` (`intake.requeue`, marker `meta.parked_requeue`) puts back to `new`, attempts reset, every signal the old hand-out count parked although no finished run ever answered its packets (all expired untaken or with a failed or abandoned run); one a finished run skipped, or a forgotten one, stays parked, counted by Health, and never block the watermark. When a native memory
    store is at least 90% full (read through `HostAdapter.memory`), the packet names it (`memory_full`, at most 3
    packets a day) and the model may merge or shorten entries in the batch that saves the new fact; each change goes
    to the day's note and the next nightly packet. A fact that still does not fit stays unanswered and retries.

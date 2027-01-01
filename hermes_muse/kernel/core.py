@@ -95,6 +95,7 @@ class Kernel:
 
         step("goals_synced", lambda: goals.sync(self, now))
         step("signals_captured", lambda: intake.capture(self, now))
+        step("signals_requeued", lambda: intake.requeue(self, now))
         step("receipts", lambda: notifier.reconcile(self, now))
         step("watches", lambda: self._watches(goals.watches(self, now)))
         step("expired", lambda: moved.extend(self.store.tick(now)) or len(moved))

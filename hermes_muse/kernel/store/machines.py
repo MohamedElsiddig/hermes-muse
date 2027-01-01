@@ -47,7 +47,7 @@ def edges(spec):
 
 MACHINES = {
     "signal": Machine("new", {"new": (72 * H, "parked")},
-                      edges({"new": "disposed parked", "parked": "disposed"}), max_attempts=3),
+                      edges({"new": "disposed parked", "parked": "disposed new"}), max_attempts=3),  # parked -> new: intake.requeue only
     "goal": Machine("active", {"active": (None, None), "waiting": (None, None)},
                     edges({"active": "waiting done cancelled", "waiting": "active done cancelled",
                            "done": "active", "cancelled": "active"})),

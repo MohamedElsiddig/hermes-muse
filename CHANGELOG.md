@@ -9,6 +9,8 @@
 
 - Contract change (D49, owner 1 Jan 2027): a message costs an intake attempt only when a run that finished (ok or degraded) left it unanswered, no longer when a packet is handed out; a failed or abandoned run, or a packet no run took, costs none, and the 72-hour limit still parks a message that never gets answered. A drain job (intake, nightly, feed, research) is no longer woken again right after a failed or abandoned run: the next cron period picks the work up, so a provider outage no longer burns three batches and three attempts in minutes or expires duplicate packets. Health `drain_stopped` and `signal_parked` say so.
 
+- Contract change (D49, owner 1 Jan 2027): messages parked by the old hand-out count come back once. On the first tick after the upgrade, a message parked after three hand-outs that no finished run ever answered (every packet expired untaken or its run failed, as in a provider outage) is offered to intake again with its attempts reset and a fresh 72 hours (new signal edge `parked → new`, reason `requeue:outage`, marker `meta.parked_requeue`). One a finished run left unanswered, one parked by the 72-hour limit, and a forgotten one stay as they are; it never runs a second time.
+
 # 1.0.44 — Patrol, ponder and check-in run again (2026-12-30)
 
 - Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.

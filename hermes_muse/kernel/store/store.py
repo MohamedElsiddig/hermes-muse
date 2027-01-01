@@ -310,12 +310,13 @@ class Store:
             self._db.execute("UPDATE entity SET natural_key=?, version=version+1, updated=? WHERE id=?", (str(natural_key), now, entity_id))
             self._event(entity_id, now, row[0], row[0], "rekey")
 
-    def attempt(self, ids, now=None):
-        """Count one more attempt (a signal a finished run left unanswered); tick() exits at max_attempts."""
+    def attempt(self, ids, now=None, reset=False):
+        """Count one more attempt (a signal a finished run left unanswered); tick() exits at max_attempts. `reset` sets it to 0."""
         now = self.clock() if now is None else now
         with self.atomic():
             for entity_id in ids:
-                self._db.execute("UPDATE entity SET attempts=attempts+1, version=version+1, updated=? WHERE id=?", (now, entity_id))
+                self._db.execute(f"UPDATE entity SET attempts={'0' if reset else 'attempts+1'}, version=version+1, updated=? WHERE id=?",
+                                 (now, entity_id))
 
     def tick(self, now=None):
         """Apply every due exit exactly once; idempotent and safe to call from concurrent processes."""
