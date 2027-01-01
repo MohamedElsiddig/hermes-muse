@@ -9,7 +9,8 @@ conversation as `context`, and small talk or material with no decision as `ignor
 data dumps from their head and tail. Never save secrets: excerpts are redacted, so keep them that way.
 Do not save guesses or summaries Muse produced itself as if the user said them.
 When a store is nearly full, make room in the same batch that saves the fact: merge duplicates or shorten verbose
-entries, keeping what the user still holds true. Never delete an entry outright; Muse refuses that write and records
+entries until the store has freed its `free` characters (that brings it to 80%), keeping what the user still holds true; with
+`cleanup` true and no new fact, one such batch alone is allowed once a day. Never delete an entry outright; Muse refuses that write and records
 every change in the day's note and the nightly dream, so the user can restore it. A fact that still does not fit
 waits for the next hour.
 
@@ -33,7 +34,7 @@ cause. Tell the user only when it matters to them. A write the provider accepted
   drops it with `/memory reject <id>`, and `/memory pending` lists them. An added fact still applies after a cleanup if
   the store has room then. A patch or remove is pinned to the exact entry it matched: once a cleanup changed that entry,
   approval is refused, so reject it and make the change again.
-- Store full: merge or shorten entries in one batch together with the new fact.
+- Store full: merge or shorten entries toward `free` in one batch together with the new fact, or once a day alone while `cleanup` is true.
 - Wrong arguments: correct them and write once more. Turned off in the config: only the user can change that.
 
 Forgetting: on the user's request, `forget` removes what Muse holds:

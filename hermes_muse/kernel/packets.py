@@ -687,7 +687,7 @@ def build(k, job, now):
     context = {"now": at.isoformat(timespec="minutes"), "tz": getattr(k.tz(), "key", None) or at.tzname(), **context}
     if job in WRITES and (like := style.hint(k, now)):  # after the empty check: a hint alone never wakes a job
         context = {**context, "write_like": like}
-    if job == "intake" and (full := upkeep.full(k, now)):  # counts an ask, so only for a packet being issued
+    if job == "intake" and (full := upkeep.full(k, now)):  # the allowance is spent by a write (upkeep.record), not here
         context = {**context, "memory_full": full}
     size = len(json.dumps({"items": items, "context": context}, ensure_ascii=False, sort_keys=True,
                           separators=(",", ":")).encode())  # payload size metric, items+context only

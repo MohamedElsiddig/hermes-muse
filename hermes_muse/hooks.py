@@ -355,7 +355,7 @@ class Hooks:
         self.unrecorded = []
         self.lock, self.ticking = threading.Lock(), threading.Lock()
         self.timers, self.shown = {}, {}  # shortcut: per-process memory; a restart re-injects the summary once
-        self.snapshots = {}  # tool_call_id -> memory stores before an intake write (pre and post run in one process)
+        self.snapshots = {}  # tool_call_id -> (memory stores before an intake write, its task id, cleanup-only) (pre and post run in one process)
         self.closed, self.bridge = False, bridge
 
     def _bridge(self):
@@ -667,14 +667,15 @@ class Hooks:
         if refused:
             return {"action": "block", "message": refused}
         with self.lock:
-            self.snapshots[tool_call_id] = self.k.adapter.memory.stores()
+            self.snapshots[tool_call_id] = (self.k.adapter.memory.stores(), task_id, upkeep.cleanup_only(args or {}))
         return None
 
     def post_tool(self, tool_name="", args=None, result=None, session_id="", tool_call_id="", **kwargs):
         with self.lock:
             before = self.snapshots.pop(tool_call_id, None)
         if before is not None:
-            upkeep.record(self.k, before, self.k.adapter.memory.stores(), self.clock())
+            stores, run, cleanup = before
+            upkeep.record(self.k, stores, self.k.adapter.memory.stores(), self.clock(), run=run, cleanup=cleanup)
             return None
         if tool_name == "clarify":
             return self.clarified(args, result, session_id, kwargs)

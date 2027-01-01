@@ -631,7 +631,7 @@ def memory(stores):
     near = {t: s for t, s in stores.items() if s["chars"] >= MEMORY_NEAR_FULL * s["limit"]}
     return item("memory_capacity", "medium" if near else "ok", len(near), f"<{MEMORY_NEAR_FULL:.0%}",
                 "; ".join(f"{t} {s['chars']}/{s['limit']}" for t, s in stores.items()), list(near),
-                "Intake merges or shortens entries when it has new facts; ask the assistant to tidy memory in the "
+                "Intake merges or shortens entries toward 80% (with its new facts, or in one cleanup batch a day); ask the assistant to tidy memory in the "
                 "main session, or raise memory.memory_char_limit / memory.user_char_limit")
 
 

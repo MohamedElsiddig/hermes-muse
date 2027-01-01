@@ -11,6 +11,8 @@
 
 - Contract change (D49, owner 1 Jan 2027): messages parked by the old hand-out count come back once. On the first tick after the upgrade, a message parked after three hand-outs that no finished run ever answered (every packet expired untaken or its run failed, as in a provider outage) is offered to intake again with its attempts reset and a fresh 72 hours (new signal edge `parked → new`, reason `requeue:outage`, marker `meta.parked_requeue`). One a finished run left unanswered, one parked by the 72-hour limit, and a forgotten one stay as they are; it never runs a second time.
 
+- Contract change (D49, owner 1 Jan 2027): memory upkeep aims for headroom. `memory_full` now says per store how many characters to free to reach 80% (`free`) and whether today's cleanup is still open (`cleanup`); the daily allowance of 3 is spent only by intake runs that actually wrote memory while a store was full, not by the first packets of the day, so a run that saves a fact is told memory is full. Once a day intake may send one merge-or-shorten batch with no new fact, still under the remove-needs-a-patch guard and recorded like any upkeep change. Health `memory_capacity` says so.
+
 # 1.0.44 — Patrol, ponder and check-in run again (2026-12-30)
 
 - Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.

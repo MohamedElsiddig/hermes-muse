@@ -1,8 +1,10 @@
 """Native memory upkeep by the intake job: Hermes owns the memory files, Muse only measures, guards and records.
 
-When a store is at least 90% full and intake has new facts, the packet names it (`memory_full`, at most 3
-packets a day); the model may then merge duplicate entries or shorten verbose ones in one native batch, never
-delete an entry outright (the pre_tool_call guard refuses more removes than patches in one call). Every change is
+When a store is at least 90% full and intake has items, the packet names it (`memory_full`) with the characters to
+free to reach 80% (`free`), until 3 intake runs that day actually wrote memory while a store was full (D49: counted
+at the write, not at the packet). The model may then merge duplicate entries or shorten verbose ones in one native
+batch, never delete an entry outright (the pre_tool_call guard refuses more removes than patches in one call); with
+`cleanup` true it may send one cleanup-only batch that day (no new fact). Every change is
 diffed from before/after snapshots, appended to the day's Muse note and handed to the next nightly packet
 (`memory_changes`) for the dream, so the user can see and recover it.
 """
@@ -12,9 +14,10 @@ from ..content_io import Files, revision
 from ..host import HOST_ERROR
 from ..host.sessions import redact
 from ..locks import file_lock
-from .common import D, clip, count_today, local_day
+from .common import D, clip, local_day
 
-FULL, ASKS = 0.9, 3
+FULL, ASKS, TARGET = 0.9, 3, 0.8
+WROTE, CLEANED = "memory_full_asks", "memory_cleanup"  # meta: {day: [intake runs that wrote while full]}; the day of the cleanup batch
 KEEP = 7 * D
 REFUSED = ("Muse intake may merge duplicate entries (one patch per remove in the same batch) or shorten "
            "entries; it never deletes an entry outright. Nothing was written; leave the item unanswered if the fact does not fit.")
@@ -24,13 +27,28 @@ def usage(s):
     return f"{s['chars'] * 100 // max(1, s['limit'])}% {s['chars']}/{s['limit']}"
 
 
+def wrote(k, now):
+    """Intake runs that wrote memory while a store was full, today."""
+    runs = k.store.meta(WROTE, {}).get(local_day(now, k.tz()))
+    return runs if isinstance(runs, list) else []  # a count from before D49 starts the day afresh
+
+
 def full(k, now):
-    """Stores at FULL or more for an intake packet with items; empty on a host error (a fault is recorded)."""
+    """Stores at FULL or more for an intake packet with items, each with the chars to free to reach TARGET; empty on a
+    host error (a fault is recorded) or once ASKS runs wrote memory today while full."""
     stores = k.adapter.memory.stores()
-    if stores.get("status") == HOST_ERROR:
+    if stores.get("status") == HOST_ERROR or len(wrote(k, now)) >= ASKS:
         return []
-    hit = [{"target": t, "usage": usage(s)} for t, s in stores.items() if s["chars"] >= FULL * s["limit"]]
-    return hit if hit and count_today(k.store, "memory_full_asks", now, k.tz(), ASKS) else []
+    cleanup = k.store.meta(CLEANED) != local_day(now, k.tz())
+    return [{"target": t, "usage": usage(s), "free": s["chars"] - int(TARGET * s["limit"]), "cleanup": cleanup}
+            for t, s in stores.items() if s["chars"] >= FULL * s["limit"]]
+
+
+def cleanup_only(args):
+    """A native memory write that adds nothing: merge or shorten only.
+    shortcut: a patch that updates a fact counts too, so it can spend the day's cleanup; upgrade if intake needs both."""
+    ops = [op for op in (args.get("operations") or [args]) if isinstance(op, dict)]
+    return bool(ops) and all(op.get("action") != "add" for op in ops)
 
 
 def guard(args):
@@ -53,11 +71,20 @@ def diff(before, after):
     return out
 
 
-def record(k, before, after, now):
-    """Record one intake write's changes in Store meta and the day's note `memory/<day>.md`."""
+def record(k, before, after, now, run=None, cleanup=False):
+    """Record one intake write's changes in Store meta and the day's note `memory/<day>.md`. A write of intake `run` while
+    a store was full spends that run's share of the day's memory_full allowance; a `cleanup`-only one spends the cleanup."""
     if "status" in before or "status" in after:
         return []
     changes = diff(before, after)
+    if run and after != before and any(s["chars"] >= FULL * s["limit"] for s in before.values()):
+        day = local_day(now, k.tz())
+        with k.store.atomic():
+            runs = wrote(k, now)
+            if run not in runs:
+                k.store.set_meta(WROTE, {day: [*runs, run]})
+            if cleanup and changes:
+                k.store.set_meta(CLEANED, day)
     if not changes:
         return []
     with k.store.atomic():
