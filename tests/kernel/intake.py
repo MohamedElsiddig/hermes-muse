@@ -48,17 +48,27 @@ def part_intake(base):
           and k.store.get(packet["id"])["state"] == "submitted",
           {"out": out, "after": after["id"]})
 
-    # A signal handed out 3 times without a disposition parks and stops blocking the queue.
+    # D49: an attempt is a finished run that left the signal unanswered; a failed run or a packet no run took costs none.
     host.add("chat", "user", "something ambiguous", T0 + 10)
-    for hour in range(3):
+    ambiguous = lambda: [s for s in k.store.query("signal") if s["payload"]["excerpt"] == "something ambiguous"][0]  # noqa: E731
+    early = None
+    for hour, status in enumerate(("failed", "unknown", None, "completed", "completed", "completed")):
         clock[0] = T0 + 60 + hour * H
         k.tick()
-        k.build_packet("intake")
+        pk = k.build_packet("intake")
+        if status:
+            k.start_run("intake", job_id="job-i", execution_id=f"k5-{hour}", packet_id=pk["id"])
+            host.outcomes[f"k5-{hour}"] = {"status": status}
+        clock[0] += 60
+        k.tick()
+        if hour == 2:
+            early = ambiguous()
     clock[0] += H
     k.tick()
-    parked = [s for s in k.store.query("signal") if s["payload"]["excerpt"] == "something ambiguous"][0]
-    check("K5 signal: 3 hand-outs -> parked", parked["state"] == "parked" and parked["attempts"] == 3,
-          {"state": parked["state"], "attempts": parked["attempts"]})
+    parked = ambiguous()
+    check("K5 signal: failed runs (host failed, lost) and an untaken packet cost no attempt; 3 finished runs leaving it unanswered -> parked",
+          early["state"] == "new" and early["attempts"] == 0 and parked["state"] == "parked" and parked["attempts"] == 3,
+          {"early": [early["state"], early["attempts"]], "state": parked["state"], "attempts": parked["attempts"]})
 
     # Silence-triggered intake wake: 5 min of silence, waiting signals, at most 3 per day.
     host.add("chat", "user", "new thought", clock[0] - 1)
@@ -114,7 +124,7 @@ def part_drain(base):
             write_goal(home, "g99", no_fade=True, next_check_at=clock[0] - 1)
             k.tick()
             k.start_run("nightly", job_id="job-n", execution_id=f"e-stuck{i}", packet_id=k.build_packet("nightly")["id"])
-            host.outcomes[f"e-stuck{i}"] = {"status": "failed"}
+            host.outcomes[f"e-stuck{i}"] = {"status": "completed"}  # finished without a submit: handled nothing
             clock[0] += 60
             woken = len(host.woken)
             k.tick()
@@ -132,8 +142,8 @@ def part_drain(base):
           and most_issued == 1 and same and offered.count("g03") == 1 and offered.count(offered[2]) == 2
           and offered.count(released) == 2 and offered.count(offered[8]) == 1 and offered[0] == "g22",
           {"batches": n, "checked": len(checked), "names": names[:3], "expired": len(expired)})
-    check("N2 relay: every batch with work left wakes the job; three batches in a row that handle nothing end it",
-          drained == n - 1 and stuck == [1, 1, 0, 0, 0] and set(host.woken) == {"job-n"},
+    check("N2 relay: every finished batch with work left wakes the job, a failed one (e2, e4) does not; three batches in a row that handle nothing end it",
+          drained == n - 3 and stuck == [1, 1, 0, 0, 0] and set(host.woken) == {"job-n"},
           {"drained": drained, "batches": n, "stuck_wakes": stuck})
     check("N3 Health goals_missed: quiet between two batches; then names only the goals left unchecked; "
           "assessed goals are due the next night",
@@ -157,7 +167,7 @@ def part_intake_drain(base):
     k.tick()
     restore = batch_size("intake", 2)
     try:
-        names, n, failed, late = [], 0, 0, None
+        names, n, failed, late, after = [], 0, 0, None, []
         while n < 80:
             packet = k.build_packet("intake")
             if packet["id"] is None:
@@ -173,14 +183,16 @@ def part_intake_drain(base):
             if n == 5:
                 late = host.add("chat", "user", "a message during the drain", clock[0])
             clock[0] += 60
+            woken = len(host.woken)
             k.tick()
+            after.append((n % 2 == 0, len(host.woken) - woken))
         drained, signals = len(host.woken), k.store.query("signal")
         stuck = [host.add("chat", "user", f"stuck {i}", clock[0] - 10 + i) for i in range(3)]
         k.tick()
         wakes = []
-        for i in range(3):  # runs that die before submitting
+        for i in range(3):  # runs that finish without submitting
             k.start_run("intake", job_id="job-i", execution_id=f"s{i}", packet_id=k.build_packet("intake")["id"])
-            host.outcomes[f"s{i}"] = {"status": "failed"}
+            host.outcomes[f"s{i}"] = {"status": "completed"}
             clock[0] += 60
             woken = len(host.woken)
             k.tick()
@@ -189,18 +201,20 @@ def part_intake_drain(base):
         stopped = invariants.drains(k.store, clock[0] + invariants.DRAIN_GRACE + 60)
         clock[0] = (period + 1) * H + 60
         k.tick()
+        skipped = [k.store.query("signal", natural_key=ref, limit=1)[0] for ref in stuck[:2]]
         following = k.build_packet("intake")
     finally:
         restore()
     check("K7 intake drain: 31 signals in batches intake:P, intake:P:1… within one period, the late message included; "
-          f"{failed} failed batches between progressing ones still relay (> 12)",
+          f"a failed batch ({failed} of them) wakes nothing and costs no attempt; the next batch picks its signals up",
           all(s["state"] == "disposed" for s in signals) and len(signals) == 31 and late in {s["natural_key"] for s in signals}
           and names[:2] == [f"intake:{period}", f"intake:{period}:1"] and all(x.startswith(f"intake:{period}") for x in names)
-          and drained == n - 1 and failed > 12 and max(s["attempts"] for s in signals) == 2,
-          {"batches": n, "failed": failed, "wakes": drained})
-    check("K8 intake relay: three batches in a row that handle nothing stop it; Health drain_stopped after the grace; "
-          "the next period offers what is left",
-          wakes == [1, 1, 0] and quiet == "ok" and stopped["level"] == "medium" and "intake: 1 left" in stopped["detail"]
+          and failed > 12 and all(w == 0 for dead, w in after if dead) and all(w == 1 for dead, w in after[:-1] if not dead)
+          and drained == sum(w for _, w in after) and max(s["attempts"] for s in signals) == 0,
+          {"batches": n, "failed": failed, "wakes": after})
+    check("K8 intake relay: three finished batches in a row that handle nothing stop it (their signals parked after 3 attempts); "
+          "Health drain_stopped after the grace; the next period offers what is left",
+          wakes == [1, 1, 0] and quiet == "ok" and all(x["state"] == "parked" and x["attempts"] == 3 for x in skipped) and stopped["level"] == "medium" and "intake: 1 left" in stopped["detail"]
           and [i["ref"] for i in following["items"]] == stuck[2:]
           and k.store.get(following["id"])["natural_key"] == f"intake:{period + 1}",
           {"wakes": wakes, "stopped": stopped["detail"], "following": [i["ref"] for i in following["items"]]})
