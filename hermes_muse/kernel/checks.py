@@ -51,9 +51,7 @@ def context(k, now):
 def reading(k, source_id, measure, items, error):
     """Validate an `observe` of a check source before anything is written: (check, measure) for `record`, None for any other source."""
     if not source_id.startswith(sources.CHECK):
-        if measure is not None:
-            raise ValueError("measure belongs to a check: source; give items instead")
-        return None
+        return None  # a measure on any other source is ignored (observe says so), never a refused observation
     try:
         todo = configured(preferences(k.home))
     except ValueError as exc:

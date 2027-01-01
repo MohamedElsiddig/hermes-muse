@@ -353,7 +353,7 @@ Record one source check of a patrol packet with the items seen (upstream IDs as 
 | `packet_id` | required | string; ≤200 chars — an id returned by Muse |
 | `source_id` | required | string; ≤64 chars — <kind>:<account>, e.g. mail:work, calendar:home |
 | `items` | required | array; of {upstream_id, title*, ts, url, event, reply, dated, subscription} |
-| `measure` |  | object |
+| `measure` |  | object — only for a context.checks_due source (check:<name>); ignored on any other source |
 | `limitation_code` |  | string; ≤64 chars — a stable code when the source could only be read partly |
 | `error` |  | string; ≤300 chars — the source could not be read; start with rate_limit: when the provider throttles you |
 

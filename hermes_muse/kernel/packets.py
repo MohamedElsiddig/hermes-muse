@@ -808,7 +808,9 @@ def observe(k, packet_id, source_id, items, limitation_code=None, error=None, no
                             **annotation, **({"due_soon": True} if item.get("due_soon") else {})})
         patch(k.store, packet["id"], reason="observe", payload={"observed": observed}, now=now)
     return {"source": {"id": source_id, "state": state["state"], "gap": state["payload"].get("gap")}, "items": out,
-            **({"rules_error": broken} if broken else {})}
+            **({"rules_error": broken} if broken else {}),
+            **({"measure": "ignored: only a context.checks_due source (check:<name>) takes a measure"}
+               if measure is not None and not source_id.startswith(sources.CHECK) else {})}
 
 
 # -- submit ------------------------------------------------------------------------------------------
