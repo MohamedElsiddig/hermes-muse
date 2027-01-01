@@ -43,7 +43,10 @@ def requeue(k, now):
     unanswered, a forgotten one, or one whose packets, runs or park event are gone (retention) stays parked."""
     if k.store.meta(REQUEUED):
         return 0
-    runs = {r["payload"].get("packet_id"): r["state"] for r in k.store.query("run") if r["payload"].get("packet_id")}
+    runs = {}  # packet id -> the states of every run that took it (two runs can share one issued packet)
+    for r in k.store.query("run"):
+        if r["payload"].get("packet_id"):
+            runs.setdefault(r["payload"]["packet_id"], []).append(r["state"])
     packets = {}
     for p in k.store.query("packet"):
         for i in p["payload"].get("items", ()):
@@ -51,8 +54,8 @@ def requeue(k, now):
                 packets.setdefault(i["ref"], []).append(p)
 
     def outage(p):
-        run = runs.get(p["id"])
-        return run in ("failed", "abandoned") or run is None and p["state"] == "expired"
+        states = runs.get(p["id"], [])
+        return all(s in ("failed", "abandoned") for s in states) if states else p["state"] == "expired"
     due = [e for e in k.store.query("signal", state="parked")
            if (k.store.events(e["id"]) or [{}])[-1].get("reason") == "attempts" and not forgotten(k.store, e["natural_key"])
            and (spent := packets.get(e["natural_key"], [])) and len(spent) >= e["attempts"] and all(map(outage, spent))]

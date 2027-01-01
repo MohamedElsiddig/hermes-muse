@@ -587,9 +587,13 @@ def close(k, packet_id, outcome, now):
     e = k.store.get(packet_id)
     p, done = e["payload"], outcome in ("ok", "degraded")
     context = p.get("context") or {}  # a packet issued by 0.4.0 may have none
-    if done:
-        k.store.attempt([s["id"] for i in p["items"] if i["kind"] == "intake" and i["ref"] not in p["handled"]
-                         and (s := one(k.store, "signal", i["ref"])) and s["state"] == "new"], now)
+    if done and p.get("job") == "intake":
+        with k.store.atomic():  # once per packet: two runs can share one issued packet
+            p = k.store.get(packet_id)["payload"]
+            if not p.get("attempted"):
+                k.store.attempt([s["id"] for i in p["items"] if i["kind"] == "intake" and i["ref"] not in p["handled"]
+                                 and (s := one(k.store, "signal", i["ref"])) and s["state"] == "new"], now)
+                patch(k.store, packet_id, reason="attempted", payload={"attempted": True}, now=now)
     if done and (e["state"] == "submitted" or not p["items"]):
         for i in p["items"]:  # an unanswered proposal comes back next period
             if i["kind"] == "signal" and i["ref"] in p["handled"]:
