@@ -7,7 +7,7 @@ A briefing the user asked for (daily or on demand) is built from reads:
 - `read(kind=notice)` for what Muse told the user recently or holds for later;
 - `read(kind=finding)` for open review findings;
 - `read(kind=annual_date)` for birthdays, anniversaries, renewals and deadlines the user stated (a goal's own deadline belongs to the goal, never a separate date; say it with the goal);
-- `read(kind=subscription)` for what the user pays for, with its code-made `summary` ([subscriptions](subscriptions.md));
+- `read(kind=subscription)` for what the user pays for, with its code-made `summary` ([subscriptions](subscriptions.md)); the user's own conversation only: a job run is refused it (and `kind=decision`), so a Briefing run works from its packet;
 - `calendar_view` for the coming days.
 
 Lead with what needs the user's decision today, then what changed, then what is coming. A partial calendar or failing

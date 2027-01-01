@@ -7,7 +7,7 @@ version: 1.0.44
 
 Muse keeps the user's accepted work, interests and proactive notices for this profile. It has two tools:
 - `muse_manage` for the user's private conversation: 17 writes and 3 reads.
-- `muse_job` for Muse's own job runs: read, observe and submit against the run's packet.
+- `muse_job` for Muse's own job runs: read, observe and submit against the run's packet, called directly (never through a `tool_call` wrapper). Only intake and nightly review items have original text for `read`; every other packet is complete in Script Output. A job run opens these reference pages with `skill_view name=companion file_path=references/<name>.md`, never read_file.
 
 All fields, types and limits are in [interface](references/interface.md). That file is generated from the code, so
 no other page repeats it. Muse fills every ID, key, next check and managed revision. Only file content
