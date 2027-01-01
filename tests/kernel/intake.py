@@ -1199,3 +1199,66 @@ def part_proposal_turn(base):
           "turn" in sig and "turn" in held and held["turn"] == "" and held["excerpt"] == ""
           and all(o.get("excerpt") for o in others), {"held": held, "others": len(others)})
     return k
+
+
+def part_requeue(base):
+    """D49 recovery: once, a signal parked by hand-out attempts that no finished run ever answered (failed runs, packets
+    no run took) goes back to `new` with attempts reset; one a finished run skipped, or one parked by the 72h TTL, stays."""
+    from hermes_muse.kernel.common import one
+    clock = [T0]
+    host = FakeHost(lambda: clock[0])
+    k = Kernel(make_home(base), adapter=host, clock=lambda: clock[0])
+
+    def hour(status, count=True):
+        """One intake packet as pre-D49 code made it: the hand-out counted an attempt (store.attempt at build)."""
+        clock[0] += H + 60
+        k.tick()
+        pk = k.build_packet("intake")
+        if count:
+            k.store.attempt([one(k.store, "signal", i["ref"])["id"] for i in pk["items"]], clock[0])
+        if status:
+            k.start_run("intake", job_id="job-i", execution_id=f"r{clock[0]}", packet_id=pk["id"])
+            host.outcomes[f"r{clock[0]}"] = {"status": status}
+        return pk
+
+    outage = host.add("chat", "user", "book the synthetic dentist", clock[0] + 1)
+    for status in ("failed", "unknown", None):  # a provider outage: no model ever answered
+        hour(status)
+    skipped = host.add("chat", "user", "a synthetic aside", clock[0] + 1)
+    hour(None)
+    hour(None)
+    hour("completed", count=False)  # a finished run left it unanswered (its close counts the third attempt)
+    clock[0] += H
+    k.tick()
+    old = host.add("chat", "user", "a synthetic note never offered", clock[0] + 1)
+    clock[0] += 60
+    k.tick()  # captured now; no packet is built for it
+    clock[0] += 73 * H
+    k.tick()
+    sig = lambda ref: one(k.store, "signal", ref)  # noqa: E731
+    before = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old)}
+    k.store.set_meta(intake.REQUEUED, None)  # the upgrade: the one-time step has not run on this profile yet
+    clock[0] += 60
+    k.tick()
+    after = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old)}
+    back = sig(outage)
+    marker = k.store.meta(intake.REQUEUED)
+    check("D49 recovery: the outage-parked signal is new again with attempts 0 and a fresh 72h deadline (reason requeue:outage); "
+          "the one a finished run skipped and the TTL-parked one stay parked",
+          before == {outage: ("parked", 3), skipped: ("parked", 3), old: ("parked", 0)}
+          and after == {outage: ("new", 0), skipped: ("parked", 3), old: ("parked", 0)}
+          and back["deadline"] == clock[0] + 72 * H and k.store.events(back["id"])[-1]["reason"] == "requeue:outage"
+          and marker["requeued"] == 1, {"before": before, "after": after, "marker": marker})
+    # idempotent: parked again later (three finished runs), the step does not run a second time
+    for _ in range(3):
+        pk = hour(None, count=False)
+        k.start_run("intake", job_id="job-i", execution_id=f"z{clock[0]}", packet_id=pk["id"])
+        host.outcomes[f"z{clock[0]}"] = {"status": "completed"}
+        clock[0] += 60
+        k.tick()
+    clock[0] += H
+    k.tick()
+    check("D49 recovery runs once: a signal parked again by finished runs stays parked, the marker is unchanged",
+          sig(outage)["state"] == "parked" and k.store.meta(intake.REQUEUED) == marker and intake.requeue(k, clock[0]) == 0,
+          [sig(outage)["state"], k.store.meta(intake.REQUEUED)])
+    return k

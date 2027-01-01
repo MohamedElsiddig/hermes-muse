@@ -131,6 +131,8 @@ from kernel.v0142_locale import part_v0142_locale  # noqa: E402
 PARTS = (*PARTS, ("v0142_locale", part_v0142_locale))
 from kernel.reliability import part_reliability  # noqa: E402
 PARTS = (*PARTS, ("reliability", part_reliability))
+from kernel.intake import part_requeue  # noqa: E402
+PARTS = (*PARTS, ("requeue", part_requeue))
 
 
 def main(only=()):
