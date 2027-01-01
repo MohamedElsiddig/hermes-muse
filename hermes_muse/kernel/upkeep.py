@@ -4,7 +4,7 @@ When a store is at least 90% full and intake has items, the packet names it (`me
 free to reach 80% (`free`), until 3 intake runs that day actually wrote memory while a store was full (D49: counted
 at the write, not at the packet). The model may then merge duplicate entries or shorten verbose ones in one native
 batch, never delete an entry outright (the pre_tool_call guard refuses more removes than patches in one call); with
-`cleanup` true it may send one cleanup-only batch that day (no new fact). Every change is
+`cleanup` true it is offered one cleanup-only batch that day (no new fact; offered, not enforced by refusal). Every change is
 diffed from before/after snapshots, appended to the day's Muse note and handed to the next nightly packet
 (`memory_changes`) for the dream, so the user can see and recover it.
 """
@@ -39,6 +39,8 @@ def full(k, now):
     stores = k.adapter.memory.stores()
     if stores.get("status") == HOST_ERROR or len(wrote(k, now)) >= ASKS:
         return []
+    # shortcut: one cleanup-only batch a day is offered (context.cleanup), not enforced by refusal, because a patch that
+    # updates a fact looks the same and must pass; upgrade to a guard refusal only if Hermes tells a fact update apart
     cleanup = k.store.meta(CLEANED) != local_day(now, k.tz())
     return [{"target": t, "usage": usage(s), "free": s["chars"] - int(TARGET * s["limit"]), "cleanup": cleanup}
             for t, s in stores.items() if s["chars"] >= FULL * s["limit"]]

@@ -10,7 +10,7 @@ data dumps from their head and tail. Never save secrets: excerpts are redacted, 
 Do not save guesses or summaries Muse produced itself as if the user said them.
 When a store is nearly full, make room in the same batch that saves the fact: merge duplicates or shorten verbose
 entries until the store has freed its `free` characters (that brings it to 80%), keeping what the user still holds true; with
-`cleanup` true and no new fact, one such batch alone is allowed once a day. Never delete an entry outright; Muse refuses that write and records
+`cleanup` true and no new fact, one such batch alone is offered once a day (Muse does not refuse a second, so keep to one). Never delete an entry outright; Muse refuses that write and records
 every change in the day's note and the nightly dream, so the user can restore it. A fact that still does not fit
 waits for the next hour.
 

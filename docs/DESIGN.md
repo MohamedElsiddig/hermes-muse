@@ -561,7 +561,8 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    characters to free to reach 80% of the limit, and `cleanup`) until 3 intake runs that day actually wrote memory while a
    store was full (D49: counted by `upkeep.record` at the write, not when a packet is issued), and the model may merge or
    shorten entries toward `free` in the batch that saves the new fact, or, while `cleanup` is true, in one cleanup-only
-   batch a day with no new fact (still under the remove-needs-a-patch guard); each change goes
+   batch a day with no new fact (offered through `context.cleanup`, not enforced by refusal; still under the
+   remove-needs-a-patch guard); each change goes
    to the day's note and the next nightly packet. A fact that still does not fit stays unanswered and retries.
    Only a `saved` submission may carry one `commitment` action (`add`, or `update`/`done`/`drop` on an id from
    `context.open_commitments`); it is validated before any write and applied in the same transaction as the signal
