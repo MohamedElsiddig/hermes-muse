@@ -423,17 +423,26 @@ def check_preferences_changes(changes):
     return valid
 
 
+def day_of(name, shape):
+    """A note or dream date (a trailing .md is the file name, not part of the id); a wrong one names the field."""
+    try:
+        return datetime.strptime(name.removesuffix(".md"), "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        raise bad("data.id", f"must be {shape}, got {name[:80]!r}") from None
+
+
 def content_path(kind, key):
     key = str(key)
     if kind == "note":
         category, _, name = key.partition(":")
+        name = name.removesuffix(".md")
         if category == "daily":
-            return f"memory/{datetime.strptime(name, '%Y-%m-%d').date().isoformat()}.md"
+            return f"memory/{day_of(name, 'daily:YYYY-MM-DD')}.md"
         if category in ("person", "group") and name and name.upper() != "INDEX":
             return f"memory/{'people' if category == 'person' else 'groups'}/{name}.md"
-        raise ValueError("note id must be daily:YYYY-MM-DD, person:<name> or group:<name>")
+        raise bad("data.id", "must be daily:YYYY-MM-DD, person:<name> or group:<name> for kind=note")
     if kind == "dream":
-        return f"dreams/{datetime.strptime(key, '%Y-%m-%d').date().isoformat()}.md"
+        return f"dreams/{day_of(key, 'YYYY-MM-DD')}.md"
     if kind == "artifact":
         if not notifier.ARTIFACT_NAME.fullmatch(f"{key}.md"):
             raise ValueError("artifact id must be the 16-character name from the notice's File: line")
