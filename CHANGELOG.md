@@ -1,5 +1,7 @@
 # Unreleased
 
+# 1.0.45 — Outages no longer lose messages; fewer failed job calls (2027-01-01)
+
 - Reading a packet ref with no stored text is no longer an error (fix): `muse_job read` on a check-in, recheck, edition or patrol item, a context entry, a context key or a source id answers `available: false` and says the packet is complete in Script Output, so it no longer counts as a failed Muse call. The read action now says only intake and nightly review items have original text.
 - A `measure` on an ordinary source is ignored (fix): patrol's `observe` keeps the items and the source check and notes the measure was ignored; only a `check:<name>` source takes one (its `value` is no longer schema-required, the check still needs a value or a text).
 - Note and dream ids take a trailing `.md` (fix): `daily:2026-12-30.md` and `2026-12-30.md` name the same files as without it, and a wrong date is `invalid_argument` on `data.id` with the expected shape instead of a raw date-parse message.
