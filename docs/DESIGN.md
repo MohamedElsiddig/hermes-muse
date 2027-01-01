@@ -331,7 +331,7 @@ period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed 
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes ok or degraded with work left
 the kernel wakes the job again, however many batches that takes. A failed or abandoned run wakes nothing: the next cron period
 picks its work up (D49), so an outage is not retried at once against the same failure; three batches in a row that handle nothing
-also stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an intake or nightly review item (12k per call, 24k per
+also stop the relay until the next period, and Health `drain_stopped` reports a stopped drain (a failed last batch by its unanswered items, even with nothing `remaining`), and Health reports it (`drain_stopped`). The model reads more of an intake or nightly review item (12k per call, 24k per
 item; any other ref answers `available: false`, not an error, because the rest of every packet is already in Script Output), reports source checks with `observe` (patrol) and answers each item with `submit` in one of twelve result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,

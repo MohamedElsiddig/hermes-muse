@@ -306,17 +306,26 @@ def push_dropped(store, now):
 
 def drains(store, now):
     """A drain job whose latest batch left work, with no batch issued or run running for DRAIN_GRACE: its relay
-    stopped (batches in a row that handled nothing, or a lost wake) and the rest waits for the next period."""
+    stopped (a failed or abandoned run, batches in a row that handled nothing, or a lost wake) and the rest waits for
+    the next period. Left work is the batch's `remaining`, plus its unanswered items when every run that took it failed."""
     recent = store.query("packet", since=now - 3 * D)
+    runs = {}
+    for r in store.query("run", since=now - 3 * D):
+        runs.setdefault(r["payload"].get("packet_id"), []).append(r["state"])
     running = {r["payload"].get("job") for r in store.query("run", state="running")}
+
+    def left(p):
+        failed = runs.get(p["id"]) and all(s in ("failed", "abandoned") for s in runs[p["id"]])
+        unanswered = len({i["ref"] for i in p["payload"].get("items", ())} - set(p["payload"].get("handled", ()))) if failed else 0
+        return ((p["payload"].get("context") or {}).get("remaining") or 0) + unanswered
     stopped = []
     for job in DRAINS:
         latest = max((p for p in recent if p["payload"].get("job") == job), key=lambda p: p["payload"]["issued_at"], default=None)
         if (latest and latest["state"] != "issued" and job not in running and latest["payload"]["issued_at"] < now - DRAIN_GRACE
-                and (latest["payload"].get("context") or {}).get("remaining")):
+                and left(latest)):
             stopped.append(latest)
     return item("drain_stopped", "medium" if stopped else "ok", len(stopped), 0,
-                "; ".join(f"{p['payload']['job']}: {p['payload']['context']['remaining']} left after the last batch"
+                "; ".join(f"{p['payload']['job']}: {left(p)} left after the last batch"
                           for p in stopped) or "no drain stopped with work left", ids(stopped),
                 "Read the job's last runs: a failed run, or three batches in a row that handled nothing, stop the relay until the next period")
 
