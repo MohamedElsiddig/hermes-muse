@@ -961,7 +961,9 @@ class Surface:
                 **({"summary": subscriptions.summary(self.k, self.now())} if kind == "subscription" else {})}
 
     def entity(self, kind, entity_id):
-        e = self.k.store.get(entity_id) or one(self.k.store, kind, entity_id) or self.k.store.get(f"{kind}:{entity_id}")
+        bare = entity_id.removeprefix(f"{kind}:")  # a packet ref (commitment:<id>) may carry one more `<kind>:` than the id
+        e = (self.k.store.get(entity_id) or one(self.k.store, kind, entity_id) or self.k.store.get(f"{kind}:{entity_id}")
+             or (bare != entity_id and (self.k.store.get(bare) or one(self.k.store, kind, bare))))
         if not e or e["kind"] != kind:
             raise KeyError(f"unknown {kind} {entity_id!r}; list them with read(kind={kind})")
         return e
