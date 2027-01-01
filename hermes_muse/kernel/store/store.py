@@ -311,7 +311,7 @@ class Store:
             self._event(entity_id, now, row[0], row[0], "rekey")
 
     def attempt(self, ids, now=None):
-        """Count one more hand-out (e.g. a signal placed in a packet); tick() exits at max_attempts."""
+        """Count one more attempt (a signal a finished run left unanswered); tick() exits at max_attempts."""
         now = self.clock() if now is None else now
         with self.atomic():
             for entity_id in ids:

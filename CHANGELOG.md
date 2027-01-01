@@ -7,6 +7,8 @@
 - Job prompts ask only for what a job run may read (fix): patrol reads the decisions file with `muse_manage read kind=decisions id=current`, intake is told tracked subscriptions are in `context.subscriptions`, and the Briefings skill page marks `kind=subscription`/`kind=decision` as the user's conversation only.
 - Fewer fence refusals (fix): the `read_file` refusal and the patrol and check-in prompts name `skill_view name=companion file_path=references/<name>.md` for skill pages, and every job prompt that uses `muse_job` says to call it directly, never through a `tool_call` wrapper.
 
+- Contract change (D49, owner 1 Jan 2027): a message costs an intake attempt only when a run that finished (ok or degraded) left it unanswered, no longer when a packet is handed out; a failed or abandoned run, or a packet no run took, costs none, and the 72-hour limit still parks a message that never gets answered. A drain job (intake, nightly, feed, research) is no longer woken again right after a failed or abandoned run: the next cron period picks the work up, so a provider outage no longer burns three batches and three attempts in minutes or expires duplicate packets. Health `drain_stopped` and `signal_parked` say so.
+
 # 1.0.44 — Patrol, ponder and check-in run again (2026-12-30)
 
 - Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.

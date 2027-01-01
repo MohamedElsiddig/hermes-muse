@@ -581,11 +581,15 @@ def clip_expired(k, since, now):
 
 def close(k, packet_id, outcome, now):
     """The run of a drain batch closed. ok/degraded consumes the batch: its handled (created or declined) proposals
-    count as made and, on the last batch, its memory changes as reported. failed/abandoned releases its unanswered
-    refs. A batch still issued expires."""
+    count as made and, on the last batch, its memory changes as reported, and each intake signal it left unanswered
+    counts one attempt (D49: a failed run, an abandoned one or a packet no run took costs none). failed/abandoned
+    releases its unanswered refs. A batch still issued expires."""
     e = k.store.get(packet_id)
     p, done = e["payload"], outcome in ("ok", "degraded")
     context = p.get("context") or {}  # a packet issued by 0.4.0 may have none
+    if done:
+        k.store.attempt([s["id"] for i in p["items"] if i["kind"] == "intake" and i["ref"] not in p["handled"]
+                         and (s := one(k.store, "signal", i["ref"])) and s["state"] == "new"], now)
     if done and (e["state"] == "submitted" or not p["items"]):
         for i in p["items"]:  # an unanswered proposal comes back next period
             if i["kind"] == "signal" and i["ref"] in p["handled"]:
@@ -695,7 +699,6 @@ def build(k, job, now):
                          deadline=now + spec["lease"], now=now, dedupe=(frozenset({"issued"}), None))
         if not e["existing"]:
             created = True
-            store.attempt([store.query("signal", natural_key=i["ref"], limit=1)[0]["id"] for i in items if i["kind"] == "intake"], now)
             assignments.offered(k, items, now)
             count_packet(k, job, now)
             detectors.offered(k, items, now)
@@ -943,7 +946,7 @@ REF_FIELDS = ("ref", "candidate_ref", "goal_id", "interest_ref", "assignment_ref
 
 
 def submit(k, packet_id, results, now):
-    """Apply results item by item (idempotent); unhandled items stay in their queues with the attempt counted."""
+    """Apply results item by item (idempotent); unhandled items stay in their queues (an attempt is counted when the run closes)."""
     packet = packet_of(k, packet_id)
     if not isinstance(results, list) or len(results) > 100:
         raise ValueError("results must be a list of at most 100")

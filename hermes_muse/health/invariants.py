@@ -98,7 +98,7 @@ def signals(store, now):
                     f"{len(live)} signals waiting; oldest {age:.1f}h", ids(live[:1]),
                     "Intake packets are not disposing signals; check packets_idle and intake runs"),
             item("signal_parked", "medium" if len(parked) >= 5 else "ok", len(parked), "<5",
-                    f"{len(parked)} signals parked in 7 days (excerpt not disposed in 3 tries/72h)", ids(parked),
+                    f"{len(parked)} signals parked in 7 days (left unanswered by 3 finished runs, or not disposed in 72h)", ids(parked),
                     "Read the parked signals; long pastes may need a smaller intake packet")]
 
 
@@ -318,7 +318,7 @@ def drains(store, now):
     return item("drain_stopped", "medium" if stopped else "ok", len(stopped), 0,
                 "; ".join(f"{p['payload']['job']}: {p['payload']['context']['remaining']} left after the last batch"
                           for p in stopped) or "no drain stopped with work left", ids(stopped),
-                "Read the job's last runs: three batches in a row that handled nothing stop the relay until the next period")
+                "Read the job's last runs: a failed run, or three batches in a row that handled nothing, stop the relay until the next period")
 
 
 def interests(store, now):

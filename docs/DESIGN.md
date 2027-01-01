@@ -62,7 +62,7 @@ transaction; transitions are CAS on `state + version`. Each kind has one machine
 
 | kind | states | timed state → exit |
 |---|---|---|
-| signal | new → disposed / parked | new: 72h or 3 packets → parked |
+| signal | new → disposed / parked | new: 72h or 3 finished runs leaving it unanswered → parked |
 | goal | active ↔ waiting → done / cancelled (and back) | deadline is the next check (a nightly assessment sets 1 day − 6h); handled by nightly and fade |
 | assignment | running ↔ waiting → done / failed / stalled / stopped / lost (stalled, lost → running, done, failed, stopped) | running: min(expected end, last check + 2h), checked by patrol; waiting: 3 days → stalled |
 | notice | drafted ↔ scheduled → sending → sent / failed / unknown; failed → scheduled (v2 `run_failed` retry, up to 2, 10/30 min backoff) | expiry (3 days; a retried scheduled notice 1 day) → expired; sending 2h → unknown; unknown 48h → closed_unknown |
@@ -328,9 +328,10 @@ model: it prints the message itself (plain text, empty when nothing is due) and 
 A packet job (intake, patrol, nightly, feed, ponder, research, recheck, edition) gets one bounded Packet at a time: items with refs that are valid only
 inside that packet, redacted excerpts, budgets and a lease. Intake, nightly, feed and research drain their whole queue within one
 period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed when its run closes ok or degraded;
-the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
-the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
-that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an intake or nightly review item (12k per call, 24k per
+the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes ok or degraded with work left
+the kernel wakes the job again, however many batches that takes. A failed or abandoned run wakes nothing: the next cron period
+picks its work up (D49), so an outage is not retried at once against the same failure; three batches in a row that handle nothing
+also stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an intake or nightly review item (12k per call, 24k per
 item; any other ref answers `available: false`, not an error, because the rest of every packet is already in Script Output), reports source checks with `observe` (patrol) and answers each item with `submit` in one of twelve result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
@@ -555,7 +556,7 @@ other notices. `muse-deliver` claims, delivers, reconciles and retries it like a
    attachment sections Hermes appends to a message with `@` references, redacted and cut to head/tail
    excerpts past 8k, and recorded as Signals while the watermark advances. Each hourly period drains every waiting
    Signal in batches (15 each, fewer when their excerpts pass 24k characters); each gets a disposition. A goal hint touches an open goal or proposes a new one for nightly. Signals
-   left after 3 packets or 72h are parked, counted by Health, and never block the watermark. When a native memory
+   left unanswered by 3 finished (ok/degraded) runs, or undisposed after 72h, are parked (a failed run, or a packet no run took, costs no attempt; D49), counted by Health, and never block the watermark. When a native memory
    store is at least 90% full (read through `HostAdapter.memory`), the packet names it (`memory_full`, at most 3
    packets a day) and the model may merge or shorten entries in the batch that saves the new fact; each change goes
    to the day's note and the next nightly packet. A fact that still does not fit stays unanswered and retries.

@@ -1,7 +1,8 @@
 """Run: one woken job execution. Its outcome comes from the host execution status and the packet's
 dispositions, never from a model self-report. A closed run of a drain job relays: its batch is closed
-(packets.close) and the job is woken again while work remains, however many batches that takes. Only STALLS
-batches in a row that handled nothing (a run that keeps failing) end the relay until the next period."""
+(packets.close) and, after a finished (ok/degraded) run, the job is woken again while work remains, however many
+batches that takes. A failed or abandoned run wakes nothing (D49): the next cron period picks the work up. STALLS
+batches in a row that handled nothing also end the relay until the next period."""
 from . import checkins, commitments, packets
 from .common import D, H, patch
 
@@ -72,5 +73,6 @@ def relay(k, run, now):
         return
     if p.get("packet_id"):
         packets.close(k, p["packet_id"], run["state"], now)
-    if packets.pending(k, p["job"], now) and packets.stalls(k, p["job"], now) < STALLS:
+    # D49: only a finished run relays; after a failed or abandoned one the next cron period picks the work up
+    if run["state"] in ("ok", "degraded") and packets.pending(k, p["job"], now) and packets.stalls(k, p["job"], now) < STALLS:
         k.adapter.cron.wake(p["job_id"])
