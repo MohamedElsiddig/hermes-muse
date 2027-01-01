@@ -392,14 +392,34 @@ def part_upkeep(base):
     review.record(k, "review:" + reviewed, "fine", "Already reviewed; this scenario covers memory-only synthesis", T0)
     k.tick()
     packet = k.build_packet("intake")
-    asks = [bool(upkeep.full(k, T0)) for _ in range(3)]
+    asks = [bool(upkeep.full(k, T0)) for _ in range(4)]  # D49: issuing a packet spends nothing
+    (base / "allowance").mkdir()
+    k2 = Kernel(make_home(base / "allowance"), adapter=host, clock=lambda: clock[0])  # its writes stay out of U3's note
+    full_at = {"user": {"entries": ["Likes tea", "Likes green tea"], "chars": 1789, "limit": 1800}}
+    merged = {"user": {"entries": ["Likes green tea"], "chars": 1780, "limit": 1800}}
+    added = {"user": {"entries": ["Likes tea", "Likes green tea", "Has a cat"], "chars": 1799, "limit": 1800}}
+    upkeep.record(k2, {"user": {**full_at["user"], "chars": 1000}}, added, T0, run="cron:j:r0")  # not full: spends nothing
+    upkeep.record(k2, full_at, full_at, T0, run="cron:j:r0")  # nothing written: spends nothing
+    upkeep.record(k2, full_at, merged, T0, run="cron:j:r1", cleanup=True)
+    after_cleanup = upkeep.full(k2, T0)
+    upkeep.record(k2, full_at, added, T0, run="cron:j:r1")  # the same run again
+    upkeep.record(k2, full_at, added, T0, run="cron:j:r2")
+    two_runs = bool(upkeep.full(k2, T0))
+    upkeep.record(k2, full_at, added, T0, run="cron:j:r3")
+    spent = upkeep.full(k2, T0)
+    next_day = upkeep.full(k2, T0 + D)
     host.stores["user"]["chars"] = 1000
     low = upkeep.full(k, T0 + D)
     host.stores = {"status": "host_error"}
     failed = upkeep.full(k, T0 + D)
-    check("U1 memory_full: a store >= 90% is named while intake has items, at most 3 packets a day; not below 90% or on a host error",
-          packet["context"]["memory_full"] == [{"target": "user", "usage": "99% 1789/1800"}] and asks == [True, True, False]
-          and low == [] and failed == [], {"context": packet.get("context"), "asks": asks})
+    check("U1 memory_full: a store >= 90% is named while intake has items, with the chars to free to reach 80% and the day's cleanup; "
+          "not below 90% or on a host error",
+          packet["context"]["memory_full"] == [{"target": "user", "usage": "99% 1789/1800", "free": 349, "cleanup": True}]
+          and low == [] and failed == [], {"context": packet.get("context")})
+    check("U1 D49 the allowance is spent by writes, not packets: every packet names the store until 3 intake runs wrote memory "
+          "while full (a run counts once, a write below 90% or a no-op not at all); a cleanup-only write spends the day's cleanup",
+          asks == [True] * 4 and [h["cleanup"] for h in after_cleanup] == [False] and two_runs and spent == []
+          and [h["cleanup"] for h in next_day] == [True], {"asks": asks, "cleanup": after_cleanup, "spent": spent, "next": next_day})
     remove = {"action": "remove", "target": "user", "old_text": "tea"}
     merge = {"action": "patch", "old_text": "a", "content": "b"}
     check("U2 guard: each remove needs its own patch in the same batch (merge); empty operations is the single action; add/patch pass",
@@ -407,6 +427,27 @@ def part_upkeep(base):
           and upkeep.guard({"operations": [merge, remove, remove]})
           and upkeep.guard({"operations": [merge, remove]}) is None
           and upkeep.guard({"action": "add", "content": "x"}) is None, "")
+    check("U2 cleanup_only: a write that adds nothing (patch or a merge) is a cleanup; any add, or no operation, is not",
+          upkeep.cleanup_only(merge) and upkeep.cleanup_only({"operations": [merge, remove]}) and upkeep.cleanup_only({**merge, "operations": []})
+          and not upkeep.cleanup_only({"operations": [merge, {"action": "add", "content": "x"}]})
+          and not upkeep.cleanup_only({"action": "add", "content": "x"}) and not upkeep.cleanup_only({"operations": ["junk"]}), "")
+    from hermes_muse.kernel.common import local_day
+    (base / "hooked").mkdir()
+    host3 = FakeHost(lambda: clock[0])
+    host3.cron_jobs["memory-upkeep"] = {"id": "j-intake"}
+    host3.cron.jobs = host3.cron.owned_jobs = lambda: {"j-intake": {"script": "hermes-muse/hermes-muse-memory-upkeep.py"}}
+    k3 = Kernel(make_home(base / "hooked"), adapter=host3, clock=lambda: clock[0])
+    hk = hooks.Hooks(k3, clock=lambda: clock[0])
+    host3.stores = {"user": {"entries": ["Likes tea", "Likes green tea"], "chars": 1789, "limit": 1800}}
+    batch = {"target": "user", "operations": [{"action": "patch", "old_text": "Likes green tea", "content": "Likes tea, green best"},
+                                              {"action": "remove", "old_text": "Likes tea"}]}
+    blocked = hk.pre_tool(tool_name="memory", args=batch, task_id="cron:j-intake:h1", tool_call_id="m1")
+    host3.stores = {"user": {"entries": ["Likes tea, green best"], "chars": 1700, "limit": 1800}}
+    hk.post_tool(tool_name="memory", args=batch, result={"success": True}, tool_call_id="m1")
+    check("U4 through the hooks: an intake run's cleanup-only batch passes the guard, spends that run's share and the day's cleanup, and is recorded",
+          blocked is None and upkeep.wrote(k3, clock[0]) == ["cron:j-intake:h1"] and k3.store.meta(upkeep.CLEANED) == local_day(clock[0], k3.tz())
+          and len(k3.store.meta("memory_changes", [])) == 1 and [h["cleanup"] for h in upkeep.full(k3, clock[0])] == [False],
+          [blocked, upkeep.wrote(k3, clock[0]), k3.store.meta(upkeep.CLEANED)])
     before = {"user": {"entries": ["Likes tea", "Likes green tea; password: hunter2xyz", "Lives in Porto"], "chars": 0, "limit": 1800}}
     after = {"user": {"entries": ["Likes green tea", "Lives in Porto", "Moved to Lisbon"], "chars": 0, "limit": 1800}}
     clock[0] = T0 + 2 * H
