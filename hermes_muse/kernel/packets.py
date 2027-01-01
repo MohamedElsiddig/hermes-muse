@@ -264,7 +264,8 @@ def intake_items(k, n, now, offered):
     """New signals not offered this period, oldest first."""
     rows = sorted((e for e in k.store.query("signal", state="new") if e["natural_key"] not in offered),
                   key=lambda e: (e["payload"].get("created") or 0, e["id"]))
-    return [{**i, "at": routes.stamp(k, i["at"])} for i in map(intake.item, rows)], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k),
+    return [{**i, "at": routes.stamp(k, i["at"]), **({"late": True} if (i["at"] or now) < now - D else {})}  # late: its asked time may be over
+            for i in map(intake.item, rows)], {"open_goals": goals.open_list(k), "open_commitments": commitments.open_list(k),
                                                   "open_loops": loops.open_list(k), **known(k)}
 
 

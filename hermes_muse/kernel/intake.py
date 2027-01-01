@@ -278,7 +278,7 @@ def _prepare_project(signal, raw):
     return {"name": name, "summary": summary, "questions": questions, "weekday": weekday, "hour": hour}
 
 
-def _parse_due(k, value, now, field="commitment.due"):
+def _parse_due(k, value, now, field="commitment.due", late=False):
     if not isinstance(value, str):
         raise ValueError(f"{field} must be an ISO 8601 date or time")
     if len(value) > 40:
@@ -299,6 +299,8 @@ def _parse_due(k, value, now, field="commitment.due"):
     except ValueError:
         raise ValueError(f"{field} {value!r} is not an ISO 8601 date or time, for example 2026-12-27T09:00 (profile time) or 2026-12-27") from None
     ts = at.timestamp()
+    if late and ts < now - D:
+        return None  # a late message's time has passed: the caller files it without one and says so
     if not now - D <= ts <= now + 365 * D:
         raise ValueError(f"{field} must be between yesterday and one year from now")
     return ts
@@ -332,13 +334,18 @@ def _prepare(k, signal, raw, allowed, now):
         quote = commitments.text(raw["quote"], "commitment.quote", commitments.QUOTE_MAX) if "quote" in raw else None
         if quote is not None:
             _check_quote(signal, quote)
-        due, timed = commitments.settle(_parse_due(k, raw["due"], now) if "due" in raw else None, raw.get("due"), k.tz(),
+        late = (signal["payload"].get("created") or now) < now - D  # e.g. requeued after an outage (D49)
+        given = _parse_due(k, raw["due"], now, late=late) if "due" in raw else None
+        passed = "due" in raw and given is None
+        due, timed = commitments.settle(given, None if passed else raw.get("due"), k.tz(),
                                         signal["payload"].get("excerpt"), commitments.learned_hour(k))
+        if passed and kind == "reminder":
+            kind = "commitment"  # filed without the reminder its time no longer allows
         if kind == "reminder" and due is None:
             raise ValueError(NO_DUE)
         values = {"kind": kind, "what": what, "quote": quote, "due_at": due, "timed": timed,
-                  "extra": {}, "prepare_refused": None}
-        if any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
+                  "extra": {}, "prepare_refused": None, "due_passed": passed}
+        if not passed and any(raw.get(f) is not None for f in commitments.EXTRA_FIELDS):
             if action == "suggest":
                 raise ValueError(f"commitment.{next(f for f in commitments.EXTRA_FIELDS if raw.get(f) is not None)} is not allowed for suggest")
             values["extra"] = commitments.extras(raw, due, k.tz(), work_days(k.home))
@@ -372,8 +379,10 @@ def _prepare(k, signal, raw, allowed, now):
         if quote is not commitments.UNSET and quote is not None:
             # a repeat is the user's words in this message, checked below; any other quote is checked against its own message
             _check_quote(signal if raw.get("repeat") not in (None, "none") else one(k.store, "signal", p.get("signal_ref")), quote)
-        due, timed = commitments.settle(_parse_due(k, raw["due"], now), raw["due"], k.tz(), signal["payload"].get("excerpt"), commitments.learned_hour(k)) \
-            if "due" in raw else (commitments.UNSET, False)
+        given = _parse_due(k, raw["due"], now, late=(signal["payload"].get("created") or now) < now - D) if "due" in raw else None
+        passed = "due" in raw and given is None  # a late message's passed time leaves the due as it was
+        due, timed = commitments.settle(given, raw["due"], k.tz(), signal["payload"].get("excerpt"), commitments.learned_hour(k)) \
+            if "due" in raw and not passed else (commitments.UNSET, False)
         resulting_due = p.get("due_at") if due is commitments.UNSET else due
         if kind == "reminder" and resulting_due is None:
             raise ValueError(NO_DUE)
@@ -390,7 +399,7 @@ def _prepare(k, signal, raw, allowed, now):
                 extra = {f: v for f, v in extra.items() if f not in ("prepare", "output")}
                 refused = "quote_not_own_words"
         return "update", {"ref": ref, "kind": kind, "what": what, "quote": quote, "due_at": due,
-                          "timed": timed, "extra": extra, "prepare_refused": refused}
+                          "timed": timed, "extra": extra, "prepare_refused": refused, "due_passed": passed}
     if any(f in raw for f in ("kind", "what", "quote", "due", *commitments.EXTRA_FIELDS)):
         raise ValueError(f"commitment.{action} accepts only action and ref")
     target = "done" if action == "done" else "dropped"
@@ -556,6 +565,8 @@ def dispose(k, ref, disposition, facts=(), goal_hint=None, now=None, commitment=
                     noted = {"commitment": "existing"}  # made in the live turn; nothing new to add
                 if values.get("prepare_refused"):
                     noted["prepare"], noted["prepare_reason"] = "refused", values["prepare_refused"]
+                if values.get("due_passed"):
+                    noted["due"] = "passed: the message is late and the time it asked for is over, so no reminder was set for it"
             if project_values is not None:
                 _apply_project(k, e, project_values, now)
             if subscription_values is not None:
