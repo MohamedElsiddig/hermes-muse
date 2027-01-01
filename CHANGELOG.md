@@ -1,5 +1,12 @@
 # Unreleased
 
+- Reading a packet ref with no stored text is no longer an error (fix): `muse_job read` on a check-in, recheck, edition or patrol item, a context entry, a context key or a source id answers `available: false` and says the packet is complete in Script Output, so it no longer counts as a failed Muse call. The read action now says only intake and nightly review items have original text.
+- A `measure` on an ordinary source is ignored (fix): patrol's `observe` keeps the items and the source check and notes the measure was ignored; only a `check:<name>` source takes one (its `value` is no longer schema-required, the check still needs a value or a text).
+- Note and dream ids take a trailing `.md` (fix): `daily:2026-12-30.md` and `2026-12-30.md` name the same files as without it, and a wrong date is `invalid_argument` on `data.id` with the expected shape instead of a raw date-parse message.
+- A read id may carry the packet ref's kind prefix (fix): `read kind=commitment id=commitment:<id>` finds the commitment, as a check-in context ref gives it.
+- Job prompts ask only for what a job run may read (fix): patrol reads the decisions file with `muse_manage read kind=decisions id=current`, intake is told tracked subscriptions are in `context.subscriptions`, and the Briefings skill page marks `kind=subscription`/`kind=decision` as the user's conversation only.
+- Fewer fence refusals (fix): the `read_file` refusal and the patrol and check-in prompts name `skill_view name=companion file_path=references/<name>.md` for skill pages, and every job prompt that uses `muse_job` says to call it directly, never through a `tool_call` wrapper.
+
 # 1.0.44 — Patrol, ponder and check-in run again (2026-12-30)
 
 - Patrol packets build again with a pending suggestion (fix): the lookback open-loops list read a `payload` the suggestion rows do not carry and failed every run.

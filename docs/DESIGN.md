@@ -181,7 +181,7 @@ Prompts and toolsets are not enough to keep a model run from writing, so `pre_to
 only, every tool that is not proven to read (`kernel/fence.py`): `session_search`, lookups, a trusted MCP server's
 `readOnlyHint`, the Muse tools, native `memory` for intake, and, only for the research, feed, patrol, watch and check-in jobs by default,
 `web_search`, `web_extract` and `vision_analyze`/`video_analyze` of a public `http(s)` URL (never localhost, a private, loopback, link-local or other non-global address, a single-label or `.local`/`.internal` name; a public name that resolves to a private address is not caught) (the jobs are the `fence_web_jobs` preference). `read_file` and `search_files`
-are refused: Muse content comes from `muse_manage read` and skills from `skill_view`. The refusal says so: `muse_manage read kind=tools_note id=current` for TOOLS.md, `muse_manage read` for other Muse content, and the packet's `route` for a source. A cron task whose run cannot be
+are refused: Muse content comes from `muse_manage read` and skills from `skill_view`. The refusal says so: `muse_manage read kind=tools_note id=current` for TOOLS.md, `muse_manage read` for other Muse content, `skill_view` for a skill page and its references, and the packet's `route` for a source. A cron task whose run cannot be
 identified (identification throws or the job list is unreadable) gets the Muse tools only.
 
 Three limits remain. A run that may use the web can still leak what it has read through a query or URL. An MCP server
@@ -330,8 +330,8 @@ inside that packet, redacted excerpts, budgets and a lease. Intake, nightly, fee
 period in batches keyed `<job>:<period>[:<batch>]`: a batch's refs are consumed when its run closes ok or degraded;
 the refs of an expired batch and the unanswered refs of a failed run come back, and when a run closes with work left
 the kernel wakes the job again, however many batches that takes; only three batches in a row that handle nothing (a run
-that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an item (12k per call, 24k per
-item), reports source checks with `observe` (patrol) and answers each item with `submit` in one of twelve result
+that keeps failing) stop the relay until the next period, and Health reports it (`drain_stopped`). The model reads more of an intake or nightly review item (12k per call, 24k per
+item; any other ref answers `available: false`, not an error, because the rest of every packet is already in Script Output), reports source checks with `observe` (patrol) and answers each item with `submit` in one of twelve result
 schemas. Job prompts are `prompts/jobs/<job>.md`, at most 15 lines of behavior each; fields live only in the
 action tables and `packets.SCHEMAS`. The model outputs only refs, enum values and free text; ids, keys, times,
 counts and state names come from code. A packet payload records `size` (the UTF-8 byte length of the
@@ -1217,7 +1217,7 @@ phone tool, an HQ device tool while `fence_hq` is on, or an entry of `fence_comm
 and a check whose read was withdrawn later is simply not offered (the file stays valid, Health reports it); so a check never widens
 what a job run may do, and chat may add one. The patrol packet gets `context.checks_due` (up to 5 checks past `every_hours`, oldest
 first: `name`, `source_id` `check:<name>`, `how`, `hint`, `above`, `below`, and `command` for a user command). The patrol runs the
-read and calls `observe` with that source id, no items and `measure = {value: number or null, text up to 200}`, or `error`; each
+read and calls `observe` with that source id, no items and `measure = {value: number or null, text up to 200}`, or `error` (a `measure` on any other source is ignored and the result says so); each
 check is a source, so a failing read backs off like any source (`sources.record`, Health `sources_failing`), while `sources_due`,
 `sources_paused` and `sources_registered` never list `check:` sources. `checks.record` keeps `meta.checks[name] = {at, value, text,
 
