@@ -1271,23 +1271,32 @@ def part_requeue(base):
     hour("completed", count=False)  # a finished run left it unanswered (its close counts the third attempt)
     clock[0] += H
     k.tick()
+    shared = host.add("chat", "user", "a synthetic shared packet", clock[0] + 1)
+    hour("failed")
+    hour("failed")
+    pk = hour("failed", count=False)  # a second run took the same issued packet and finished (its close counts the third)
+    clock[0] += 1  # the failed run is the older one
+    k.start_run("intake", job_id="job-i", execution_id=f"second{clock[0]}", packet_id=pk["id"])
+    host.outcomes[f"second{clock[0]}"] = {"status": "completed"}
+    clock[0] += H
+    k.tick()
     old = host.add("chat", "user", "a synthetic note never offered", clock[0] + 1)
     clock[0] += 60
     k.tick()  # captured now; no packet is built for it
     clock[0] += 73 * H
     k.tick()
     sig = lambda ref: one(k.store, "signal", ref)  # noqa: E731
-    before = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old)}
+    before = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old, shared)}
     k.store.set_meta(intake.REQUEUED, None)  # the upgrade: the one-time step has not run on this profile yet
     clock[0] += 60
     k.tick()
-    after = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old)}
+    after = {ref: (sig(ref)["state"], sig(ref)["attempts"]) for ref in (outage, skipped, old, shared)}
     back = sig(outage)
     marker = k.store.meta(intake.REQUEUED)
     check("D49 recovery: the outage-parked signal is new again with attempts 0 and a fresh 72h deadline (reason requeue:outage); "
-          "the one a finished run skipped and the TTL-parked one stay parked",
-          before == {outage: ("parked", 3), skipped: ("parked", 3), old: ("parked", 0)}
-          and after == {outage: ("new", 0), skipped: ("parked", 3), old: ("parked", 0)}
+          "the one a finished run skipped, the one whose packet a failed and a finished run shared, and the TTL-parked one stay parked",
+          before == {outage: ("parked", 3), skipped: ("parked", 3), old: ("parked", 0), shared: ("parked", 3)}
+          and after == {outage: ("new", 0), skipped: ("parked", 3), old: ("parked", 0), shared: ("parked", 3)}
           and back["deadline"] == clock[0] + 72 * H and k.store.events(back["id"])[-1]["reason"] == "requeue:outage"
           and marker["requeued"] == 1, {"before": before, "after": after, "marker": marker})
     # idempotent: parked again later (three finished runs), the step does not run a second time

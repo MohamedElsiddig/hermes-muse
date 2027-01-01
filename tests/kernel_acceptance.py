@@ -133,6 +133,8 @@ from kernel.reliability import part_reliability  # noqa: E402
 PARTS = (*PARTS, ("reliability", part_reliability))
 from kernel.intake import part_requeue  # noqa: E402
 PARTS = (*PARTS, ("requeue", part_requeue))
+from kernel.reliability import part_reliability_review  # noqa: E402
+PARTS = (*PARTS, ("reliability_review", part_reliability_review))
 
 
 def main(only=()):

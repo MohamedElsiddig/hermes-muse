@@ -80,3 +80,75 @@ def part_reliability(base):
           and all(len(t.rstrip("\n").splitlines()) <= 15 for t in prompts.values())
           and "kind=decisions id=current" in prompts["patrol"] and "read(kind=decisions)" not in prompts["patrol"], sorted(using))
     return k
+
+
+def part_reliability_review(base):
+    """Review fixes: Health drain_stopped sees a failed last batch; two runs sharing one packet count one attempt; a late
+    message's passed due is dropped with a note (filed without the reminder) while an ordinary item keeps the date check."""
+    from hermes_muse.kernel.common import one
+
+    def world(name):
+        (base / name).mkdir()
+        clock = [T0]
+        host = FakeHost(lambda: clock[0])
+        return Kernel(make_home(base / name), adapter=host, clock=lambda: clock[0]), clock, host
+
+    # 1. a failed last batch with no work left after it (remaining 0) is still reported, with its unanswered items
+    k, clock, host = world("drain")
+    for i in range(2):
+        host.add("chat", "user", f"synthetic note {i}", clock[0] - 60 + i)
+    k.tick()
+    pk = k.build_packet("intake")
+    k.start_run("intake", job_id="job-i", execution_id="f1", packet_id=pk["id"])
+    host.outcomes["f1"] = {"status": "failed"}
+    clock[0] += 60
+    k.tick()
+    quiet = health.invariants.drains(k.store, clock[0])
+    stopped = health.invariants.drains(k.store, clock[0] + health.invariants.DRAIN_GRACE + 60)
+    check("review: Health drain_stopped reports a failed last batch (remaining 0) by its unanswered items after the grace, and no wake",
+          pk["context"]["remaining"] == 0 and quiet["level"] == "ok" and stopped["level"] == "medium"
+          and "intake: 2 left" in stopped["detail"] and host.woken == [], [quiet["detail"], stopped["detail"]])
+
+    # 2. two runs that took one issued packet and both finished count one attempt, not two
+    k, clock, host = world("shared")
+    ref = host.add("chat", "user", "a synthetic shared message", clock[0] - 60)
+    k.tick()
+    pk = k.build_packet("intake")
+    for run in ("a", "b"):
+        k.start_run("intake", job_id="job-i", execution_id=run, packet_id=pk["id"])
+        host.outcomes[run] = {"status": "completed"}
+    clock[0] += 60
+    k.tick()
+    check("review: two finished runs sharing one packet count one attempt", one(k.store, "signal", ref)["attempts"] == 1,
+          one(k.store, "signal", ref)["attempts"])
+
+    # 4. a late message (over a day old when answered): a passed due is dropped with a note; a future one is kept
+    k, clock, host = world("late")
+    late_ref = host.add("chat", "user", "remind me to call the synthetic plumber tonight", clock[0] - 60)
+    soon_ref = host.add("chat", "user", "remind me to pay the synthetic bill next week", clock[0] - 50)
+    k.tick()
+    clock[0] += 2 * D  # not answered for two days (an outage); still inside the 72h TTL
+    pk = k.build_packet("intake")
+    items = {i["ref"]: i for i in pk["items"]}
+    passed_due = datetime.fromtimestamp(T0 + 12 * H, k.tz()).isoformat(timespec="minutes")
+    future_due = datetime.fromtimestamp(clock[0] + 5 * D, k.tz()).isoformat(timespec="minutes")
+    out = {r["ref"]: r for r in k.submit(pk["id"], [
+        {"ref": late_ref, "disposition": "saved", "facts": ["call the plumber"],
+         "commitment": {"action": "add", "kind": "reminder", "what": "Call the plumber", "quote": "call the synthetic plumber", "due": passed_due}},
+        {"ref": soon_ref, "disposition": "saved", "facts": ["pay the bill"],
+         "commitment": {"action": "add", "kind": "reminder", "what": "Pay the bill", "quote": "pay the synthetic bill", "due": future_due}}])}
+    rows = {c["payload"]["signal_ref"]: c for c in k.store.query("commitment")}
+    check("review: a late item says so; its passed due is dropped with a note and the message is filed (a commitment, no reminder); "
+          "a late item's future due is kept",
+          items[late_ref].get("late") is True and out[late_ref].get("state") == "disposed" and "passed" in out[late_ref].get("due", "")
+          and rows[late_ref]["payload"]["due_at"] is None and rows[late_ref]["payload"].get("kind", "commitment") == "commitment"
+          and rows[soon_ref]["payload"]["due_at"] is not None and "due" not in out[soon_ref], [out, {r: c["payload"] for r, c in rows.items()}])
+    fresh = host.add("chat", "user", "remind me to water the synthetic plants", clock[0] - 30)
+    k.tick()
+    pk = k.build_packet("intake")
+    bad = k.submit(pk["id"], [{"ref": fresh, "disposition": "saved", "facts": ["water plants"], "commitment": {
+        "action": "add", "kind": "reminder", "what": "Water the plants", "quote": "water the synthetic plants", "due": passed_due}}])[0]
+    check("review: an ordinary (fresh) item with a past due still fails the date check and stays new",
+          "between yesterday and one year" in bad.get("error", "") and one(k.store, "signal", fresh)["state"] == "new"
+          and "late" not in pk["items"][0], bad)
+    return k
