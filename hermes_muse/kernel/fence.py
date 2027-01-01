@@ -67,7 +67,8 @@ WHY = {"not_read_only": "it is not a read-only tool", "budget": "this run has us
        "tool_args": "this tool needs fixed argument values"}
 FILES = frozenset({"read_file", "search_files"})  # refused too, but Muse's own content has a way in: muse_manage read
 FILES_HOW = (" Muse files are not read with files: TOOLS.md with `muse_manage read kind=tools_note id=current`, other Muse "
-             "content (notes, goal files, rules, AGENTS.md) with `muse_manage read`. How to read a source is in this packet's "
+             "content (notes, goal files, rules, AGENTS.md) with `muse_manage read`, a skill page and its references with "
+             "`skill_view` (e.g. `skill_view name=companion file_path=references/sources.md`). How to read a source is in this packet's "
              "context (`sources_due[].route`, `sources[].route`, `tools_note`).")
 READ_CAP = {"checkin": 14}  # the check-in packet allows 10 reads; the rest is headroom for a retry
 
