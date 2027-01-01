@@ -336,7 +336,7 @@ Hermes Muse job runs only: read, observe and submit against the packet in this r
 
 ### `read` (read)
 
-Original text of a packet item beyond its excerpt (12k per call, 24k per item).
+Original text of an intake or nightly review item beyond its excerpt (12k per call, 24k per item). Only those items have it; every other packet, its context and its items are complete in Script Output.
 
 | field | | type |
 |---|---|---|

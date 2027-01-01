@@ -253,7 +253,8 @@ SUBSCRIPTION_HINT["description"] = ("only on a charge, receipt or renewal mail f
                                     "if plain, its price; never a card number, code or address")
 
 JOB_ACTIONS = {
-    "read": ("read", "Original text of a packet item beyond its excerpt (12k per call, 24k per item).",
+    "read": ("read", "Original text of an intake or nightly review item beyond its excerpt (12k per call, 24k per item). "
+                     "Only those items have it; every other packet, its context and its items are complete in Script Output.",
              obj(["packet_id", "ref"], packet_id=ID, ref=text(200), offset=count(0, 10 ** 7))),
     "observe": ("write", "Record one source check of a patrol packet with the items seen (upstream IDs as the source gives them).",
                 obj(["packet_id", "source_id", "items"], packet_id=ID,

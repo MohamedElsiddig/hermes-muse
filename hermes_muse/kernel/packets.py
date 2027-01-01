@@ -725,7 +725,11 @@ def read(k, packet_id, ref, offset=0, now=None):
     if item is None or not item.get("pointer"):
         if ref in {n["ref"] for n in (packet["payload"].get("context") or {}).get("notified", ())}:
             raise KeyError(f"{ref!r} is a context.notified event: its text is in context.notified; name it only in `about`")
-        raise KeyError(f"{ref!r} has no original text in this packet")
+        # not an error: only intake and nightly review items keep original text; everything else is already in Script Output
+        return {"ref": ref, "available": False, "reason": (
+            "this item is complete in Script Output; decide from it" if item else
+            "no original text: packet items and context keys are complete in Script Output, and sources are read with your own "
+            "tools; only intake and nightly review items have original text")}
     allowed = min(READ_MAX, READ_TOTAL - packet["payload"]["reads"].get(ref, 0))
     if allowed <= 0:
         return {"ref": ref, "available": False, "reason": "read budget for this item is spent; dispose it from its excerpt"}
